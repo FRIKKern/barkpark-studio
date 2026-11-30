@@ -642,7 +642,7 @@ function CommentItem({comment, head, replyIds = [], resolved, onToggle, link}: {
           onConfirm={async () => {
             setDeleting(false)
             try {
-              await deleteComment({data: {id: comment._id, replyIds: head ? replyIds : []}})
+              await deleteComment({data: {id: comment._id}})
               void qc.invalidateQueries({queryKey: ['comments']})
             } catch (err) {
               toast({tone: 'critical', title: t('An error occurred while deleting the comment. Please try again.'), description: (err as Error).message})
