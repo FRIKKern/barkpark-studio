@@ -9,6 +9,7 @@ import {intlTag, useLocale, useT} from '../lib/i18n'
 import {DocPreview} from './Preview'
 import {ReleasesCalendar, ZonePicker} from './ReleasesCalendar'
 import {dayKey, localZone, storedZone, zoneShort} from '../lib/timezone'
+import {useZone} from '../lib/now'
 import {ConfirmDialog} from './ConfirmDialog'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {toast} from './Toasts'
@@ -43,8 +44,11 @@ export function Releases() {
   // first, as Barkpark reads it, so Load more's older rows come below, by the button.
   const [soonestBy, setSoonestBy] = useState<Record<Tab, boolean>>({active: true, paused: true, archived: false})
   // The zone times are shown in (stored in UTC, as Barkpark keeps them); this browser's
-  // own until it has read the one picked here (task-f8d14f136de4ed6d).
-  const [zone, setZone] = useState(localZone)
+  // own until it has read the one picked here (task-f8d14f136de4ed6d). UTC while the page
+  // hydrates, as the server drew it (lib/now.ts useZone): the calendar opens on the server's
+  // month, not the browser's next one (UTC+14 on the 30th, task-a1ff2eb95c5ae160).
+  const hydrating = useZone()
+  const [zone, setZone] = useState(hydrating)
   useEffect(() => setZone(storedZone()), [])
   // A day picked in the calendar: what is set to publish that day (Active and Paused).
   const [day, setDay] = useState<string | null>(null)
