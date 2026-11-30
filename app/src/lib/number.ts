@@ -18,5 +18,9 @@ export function parseNumber(text: string, decimal: string): number {
 /** A stored number as the field shows it: the language's decimal separator ("59,9139" in nb), never grouped, as Sanity's. */
 export const formatNumber = (n: number, decimal: string) => (decimal === '.' ? String(n) : String(n).replace('.', decimal))
 
-/** What is typed on the way to a number ("-", "1," in a comma locale): kept in the field until it is one. */
-export const typingNumber = (text: string, decimal: string) => new RegExp(`^-?[.${decimal === ',' ? ',' : ''}]?$`).test(text.trim())
+/** What is typed on the way to a number ("-", "+", "1," in a comma locale, "1e", "1e-"): kept in the field until it is one. */
+export function typingNumber(text: string, decimal: string): boolean {
+  const sep = `[.${decimal === ',' ? ',' : ''}]`
+  // A sign and a lone separator, or digits waiting for their exponent ("1e5" half typed).
+  return new RegExp(`^[-+]?(?:${sep}?|(?:\\d+${sep}?\\d*|${sep}\\d+)[eE][-+]?)$`).test(text.trim())
+}
