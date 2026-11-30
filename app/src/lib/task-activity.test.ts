@@ -63,6 +63,11 @@ test('activity: one person changing one field again within two minutes is one li
   ])
 })
 
+test('activity: one person setting a field back within two minutes leaves no line', () => {
+  const changes = taskChanges([snap(0, A, base), snap(1, A, {...base, title: 'Fix the lede'}), snap(1, A, base, 30)])
+  assert.deepEqual(changes, [])
+})
+
 test('activity: the rows read are oldest first, without deletes and without the draft row its own publish repeats', () => {
   const row = (id: string, action: string, status: 'draft' | 'published', second: number, actorId = 't1'): TaskRevision => ({id, action, status, timestamp: `2026-11-15T10:00:${String(second).padStart(2, '0')}.000000Z`, actorId})
   const rows = snapshotRows([

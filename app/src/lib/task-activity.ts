@@ -117,7 +117,8 @@ const GROUP_MS = 120_000
  * The changes between the task's snapshots (oldest first), as Sanity lists them: one per
  * field that differs from the snapshot before, by whoever wrote it. What happened while the
  * task was still a draft is not activity: the log starts at the snapshot that created it.
- * One person changing one field again within two minutes is one line (the last value).
+ * One person changing one field again within two minutes is one line (the last value),
+ * and no line when that puts the field back where it started.
  */
 export function taskChanges(snapshots: TaskSnapshot[]): TaskChange[] {
   const created = snapshots.reduce((at, s, i) => (s.content.state === 'draft' ? i + 1 : at), 0)
@@ -131,8 +132,9 @@ export function taskChanges(snapshots: TaskSnapshot[]): TaskChange[] {
       if (from === to) continue
       const last = out.at(-1)
       const actor = now.actor ?? null
-      if (last && last.field === field && last.actor === actor && Math.abs(Date.parse(now.at) - Date.parse(last.at)) <= GROUP_MS) (last.to = to), (last.at = now.at)
-      else out.push({field, from, to, at: now.at, actor})
+      if (!last || last.field !== field || last.actor !== actor || Math.abs(Date.parse(now.at) - Date.parse(last.at)) > GROUP_MS) out.push({field, from, to, at: now.at, actor})
+      else if (last.from === to) out.pop() // set back to where it started: no change to show
+      else (last.to = to), (last.at = now.at)
     }
   }
   return out
