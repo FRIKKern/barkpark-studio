@@ -15,8 +15,10 @@ import type {T} from './i18n'
 // docs/contracts/schema-reference.md), and Sanity's other rule builders (lib/validation-rules). J13: only errors block publishing;
 // a warning or an info is shown the same ways in its own colour.
 export type Level = 'error' | 'warning' | 'info'
-/** `parents`: the titles of the objects the field sits in (Sanity's "Seo / Meta Title"). */
-/** `parse`: an input's unreadable text (lib/parse-errors), shown as an error but, as Sanity's, not blocking Publish. */
+/**
+ * `parents`: the titles of the objects the field sits in (Sanity's "Seo / Meta Title").
+ * `parse`: an input's unreadable text (lib/parse-errors), shown as an error but, as Sanity's, not blocking Publish.
+ */
 export type Problem = {path: string; title: string; message: string; level: Level; parents?: string[]; group?: string; parse?: true}
 /** A referenced doc as the cache has it: null = no such doc, undefined = still loading. `field`: the reference field it was asked for, at any depth. */
 export type RefTarget = (id: string, field: Field) => Doc | null | undefined
@@ -216,7 +218,6 @@ export function validate(doc: Doc, schema: Schema, target?: RefTarget, t: T = en
 }
 
 const rank: Record<Level, number> = {error: 0, warning: 1, info: 2}
-/** The most serious level among these problems (what a tab or the header button shows). */
 /**
  * Two problem paths in the form's order (Sanity's panel): field by field down the path, so
  * "seo.metaTitle" comes before "seo.metaDescription"; a document rule ("") first. Below an
@@ -241,5 +242,6 @@ export function formOrder(schema: Schema | undefined, a: string, b: string): num
   }
   return 0
 }
+/** The most serious level among these problems (what a tab or the header button shows). */
 export const worst = (problems: Problem[]): Level | undefined => problems.reduce<Level | undefined>((w, p) => (!w || rank[p.level] < rank[w] ? p.level : w), undefined)
 export const errorsOf = (problems: Problem[]) => problems.filter((p) => p.level === 'error')
