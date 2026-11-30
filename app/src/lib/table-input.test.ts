@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {addColumns, addRows, caretColumn, columnNow, createTable, isTableField, isTableValue, moveColumn, moveRow, parseCells, pasteCells, removeColumn, removeRow, setCell, tableBlank, tableGrid, tableOptions, tablePreview, withWrites} from './table-input.ts'
+import {addColumns, addRows, caretColumn, columnNow, createTable, isTableField, isTableValue, moveColumn, moveRow, parseCells, pasteCells, removeColumn, removeRow, setCell, tableBlank, tableGrid, tableOptions, tablePreview, tableText, withWrites} from './table-input.ts'
 import {alignColumns, mergeCells3, mergeRows3, mergeTablePart} from './table-merge.ts'
 import {tableDiff} from './table-diff.ts'
 
@@ -250,4 +250,8 @@ test('a pasted cell whose column the row cannot tell goes to the card (refused),
   const [[, paste]] = pasteCells(T, 0, 1, [['p']], 'tableRow', key, (column: number, text: string) => void kept.push([column, text])) as [[string, (now: unknown) => unknown]]
   assert.deepEqual(paste(['x']), ['x'])
   assert.deepEqual(kept, [[1, 'p']])
+})
+
+test('a copied table keeps one cell per tab stop and one row per line: a tab or line break inside a cell becomes a space', () => {
+  assert.equal(tableText({_type: 'table', rows: [{_key: 'r', cells: ['a\tb\nc']}]}), 'a b c')
 })
