@@ -102,7 +102,14 @@ export async function switchedPath(to: Scope, here: {pathname: string; search: s
   const tool = '/' + (rest.split('/')[1] || 'structure')
   const splat = /^\/structure\/(.+)$/.exec(rest)?.[1]
   if (!splat) return scopedPath(to, tool)
-  const panes = parsePanes(decodeURIComponent(splat))
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(splat)
+  } catch {
+    // A broken escape (a stray '%') names no pane: land at the tool, as with no splat.
+    return scopedPath(to, tool)
+  }
+  const panes = parsePanes(decoded)
   // A desk menu has no type to look for: the panes stop before it.
   const asked: {type: string; id?: string}[] = []
   for (const p of panes.slice(1)) {
