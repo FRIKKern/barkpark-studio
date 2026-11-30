@@ -279,6 +279,7 @@ export default {
   'Sign in': 'Logg inn',
   // Sanity's intent links (routes/intent.$.tsx).
   'Go to Structure': 'Gå til Struktur',
+  'Page not found': 'Fant ikke siden',
   'Opening…': 'Åpner…',
   'This link is not one the Studio knows.': 'Studioet kjenner ikke denne lenken.',
   // Sanity's pane divider.
