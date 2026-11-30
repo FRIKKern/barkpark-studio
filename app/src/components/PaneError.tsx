@@ -1,5 +1,5 @@
 import {Component, useLayoutEffect, useRef, type ReactNode} from 'react'
-import {useRouter, useRouterState, type ErrorComponentProps} from '@tanstack/react-router'
+import {Link, useRouter, useRouterState, type ErrorComponentProps} from '@tanstack/react-router'
 import {useBoundElsewhere, useStudioTokenRefused} from '../lib/session'
 import {parseScope, scopedPath} from '../lib/scope'
 import {ACCOUNT_SESSION_LOST} from '../lib/content-model-credential'
@@ -186,6 +186,23 @@ export function StudioError({error, reset}: ErrorComponentProps) {
         <p>{t('An error occurred that Barkpark Studio was unable to recover from.')}</p>
         {import.meta.env.DEV && <pre className="error-detail">{message}</pre>}
         <ErrorActions error={error} onRetry={() => void router.invalidate().then(reset)} />
+      </div>
+    </main>
+  )
+}
+
+/** No route at this address (a mistyped URL, or a tool that is off): the studio's own words, not the router's bare English. */
+export function StudioNotFound() {
+  const t = useT()
+  return (
+    <main className="studio-error" data-testid="studio-not-found">
+      <div className="pane-error" role="alert">
+        <h3>{t('Page not found')}</h3>
+        <div className="error-actions">
+          <Link className="btn btn-primary" to="/structure">
+            {t('Go to Structure')}
+          </Link>
+        </div>
       </div>
     </main>
   )
