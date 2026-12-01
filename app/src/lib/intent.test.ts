@@ -13,3 +13,8 @@ test('parseIntent: edit with and without type, create with a template and its pa
   assert.equal(parseIntent('publish/id=x'), null)
   assert.equal(parseIntent('edit/type=post'), null)
 })
+
+test('parseIntent: a create payload is UTF-8 JSON, so letters outside ASCII read back as sent', () => {
+  // {"title":"Blåbær"}, UTF-8, base64url, as Sanity writes it.
+  assert.deepEqual(parseIntent('create/type=post/eyJ0aXRsZSI6IkJsw6Viw6ZyIn0'), {action: 'create', type: 'post', params: {title: 'Blåbær'}})
+})
