@@ -1,5 +1,6 @@
 import {defineStudio, type InputProps} from './lib/plugins'
 import {StatsTool} from './plugins/stats'
+import {useT} from './lib/i18n'
 
 // This studio's plugins (J65), one of each extension point, the same as the
 // reference Studio's (reference/sanity/plugin.tsx). Shapes: lib/plugins.ts.
@@ -9,11 +10,12 @@ const PREVIEW_ORIGIN = import.meta.env.VITE_PREVIEW_ORIGIN || 'http://localhost:
 
 /** The default text input with a character count under it. */
 function CountedInput(props: InputProps) {
+  const t = useT()
   const n = typeof props.value === 'string' ? props.value.length : 0
   return (
     <div>
       {props.renderDefault()}
-      <div className="field-note">{n} characters</div>
+      <div className="field-note">{n === 1 ? t('1 character') : t('{n} characters', {n})}</div>
     </div>
   )
 }
