@@ -148,7 +148,7 @@ export function Diagnostics({onClose}: {onClose: () => void}) {
       durationMs: run?.durationMs ?? 0,
       studio: {version: buildName(BUILD), reactVersion, workspaceName: scope?.workspace ?? null, workspaceTitle: scope?.workspace ?? null, projectId: scope?.project ?? null, dataset: scope?.dataset ?? null, apiHost: bp?.url ?? null, barkparkVersion: bp?.version ?? null, barkparkCommit: bp?.commit ?? null, basePath: '/'},
       schema: {documentTypes: schemas.length},
-      user: {id: me?.userId ?? me?.email ?? null, provider: me?.signIn ?? null, roles: [me?.canWrite ? {name: 'editor', title: 'Editor'} : {name: 'viewer', title: 'Viewer'}]},
+      user: {id: me?.userId ?? me?.email ?? null, provider: me?.signIn ?? null, roles: [me?.role ? {name: me.role, title: me.role[0]!.toUpperCase() + me.role.slice(1)} : me?.canWrite ? {name: 'editor', title: 'Editor'} : {name: 'viewer', title: 'Viewer'}]},
       browser: browser as unknown as Record<string, never>,
       network: {protocol: {protocol: run?.protocol ?? null, ttfbMs: run?.ttfbMs ?? null}, requests: run?.requests ?? [], requestHistory: samples, listen: {first: run?.first ?? null, secondWhileFirstOpen: run?.second ?? null}},
     })
