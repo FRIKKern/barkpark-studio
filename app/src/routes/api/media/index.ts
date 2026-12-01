@@ -12,7 +12,7 @@ export const Route = createFileRoute('/api/media/')({
   server: {
     handlers: {
       GET: async ({request}) => {
-        const offset = Math.max(0, Number(new URL(request.url).searchParams.get('offset')) || 0)
+        const offset = Math.max(0, Math.floor(Number(new URL(request.url).searchParams.get('offset'))) || 0)
         const res = await bpFetch(`/v1/media/${dataset()}?type=image&limit=${PAGE}&offset=${offset}`)
         if (!res.ok) return new Response(await res.text(), {status: res.status})
         const {result} = (await res.json()) as {result: {assets: {id: string; originalName?: string; filename?: string; createdAt?: string}[]; hasMore: boolean; nextOffset?: number; total: number}}
