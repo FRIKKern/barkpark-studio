@@ -207,7 +207,13 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
     ).then((error) => update((l) => ({...l, error: error ?? (stop.signal.aborted ? undefined : t('The listener closed'))})))
   }
   const live = !!listening && !listening.error
-  const copyUrl = () => result?.url && void navigator.clipboard.writeText(result.href ?? result.url).then(() => toast({title: t('The URL is copied to the clipboard')}))
+  // A refused write or a missing clipboard (no secure context) both end in the failure toast.
+  const copyUrl = () =>
+    result?.url &&
+    void Promise.resolve(result.href ?? result.url)
+      .then((url) => navigator.clipboard.writeText(url))
+      .then(() => toast({title: t('The URL is copied to the clipboard')}))
+      .catch(() => toast({tone: 'critical', title: t('Could not copy the URL')}))
   return (
     <main className="vision">
       <h1 className="sr-only">{t('Vision')}</h1>
