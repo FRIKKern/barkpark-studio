@@ -31,4 +31,5 @@ test('textDiff and asText', () => {
   // An inline object keeps its words in the diff (J11 chip).
   assert.equal(asText({blocks: [{content: [{type: 'text', value: 'Status '}, {type: 'chip', text: 'Reviewed', tone: 'positive'}]}]}), 'Status Reviewed')
   assert.equal(asText({x: 1}), undefined)
+  assert.equal(asText([{_type: 'block', children: [{text: 'Hi'}]}, {_type: 'block', children: [{text: 'there'}]}]), 'Hi\nthere')
 })
