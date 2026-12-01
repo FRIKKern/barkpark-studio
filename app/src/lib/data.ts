@@ -275,19 +275,21 @@ export const publishedQuery = (type: string, id: string) =>
 
 /**
  * Mark which docs have a published version. A row read through the drafts
- * perspective that is not a draft is published; only drafts need asking, in one
- * query for the lot.
+ * perspective that is not a draft is published; only drafts need asking, in reads
+ * of at most PUBLISHED_PER ids each (no more than the read's limit, so a list of
+ * up to LIST_MAX drafts has every published version answered).
  */
+const PUBLISHED_PER = 50
 async function withHasPublished(type: string, docs: Doc[]): Promise<Doc[]> {
   const drafts = docs.filter((d) => d._draft).map((d) => d._publishedId)
-  let live = new Map<string, string>()
-  if (drafts.length) {
-    const ids = drafts.map(encodeURIComponent).join(',')
-    const r = await bpJson<{result: {documents: Doc[]}}>(
-      `/v1/data/query/${dataset()}/${encodeURIComponent(type)}?perspective=published&limit=200&filter[_id][in]=${ids}`,
+  const reads: Promise<{result: {documents: Doc[]}}>[] = []
+  for (let i = 0; i < drafts.length; i += PUBLISHED_PER)
+    reads.push(
+      bpJson<{result: {documents: Doc[]}}>(
+        `/v1/data/query/${dataset()}/${encodeURIComponent(type)}?perspective=published&limit=${PUBLISHED_PER}&filter[_id][in]=${drafts.slice(i, i + PUBLISHED_PER).map(encodeURIComponent).join(',')}`,
+      ),
     )
-    live = new Map(r.result.documents.map((d) => [d._id, d._updatedAt]))
-  }
+  const live = new Map((await Promise.all(reads)).flatMap((r) => r.result.documents.map((d) => [d._id, d._updatedAt] as const)))
   return docs.map((d) => ({...d, _hasPublished: !d._draft || live.has(d._publishedId), _publishedAt: d._draft ? live.get(d._publishedId) : d._updatedAt}))
 }
 
