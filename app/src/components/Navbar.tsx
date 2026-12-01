@@ -91,7 +91,7 @@ function NavDrawer() {
           <DialogBox className="nav-drawer" aria-modal="true" aria-label={t('Menu')} onClose={close}>
             <header>
               {signedIn ? <ActorAvatar actor={me!.name ?? me!.email!} /> : <span className="logo">B</span>}
-              <span className="drawer-who">{signedIn ? (me!.name ?? me!.email) : 'Barkpark Studio'}</span>
+              <span className="drawer-who">{signedIn ? (me!.name ?? me!.email) : brand.name}</span>
               <button type="button" className="icon-btn" aria-label={t('Close menu')} onClick={close}>
                 <Close />
               </button>
@@ -260,7 +260,7 @@ function Help({inDrawer = false}: {inDrawer?: boolean}) {
           {/* Up to date, it opens the version dialog, as Sanity's; with a newer build, it reloads to it. */}
           <button type="button" role="menuitem" className="menu-item studio-version" disabled={reloading} data-update={next ? '' : undefined} onClick={() => (next ? void reload() : (setOpen(false), setVersion(true)))}>
             <span className="version-text">
-              <span>Barkpark Studio</span>
+              <span>{brand.name}</span>
               <span className="muted">
                 {reloading
                   ? t('Saving, then reloading…')
@@ -354,7 +354,7 @@ function VersionDialog({onClose}: {onClose: () => void}) {
         <div className="dialog-body version-body">
           <span className="logo version-logo" aria-hidden="true">{brand.initials}</span>
           <p className="version-name">
-            <strong>Barkpark Studio</strong>
+            <strong>{brand.name}</strong>
             {/^[0-9a-f]{7,}$/.test(commit) ? (
               <a className="version-badge" href={`https://github.com/FRIKKern/barkpark-studio/commit/${commit}`} target="_blank" rel="noreferrer" aria-label={t('Open commit {commit} on GitHub', {commit})}>
                 {commit}
@@ -418,7 +418,7 @@ function Editor() {
                 </span>
               </div>
             ) : (
-              <div className="user-head">Barkpark Studio</div>
+              <div className="user-head">{brand.name}</div>
             )}
             <hr />
             {APPEARANCES.map(([a, label, Icon]) => (
