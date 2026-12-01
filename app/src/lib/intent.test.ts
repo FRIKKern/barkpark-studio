@@ -18,3 +18,8 @@ test('parseIntent: a create payload is UTF-8 JSON, so letters outside ASCII read
   // {"title":"Blåbær"}, UTF-8, base64url, as Sanity writes it.
   assert.deepEqual(parseIntent('create/type=post/eyJ0aXRsZSI6IkJsw6Viw6ZyIn0'), {action: 'create', type: 'post', params: {title: 'Blåbær'}})
 })
+
+test('parseIntent: a broken percent escape does not throw, the text stays as typed', () => {
+  assert.deepEqual(parseIntent('edit/id=post%E0'), {action: 'edit', id: 'post%E0'})
+  assert.deepEqual(parseIntent('edit/id=post-03;type=po%st'), {action: 'edit', id: 'post-03', type: 'po%st'})
+})
