@@ -75,7 +75,11 @@ let dirty = 0
 for (const side of ['barkpark', 'sanity']) {
   const a = before[side] && Object.fromEntries(Object.entries(before[side]).map(([id, d]) => [id, tidy(d)]))
   const b = now[side]
-  if (!a || !b) continue
+  // A skipped side is said out loud, so a clean verdict names what it covered.
+  if (!a || !b) {
+    console.log(`${side}: not compared (${[!a && 'not in the snapshot', !b && 'no SANITY_TOKEN now'].filter(Boolean).join(', ')})`)
+    continue
+  }
   for (const id of Object.keys(b)) if (!(id in a)) (dirty++, console.log(`${side}: left behind  ${id} (${b[id]._type})`))
   for (const id of Object.keys(a)) if (!(id in b)) (dirty++, console.log(`${side}: gone          ${id} (${a[id]._type})`))
   for (const id of Object.keys(a))
