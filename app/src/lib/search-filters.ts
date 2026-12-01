@@ -225,9 +225,16 @@ const iso = (d: Date) => d.toISOString().replace('.000Z', 'Z')
 const instant = (v: string) => iso(new Date(v))
 function ago(n: number, unit: Unit, now: Date) {
   const d = new Date(now)
-  if (unit === 'days') d.setDate(d.getDate() - n)
-  else if (unit === 'months') d.setMonth(d.getMonth() - n)
+  if (unit === 'days') {
+    d.setDate(d.getDate() - n)
+    return d
+  }
+  // Like date-fns subMonths/subYears (Sanity's): 31 March less a month is 28 February, not 3 March.
+  const day = d.getDate()
+  d.setDate(1)
+  if (unit === 'months') d.setMonth(d.getMonth() - n)
   else d.setFullYear(d.getFullYear() - n)
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
   return d
 }
 

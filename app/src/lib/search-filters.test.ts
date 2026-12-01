@@ -54,6 +54,12 @@ test('chip wording is Sanity\'s', () => {
   assert.equal(label(f('title:string', 'contains')), 'Title')
 })
 
+test('"in the last N months/years" on a month end starts on the last day of the shorter month', () => {
+  const last = (n: string, unit: 'months' | 'years', at: string) => toRefFilter(post, [{...f('day:date', 'last', n), unit}], fields, new Date(at))
+  assert.deepEqual(last('1', 'months', '2026-03-31T12:00:00Z'), {day: {gte: '2026-02-28'}})
+  assert.deepEqual(last('1', 'years', '2028-02-29T12:00:00Z'), {day: {gte: '2027-02-28'}})
+})
+
 test('a new boolean filter is "is True" at once, a new date "in the last 7 days" (Sanity\'s)', () => {
   assert.deepEqual(newFilter({key: 'agree:boolean', path: 'agree', title: 'Agree', kind: 'boolean', types: ['post']}, 'x'), {id: 'x', field: 'agree:boolean', op: 'eq', value: 'true'})
   assert.deepEqual(newFilter(fields.get('_updatedAt')!, 'x'), {id: 'x', field: '_updatedAt', op: 'last', value: '7', unit: 'days'})
