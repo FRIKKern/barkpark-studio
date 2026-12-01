@@ -94,9 +94,9 @@ export type MainDocument = {route: string; type: string; field?: string}
 
 export const defineStudio = (config: StudioConfig) => config
 
-/** The navbar's name and logo initials ("GA" for "Gyldendal Agency Studio"), as Sanity derives them. */
+/** The navbar's name and logo initials ("GA" for "Gyldendal Agency Studio"), as Sanity derives them; words that start with a dash or punctuation give no initial. */
 export function studioBrand(title: string | undefined) {
   const name = title?.trim() || 'Barkpark Studio'
-  const initials = name.split(/\s+/).filter((w) => !/^studio$/i.test(w)).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'B'
+  const initials = name.split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w) && !/^studio$/i.test(w)).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'B'
   return {name, initials: name === 'Barkpark Studio' ? 'B' : initials}
 }
