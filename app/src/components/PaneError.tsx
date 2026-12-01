@@ -28,7 +28,12 @@ function ErrorActions({error, onRetry}: {error: unknown; onRetry?: () => void}) 
         type="button"
         className="btn btn-ghost"
         title={t('These technical details may be useful for developers.')}
-        onClick={() => navigator.clipboard.writeText(details(error)).catch(() => toast({tone: 'critical', title: tt('Failed to copy error details')}))}
+        // Inside the promise, so a browser with no clipboard (insecure origin) gets the toast, not a TypeError.
+        onClick={() =>
+          void Promise.resolve()
+            .then(() => navigator.clipboard.writeText(details(error)))
+            .catch(() => toast({tone: 'critical', title: tt('Failed to copy error details')}))
+        }
       >
         <Copy /> {t('Copy error details')}
       </button>
