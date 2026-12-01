@@ -14,7 +14,7 @@ export const Route = createFileRoute('/api/papers/reader')({
         if (!slug) return new Response('slug required', {status: 400})
         const {workspace, project} = scope()
         // No credentials: what someone outside would get.
-        const res = await fetch(`${process.env.BARKPARK_URL}/w/${encodeURIComponent(workspace)}/p/${encodeURIComponent(project)}/papers/${encodeURIComponent(slug)}`, {redirect: 'manual'}).catch(() => null)
+        const res = await fetch(`${process.env.BARKPARK_URL}/w/${encodeURIComponent(workspace)}/p/${encodeURIComponent(project)}/papers/${encodeURIComponent(slug)}`, {redirect: 'manual', signal: AbortSignal.timeout(5_000)}).catch(() => null)
         return Response.json({public: res?.status === 200})
       },
     },
