@@ -3,7 +3,7 @@ import {schemaOf, type Schema} from './data'
 import {createDoc, draftNew} from './edits'
 import {editorMode} from './editor-mode'
 import studio from '../studio.config'
-import {resolveTemplate} from './template-resolve'
+import {plain, resolveTemplate} from './template-resolve'
 
 // J18, Sanity's initial value templates: each type starts the one way its schema says
 // (its initial values), and the studio config can add more (`templates`). Every Create
@@ -17,15 +17,16 @@ export function choicesFor(schemas: Schema[], type: string): Choice[] {
   const schema = schemaOf(schemas, type)
   const own: Choice = {id: type, title: schema?.title ?? type, type, value: schema?.initialValues ?? {}}
   // A template with parameters waits for a structure item that passes them (templateChoice).
-  const plain = (studio.templates ?? []).flatMap((t) => (t.schemaType === type && !t.parameters ? [{id: t.id, title: t.title, type, value: t.value}] : []))
-  return [own, ...plain]
+  // No system field from a config template, as with a template= link (lib/template-resolve).
+  const configured = (studio.templates ?? []).flatMap((t) => (t.schemaType === type && !t.parameters ? [{id: t.id, title: t.title, type, value: plain(t.value)}] : []))
+  return [own, ...configured]
 }
 
 /** A parameterised template with its parameters (a child list's "+", Sanity's S.initialValueTemplateItem). */
 export function templateChoice(id: string, params: Record<string, string>): Choice | undefined {
   const t = studio.templates?.find((x) => x.id === id)
   if (!t) return undefined
-  return {id: t.id, title: t.title, type: t.schemaType, value: typeof t.value === 'function' ? t.value(params) : t.value, params}
+  return {id: t.id, title: t.title, type: t.schemaType, value: plain(typeof t.value === 'function' ? t.value(params) : t.value), params}
 }
 
 /** A template named by a URL (a new doc's `template=`, an intent link), checked as user input (lib/template-resolve). */
