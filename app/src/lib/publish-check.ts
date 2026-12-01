@@ -54,5 +54,9 @@ export async function publishErrors(doc: Doc, schema: Schema, who: Person, condi
     .map(([p]) => p)
 }
 
-/** A held draft's reason: the error's field as the validation panel names it, then its message. */
-export const heldReason = (p: Problem) => `${[...(p.parents ?? []), p.title].filter(Boolean).join(' / ')}: ${p.message}`
+/** A held draft's reason: the error's field as the validation panel names it, then its message.
+ *  A document-level rule names no field, so its message stands alone (no leading colon). */
+export const heldReason = (p: Problem) => {
+  const where = [...(p.parents ?? []), p.title].filter(Boolean).join(' / ')
+  return where ? `${where}: ${p.message}` : p.message
+}

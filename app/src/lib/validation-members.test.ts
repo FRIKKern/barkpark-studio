@@ -110,3 +110,7 @@ test('one member: every array case answers as on main (fields by kind, nested im
   const got = validate({...(doc([]) as object), ...oneDoc} as never, one, undefined, undefined, undefined, widthOf)
   assert.deepEqual(got.map((p) => [p.level, p.path, p.parents, p.title, p.message]), mains)
 })
+
+test('a held reason with no field to name (a document-level rule) is its message alone', () => {
+  assert.equal(heldReason({path: '', title: '', message: 'A featured post needs an excerpt', level: 'error'}), 'A featured post needs an excerpt')
+})
