@@ -54,7 +54,11 @@ export function parseWall(text: string, format: string): Wall | undefined {
     else if (f === 'mm' || f === 'm') mi = n
     else pm = /p/i.test(v)
   })
-  if (pm !== undefined) h = (h % 12) + (pm ? 12 : 0)
+  // A 12-hour clock has no 0 or 13 (13:30 PM is a typo, not 13:30).
+  if (pm !== undefined) {
+    if (h < 1 || h > 12) return undefined
+    h = (h % 12) + (pm ? 12 : 0)
+  }
   // Read in UTC, which skips no hour: only the calendar can refuse (31 April, 29 February 2027).
   const day = new Date(Date.UTC(y, mo - 1, d))
   return day.getUTCMonth() === mo - 1 && day.getUTCDate() === d && h < 24 && mi < 60 ? {year: y, month: mo, day: d, hour: h, minute: mi} : undefined

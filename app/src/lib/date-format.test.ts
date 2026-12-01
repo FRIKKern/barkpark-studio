@@ -20,6 +20,10 @@ test('refuses text that is not in the format, or a day that does not exist', () 
   assert.equal(parseDate('2026-10-13', 'DD.MM.YYYY'), undefined)
   assert.equal(parseDate('31.02.2026', 'DD.MM.YYYY'), undefined)
   assert.equal(parseDate('13.10.2026 25:00', 'DD.MM.YYYY HH:mm'), undefined)
+  // A 12-hour hour outside 1-12 is refused, not read as a 24-hour one.
+  assert.equal(parseDate('13/10/26 13:30 PM', 'D/M/YY h:mm A'), undefined)
+  assert.equal(parseDate('13/10/26 0:30 AM', 'D/M/YY h:mm A'), undefined)
+  assert.equal(parseDate('13/10/26 12:30 AM', 'D/M/YY h:mm A')?.getTime(), new Date(2026, 9, 13, 0, 30).getTime())
 })
 
 // task-08d777306df00a8d: a typed or picked time lands on the step's grid, as Sanity's.
