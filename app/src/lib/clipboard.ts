@@ -3,6 +3,7 @@ import {pastedRef} from './refs'
 import {hasList, listValues} from './list-options'
 import {toast} from '../components/Toasts'
 import {t} from './i18n'
+import {fromBase64, toBase64} from './clipboard-base64'
 
 // Sanity's copy/paste (J29): "Copy field" / "Paste field" on a field's "…" menu,
 // "Copy document" / "Paste document" on the document's, through the system clipboard
@@ -106,8 +107,6 @@ function sanityItem(clip: Clip, doc?: {id?: string; type?: string}): SanityItem 
   return {type: 'sanityClipboardItem', documentId: docId, documentType: doc?.type, isDocument: false, schemaTypeName: sanityTypeOf(clip.field.sig), valuePath: [clip.field.name], value: clip.field.value, patchType: 'replace', barkpark: clip}
 }
 
-const toBase64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)))
-const fromBase64 = (b: string) => new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)))
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!)
 
 /**
