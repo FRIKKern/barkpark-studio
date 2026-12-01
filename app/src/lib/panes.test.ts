@@ -1,7 +1,7 @@
 // Pane URLs in Sanity's format, split siblings included (J26): parse → print is identity.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {closeSplit, openAfter, panesPath, parsePanes, parseSingletonPanes, splitRight} from './panes.ts'
+import {closeSplit, openAfter, panesPath, parsePanes, parseSingletonPanes, splitRight, withParams} from './panes.ts'
 
 const round = (p: string) => panesPath(parsePanes(p.replace('/structure/', '')))
 
@@ -23,6 +23,22 @@ test('split, open a ref from the left side, close the split', () => {
   assert.equal(openAfter(two, 2, {kind: 'doc', id: 'author-ada', type: 'author', parentRefPath: 'author'}), '/structure/post;post-26|,;author-ada,type=author,parentRefPath=author')
   assert.equal(closeSplit(two, 3), '/structure/post;post-26')
   assert.equal(closeSplit(two, 2), '/structure/post;post-26')
+})
+
+test("a split sibling's own inspector and revision ride in its part of the URL", () => {
+  const two = parsePanes('post;post-26|,')
+  const url = withParams(two, 3, {inspect: 'validation'})
+  assert.notEqual(url, panesPath(two))
+  const back = parsePanes(url.replace('/structure/', ''))
+  assert.equal((back[3] as {inspect?: string}).inspect, 'validation')
+  assert.equal((back[2] as {inspect?: string}).inspect, undefined)
+  const hist = withParams(parsePanes('post;post-26|,view=json'), 3, {inspect: 'history', rev: 'r1'})
+  assert.match(hist, /\|,view=json,changesInspectorTab=history,inspect=[^,;]+,rev=r1$/)
+  const sib = parsePanes(hist.replace('/structure/', ''))[3] as {inspect?: string; rev?: string; sibling?: boolean}
+  assert.deepEqual([sib.inspect, sib.rev, sib.sibling], ['history', 'r1', true])
+  for (const u of [url, hist]) assert.equal(round(u), u)
+  // A new split opens on the editor, not on the left pane's inspector.
+  assert.equal(splitRight(parsePanes('post;post-26,inspect=sanity%2Fcomments'), 2), '/structure/post;post-26,inspect=sanity%2Fcomments|,')
 })
 
 test('a focused field rides in the pane (J52), nested paths included', () => {
