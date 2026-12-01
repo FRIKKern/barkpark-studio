@@ -10,6 +10,7 @@ import {DocPreview} from './Preview'
 import {ReleasesCalendar, ZonePicker} from './ReleasesCalendar'
 import {dayKey, localZone, storedZone, zoneShort} from '../lib/timezone'
 import {useZone} from '../lib/now'
+import {reasonOf} from '../lib/edits'
 import {ConfirmDialog} from './ConfirmDialog'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {toast} from './Toasts'
@@ -73,7 +74,9 @@ export function Releases() {
       const page = await fetchMoreSchedules({data: {offset: more}})
       setOlder((o) => ({schedules: mergeSchedules(o.schedules, page.schedules), next: page.next, loaded: true}))
     } catch (e) {
-      toast({tone: 'critical', title: t('Could not read the schedules'), description: (e as Error).message})
+      // The thrown message repeats the title ("Could not read the schedules (500)"): only
+      // Barkpark's own reason, when it gave one, goes under it.
+      toast({tone: 'critical', title: t('Could not read the schedules'), description: reasonOf(String((e as Error)?.message ?? e)) || undefined})
     } finally {
       setLoadingMore(false)
     }
