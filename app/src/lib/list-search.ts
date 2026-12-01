@@ -16,7 +16,14 @@ export const SEARCH_CONCURRENCY = 4
 
 /** The documents the list filters: the rarest word's matches, up to `limit`. */
 export async function listSearch<T>(q: string, limit: number, search: Search<T>): Promise<T[]> {
-  const terms = [...new Set(q.split(/\s+/).filter(Boolean))]
+  // Barkpark's search ignores case, so 'Fox fox' is one word: searched once, as first typed.
+  const seen = new Set<string>()
+  const terms = q.split(/\s+/).filter((w) => {
+    const key = w.toLowerCase()
+    if (!w || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   if (terms.length <= 1) return (await search(terms[0] ?? '', limit)).documents
   const results = new Array<{documents: T[]; count: number}>(terms.length)
   let next = 0
