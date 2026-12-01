@@ -26,8 +26,9 @@ export function parseIntent(splat: string): Intent | null {
 /** The template parameters Sanity puts after the intent: base64url JSON. */
 function decodePayload(payload: string): Record<string, string> {
   try {
-    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
-    const value = JSON.parse(json) as unknown
+    // atob gives one char per byte; the JSON is UTF-8, so decode the bytes (`Blåbær` stays `Blåbær`).
+    const bytes = Uint8Array.from(atob(payload.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+    const value = JSON.parse(new TextDecoder().decode(bytes)) as unknown
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : {}
   } catch {
     return {}
