@@ -1006,6 +1006,9 @@ a.menu-item { display: block; text-decoration: none; }
 @media (max-width: 768px) {
   .popover.command { max-width: calc(100vw - 48px); } /* each its own width (types 250, filters 300), as Sanity's at 390 */
   .popover.filter-editor { width: min(300px, calc(100vw - 48px)); }
+  /* A reference's 420 px search and picked card keep inside that card. */
+  .filter-editor .ref-search, .filter-ref-picked { max-width: 100%; }
+  .filter-editor .ref-search .combo { min-width: 0; }
 }
 /* 44 px taps on a touch screen; a narrow desktop window keeps Sanity's 25 px. */
 @media (max-width: 768px) and (pointer: coarse) {
