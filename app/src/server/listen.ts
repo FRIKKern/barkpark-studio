@@ -204,7 +204,9 @@ function watchBoot() {
   const check = async () => {
     if (![...hubs.values()].some((h) => h.upstream) && !onBoot.size) return
     try {
-      const s = (await (await fetch(`${process.env.BARKPARK_URL}/status.json`)).json()) as {checked_at?: string; uptime_seconds?: number}
+      // A hung read ends before the next check starts, so checks never pile up during a deploy.
+      const res = await fetch(`${process.env.BARKPARK_URL}/status.json`, {signal: AbortSignal.timeout(BOOT_CHECK_MS)})
+      const s = (await res.json()) as {checked_at?: string; uptime_seconds?: number}
       if (!s.checked_at || typeof s.uptime_seconds !== 'number') return
       const boot = Date.parse(s.checked_at) - s.uptime_seconds * 1000 + bootShift
       if (booted !== null && Math.abs(boot - booted) > 5000) {
