@@ -252,6 +252,7 @@ export default {
   'Link': 'Lenke',
   'Internal link': 'Intern lenke',
   'Search documents': 'Søk i dokumenter',
+  'Could not search documents.': 'Kunne ikke søke i dokumenter.',
   'Documents': 'Dokumenter',
   'Insert {typeName} (block)': 'Sett inn {typeName} (blokk)',
   'Insert {typeName} (inline)': 'Sett inn {typeName} (i teksten)',

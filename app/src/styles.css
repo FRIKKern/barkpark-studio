@@ -2137,6 +2137,7 @@ html[data-theme='dark'] body > .bp-link-pill .bp-link-preview__remove { color: #
 .body-doclink { width: 340px; }
 .body-doclink-list { list-style: none; margin: 4px 0 0; padding: 0; max-height: 240px; overflow-y: auto; }
 .body-doclink-list [aria-selected='true'] { background: var(--hover); }
+.body-doclink-empty { margin: 4px 2px 0; font-size: 12px; line-height: 16px; color: var(--muted); }
 .body-link-refused { margin: 4px 2px 0; font-size: 12px; line-height: 16px; color: var(--critical-icon); }
 /* The canvas's + and drag gutter needs 52 px left of the text; the inline field has no
    such room and Sanity's shows none: there it shows only when expanded. A block object
