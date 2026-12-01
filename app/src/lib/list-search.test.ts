@@ -48,6 +48,12 @@ test('a word twice is searched once; one word is one call', async () => {
   assert.deepEqual(g.calls, [{q: 'fixture', limit: 2}])
 })
 
+test('a word again in another case is searched once, as first typed', async () => {
+  const f = fake(hits)
+  assert.deepEqual(await listSearch('post Post', 100, f.search), hits.post)
+  assert.deepEqual(f.calls, [{q: 'post', limit: 100}])
+})
+
 test('a tie keeps the first word, as before', async () => {
   const f = fake({a: ['d1', 'd2'], b: ['d2', 'd1']})
   assert.deepEqual(await listSearch('a b', 100, f.search), ['d1', 'd2'])
