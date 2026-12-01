@@ -66,17 +66,21 @@ export function Diagnostics({onClose}: {onClose: () => void}) {
   const start = useCallback(async () => {
     if (!type) return
     setRunning(true)
-    const startedAt = new Date().toISOString()
-    const t0 = performance.now()
-    const ping = await pingStudio()
-    const server = (await runServerChecks({data: {type}})) as unknown as {checks: Check[]; image: string | null}
-    const media = await mediaCheck(server.image)
-    const first = await listenCheck(type)
-    const second = await listenCheck(type) // while the first is still open, as Sanity's second test
-    first.close()
-    second.close()
-    setRun({startedAt, generatedAt: new Date().toISOString(), durationMs: Math.round(performance.now() - t0), protocol: ping.protocol, ttfbMs: ping.ttfbMs, requests: [ping.check, ...server.checks, media], first, second})
-    setRunning(false)
+    // A check that throws (studio server down) must not leave "Run again" disabled for good.
+    try {
+      const startedAt = new Date().toISOString()
+      const t0 = performance.now()
+      const ping = await pingStudio()
+      const server = (await runServerChecks({data: {type}})) as unknown as {checks: Check[]; image: string | null}
+      const media = await mediaCheck(server.image)
+      const first = await listenCheck(type)
+      const second = await listenCheck(type) // while the first is still open, as Sanity's second test
+      first.close()
+      second.close()
+      setRun({startedAt, generatedAt: new Date().toISOString(), durationMs: Math.round(performance.now() - t0), protocol: ping.protocol, ttfbMs: ping.ttfbMs, requests: [ping.check, ...server.checks, media], first, second})
+    } finally {
+      setRunning(false)
+    }
   }, [type])
   useEffect(() => void start(), [start])
   const browser = browserFacts()
