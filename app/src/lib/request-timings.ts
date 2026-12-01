@@ -9,7 +9,8 @@ export type SeriesSummary = {series: string; n: number; median: number; p95: num
 export function seriesOf(path: string): string | null {
   if (path.startsWith('/_serverFn/')) return 'server function'
   // The live streams stay open: their duration is how long the tab listened, not a request.
-  if (/^\/api\/(?:listen|e2e-listen|vision-listen|presence)\b/.test(path)) return null
+  // /api/stream goes whole: a resource timing has no method to tell its GET from its POSTs.
+  if (/^\/api\/(?:listen|e2e-listen|vision-listen|presence|stream)\b/.test(path)) return null
   const m = /^\/api\/([a-z-]+)/.exec(path)
   return m ? m[1]! : null
 }
