@@ -113,6 +113,9 @@ test('object parts: text, when, map, nested parts, each, and the case modifiers'
   assert.equal(formatPreview(spec, at), 'Landingsside · Utkast · Ada (writer) · Innbundet +')
   // A value the map does not name shows as stored; {each} skips items with no value and references.
   assert.equal(formatPreview({parts: [{path: 'status', map: {}}]}, at), 'draft')
+  // A value named like an Object method shows as stored, not the inherited function.
+  assert.equal(formatPreview({parts: [{path: 'kind', map: {a: 'A'}}]}, () => 'constructor'), 'constructor')
+  assert.equal(formatPreview({parts: [{path: 'kind', map: {a: 'A'}}]}, () => 'toString'), 'toString')
   assert.equal(formatPreview({parts: [{each: 'formats', show: 'code', join: '/'}]}, at), 'BB/EB/DG')
   assert.equal(formatPreview({parts: [{each: 'nothing'}], empty: 'Ingen'}, at), 'Ingen')
   assert.equal(formatPreview('name|upper', at), 'ADA')
