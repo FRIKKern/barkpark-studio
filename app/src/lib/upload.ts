@@ -35,7 +35,10 @@ export async function existingAsset(file: File, signal?: AbortSignal): Promise<{
   const sha1 = await sha1Of(file)
   if (!sha1 || signal?.aborted) return null
   const res = await fetch(`/api/media/by-sha1?sha1=${sha1}`, {signal}).catch(() => null)
-  return res?.ok ? ((await res.json()) as {ref: string; url?: string}) : null
+  if (!res?.ok) return null
+  // An ok answer that isn't JSON (an HTML error page, a cut body) or names no ref: upload.
+  const body = (await res.json().catch(() => null)) as {ref?: unknown; url?: string} | null
+  return typeof body?.ref === 'string' ? {ref: body.ref, url: body.url} : null
 }
 
 /** `meta`: the optional metadata Barkpark reads at upload, as Sanity's (`exif`, `location`; lib/image-meta.ts). */
