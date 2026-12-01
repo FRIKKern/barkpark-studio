@@ -13,7 +13,7 @@ import {useZone} from '../lib/now'
 import {ConfirmDialog} from './ConfirmDialog'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {toast} from './Toasts'
-import {ArrowLeft, Calendar, Close, Ellipsis, FilterLines, LockIcon, PublishIcon, ReleaseIllustration, Trash, EditIcon} from './icons'
+import {ArrowLeft, Calendar, Close, Ellipsis, FilterLines, LockIcon, PublishIcon, ReleaseIllustration, Trash, EditIcon, Sync} from './icons'
 
 // Sanity's Releases tool, its Scheduled drafts view (task-ad9c942d7d48c887): every draft
 // scheduled to publish (J40), Active, Paused or Archived, from Barkpark's schedules. Content
@@ -38,7 +38,7 @@ const TABS: [Tab, string][] = [
 
 export function Releases() {
   const t = useT()
-  const {data, error, isPending} = useQuery(schedulesQuery)
+  const {data, error, isPending, refetch} = useQuery(schedulesQuery)
   const [tab, setTab] = useState<Tab>('active')
   // Sanity's "Scheduled for" sorts soonest first; a click turns it. Archived starts latest
   // first, as Barkpark reads it, so Load more's older rows come below, by the button.
@@ -152,9 +152,20 @@ export function Releases() {
         <ZonePicker zone={zone} onChange={setZone} />
       </header>
       {error ? (
-        <p className="releases-empty" role="alert">
-          {(error as Error).message}
-        </p>
+        // A plain sentence and Retry; the library's raw English text only in dev, as the pane error cards do.
+        <div className="pane-error" role="alert">
+          <h3>{t('Could not read the schedules')}</h3>
+          {import.meta.env.DEV && (
+            <p>
+              {t('Error:')} <code>{(error as Error).message}</code>
+            </p>
+          )}
+          <div className="error-actions">
+            <button type="button" className="btn btn-primary" onClick={() => void refetch()}>
+              <Sync /> {t('Retry')}
+            </button>
+          </div>
+        </div>
       ) : isPending ? null : !data.supported ? (
         <Empty text={t('This Barkpark does not schedule publishes yet.')} />
       ) : !all.length ? (
