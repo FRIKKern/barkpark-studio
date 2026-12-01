@@ -169,11 +169,20 @@ export function formatPreview(spec: PreviewText | undefined, read: (path: string
     const text = part.replace(TEMPLATE, (_, path: string) => value(path) ?? ((missing = true), ''))
     return missing ? undefined : text
   }
-  // A `when` condition reads its field through `read`, set into a document of that shape.
+  // A `when` condition reads its field, and its `valueField` when it has one, through `read`,
+  // set into a document of that shape (two paths may share a parent, so parents are kept).
   const holds = (c: Condition) => {
     const doc: Record<string, unknown> = {}
-    const keys = c.field.split('.')
-    keys.reduce<Record<string, unknown>>((o, k, i) => (o[k] = i === keys.length - 1 ? read(c.field) : {}) as Record<string, unknown>, doc)
+    const put = (path: string) => {
+      const keys = path.split('.')
+      keys.reduce<Record<string, unknown>>((o, k, i) => {
+        if (i === keys.length - 1) return (o[k] = read(path)) as Record<string, unknown>
+        if (!Object.hasOwn(o, k) || typeof o[k] !== 'object' || o[k] === null) o[k] = {}
+        return o[k] as Record<string, unknown>
+      }, doc)
+    }
+    put(c.field)
+    if (typeof c.valueField === 'string') put(c.valueField)
     return matches({...c, scope: 'document'}, doc)
   }
   const one = (part: PreviewPart | undefined): string | undefined => {

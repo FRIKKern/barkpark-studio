@@ -337,3 +337,13 @@ test('|date reads a date-time in the workspace zone, whatever the browser zone',
     else process.env.TZ = tz
   }
 })
+
+// A `when` part with valueField compares its field with the other field, not with nothing.
+test('a when part with valueField shows only when the two fields relate as the operator says', () => {
+  const spec: PreviewText = {parts: [{when: {field: 'a', operator: 'eq', valueField: 'b'}, show: {text: 'same'}}], empty: 'differ'}
+  assert.equal(formatPreview(spec, read({a: 1, b: 1})), 'same')
+  assert.equal(formatPreview(spec, read({a: 1, b: 2})), 'differ')
+  const nested: PreviewText = {parts: [{when: {field: 'r.lo', operator: 'lt', valueField: 'r.hi'}, show: {text: 'ordered'}}], empty: 'not'}
+  assert.equal(formatPreview(nested, read({'r.lo': 1, 'r.hi': 2})), 'ordered')
+  assert.equal(formatPreview(nested, read({'r.lo': 3, 'r.hi': 2})), 'not')
+})
