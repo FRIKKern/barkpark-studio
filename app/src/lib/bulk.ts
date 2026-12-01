@@ -32,10 +32,17 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
     skipped ? (action === 'publish' ? t('{n} had no changes to publish.', {n: skipped}) : skipped === 1 ? t('{n} was not published.', {n: skipped}) : t('{n} were not published.', {n: skipped})) : '',
     walled ? t('{n} blocked by the publish wall — {reason}', {n: walled, reason: wall!.reason}) : '',
     failed ? t('{n} failed: {reason}', {n: failed, reason: fail!.reason}) : '',
-    // Every held draft by name, with why: the editor goes to each one to fix it.
-    held.length ? t('{n} held back by errors — {list}', {n: held.length, list: held.map((o) => `${o.doc} (${o.reason})`).join('; ')}) : '',
+    // The first few held drafts by name, with why; the dialog's own rows list every one.
+    held.length ? t('{n} held back by errors — {list}', {n: held.length, list: heldList(held, t)}) : '',
   ].filter(Boolean)
   return {tone: walled || failed || held.length ? 'critical' : 'positive', title, description: parts.join(' ') || undefined}
+}
+
+/** A toast names this many held drafts; a 500-row selection would otherwise name hundreds. */
+const HELD_NAMED = 5
+const heldList = (held: {doc: string; reason: string}[], t: Translate) => {
+  const list = held.slice(0, HELD_NAMED).map((o) => `${o.doc} (${o.reason})`).join('; ')
+  return held.length > HELD_NAMED ? `${list} ${t('and {count} more', {count: held.length - HELD_NAMED})}` : list
 }
 
 // ── Delete, duplicate and discard several rows (task-22ce73ad72423b85) ────────────────
