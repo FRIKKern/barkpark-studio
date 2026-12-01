@@ -95,13 +95,15 @@ export function onPark(cb: (parked: boolean) => void): () => void {
 export const isParked = () => parked
 
 let openedKey = ''
-function open() {
+/** `since`: resume past this id (the closed stream's last), else past the last frame applied. */
+function open(since?: string) {
   const w = wanted()
   sentKey = openedKey = `${w.ids.join(',')}|${w.types.join(',')}`
   const q = new URLSearchParams()
   if (w.ids.length) q.set('ids', w.ids.join(','))
   if (w.types.length) q.set('types', w.types.join(','))
-  if (position.lastSeen) q.set('since', position.lastSeen)
+  const from = since || position.lastSeen
+  if (from) q.set('since', from)
   if (position.fromRender) q.set('resumed', '1')
   position.fromRender = false
   const session = presenceWanted ? sessionOf() : null
@@ -109,10 +111,12 @@ function open() {
   const stream = (es = new EventSource(`/api/stream?${q}`))
   streamId = null
   heard = Date.now()
+  let lastId = '' // what EventSource would send as Last-Event-ID
   for (const name of NAMES)
     stream.addEventListener(name, (e) => {
       if (stream !== es || stream === muted) return
       heard = Date.now()
+      lastId = (e as MessageEvent).lastEventId || lastId
       if (name === 'stream') {
         streamId = (JSON.parse((e as MessageEvent).data) as {id: string}).id
         // The server listens to what the URL said (EventSource reconnects by itself with
@@ -132,6 +136,16 @@ function open() {
   stream.onerror = () => {
     if (stream !== es) return
     setLiveDown(true) // J50: "Trying to connect…" if it stays down
+    // EventSource comes back on the URL it opened. A tab's first stream opens before its
+    // presence session is known, so a stream the server ended (a Barkpark deploy, a new
+    // boot, a leave) came back as a new session: the others lost this tab's for good. It
+    // comes back with its session here, where it left off, at EventSource's pace.
+    const now = presenceWanted ? sessionOf() : null
+    if (now && now !== session && stream.readyState !== EventSource.CLOSED) {
+      stream.close()
+      retry = setTimeout(() => open(lastId), 500)
+      return
+    }
     if (stream.readyState === EventSource.CLOSED && !parked) retry = setTimeout(open, 1000)
   }
 }
