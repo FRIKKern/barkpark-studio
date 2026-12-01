@@ -8,7 +8,7 @@ import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
 import {toast} from './Toasts'
 import {RefPreview} from './Preview'
 import {Close as CloseIcon, Copy as CopyIcon, Crop as CropIcon, Download, Ellipsis, ErrorOutline, ImageIcon, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
-import {AssetDeleteDialog} from './AssetDelete'
+import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import type {Field} from '../lib/data'
 import {useT} from '../lib/i18n'
 import {UnsupportedAssetCard} from './BrokenValues'
@@ -192,7 +192,6 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
 }
 
 type Asset = {id: string; name: string}
-type Use = {_id: string; _type: string; title?: string}
 type MediaPage = {images: Asset[]; nextOffset: number | null}
 
 const mediaPage = (offset: number) => fetch(`/api/media/?offset=${offset}`).then((r) => (r.ok ? (r.json() as Promise<MediaPage>) : Promise.reject(new Error(`media list → ${r.status}`))))
@@ -311,7 +310,7 @@ export function AssetPicker({title, path, openRef, onPick, onClose}: {title: str
 /** Sanity's "Documents using file": every document whose image field uses the asset. */
 function UsageDialog({asset, path, openRef, onClose, onOpen}: {asset: Asset; path: string; openRef: OpenRef; onClose: () => void; onOpen: () => void}) {
   const t = useT()
-  const {data: uses, isPending} = useQuery({queryKey: ['media-usage', asset.id], queryFn: () => fetch(`/api/media/${encodeURIComponent(asset.id)}/usage`).then((r) => r.json() as Promise<Use[]>)})
+  const {data: uses, isPending, isError} = useQuery({queryKey: ['media-usage', asset.id], queryFn: () => fetchUsage(asset.id)})
   // One read per using document was an N+1 (task-3cd385d88d90944e): read in batches.
   const primedUse = usePrimed((uses ?? []).map((u) => ({types: [u._type], id: u._id})))
   return (
@@ -325,6 +324,7 @@ function UsageDialog({asset, path, openRef, onClose, onOpen}: {asset: Asset; pat
         </header>
         <div className="dialog-body">
           {isPending && <p className="muted">{t('Looking…')}</p>}
+          {isError && <p role="alert">{t('Could not load the documents')}</p>}
           {uses?.length === 0 && (
             <h3 className="usage-none">
               {t('No documents are using file')} <code>{asset.name}</code>

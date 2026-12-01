@@ -9,7 +9,7 @@ import {mediaBytes} from '../lib/files'
 import {useCanWrite} from '../lib/session'
 import {uploadFile} from '../lib/upload'
 import {imageSrc, TILE_PX} from '../lib/image'
-import {AssetDeleteDialog} from './AssetDelete'
+import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import {RefPreview} from './Preview'
 import {usePrimed} from '../lib/prime'
 
@@ -305,7 +305,7 @@ function Inspector({id, folder, folders, onClose}: {id: string; folder?: string;
   const [meta, setMeta] = useState({title: '', altText: ''})
   const [busy, setBusy] = useState(false)
   // Where it is used, as the image field's "Show usage" (Sanity's "Documents using file").
-  const {data: uses} = useQuery({queryKey: ['media-usage', id], queryFn: () => fetch(`/api/media/${encodeURIComponent(id)}/usage`).then((r) => r.json() as Promise<{_id: string; _type: string}[]>)})
+  const {data: uses, isError: usesFailed} = useQuery({queryKey: ['media-usage', id], queryFn: () => fetchUsage(id)})
   // One read per using document was an N+1 (task-3cd385d88d90944e): read in batches.
   const primedUse = usePrimed((uses ?? []).map((u) => ({types: [u._type], id: u._id})))
   const [deleting, setDeleting] = useState(false)
@@ -438,7 +438,9 @@ function Inspector({id, folder, folders, onClose}: {id: string; folder?: string;
       {/* Where it is used; each opens in Structure. One in use can't be deleted (J36's dialog says so). */}
       <section className="media-section" aria-label={t('Documents using file')}>
         <h3>{t('Documents using file')}</h3>
-        {uses === undefined ? (
+        {usesFailed ? (
+          <p role="alert">{t('Could not load the documents')}</p>
+        ) : uses === undefined ? (
           <p className="muted">{t('Looking…')}</p>
         ) : uses.length ? (
           <ul className="usage-list">
