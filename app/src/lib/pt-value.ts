@@ -916,7 +916,9 @@ export function remoteCarets<P extends {sessionId: string; selection?: {anchor: 
   const at = (p: CaretPoint) => ({path: [{_key: p.blockId}, 'children', {_key: p.path!}], offset: Math.max(0, Math.min(p.offset, text(p)!.length))})
   return people.flatMap((person) => {
     const s = person.selection
-    if (!s || text(s.anchor) === null || text(s.head) === null) return []
+    // An offset that is not a number (left out of their presence) is a caret nowhere: none.
+    const placed = (p: CaretPoint) => Number.isFinite(p.offset) && text(p) !== null
+    if (!s || !placed(s.anchor) || !placed(s.head)) return []
     const head = at(s.head)
     const anchor = at(s.anchor)
     const caret = {person, kind: 'caret' as const, selection: {anchor: head, focus: head}}
