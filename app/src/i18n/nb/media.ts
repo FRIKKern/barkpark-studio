@@ -297,7 +297,7 @@ export default {
   Collections: 'Samlinger',
   'New collection': 'Ny samling',
   'Could not load collections.': 'Kunne ikke laste samlingene.',
-  'No folders yet — click + to create one.': 'Ingen mapper ennå — klikk + for å opprette en.',
+  'No collections yet — click + to create one.': 'Ingen samlinger ennå — klikk + for å opprette en.',
   'Could not create collection': 'Kunne ikke opprette samlingen',
   'This collection is empty': 'Denne samlingen er tom',
   'Could not remove it from the collection': 'Kunne ikke fjerne den fra samlingen',
