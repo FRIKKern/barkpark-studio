@@ -1,5 +1,5 @@
 import {createRequire} from 'node:module'
-import {pathToFileURL} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 
 import {MISSING, conform, counts, diffShapes, modeFromEnv, settle, shapeOf} from './pack/conformance.mjs'
 import {readFileSync, writeFileSync} from 'node:fs'
@@ -12,8 +12,8 @@ const {renderToStaticMarkup} = await load('react-dom/server')
 const {Window} = await load('happy-dom')
 const {createServer} = await load('vite')
 
-const PACK = new URL('./pack/goldens', import.meta.url).pathname
-const REPORT = new URL('./barkpark-studio.json', import.meta.url).pathname
+const PACK = fileURLToPath(new URL('./pack/goldens', import.meta.url))
+const REPORT = fileURLToPath(new URL('./barkpark-studio.json', import.meta.url))
 const KNOWN_TYPES = new Set(['blockquote', 'callout', 'heading', 'image', 'list', 'paragraph', 'pullquote'])
 let PortableDocView
 
