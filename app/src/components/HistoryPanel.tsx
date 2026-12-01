@@ -3,7 +3,7 @@ import {useEffect, useRef, useState, type KeyboardEvent, type ReactNode} from 'r
 import {DialogBox} from './FocusScopes'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {restoreRevision, timeline, useTimeline, type HistoryEntry} from '../lib/history'
-import {applyServer} from '../lib/edits'
+import {applyServer, reasonOf} from '../lib/edits'
 import type {Doc} from '../lib/data'
 import {Add, ChevronDown, ChevronLeft, Close as CloseIcon, EditIcon, InfoOutline, PublishIcon, RestoreIcon, Trash, Undo, UnpublishIcon} from './icons'
 import {toast} from './Toasts'
@@ -200,7 +200,7 @@ export function RevisionFooter({type, revisionId, timestamp, onRestored}: {type:
       setAsking(false)
       onRestored()
     } catch (err) {
-      toast({tone: 'critical', title: tt('Could not restore this revision'), description: (err as Error).message})
+      toast({tone: 'critical', title: tt('Could not restore this revision'), description: reasonOf((err as Error).message) ?? (err as Error).message})
     } finally {
       setBusy(false)
     }
