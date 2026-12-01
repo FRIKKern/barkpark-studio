@@ -19,6 +19,7 @@ import {BUILD, buildName, useNewVersion, useSchemaChanged} from '../lib/version'
 import {saveAll} from '../lib/edits'
 import {stickyToast} from './Toasts'
 import {intlTag, useLocale, useT} from '../lib/i18n'
+import {roleTitle} from '../lib/members-admin'
 import studio from '../studio.config'
 import {studioBrand} from '../lib/plugins'
 import {usePublishedPerspective, withPerspective} from '../lib/perspective'
@@ -413,7 +414,7 @@ function Editor() {
                 <span className="user-who">
                   <span className="user-name">{me!.name ?? me!.email}</span>
                   {me!.name && <span className="user-email">{me!.email}</span>}
-                  {me!.role && <span className="user-role">{me!.role[0]!.toUpperCase() + me!.role.slice(1)}</span>}
+                  {me!.role && <span className="user-role">{roleTitle(me!.role, t)}</span>}
                 </span>
               </div>
             ) : (
