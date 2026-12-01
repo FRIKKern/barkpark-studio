@@ -212,7 +212,7 @@ export function RevisionFooter({type, revisionId, timestamp, onRestored}: {type:
         {t('Revision from')} <strong>{timestamp ? revisionDate(timestamp, locale) : '…'}</strong>
       </span>
       <div className="menu-wrap">
-        <button className="publish caution" disabled={busy} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
+        <button type="button" className="publish caution" disabled={busy} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
           <Undo /> {t('Revert to revision')}
         </button>
         {asking && (
