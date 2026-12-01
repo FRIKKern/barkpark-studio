@@ -4,7 +4,7 @@ import {sendBatches} from '../../scripts/lib/batches.mjs'
 import {idempotent, isTransient, waitOut429} from '../../scripts/lib/retry.mjs'
 import {sanityAsset} from '../../scripts/lib/seed-assets.mjs'
 import {deleteAsset as deleteMedia, seedRefs} from './seed-asset-cache'
-import {toBarkpark} from '../../scripts/lib/seed-map.mjs'
+import {draftOnlyWrite, toBarkpark} from '../../scripts/lib/seed-map.mjs'
 
 // The rig's own Barkpark and Sanity calls (setup, teardown, reads) go over Node's fetch, which
 // keeps sockets alive between calls: one the far end dropped meanwhile (a Barkpark deploy flip)
@@ -418,7 +418,7 @@ const studio: Target = {
   weakRef: (id) => id,
   draftOnly: async (id, type, set) => {
     await bpMutate([{delete: {id, type}}]).catch(() => {}) // a leftover from an earlier run
-    await bpMutate([{create: {_id: id, _type: type, ...set}}])
+    await bpMutate(draftOnlyWrite(id, type, set))
   },
   versions: async (id) => {
     const get = async (p: string) => {
