@@ -339,13 +339,15 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<DocHit[]>([])
   const [active, setActive] = useState(0)
+  // The query the shown hits answer and whether its search failed, so an empty list says why.
+  const [answered, setAnswered] = useState<{query: string; failed: boolean} | null>(null)
   useEffect(() => input.current?.focus(), [])
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
       void search(query)
-        .then((all) => live && (setHits(all.filter((h) => !types.length || types.includes(h.type)).slice(0, 8)), setActive(0)))
-        .catch(() => live && setHits([]))
+        .then((all) => live && (setHits(all.filter((h) => !types.length || types.includes(h.type)).slice(0, 8)), setActive(0), setAnswered({query, failed: false})))
+        .catch(() => live && (setHits([]), setAnswered({query, failed: true})))
     }, 150)
     return () => ((live = false), clearTimeout(timer))
   }, [query])
@@ -379,6 +381,12 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
           </li>
         ))}
       </ul>
+      {answered?.query === query &&
+        (answered.failed ? (
+          <p className="body-link-refused" role="alert">{t('Could not search documents.')}</p>
+        ) : query.trim() && hits.length === 0 ? (
+          <p className="body-doclink-empty" role="status">{t('No results')}</p>
+        ) : null)}
     </div>
   )
 }
