@@ -61,6 +61,22 @@ test('"in the last N months" on the 31st starts on the last day of the shorter m
   assert.deepEqual(last('2', 'months', new Date(2026, 4, 15, 12)), {day: {gte: '2026-03-15'}})
 })
 
+test('"in the last 7 days" on a date field starts on the local day 7 back, in any zone', () => {
+  const tz = process.env.TZ
+  try {
+    for (const zone of ['Pacific/Kiritimati', 'Asia/Tokyo', 'UTC', 'America/Los_Angeles', 'Pacific/Pago_Pago']) {
+      process.env.TZ = zone
+      for (const [h, m] of [[0, 30], [23, 30]]) {
+        const now = new Date(2026, 2, 10, h, m)
+        assert.deepEqual(toRefFilter(post, [{...f('day:date', 'last', '7'), unit: 'days'}], fields, now), {day: {gte: '2026-03-03'}}, `${zone} ${h}:${m}`)
+      }
+    }
+  } finally {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+  }
+})
+
 test('a new boolean filter is "is True" at once, a new date "in the last 7 days" (Sanity\'s)', () => {
   assert.deepEqual(newFilter({key: 'agree:boolean', path: 'agree', title: 'Agree', kind: 'boolean', types: ['post']}, 'x'), {id: 'x', field: 'agree:boolean', op: 'eq', value: 'true'})
   assert.deepEqual(newFilter(fields.get('_updatedAt')!, 'x'), {id: 'x', field: '_updatedAt', op: 'last', value: '7', unit: 'days'})

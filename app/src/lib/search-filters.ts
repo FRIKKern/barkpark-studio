@@ -223,6 +223,8 @@ export const labelText = (l: ReturnType<typeof filterLabel>) => [l.field, l.op, 
 const iso = (d: Date) => d.toISOString().replace('.000Z', 'Z')
 /** A local date-time from the picker ("2026-10-08T09:00") as the stored UTC form. */
 const instant = (v: string) => iso(new Date(v))
+/** The editor's local calendar day ("2026-10-08"), not the UTC one toISOString gives. */
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 function ago(n: number, unit: Unit, now: Date) {
   const d = new Date(now)
   if (unit === 'days') d.setDate(d.getDate() - n)
@@ -259,7 +261,7 @@ export function toRefFilter(schema: Schema, filters: SearchFilter[], fields: Map
       case 'notDefined': set('is', 'null'); break
       case 'last': {
         const since = ago(Number(f.value), f.unit ?? 'days', now)
-        set('gte', date ? since.toISOString().slice(0, 10) : iso(since))
+        set('gte', date ? localDay(since) : iso(since))
         break
       }
       case 'after': set('gt', at(f.value!)); break
