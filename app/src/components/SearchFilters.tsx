@@ -467,9 +467,14 @@ function AssetValue({filter, images, set}: {filter: SearchFilter; images: boolea
   const t = useT()
   const [q, setQ] = useState('')
   const [browsing, setBrowsing] = useState(false)
+  // The routes answer a page, {images, nextOffset, total} or {files, nextOffset}; their first page
+  // (newest first) is what the filter offers. Its own key: the pickers cache pages under 'media'.
   const {data: assets = []} = useQuery({
-    queryKey: [images ? 'media' : 'media-files', ''],
-    queryFn: () => fetch(images ? '/api/media/' : '/api/media/files').then((r) => (r.ok ? (r.json() as Promise<{id: string; name: string}[]>) : Promise.reject(new Error(`media → ${r.status}`)))),
+    queryKey: ['search-filter-assets', images ? 'image' : 'file'],
+    queryFn: () =>
+      fetch(images ? '/api/media/' : '/api/media/files').then((r) =>
+        r.ok ? (r.json() as Promise<{images?: {id: string; name: string}[]; files?: {id: string; name: string}[]}>).then((p) => (images ? p.images : p.files) ?? []) : Promise.reject(new Error(`media → ${r.status}`)),
+      ),
     enabled: browsing && !filter.value,
   })
   if (filter.value) return <Picked filter={filter} set={set} />
