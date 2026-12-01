@@ -8,7 +8,7 @@ import {getPath} from './paths.ts'
 // rules do: an API write or an import is not checked by them (Barkpark checks only the
 // schema's data rules: required, min, max, pattern, unique).
 
-/** What a custom rule sees: the document as edited, the object holding the field, its path. */
+/** What a custom rule sees: the document as edited, the object (or, for an array item, the list) holding the field, its path. */
 export type RuleContext = {document: Doc; parent: unknown; path: string}
 /** true (or nothing): fine. A string: the problem's message. */
 export type RuleAnswer = true | string | undefined | void
@@ -76,7 +76,7 @@ export function runCustomRules(rules: CustomRule[], doc: Doc, describe: (path: s
   const failed = (rule: CustomRule, e: unknown) => problem(rule, e instanceof Error ? e.message : String(e), 'error')
   for (const rule of rules) {
     const path = rule.path ?? ''
-    const ctx: RuleContext = {document: doc, parent: path && path.includes('.') ? getPath(doc, parentPath(path)) : doc, path}
+    const ctx: RuleContext = {document: doc, parent: /[.[]/.test(path) ? getPath(doc, parentPath(path)) : doc, path}
     let answer: RuleAnswer | Promise<RuleAnswer>
     try {
       answer = rule.validate(path ? getPath(doc, path) : doc, ctx)
