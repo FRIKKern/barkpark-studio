@@ -14,13 +14,22 @@ export function parseIntent(splat: string): Intent | null {
       .filter(Boolean)
       .map((pair) => {
         const at = pair.indexOf('=')
-        return at < 0 ? [pair, ''] : [decodeURIComponent(pair.slice(0, at)), decodeURIComponent(pair.slice(at + 1))]
+        return at < 0 ? [pair, ''] : [decode(pair.slice(0, at)), decode(pair.slice(at + 1))]
       }),
   ) as Record<string, string>
   // `path`: the field a stega edit link (a site's click-to-edit) points at, `links[_key=="l1"].title`.
   if (action === 'edit' && params.id) return {action, id: params.id, ...(params.type ? {type: params.type} : {}), ...(params.path ? {path: params.path} : {})}
   if (action === 'create' && params.type) return {action, type: params.type, ...(params.template ? {template: params.template} : {}), ...(params.id ? {id: params.id} : {}), params: payload ? decodePayload(payload) : {}}
   return null
+}
+
+/** A broken escape (`post%E0`) stays as typed instead of throwing out of parseIntent. */
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
 }
 
 /** The template parameters Sanity puts after the intent: base64url JSON. */
