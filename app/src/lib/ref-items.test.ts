@@ -45,6 +45,7 @@ const cases: [string, Record<string, unknown>, object[], object[]][] = [
   ['an empty row', {refs: [{_key: 'a'}]}, [err('refs[_key=="a"]', 'Medlemmer', 'Must be a reference to a document')], []],
   ['a weak member', {svake: [r('a', 'ny'), r('b', 'borte')]}, [], []],
   ['several reference members', {flere: [r('a', 'pub'), r('b', 'ny')]}, [], [err('flere[_key=="b"]', 'Flere', MUST)]],
+  ['an empty row under several reference members', {flere: [{_key: 'a'}]}, [], [err('flere[_key=="a"]', 'Flere', 'Must be a reference to a document')]],
   ['a duplicate under unique', {unike: [r('a', 'pub'), r('b', 'pub')]}, [err('unike', 'Unike', "Can't be a duplicate")], []],
   ['too many items', {maks: [r('a', 'pub'), r('b', 'pub')]}, [err('maks', 'Maks', 'Must have at most 1 items')], []],
   ['a required array left empty', {paakrevd: []}, [err('paakrevd', 'Påkrevd', 'Required')], []],

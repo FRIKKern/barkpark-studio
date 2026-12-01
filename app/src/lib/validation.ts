@@ -94,8 +94,8 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
     const doc = target(ref, field)
     if (doc === null || doc?._hasPublished === false) push({}, t('Referenced document must be published'))
   }
-  // Sanity: an empty row in an array of references is an error on that row.
-  if (field.of?.type === 'reference' && Array.isArray(value))
+  // Sanity: an empty row in an array of references is an error on that row, one reference member or several.
+  if ((field.of?.type === 'reference' || isReferenceMembers(membersOf(field))) && Array.isArray(value))
     value.forEach((it, i) => refId(it) || out.push({path: itemPath(path, it, i), title, message: t('Must be a reference to a document'), level: 'error', ...(parents.length ? {parents} : {}), group}))
   if (field.type === 'composite' && !isCodeField(field) && !isTableField(field))
     for (const f of field.fields ?? []) check(f, (value as Record<string, unknown>)?.[f.name], `${path}.${f.name}`, [...parents, title], group, out, target, t, {ask: at.ask, parent: value as Record<string, unknown>, shut, widthOf: at.widthOf})
