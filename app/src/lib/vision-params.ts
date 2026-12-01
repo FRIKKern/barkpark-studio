@@ -1,6 +1,7 @@
 // J37, Vision's Params, as Sanity's: a JSON object whose keys a query names as `$key`.
-// Barkpark's query API takes a query string, not GROQ parameters, so the studio puts
-// each value in (URL-encoded) before the query reaches Barkpark; the Query URL shows
+// A GROQ query sends them as GROQ parameters, `$name=<JSON>` (vision-groq.ts groqPath),
+// and Barkpark resolves them. Only Barkpark's older query-string form gets each value put
+// in (URL-encoded, applyParams) before the query reaches Barkpark; the Query URL shows
 // what was sent. A list becomes comma-separated (Barkpark's `in` / `nin`).
 
 import JSON5 from 'json5'
