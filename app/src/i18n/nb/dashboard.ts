@@ -45,6 +45,7 @@ export default {
   'Workspace': 'Arbeidsområde',
   'Project': 'Prosjekt',
   'Dataset': 'Datasett',
-  // The Stats tool (plugins/stats.tsx); Type, Published, Drafts and Loading… come from the other modules.
+  // The Stats tool (plugins/stats.tsx); Type, Published, Drafts, Loading…, Retry and Error: come from the other modules.
   'Stats': 'Statistikk',
+  'Could not count the documents': 'Kunne ikke telle dokumentene',
 }
