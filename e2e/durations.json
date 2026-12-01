@@ -139,6 +139,7 @@
   "pt-table.spec.ts": 4.4,
   "published-writes-nothing.spec.ts": 3.9,
   "read-only.spec.ts": 0,
+  "readme-capture.spec.ts": 0,
   "ref-arrays.spec.ts": 0,
   "ref-order.spec.ts": 3.3,
   "refs-follow.spec.ts": 3,

@@ -1,0 +1,92 @@
+# The README's Studio picture, filmed on a GitHub runner (never on a Mac): J05/J06 from
+# live-edit.spec, two editors in one post, in dark mode at 1440×900 and deviceScaleFactor 2
+# (e2e/journeys/readme-capture.spec.ts). Makes a still (PNG), an animated WebP for the README
+# and an MP4, uploaded as the artifact `readme-capture`. Real app, real fixture data: the same
+# leased CI dataset, seed and production build as e2e.yml. Runs on demand, and on a PR that
+# changes this file or the spec.
+name: readme-capture
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/readme-capture.yml
+      - e2e/journeys/readme-capture.spec.ts
+permissions:
+  contents: read
+concurrency:
+  group: readme-capture-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35 # up to 25 waiting for a dataset, as e2e.yml
+    env:
+      CI: 'true'
+      README_CAPTURE: '1'
+      BARKPARK_URL: https://guerrilla.barkpark.cloud
+      BARKPARK_WORKSPACE: studio-parity
+      BARKPARK_PROJECT: default
+      BARKPARK_TOKEN: ${{ secrets.BARKPARK_TOKEN }} # read/write, studio-parity only
+      CI_LEASE_HOLDER: run ${{ github.run_id }}.${{ github.run_attempt }} readme-capture
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.12.0 }
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            app/pnpm-lock.yaml
+            e2e/pnpm-lock.yaml
+      - name: Lease a CI dataset
+        run: node scripts/ci-lease.mjs acquire ci-7
+      - run: pnpm --dir app install --frozen-lockfile && pnpm --dir e2e install --frozen-lockfile
+      - name: .env from secrets
+        run: env | grep '^BARKPARK_' > .env
+      - name: Reset the dataset to the fixture
+        run: node --env-file=.env scripts/seed-barkpark.mjs --data
+      - name: Build the studio
+        run: pnpm --dir app build
+      - name: Start the studio
+        run: |
+          set -a; . ./.env; set +a
+          STUDIO_E2E_HOOKS=1 STUDIO_SIGN_IN=shared nohup pnpm --dir app exec vite preview --port 3100 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:3100/health > /dev/null && exit 0; sleep 1; done
+          cat preview.log; exit 1
+      - name: Warm the studio's first pages
+        run: |
+          curl -s -o /dev/null --max-time 30 http://localhost:3100/structure/post || true
+          curl -s -o /dev/null --max-time 30 'http://localhost:3100/structure/post;post-14' || true
+      - name: Film the journey
+        working-directory: e2e
+        run: EVIDENCE=1 node --env-file=../.env node_modules/@playwright/test/cli.js test journeys/readme-capture.spec.ts --project=studio --grep @evidence --global-timeout=300000
+      - name: Free the dataset
+        if: always()
+        run: node scripts/ci-lease.mjs release
+      - name: WebP and MP4 from the frames
+        working-directory: e2e/test-results/readme-capture
+        run: |
+          command -v ffmpeg > /dev/null || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          mkdir -p out
+          cp hero.png out/studio-live-dark.png
+          ffmpeg -v error -i hero.png -c:v libwebp -quality 90 out/studio-live-dark-still.webp
+          ffmpeg -v error -f concat -safe 0 -i frames.ffconcat -vf 'fps=24,scale=1440:-2:flags=lanczos,format=yuv420p' -c:v libx264 -crf 22 -preset slow -movflags +faststart -an out/studio-live-dark.mp4
+          # The README's WebP: the largest size and rate that stay under 3 MB.
+          for try in '1440 15 80' '1440 12 72' '1280 12 70' '1200 10 65' '1024 10 60'; do
+            set -- $try
+            ffmpeg -v error -y -f concat -safe 0 -i frames.ffconcat -vf "fps=$2,scale=$1:-2:flags=lanczos" -c:v libwebp_anim -lossless 0 -quality $3 -compression_level 6 -loop 0 -an out/studio-live-dark.webp
+            size=$(stat -c %s out/studio-live-dark.webp)
+            echo "webp ${1}px ${2} fps q$3: $size bytes"
+            [ "$size" -le 3000000 ] && break
+          done
+          ls -l out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: readme-capture
+          path: |
+            e2e/test-results/
+            preview.log
+          if-no-files-found: ignore
