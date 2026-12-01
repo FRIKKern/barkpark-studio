@@ -57,5 +57,8 @@ export function asText(v: unknown): string | undefined {
   const blocks = (v as {blocks?: Block[]})?.blocks
   if (Array.isArray(blocks)) return blocks.map((b) => b.text ?? (b.content ? inlineText(b.content) : (b.items ?? []).map((i) => inlineText(i.content)).join('\n'))).join('\n')
   if (Array.isArray(v) && v.every((x) => typeof x === 'string' || typeof x === 'number')) return v.join(', ')
+  // Portable Text: one line per block, its spans' text run together.
+  if (Array.isArray(v) && v.length && v.every((x) => (x as {_type?: unknown})?._type === 'block'))
+    return v.map((b) => ((b as {children?: {text?: unknown}[]}).children ?? []).map((c) => (typeof c?.text === 'string' ? c.text : '')).join('')).join('\n')
   return undefined
 }
