@@ -98,12 +98,18 @@ export async function readRest(): Promise<unknown[]> {
   if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') return []
   const res = await serviceToken().then((token) => bpFetch(structurePath(dataset(), DESK_ID), {}, token)).catch(() => null)
   if (!res?.ok) return []
-  const body = (await res.json()) as {structure?: {items?: {id?: string; items?: unknown[]}[]}; desk?: unknown}
-  if (!servesDesk(DESK_ID, body)) return []
-  const tree = body.structure
-  const rest = (tree?.items?.find((i) => i.id === 'rest')?.items ?? []) as {typeName?: string}[]
-  // The studio's own records are never "…Rest" content, even in a dataset whose schema list lacks them.
-  return withIconBodies(rest.filter((i) => !STUDIO_TYPES.includes(i.typeName ?? '')), ICONS)
+  // A 200 that is not JSON (a proxy's HTML page) or a tree of an odd shape is a failed read too.
+  try {
+    const body = (await res.json()) as {structure?: {items?: {id?: string; items?: unknown[]}[]}; desk?: unknown}
+    if (!servesDesk(DESK_ID, body)) return []
+    const tree = body.structure
+    const rest = tree?.items?.find((i) => i?.id === 'rest')?.items
+    if (!Array.isArray(rest)) return []
+    // The studio's own records are never "…Rest" content, even in a dataset whose schema list lacks them.
+    return withIconBodies((rest as {typeName?: string}[]).filter((i) => !STUDIO_TYPES.includes(i?.typeName ?? '')), ICONS)
+  } catch {
+    return []
+  }
 }
 
 /**
