@@ -158,7 +158,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
             {t('Could not load collections.')} <button type="button" className="btn-text" onClick={() => void folders.refetch()}>{t('Retry')}</button>
           </p>
         )}
-        {folders.data?.length === 0 && naming === null && <p className="muted media-empty-note">{t('No folders yet — click + to create one.')}</p>}
+        {folders.data?.length === 0 && naming === null && <p className="muted media-empty-note">{t('No collections yet — click + to create one.')}</p>}
         {folders.data?.map((f) => (
           <button key={f.id} type="button" className="type-row" aria-current={folder === f.id} onClick={() => setFolder(f.id)}>
             {f.title}
