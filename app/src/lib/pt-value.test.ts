@@ -378,6 +378,8 @@ test('pt: a caret goes out as block and span keys; others\' carets land where th
   assert.deepEqual(remoteCarets(value, [person('x', at('b1', 's1', 99))]).map((c) => [c.kind, c.selection]), [['caret', {anchor: {path: [{_key: 'b1'}, 'children', {_key: 's1'}], offset: 7}, focus: {path: [{_key: 'b1'}, 'children', {_key: 's1'}], offset: 7}}]])
   // A block or span this editor does not have: none. No selection: none.
   assert.deepEqual(remoteCarets(value, [person('x', at('b9', 's1', 0)), person('y', at('b1', 's9', 0)), {sessionId: 'z', selection: null}]), [])
+  // A selection with no offset (or one that is not a number): none, never a caret at NaN.
+  assert.deepEqual(remoteCarets(value, [{sessionId: 'x', selection: {anchor: {blockId: 'b1', path: 's1'}, head: {blockId: 'b1', path: 's1'}} as never}, person('y', at('b1', 's1', Number.NaN))]), [])
   // A selection dragged up: tinted, backward, and the caret at its head.
   const up = remoteCarets(value, [person('x', at('b2', 's2', 2), at('b1', 's1', 4))])
   assert.deepEqual(up.map((c) => c.kind), ['selection', 'caret'])
