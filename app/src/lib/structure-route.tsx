@@ -201,7 +201,13 @@ async function followRefs(queryClient: QueryClient, schemas: Schema[], listed: (
   const openDocs = open.filter((d): d is Doc => !!d)
   const rows = listed.flat().filter((d): d is Doc => !!d)
   const level1 = [...openDocs.map((d) => [d, true] as const), ...rows.map((d) => [d, false] as const)]
-  const ids = new Set([...refsWanted(schemas, level1).values()].flatMap((of) => [...of]))
+  // A walk that throws (a malformed value) fails level 1, as before: the previews then wait for it, as before.
+  let ids: ReadonlySet<string> | undefined
+  try {
+    ids = new Set([...refsWanted(schemas, level1).values()].flatMap((of) => [...of]))
+  } catch {
+    ids = undefined
+  }
   await followAtOnce({
     // Level 1: what open docs reference, and what every visible preview needs.
     level1: () => ensureRefs(queryClient, schemas, level1),
@@ -216,7 +222,7 @@ async function followRefs(queryClient: QueryClient, schemas: Schema[], listed: (
  * The docs list rows' preview paths read through (`heroImage.asset.url`, `parent.parent.title`):
  * one batch per reference depth for all rows, as a row reads them (lib/preview.ts loadRefs).
  */
-async function ensurePreviewRefs(qc: QueryClient, schemas: Schema[], docs: Doc[], level1: {ids: ReadonlySet<string>; done: Promise<unknown>}) {
+async function ensurePreviewRefs(qc: QueryClient, schemas: Schema[], docs: Doc[], level1: {ids?: ReadonlySet<string>; done: Promise<unknown>}) {
   const deref = cachedDoc(qc)
   const refs = () =>
     docs.flatMap((d) => {

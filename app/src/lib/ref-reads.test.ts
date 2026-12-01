@@ -136,6 +136,19 @@ test('level 1 failing: level 2 follows nothing and the previews still land, aski
   assert.deepEqual(log, ['level 2 on 0', 'previews'])
 })
 
+test("level 1's ids unknown (its walk threw): the first depth waits for level 1, as before", async () => {
+  const bp = fakeBarkpark({'image-1': {}})
+  const level1 = deferred<void>()
+  const run = loadRefsBeside(bp.refsFrom([['image-1']]), bp.loaded, bp.read, {done: level1.promise}, 5)
+  await tick()
+  assert.deepEqual(bp.requests, [], 'nothing asked before level 1 has settled')
+  level1.fail(new Error('TypeError: not iterable'))
+  await tick()
+  assert.deepEqual(bp.requests, [['image-1']])
+  bp.pending[0].answer()
+  await run
+})
+
 test('a preview part that throws does not hold level 1 and 2, nor fail the render', async () => {
   const log: string[] = []
   await followAtOnce({

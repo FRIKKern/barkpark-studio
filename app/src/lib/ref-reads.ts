@@ -10,15 +10,16 @@
 /**
  * The rows' preview reads, one `load` per reference depth (lib/preview.ts loadRefs), begun
  * before level 1 (`first`) has landed: a depth naming an id level 1 is reading waits for it,
- * then names its ids again, with what level 1 read (as loadRefs did, after level 1).
+ * then names its ids again, with what level 1 read (as loadRefs did, after level 1). No `ids`
+ * (level 1's could not be worked out): the first depth waits for it.
  */
-export async function loadRefsBeside(refs: () => string[], loaded: (id: string) => boolean, load: (ids: string[]) => Promise<unknown>, first: {ids: ReadonlySet<string>; done: Promise<unknown>}, hops: number) {
+export async function loadRefsBeside(refs: () => string[], loaded: (id: string) => boolean, load: (ids: string[]) => Promise<unknown>, first: {ids?: ReadonlySet<string>; done: Promise<unknown>}, hops: number) {
   const asked = new Set<string>()
   const fresh = () => [...new Set(refs())].filter((id) => !asked.has(id) && !loaded(id))
   let waited = false
   for (let depth = 0; depth < hops; depth++) {
     let ids = fresh()
-    if (!waited && ids.some((id) => first.ids.has(id))) {
+    if (!waited && (!first.ids || ids.some((id) => first.ids!.has(id)))) {
       waited = true
       await first.done.catch(() => {})
       ids = fresh()
