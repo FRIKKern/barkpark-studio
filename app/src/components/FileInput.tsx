@@ -5,7 +5,7 @@ import type {OpenRef} from './Fields'
 import {toast} from './Toasts'
 import {PaneLink} from './PaneLink'
 import {BinaryDocumentIcon, Close as CloseIcon, Copy, DocumentIcon, Download, InfoOutline, Ellipsis, ErrorOutline, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
-import {AssetDeleteDialog} from './AssetDelete'
+import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import type {Field} from '../lib/data'
 import {assetUrl} from '../lib/image'
 import {useLocale, useT} from '../lib/i18n'
@@ -277,7 +277,7 @@ function FilePicker({title, path, accept, current, openRef, onPick, onClose}: {t
 
 function FileUsage({file, path, openRef, onClose, onOpen}: {file: FileAsset; path: string; openRef: OpenRef; onClose: () => void; onOpen: () => void}) {
   const t = useT()
-  const {data: uses, isPending} = useQuery({queryKey: ['media-usage', file.id], queryFn: () => fetch(`/api/media/${encodeURIComponent(file.id)}/usage`).then((r) => r.json() as Promise<{_id: string; _type: string; title?: string}[]>)})
+  const {data: uses, isPending, isError} = useQuery({queryKey: ['media-usage', file.id], queryFn: () => fetchUsage(file.id)})
   return (
     <div className="dialog-backdrop nested" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <DialogBox className="dialog usage-dialog" aria-modal="true" aria-label={t('Documents using file')} onClose={onClose}>
@@ -289,6 +289,7 @@ function FileUsage({file, path, openRef, onClose, onOpen}: {file: FileAsset; pat
         </header>
         <div className="dialog-body">
           {isPending && <p className="muted">{t('Looking…')}</p>}
+          {isError && <p role="alert">{t('Could not load the documents')}</p>}
           {uses?.length === 0 && (
             <h3 className="usage-none">
               {t('No documents are using file')} <code>{file.name}</code>
