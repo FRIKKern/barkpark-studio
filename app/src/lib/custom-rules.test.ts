@@ -25,6 +25,17 @@ test('custom rules: at once, as a Promise, a throw, and the parent', async () =>
   assert.deepEqual((await later)!.map((p) => [p.path, p.level, p.message]), [['featuredNote', 'error', 'Later'], ['featuredNote', 'error', 'rejected']])
 })
 
+// A rule on an array item gets the list holding the item as its parent, as Sanity's does.
+test('custom rules: an item path has its list as the parent', () => {
+  const links = [{_key: 'a', url: 'x'}, {_key: 'b', url: 'y'}]
+  const withLinks = {_id: 'p', _type: 'post', links} as never
+  let parent: unknown
+  let value: unknown
+  runCustomRules([{path: 'links[_key=="a"]', validate: (v, ctx) => ((value = v), (parent = ctx.parent), true)}], withLinks, title)
+  assert.equal(parent, links)
+  assert.equal(value, links[0])
+})
+
 // A Promise that never settles fails after the timeout, so Publish never waits on it forever;
 // and only the latest run's answer counts.
 test('custom rules: a stuck Promise times out; a stale run is dropped', async () => {
