@@ -2,6 +2,8 @@
 // pack has no dashboard strings: these are ours.
 export default {
   'Dashboard': 'Dashbord',
+  // The Stats tool (plugins/stats.tsx); Type, Published, Drafts and Loading… come from other modules.
+  'Stats': 'Statistikk',
   'Add some widgets to populate this space.': 'Legg til noen widgeter for å fylle denne plassen.',
   // Widget titles (lib/dashboard.ts TITLES; a config's own title shows as written).
   'Unpublished changes': 'Upubliserte endringer',

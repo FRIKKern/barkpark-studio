@@ -2,6 +2,7 @@ import {queryOptions, useQuery} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
 import {schemasQuery, type Schema} from '../lib/data'
+import {useT} from '../lib/i18n'
 
 // J65's custom tool, the same as the reference Studio's: documents per type,
 // published and drafts. Barkpark counts with `count=true`; drafts are what the
@@ -28,22 +29,23 @@ const fetchStats = createServerFn({method: 'GET'})
 const statsQuery = (types: string[]) => queryOptions({queryKey: ['stats', types], queryFn: () => fetchStats({data: types}) as Promise<Row[]>})
 
 export function StatsTool() {
+  const t = useT()
   const {data: schemas} = useQuery(schemasQuery)
   const {data: rows, error} = useQuery({...statsQuery((schemas ?? []).map((s: Schema) => s.name)), enabled: !!schemas})
   return (
     <main className="tool-page">
-      <h1>Stats</h1>
+      <h1>{t('Stats')}</h1>
       {error ? (
         <p role="alert">{String(error)}</p>
       ) : !rows ? (
-        <p>Loading…</p>
+        <p>{t('Loading…')}</p>
       ) : (
         <table className="stats">
           <thead>
             <tr>
-              <th>Type</th>
-              <th>Published</th>
-              <th>Drafts</th>
+              <th>{t('Type')}</th>
+              <th>{t('Published')}</th>
+              <th>{t('Drafts')}</th>
             </tr>
           </thead>
           <tbody>
