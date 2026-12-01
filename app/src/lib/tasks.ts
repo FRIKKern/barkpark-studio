@@ -120,8 +120,14 @@ export const updateTask = createServerFn({method: 'POST'})
     }) => d,
   )
   .handler(async ({data}) => {
-    const {target, ...rest} = data.set
-    const set: Record<string, Json> = {...(rest as Record<string, Json>)}
+    // Only the task's own fields: createdBy and createdAt are stamped on the server, never sent.
+    const {target} = data.set
+    const set: Record<string, Json> = {}
+    for (const key of ['title', 'description', 'assignee', 'dueAt', 'state'] as const) if (data.set[key] !== undefined) set[key] = data.set[key] ?? null
+    if (set.title !== undefined) {
+      set.title = String(set.title ?? '').trim()
+      if (!set.title) throw new Error('Title is required')
+    }
     if (target !== undefined)
       Object.assign(set, {
         target: target ? {_type: 'reference', _ref: target.id} : null,
