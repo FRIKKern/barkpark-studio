@@ -44,7 +44,8 @@ export default defineConfig({
   maxFailures: process.env.CI ? 3 : 0,
   // QUALITY.md rule 5: the whole suite fits in 60 s; in CI going over fails the run (e2e/time-cap.mjs).
   globalTimeout: process.env.CI ? CAP_S * 1000 : 0,
-  reporter: [['list']],
+  // CI: test-results/step-times.json too, each step's time (rig/step-times.ts).
+  reporter: process.env.CI ? [['list'], ['./rig/step-times.ts']] : [['list']],
   // @baseline specs measure and @evidence specs take side-by-side stills and clips;
   // neither gates: only `pnpm baseline` / `pnpm evidence` run them. @local specs
   // (journeys outside QUALITY.md rule 5) run in `pnpm test`, not in CI's budget.
