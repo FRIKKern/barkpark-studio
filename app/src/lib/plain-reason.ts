@@ -16,6 +16,8 @@ export function plainReason(code: string | undefined, t: Translate = english, de
   // A type with a fixed set of documents (lib/fixed-documents.ts) refused a new one or a delete.
   if (code === 'fixed_document') {
     const type = typeof details?.type === 'string' ? details.type : ''
+    // No type named: words without it, not a sentence starting with a space.
+    if (!type) return details?.action === 'delete' ? t('This document is one of a fixed set of documents, so it cannot be deleted.') : t('This type has a fixed set of documents. A new one cannot be created.')
     return details?.action === 'delete' ? t('This document is one of the fixed documents of {type}, so it cannot be deleted.', {type}) : t('{type} has a fixed set of documents. A new one cannot be created.', {type})
   }
   return undefined
