@@ -42,8 +42,9 @@ export const Route = createFileRoute('/api/presence')({
         return new Response(null, {status: res?.ok || res?.status === 404 ? 204 : (res?.status ?? 502)})
       },
       POST: async ({request}) => {
-        const body = (await request.json()) as {sessionId?: string}
-        if (!body.sessionId) return new Response('sessionId required', {status: 400})
+        // A body that is not JSON (or is JSON null) is a missing sessionId: 400, not a 500.
+        const body = (await request.json().catch(() => ({}))) as {sessionId?: string} | null
+        if (!body?.sessionId) return new Response('sessionId required', {status: 400})
         queueFocus(requestToken(), body.sessionId, JSON.stringify(body))
         return new Response(null, {status: 202})
       },
