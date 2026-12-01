@@ -11,6 +11,7 @@ import {ago} from './HistoryPanel'
 import {dateTitle, useLocale, useT} from '../lib/i18n'
 import {AddComment, Check, ChevronDown, Close, CommentIcon, Ellipsis, LinkRemoved, Mention, Send, Undo} from './icons'
 import {toast} from './Toasts'
+import {reasonOf} from '../lib/edits'
 import {PersonName} from './Presence'
 import {localPart, usePersonName} from '../lib/person'
 import {peopleNamesQuery} from '../lib/people'
@@ -195,7 +196,9 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
       void qc.invalidateQueries({queryKey: ['comments']})
       sent.current = true
     } catch (err) {
-      toast({tone: 'critical', title: t('Failed to send.'), description: (err as Error).message})
+      // Barkpark's reason in the studio's language when it gave one, else just the title:
+      // the thrown 'Could not save the comment (500)' is English under a translated title.
+      toast({tone: 'critical', title: t('Failed to send.'), description: reasonOf(String((err as Error)?.message ?? err))})
     } finally {
       setSending(false)
     }
