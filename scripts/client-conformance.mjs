@@ -9,11 +9,12 @@
 //   node --env-file=.env scripts/client-conformance.mjs --write-probes  # also the checks that write (e2e-local only)
 //
 // Reads BARKPARK_URL, BARKPARK_WORKSPACE, BARKPARK_PROJECT, BARKPARK_TOKEN and SANITY_TOKEN;
-// the dataset is GROQ_DATASET (default e2e-local), never BARKPARK_DATASET. No writes: the
-// client is only ever asked to read, listen or build a URL. The packages come from the
-// reference studio's install (reference/sanity: pnpm install there first). The checks that need
-// a write (writeProbe) run only with --write-probes, on e2e-local only: each makes one scratch
-// post (client-check-…), never a fixture, and deletes it in the same check, then checks not_found.
+// the dataset is GROQ_DATASET (default e2e-local), never BARKPARK_DATASET. Without
+// --write-probes nothing is written: the client is only asked to read, listen, dry-run a
+// mutation or build a URL. The packages come from the reference studio's install
+// (reference/sanity: pnpm install there first). Writes happen only with --write-probes, on
+// e2e-local only: each check marked writeProbe (listen-query-filter) creates, patches and
+// deletes one scratch post (client-check-…), never a fixture, then checks not_found.
 
 import {createRequire} from 'node:module'
 import {fileURLToPath, pathToFileURL} from 'node:url'
@@ -102,7 +103,7 @@ const CHECKS = [
     id: 'image-url',
     known: 'task-66985e4bd08cc2d9: our studio stores asset-<uuid> refs, which image-url rejects',
     run: async (c, side) => {
-      // A stored image ref on each side (the first image field ref found), built into a 200 px URL and fetched.
+      // A stored image ref on each side (the newest sanity.imageAsset), built into a 200 px URL and fetched.
       // A ref as each studio stores one: Sanity's an image asset id; ours `asset-<media id>`
       // (app/src/lib/image.ts) for the newest image in the media library.
       let ref = await c.fetch('*[_type == "sanity.imageAsset"] | order(_createdAt desc)[0]._id')
