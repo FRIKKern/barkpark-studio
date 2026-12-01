@@ -187,7 +187,9 @@ export function formatPreview(spec: PreviewText | undefined, read: (path: string
     if ('map' in part && typeof part.path === 'string') {
       const v = read(pathOf(part.path))
       if (typeof v !== 'string' && typeof v !== 'number') return undefined
-      const label = part.map?.[String(v)] ?? String(v)
+      const key = String(v)
+      // Own keys only: a value like 'constructor' must not find Object.prototype's function.
+      const label = part.map && Object.hasOwn(part.map, key) ? part.map[key]! : key
       return label.trim() ? label : undefined
     }
     if ('each' in part && typeof part.each === 'string') {
