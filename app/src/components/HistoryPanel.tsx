@@ -75,7 +75,13 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
       </p>
       <div role="tabpanel" aria-label={tab === 'review' ? t('Review changes') : t('History')}>
       {tab === 'review' ? review : <>
-      {error && <p role="alert">{t('Could not load the history: {error}', {error: String(error)})}</p>}
+      {/* Plain words; the server's own (a status) only in development, as the panes do. */}
+      {error && (
+        <p role="alert">
+          {t('Could not load the history.')}
+          {import.meta.env.DEV && <span className="muted"> {error instanceof Error ? error.message : String(error)}</span>}
+        </p>
+      )}
       {/* A list of buttons, the shown revision aria-current: a listbox of options holding
           buttons is axe's nested-interactive (F13); Sanity's has that. */}
       <ul className="history-list" aria-label={t('Document revisions')} onKeyDown={stepRows}>

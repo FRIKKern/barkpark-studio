@@ -119,7 +119,7 @@ export default {
   'Could not delete: {error}': 'Kunne ikke slette: {error}',
   'Could not duplicate the document': 'Kunne ikke duplisere dokumentet',
   'Could not load the document': 'Kunne ikke laste dokumentet',
-  'Could not load the history: {error}': 'Kunne ikke laste historikken: {error}',
+  'Could not load the history.': 'Kunne ikke laste historikken.',
   'An error occurred during publish': 'En feil oppstod under publisering',
   'Could not render the document editor': 'Kunne ikke vise dokumentredigereren',
   'Could not render the document list': 'Kunne ikke vise dokumentlisten',
