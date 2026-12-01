@@ -5,7 +5,7 @@ import {mkdirSync,writeFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 const dataset=process.env.BARKPARK_DATASET
 if(!/^e2e-local-[a-z0-9-]+$/.test(dataset||''))throw new Error('Use a dedicated e2e-local-* dataset')
-const api=`${process.env.BARKPARK_URL}/w/${process.env.BARKPARK_WORKSPACE}/p/default`
+const api=`${process.env.BARKPARK_URL}/w/${process.env.BARKPARK_WORKSPACE}/p/${process.env.BARKPARK_PROJECT||'default'}`
 const studio=process.env.STUDIO_URL||'http://localhost:3102'
 const token=process.env.BARKPARK_TOKEN
 if(!token)throw new Error('BARKPARK_TOKEN required')
