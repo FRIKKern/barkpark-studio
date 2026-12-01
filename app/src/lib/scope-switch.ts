@@ -17,7 +17,9 @@ const fetchCurrent = createServerFn({method: 'GET'}).handler(async () => scope()
 export const currentScopeQuery = queryOptions({queryKey: ['scope'], queryFn: async () => (await fetchCurrent()) as unknown as Scope, staleTime: Infinity})
 
 async function list(path: string, key: string): Promise<Option[]> {
-  const res = await bpRoot(path)
+  // A Barkpark that never answers would hold the whole workspace menu open: after 5 s the
+  // list rejects and its caller falls back to the current scope's own slug.
+  const res = await bpRoot(path, {signal: AbortSignal.timeout(5_000)})
   if (!res.ok) throw new Error(`Barkpark ${res.status} listing ${key}`)
   const rows = ((await res.json()) as Record<string, {slug: string; name?: string; archived_at?: string | null}[]>)[key] ?? []
   return rows.filter((r) => !r.archived_at).map((r) => ({slug: r.slug, name: r.name || r.slug}))
