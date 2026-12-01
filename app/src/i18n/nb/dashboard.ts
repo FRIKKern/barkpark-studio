@@ -45,4 +45,6 @@ export default {
   'Workspace': 'Arbeidsområde',
   'Project': 'Prosjekt',
   'Dataset': 'Datasett',
+  // The Stats tool (plugins/stats.tsx); Type, Published, Drafts and Loading… come from the other modules.
+  'Stats': 'Statistikk',
 }
