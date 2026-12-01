@@ -1159,8 +1159,9 @@ function ListMenu({schema, sort, view, set, selecting, onSelecting, onResetOrder
     return () => document.removeEventListener('mousedown', close)
   }, [open])
   // A choice already in use stays hoverable (aria-disabled, not disabled) for Sanity's tooltip saying so.
-  const item = (label: string, checked: boolean, run: () => void, disabled: false | string = false, icon?: ReactNode) => (
-    <button type="button" role="menuitemradio" aria-checked={checked} aria-disabled={disabled ? true : undefined} data-tip={disabled || undefined} className="menu-item check" onClick={() => disabled || (setOpen(false), run())}>
+  // checked null: an action (Default sort, Reset order, Default view), a plain menuitem, not an unchecked radio.
+  const item = (label: string, checked: boolean | null, run: () => void, disabled: false | string = false, icon?: ReactNode) => (
+    <button type="button" role={checked === null ? 'menuitem' : 'menuitemradio'} aria-checked={checked ?? undefined} aria-disabled={disabled ? true : undefined} data-tip={disabled || undefined} className="menu-item check" onClick={() => disabled || (setOpen(false), run())}>
       <span className="menu-item-label">
         {icon}
         {label}
@@ -1172,7 +1173,7 @@ function ListMenu({schema, sort, view, set, selecting, onSelecting, onResetOrder
       className="menu-wrap"
       ref={ref}
       onKeyDown={(e) => {
-        const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitemradio]:not(:disabled, [aria-disabled=true])') ?? [])]
+        const items = [...(ref.current?.querySelectorAll<HTMLElement>(':is([role=menuitem], [role=menuitemradio]):not(:disabled, [aria-disabled=true])') ?? [])]
         const i = items.indexOf(document.activeElement as HTMLElement)
         if (e.key === 'Escape') setOpen(false)
         if (e.key === 'ArrowDown' && open) (e.preventDefault(), items[(i + 1) % items.length]?.focus())
@@ -1191,13 +1192,13 @@ function ListMenu({schema, sort, view, set, selecting, onSelecting, onResetOrder
             : item(t('Sort by {field}', {field: titleFieldTitle(schema, t)}), sort === 'title', () => set({sort: 'title'}), false, <SortIcon />)}
           {item(t('Sort by Last Edited'), sort === 'updated', () => set({sort: 'updated'}), false, <SortIcon />)}
           {item(t('Sort by Created'), sort === 'created', () => set({sort: 'created'}), false, <SortIcon />)}
-          {item(t('Default sort'), false, () => set({sort: DEFAULT_SORT}), sort === DEFAULT_SORT && t('Already using the default sort order'))}
-          {onResetOrder && item(t('Reset order'), false, onResetOrder)}
+          {item(t('Default sort'), null, () => set({sort: DEFAULT_SORT}), sort === DEFAULT_SORT && t('Already using the default sort order'))}
+          {onResetOrder && item(t('Reset order'), null, onResetOrder)}
           <hr />
           <div className="menu-label">{t('Layout')}</div>
           {item(t('Compact view'), view === 'compact', () => set({view: 'compact'}), false, <StackCompact />)}
           {item(t('Detailed view'), view === 'detailed', () => set({view: 'detailed'}), false, <Stack />)}
-          {item(t('Default view'), false, () => set({view: DEFAULT_VIEW}), view === DEFAULT_VIEW && t('Already using the default view'))}
+          {item(t('Default view'), null, () => set({view: DEFAULT_VIEW}), view === DEFAULT_VIEW && t('Already using the default view'))}
           {selecting !== undefined && onSelecting && (
             <>
               <hr />
