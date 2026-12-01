@@ -74,7 +74,8 @@ export function InspectDialog({doc, title, onClose}: {doc: Doc; title: string; o
             {t('Raw JSON')}
           </button>
         </div>
-        <div className="dialog-body inspect-body">
+        {/* The tabs control this panel, named after the one shown (as History's). */}
+        <div className="dialog-body inspect-body" role="tabpanel" aria-label={tab === 'raw' ? t('Raw JSON') : t('Parsed')}>
           {tab === 'parsed' ? (
             <>
               <label className="inspect-search">
