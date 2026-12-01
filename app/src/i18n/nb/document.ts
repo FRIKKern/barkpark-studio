@@ -265,6 +265,7 @@ export default {
   'To': 'Til',
   'Trying to connect…': 'Prøver å koble til…',
   'Live updates paused': 'Direkteoppdateringer er satt på pause',
+  'Barkpark keeps closing the live stream': 'Barkpark lukker direktestrømmen gang på gang',
   'Unpublish': 'Avpubliser',
   'Unpublish anyway': 'Avpubliser uansett',
   'Disconnect references and unpublish': 'Koble fra referanser og avpubliser',
