@@ -63,7 +63,8 @@ export function WidgetError({error, onRetry, retrying, crashed}: {error: unknown
   return (
     <div className="dash-error" role="alert">
       <strong>{crashed ? t('This widget hit an error.') : t('Something went wrong while fetching data.')}</strong>
-      <span className="muted">{message}</span>
+      {/* The server's own words (a path, a status) only in development, as the panes do. */}
+      {import.meta.env.DEV && <span className="muted">{message}</span>}
       <button type="button" className="btn dash-retry" disabled={retrying} onClick={onRetry}>
         <Sync /> {retrying ? t('Retrying…') : t('Retry')}
       </button>
