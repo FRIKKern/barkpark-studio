@@ -21,3 +21,10 @@ test('saved queries: read, add, find, rename, search, delete', () => {
   assert.deepEqual([updated.title, updated.query, updated.perspective, updated.savedAt], ['Latest posts', 'post?limit=9', 'published', '2026-10-16T12:00:00Z'])
   assert.deepEqual(deleteQuery(list, 'a').map((s) => s.key), ['b'])
 })
+
+test('saved queries: one stored without a title still lists and searches', () => {
+  const read = readQueries({queries: [{key: 'a', query: 'x'}, {key: 'b', query: 'y', title: 7}]})
+  assert.deepEqual(read.map((s) => [s.title, s.perspective, s.dataset, s.savedAt]), [['Untitled', '', '', ''], ['Untitled', '', '', '']])
+  assert.deepEqual(searchQueries(readQueries({queries: [{key: 'a', query: 'x'}]}), 'x'), [])
+  assert.deepEqual(searchQueries(read, 'untitled').map((s) => s.key), ['a', 'b'])
+})
