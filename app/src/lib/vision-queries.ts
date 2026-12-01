@@ -26,10 +26,16 @@ export function writeLocalQueries(list: SavedQuery[]): boolean {
   }
 }
 
-/** The stored list, whatever the pref holds (none, or an older shape: an empty list). */
+/** The stored list, whatever the pref holds (none, or an older shape: an empty list). An entry
+ *  another build or client wrote without a title, perspective or dataset gets the shared list's
+ *  defaults, so the list and its search never meet a missing title. */
 export function readQueries(value: unknown): SavedQuery[] {
   const list = (value as {queries?: unknown} | null)?.queries
-  return Array.isArray(list) ? list.filter((q): q is SavedQuery => !!q && typeof q.key === 'string' && typeof q.query === 'string') : []
+  if (!Array.isArray(list)) return []
+  const text = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback)
+  return list
+    .filter((q): q is Record<string, unknown> & {key: string; query: string} => !!q && typeof q.key === 'string' && typeof q.query === 'string')
+    .map((q) => ({...q, title: text(q.title, ''), perspective: text(q.perspective, 'drafts'), dataset: text(q.dataset, ''), savedAt: text(q.savedAt, '')}))
 }
 
 const same = (a: Pick<SavedQuery, 'query' | 'perspective' | 'dataset'>, b: Pick<SavedQuery, 'query' | 'perspective' | 'dataset'>) =>
