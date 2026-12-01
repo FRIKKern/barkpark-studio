@@ -48,4 +48,7 @@ export default {
   // The Stats tool (plugins/stats.tsx); Type, Published, Drafts, Loading…, Retry and Error: come from the other modules.
   'Stats': 'Statistikk',
   'Could not count the documents': 'Kunne ikke telle dokumentene',
+  // The demo text input's character count (studio.config.tsx CountedInput).
+  '1 character': '1 tegn',
+  '{n} characters': '{n} tegn',
 }
