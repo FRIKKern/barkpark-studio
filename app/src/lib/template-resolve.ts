@@ -8,7 +8,8 @@ import type {Template} from './plugins'
 
 export type Resolved = {id: string; title: string; type: string; value: Record<string, unknown>; params?: Record<string, string>}
 
-const plain = (v: unknown): Record<string, unknown> =>
+/** A template's value as a plain object without system fields (`_id`, `_type`, `_rev`, …); the + menu's choices go through it too. */
+export const plain = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !k.startsWith('_'))) : {}
 
 export function resolveTemplate(templates: Template[], own: (type: string) => {title: string; value: Record<string, unknown>} | undefined, type: string, id: string, params?: Record<string, string>): Resolved | undefined {

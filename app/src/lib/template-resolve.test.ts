@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {resolveTemplate} from './template-resolve.ts'
+import {plain, resolveTemplate} from './template-resolve.ts'
 import type {Template} from './plugins.ts'
 
 // task-464876895f8ab042: a new document's URL (and an intent link) names its template and
@@ -37,4 +37,9 @@ test('parameters: only declared names, only strings; a missing one or a throwing
 
 test('no system field from a template or its parameters', () => {
   for (const c of [resolve('post', 'post-by-alan'), resolve('post', 'post-by-author', {authorId: 'a'}), resolve('post', 'post')]) assert.ok(c && !Object.keys(c.value).some((k) => k.startsWith('_')), JSON.stringify(c))
+})
+
+test("the + menu's config templates drop system fields too, as a template= link does", () => {
+  assert.deepEqual(plain({_id: 'x', _type: 'author', _rev: 'r', a: 1}), {a: 1})
+  assert.deepEqual(plain(undefined), {})
 })
