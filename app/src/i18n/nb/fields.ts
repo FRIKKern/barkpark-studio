@@ -3,6 +3,10 @@ export default {
   ' or ': ' eller ',
   '(no codelist registered: {id})': '(ingen kodeliste registrert: {id})',
   ', has text': ', har tekst',
+  // A cross-field rule with no title or name, and an item rule's count past its cap (lib/cross-rules).
+  'cross-field rule': 'regel på tvers av felt',
+  '1 more item': '1 element til',
+  '{n} more items': '{n} elementer til',
   // Sanity's form.field.deprecated-label (nb-NO pack: 'Utfaset').
   deprecated: 'Utfaset',
   // Array power tools (Sanity's inputs.array.insert-menu.*, inputs.array.action.show-all-items, tree-editing-dialog.*).

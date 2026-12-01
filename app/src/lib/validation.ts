@@ -213,7 +213,7 @@ export function validate(doc: Doc, schema: Schema, target?: RefTarget, t: T = en
   const out: Problem[] = []
   for (const f of schema.fields) check(f, doc[f.name], f.name, [], f.group, out, target, t, {ask: shut, shut: false, widthOf})
   // The schema's cross-field rules (lib/cross-rules), as Barkpark checks them on write.
-  out.push(...crossProblems(doc, schema))
+  out.push(...crossProblems(doc, schema, t))
   return out
 }
 
