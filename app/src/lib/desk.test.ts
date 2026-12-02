@@ -1,7 +1,7 @@
 // B12: desk URLs read against a declared desk, Sanity-style, and print back unchanged.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {deskFilterParams, deskSort, orGroupRefused, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
+import {defaultSortOf, deskFilterParams, deskSort, orGroupRefused, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
 import {panesPath} from './panes.ts'
 
 // The shape GET /v1/structure returns for the Agency twin, cut down.
@@ -86,6 +86,15 @@ test('filters, tree levels, ops the query API lacks, and orderings', () => {
   assert.equal(deskSort(tree), undefined)
   // J55: a declared order the menu has no name for still opens as declared.
   assert.equal(deskSort({...tree, orderings: [{field: 'year', direction: 'desc'}, {field: 'title', direction: 'asc'}]}), 'year:desc,title:asc')
+})
+
+test('J55: Default sort returns a list to its declared order, else Last edited', () => {
+  const list: DeskNode = {id: 'books', type: 'document_type_list', typeName: 'book'}
+  assert.equal(defaultSortOf({...list, orderings: [{field: 'year', direction: 'desc'}]}), 'year:desc')
+  assert.equal(defaultSortOf({...list, orderings: [{field: 'orderRank', direction: 'asc'}]}), 'orderRank:asc')
+  assert.equal(defaultSortOf({...list, orderings: [{field: 'title', direction: 'asc'}]}), 'title')
+  assert.equal(defaultSortOf(list), 'updated')
+  assert.equal(defaultSortOf(undefined), 'updated')
 })
 
 test('J18: a child list opens the docs that point at the row, then a doc of its type', () => {

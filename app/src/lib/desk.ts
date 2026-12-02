@@ -165,6 +165,15 @@ export function deskSort(node: DeskNode | undefined): Sort | undefined {
 }
 
 /**
+ * J55: the sort the list menu's Default sort returns to (Sanity's defaultOrdering):
+ * the node's declared order, else Last edited ('updated', list-prefs' DEFAULT_SORT;
+ * not imported, as that file pulls in the server functions).
+ */
+export function defaultSortOf(node: DeskNode | undefined): Sort {
+  return deskSort(node) ?? 'updated'
+}
+
+/**
  * A /structure URL read against the desk. Segment by segment: a desk list opens
  * a menu, a type list a list, a singleton its doc; in a tree, an id opens that
  * category's children, and the category's own id again opens the category
