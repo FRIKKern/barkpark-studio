@@ -8,7 +8,7 @@ import {actions} from '../lib/array-options'
 import {maxItems, maxRefusal} from '../lib/array-max'
 import {useQueryClient} from '@tanstack/react-query'
 import {usePaneNavigate} from './PaneLink'
-import {alwaysHidden, alwaysReadOnly, dependsOnDoc, fieldState} from '../lib/conditions'
+import {alwaysHidden, alwaysReadOnly, dependsOnDoc, fieldState, fieldsetShows} from '../lib/conditions'
 import {SCHEMAS_NOT_LOADED} from '../lib/paste-locked'
 import {pasteFieldWith} from '../lib/paste-reads'
 import {setPath} from '../lib/paths'
@@ -689,7 +689,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       return (
         <div className="fieldset" id={path}>
           <ParentContext.Provider value={(value as Record<string, unknown> | undefined) ?? {}}>
-            {inFieldsets(fields, field.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
+            {inFieldsets(fields, field.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set} fields={g.fields} base={`${path}.`} values={value as Record<string, unknown> | undefined}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
           </ParentContext.Provider>
           {/* B14: keys the object holds that its schema lacks, each with Remove field (Sanity's card, at every depth). */}
           {unknown.length > 0 && shut(<UnknownFields doc={value as Record<string, unknown>} names={unknown} onRemove={(name) => (editPath ? editPath(`${path}.${name}`, undefined) : onChange(orUnset(withField(value as Record<string, unknown>, name, undefined))))} />)}
@@ -808,12 +808,21 @@ export function inFieldsets(fields: Field[], fieldsets: Field['fieldsets'] = [])
   return out
 }
 
-/** One fieldset: its title (a fold when collapsible) and its fields, in `columns` columns. */
-export function Fieldset({path, fieldset, children}: {path: string; fieldset: FieldsetDef; children: ReactNode}) {
+/**
+ * One fieldset: its title (a fold when collapsible) and its fields, in `columns` columns.
+ * Gone while each of its fields is hidden (Sanity's): `base` + a field's name is its path, `values` the object it sits in.
+ */
+export function Fieldset({path, fieldset, fields, base = '', values, children}: {path: string; fieldset: FieldsetDef; fields: Field[]; base?: string; values?: Record<string, unknown>; children: ReactNode}) {
   const opened = useContext(OpenObjectsContext)
+  const parent = useContext(ParentContext)
+  const type = useContext(DocTypeContext) ?? ''
+  const user = useCurrentUser()
+  // The rule each FieldView asks (fieldState), so the box goes exactly when its last field does.
+  const shows = useDocSelect((doc) => !doc || fieldsetShows(fields, doc, (f) => fieldState(type, f, doc, user, studio.form?.conditions, {path: `${base}${f.name}`, value: values?.[f.name], parent}).hidden))
   const {collapsible = false, collapsed = false, columns} = fieldset.options ?? {}
   const open = !(collapsible || collapsed) || (opened ? opened.isOpen(path, !collapsed) : !collapsed)
   const title = fieldset.title ?? fieldset.name
+  if (!shows) return null
   return (
     <fieldset className="field object-field fieldset-group" data-collapsible={collapsible || collapsed || undefined} data-open={collapsible || collapsed ? open : undefined}>
       <legend>
