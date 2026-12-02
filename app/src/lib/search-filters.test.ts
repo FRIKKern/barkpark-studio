@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import type {Schema} from './data.ts'
-import {allFields, BUILTINS, filterLabel, filterMenu, labelText, newFilter, operatorsFor, toRefFilter, type SearchFilter} from './search-filters.ts'
+import {allFields, BUILTINS, schemaFields, filterLabel, filterMenu, labelText, newFilter, operatorsFor, toRefFilter, type SearchFilter} from './search-filters.ts'
 
 const post: Schema = {
   name: 'post',
@@ -118,4 +118,10 @@ test('a date-time "is not" is "not on that day" (barkpark nbetween)', () => {
   const [from, to] = got.publishedAt!.nbetween!.split(',')
   assert.equal(new Date(to!).getTime() - new Date(from!).getTime(), 24 * 3600_000 - 1)
   assert.equal(new Date(from!).getTime(), new Date('2026-10-01T00:00').getTime())
+})
+
+test('a select filter titles its options as the form does (capitalised values, legacy label)', () => {
+  const [field] = schemaFields({name: 'doc', title: 'Doc', fields: [{name: 'state', title: 'State', type: 'select', options: ['draft', {value: 'x', label: 'Ex'}]}]} as Schema)
+  assert.deepEqual(field!.options, [{value: 'draft', title: 'Draft'}, {value: 'x', title: 'Ex'}])
+  assert.equal(labelText(filterLabel(f('state:select', 'eq', 'draft'), field)), 'State is Draft')
 })

@@ -1,6 +1,7 @@
 import type {Field, Schema} from './data'
 import type {QueryRefFilter} from './ref-filter'
 import {alwaysHidden} from './conditions.ts'
+import {listOptions} from './list-options.ts'
 
 // J38, Sanity's search filters (sanity 6.17 `defineSearchFilter` + operators):
 // every filterable field of the types in play, each with Sanity's operators and
@@ -103,10 +104,8 @@ export const BUILTINS: FilterField[] = [
   {key: '_references', path: '_references', title: 'Contains document, image or file', kind: 'refs', types: [], builtin: true},
 ]
 
-function selectOptions(f: Field) {
-  const raw = (Array.isArray(f.options) ? f.options : (f.options as {list?: unknown[]} | undefined)?.list) ?? []
-  return raw.map((o) => (typeof o === 'object' && o ? {value: String((o as {value: unknown}).value), title: String((o as {title?: unknown}).title ?? (o as {value: unknown}).value)} : {value: String(o), title: String(o)}))
-}
+/** A select's choices titled as the form titles them (list-options: capitalised plain values, legacy `{value, label}`). */
+const selectOptions = (f: Field) => listOptions(f).map((o) => ({value: String(o.value), title: o.title}))
 
 /** One schema's filterable fields, nested object fields included (Sanity: "Seo" › "Meta title"). */
 export function schemaFields(s: Schema): FilterField[] {
