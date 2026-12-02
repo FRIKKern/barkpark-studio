@@ -272,7 +272,8 @@ function ObjectField(props: FieldProps & {label: string; titleId: string; change
         <FieldPresenceHere path={field.path} />
       </legend>
       {field.field.description && <p className="field-desc">{field.field.description}</p>}
-      {open && <FieldInput {...field} />}
+      {/* J65: a config input for the object (post.seo) replaces its subfields; renderDefault draws them. */}
+      {open && <CustomOrDefault {...field} />}
     </fieldset>
   )
 }
