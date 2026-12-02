@@ -1,9 +1,10 @@
 import {queryOptions, type QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
-import type {Doc} from './data'
+import {docQuery, type Doc} from './data'
+import {withCopyNulls} from './create-nulls'
 import {deleteDoc, flush, mutate, whenSaved} from './edits'
-import {METADATA_TYPE, groupOf, languageOf, linkMutations, lostRace, membersOf, metadataId, seedMutations, translationDoc, unlinkMutations, type Metadata, type TranslationConfig} from './translation-group'
+import {METADATA_TYPE, duplicateGroupMutations, groupOf, languageOf, linkMutations, lostRace, membersOf, metadataId, seedMutations, translationDoc, unlinkMutations, type Metadata, type TranslationConfig} from './translation-group'
 
 // Document translations (lib/translation-group.ts has the shape and the writes). A group's
 // links live in one `translation.metadata` document, schemaless here as the studio's tasks
@@ -99,6 +100,31 @@ export async function createTranslation(qc: QueryClient, source: Doc, config: Tr
     }
   }
   throw new Error('The translations changed while this one was being created. Try again.')
+}
+
+/**
+ * Duplicate with translations (the plugin's action): a copy of `source` and of each linked
+ * translation, as the editor sees them, linked as a new group in one transaction. Returns the
+ * copy of `source`. Refused when the group has no other living member. As Duplicate: what an
+ * original left empty stays empty (a null where Barkpark would fill an initial value).
+ */
+export async function duplicateWithTranslations(qc: QueryClient, source: Doc, initialValues?: Record<string, unknown>): Promise<string> {
+  const id = source._publishedId
+  const linked = Object.entries(translationsIn(await readGroup(id), id)).sort(([, a], [, b]) => Number(b === id) - Number(a === id))
+  if (linked.length < 2 || linked[0]![1] !== id) throw new Error('Document has no other translations')
+  // What the editor sees is what is copied: unsent edits go first.
+  for (const [, x] of linked) flush(qc, x)
+  await Promise.all(linked.map(([, x]) => whenSaved(x)))
+  const docs = await Promise.all(linked.map(([, x]) => (x === id ? (qc.getQueryData<Doc>(['doc', id]) ?? source) : qc.fetchQuery(docQuery(source._type, x)))))
+  const members = linked.flatMap(([language], i) => (docs[i] ? [{language, doc: withCopyNulls(initialValues, docs[i]!)}] : []))
+  if (members.length < 2) throw new Error('Document has no other translations')
+  const newIds = members.map(() => crypto.randomUUID())
+  const r = (await mutate({data: {mutations: duplicateGroupMutations(members, newIds, source._type, members.map(() => key()))}})) as {results: {document: Doc}[]}
+  // The pane that opens on the copy draws at once; the server's frame replaces this.
+  newIds.forEach((x, i) => r.results[i]?.document && qc.setQueryData(['doc', x], {...r.results[i]!.document, _hasPublished: false}))
+  void qc.invalidateQueries({queryKey: ['translations']})
+  void qc.invalidateQueries({queryKey: ['list', source._type]})
+  return newIds[0]!
 }
 
 /** Take `id` out of its translation group (its document stays). True when a link was removed. */

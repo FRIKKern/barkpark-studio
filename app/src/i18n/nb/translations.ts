@@ -12,6 +12,7 @@ export default {
   'Created “{language}” translation': 'Opprettet oversettelsen «{language}»',
   'Error creating translation': 'Kunne ikke opprette oversettelsen',
   'The translations changed while this one was being created. Try again.': 'Oversettelsene ble endret mens denne ble opprettet. Prøv igjen.',
+  'Duplicate with translations': 'Dupliser med oversettelser',
   'Document has no other translations': 'Dokumentet har ingen andre oversettelser',
   'There was an error returning translations metadata': 'Kunne ikke hente oversettelsene',
   'This document has been found in more than one Translations Metadata document': 'Dette dokumentet finnes i mer enn én oversettelsesgruppe',

@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {METADATA_TYPE, groupOf, languageOf, linkMutations, lostRace, membersOf, metadataId, seedMutations, translatedFields, translationDoc, translationsOf, unlinkMutations, type Metadata, type TranslationRef} from './translation-group.ts'
+import {METADATA_TYPE, duplicateGroupMutations, groupOf, languageOf, linkMutations, lostRace, membersOf, metadataId, seedMutations, translatedFields, translationDoc, translationsOf, unlinkMutations, type Metadata, type TranslationRef} from './translation-group.ts'
 
 // A group as @sanity/document-internationalization 6 stores it (a published `post` in two languages).
 const sanity = (extra: Partial<Metadata> = {}): Metadata => ({
@@ -80,4 +80,25 @@ test('translations: unlinking takes one member out; a group left with one member
   assert.equal(unlinkMutations(sanity(), 'someone-else'), null)
   assert.equal(lostRace('mutate 412: {"error":{"code":"precondition_failed"}}'), true)
   assert.equal(lostRace('mutate 500: {"error":{}}'), false)
+})
+
+test('translations: Duplicate with translations copies every member and links the copies as one new group', () => {
+  const members = [
+    {language: 'nb', doc: {_id: 'drafts.post-nb', _rev: 'x', _type: 'post', _publishedId: 'post-nb', title: 'Hei', language: 'nb'}},
+    {language: 'en', doc: {_id: 'post-en', _rev: 'y', _type: 'post', title: 'Hi', language: 'en'}},
+  ]
+  const writes = duplicateGroupMutations(members, ['c-nb', 'c-en'], 'post', ['k1', 'k2']) as [{create: unknown}, {create: unknown}, {createIfNotExists: Metadata & {_type: string}}, unknown]
+  // Each copy keeps its content and language, under its new id; no system field travels.
+  assert.deepEqual(writes[0], {create: {title: 'Hei', language: 'nb', _id: 'c-nb', _type: 'post'}})
+  assert.deepEqual(writes[1], {create: {title: 'Hi', language: 'en', _id: 'c-en', _type: 'post'}})
+  // One new group in Sanity's stored shape, naming the copies only (the originals keep their own group).
+  const meta = writes[2].createIfNotExists
+  assert.deepEqual([meta._id, meta._type, meta.schemaTypes], [metadataId('c-nb'), METADATA_TYPE, ['post']])
+  assert.deepEqual(membersOf(meta), [{language: 'nb', id: 'c-nb'}, {language: 'en', id: 'c-en'}])
+  assert.deepEqual(meta.translations![1], {_key: 'k2', _type: 'internationalizedArrayReferenceValue', language: 'en', value: {_type: 'reference', _ref: 'c-en', _weak: true, _strengthenOnPublish: {type: 'post'}}})
+  assert.deepEqual(writes[3], {publish: {id: metadataId('c-nb'), type: METADATA_TYPE}})
+  assert.equal(writes.length, 4)
+  // A lone document is no group; ids and keys must line up with the members.
+  assert.throws(() => duplicateGroupMutations(members.slice(0, 1), ['c-nb'], 'post', ['k1']))
+  assert.throws(() => duplicateGroupMutations(members, ['c-nb'], 'post', ['k1', 'k2']))
 })
