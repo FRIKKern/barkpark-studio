@@ -11,7 +11,7 @@ import {currentEditor} from '../server/auth'
 // stamped here on the server from the signed-in editor, never sent by the page.
 
 import {COMMENT_TYPE} from './comment-threads'
-import {fencedChange, followers, TASK_TYPE, type Task, type TaskInput, type TaskRevision, type TaskState} from './task-activity'
+import {fencedChange, followers, readTaskPages, TASK_TYPE, type Task, type TaskInput, type TaskRevision, type TaskState} from './task-activity'
 import {sendBatches} from '../../../scripts/lib/batches.mjs'
 
 export {TASK_TYPE, type Task, type TaskInput, type TaskState} from './task-activity'
@@ -42,15 +42,12 @@ async function patchAt(task: Task, set: Record<string, Json>): Promise<'ok' | 's
 const TASKS_PAGE = 500
 const fetchTasks = createServerFn({method: 'GET'}).handler(async () => {
   // Page by page, as comments are: one read of 500 dropped the oldest tasks from
-  // Assigned, Subscribed and My tasks. Twenty pages (10,000 tasks) at most.
-  const docs: (Task & {_publishedId: string})[] = []
-  for (let page = 0; page < 20; page++) {
-    const res = await bpFetch(`/v1/data/query/${dataset()}/${TASK_TYPE}?perspective=drafts&limit=${TASKS_PAGE}&offset=${page * TASKS_PAGE}&order=_createdAt:desc`)
+  // Assigned, Subscribed and My tasks. Twenty pages (10,000 tasks) at most, each task once.
+  const docs = await readTaskPages(async (offset) => {
+    const res = await bpFetch(`/v1/data/query/${dataset()}/${TASK_TYPE}?perspective=drafts&limit=${TASKS_PAGE}&offset=${offset}&order=_createdAt:desc`)
     if (!res.ok) throw new Error(`Could not load the tasks (${res.status})`)
-    const {documents, hasMore} = ((await res.json()) as {result: {documents: (Task & {_publishedId: string})[]; hasMore?: boolean}}).result
-    docs.push(...documents)
-    if (!hasMore || documents.length < TASKS_PAGE) break
-  }
+    return ((await res.json()) as {result: {documents: (Task & {_publishedId: string})[]; hasMore?: boolean}}).result
+  }, TASKS_PAGE)
   // A task still being written (Sanity's draft) is sent to its author only.
   const me = currentEditor()?.email ?? null
   return docs

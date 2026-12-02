@@ -56,6 +56,26 @@ export async function fencedChange<T extends {_rev?: string}>(read: () => Promis
 }
 
 /**
+ * Every task, `size` at a time (twenty pages at most), each once. The pages are newest
+ * first, so a task created between two reads pushes the rest down a place and the last of
+ * one page comes back as the first of the next: a repeated id is kept once.
+ */
+export async function readTaskPages<T extends {_id: string}>(read: (offset: number) => Promise<{documents: T[]; hasMore?: boolean}>, size: number): Promise<T[]> {
+  const seen = new Set<string>()
+  const docs: T[] = []
+  for (let page = 0; page < 20; page++) {
+    const {documents, hasMore} = await read(page * size)
+    for (const doc of documents) {
+      if (seen.has(doc._id)) continue
+      seen.add(doc._id)
+      docs.push(doc)
+    }
+    if (!hasMore || documents.length < size) break
+  }
+  return docs
+}
+
+/**
  * A text box of the open task (its title, its description). `typed` is what the editor has
  * put in it and not saved yet; null while they have not touched it. An untouched box shows
  * the task as it is now, so another editor's save shows in it and is never written back;
