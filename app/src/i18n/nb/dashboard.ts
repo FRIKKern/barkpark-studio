@@ -38,7 +38,7 @@ export default {
   '{online} of {total} online': '{online} av {total} pålogget',
   '{total} members': '{total} medlemmer',
   "This studio's token may not list the workspace's members.": 'Dette studioets token har ikke lov til å liste arbeidsområdets medlemmer.',
-  'Online': 'Pålogget',
+  'member\u0004Online': 'Pålogget',
   'you': 'deg',
   'and {count} more': 'og {count} til',
   'Studio': 'Studio',
