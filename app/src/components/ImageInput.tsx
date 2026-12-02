@@ -234,7 +234,7 @@ export function AssetPicker({title, path, openRef, onPick, onClose}: {title: str
   // Each open starts again at the first page (gcTime 0): a cached list would show first
   // and then refetch every page it had loaded, one after another, with a fresh upload
   // missing and the tiles moving under the pointer for seconds.
-  const {data, isPending, error, fetchNextPage, hasNextPage, isFetchingNextPage} = useInfiniteQuery({
+  const {data, isPending, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage} = useInfiniteQuery({
     queryKey: ['media'],
     gcTime: 0,
     initialPageParam: 0,
@@ -267,7 +267,12 @@ export function AssetPicker({title, path, openRef, onPick, onClose}: {title: str
           </header>
           <div className="dialog-body">
             {isPending && <p className="muted">{t('Loading images…')}</p>}
-            {error && <p role="alert">{t('Could not load the images: {message}', {message: (error as Error).message})}</p>}
+            {error && (
+              <div className="list-search-error" role="alert">
+                <p>{t('Could not load the images: {message}', {message: (error as Error).message})}</p>
+                <button type="button" className="btn" onClick={() => void refetch()}>{t('Retry')}</button>
+              </div>
+            )}
             {assets?.length === 0 && <p className="muted">{t('No images yet. Upload one first.')}</p>}
             <div className="asset-grid">
               {assets?.map((a) => (
