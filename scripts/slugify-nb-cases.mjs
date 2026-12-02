@@ -13,6 +13,10 @@ if (!hso) throw new Error('usage: node scripts/slugify-nb-cases.mjs <hovinbyen-n
 const file = 'src/sanity/norskSlug.ts'
 const {norskSlug} = await import(pathToFileURL(join(hso, file)).href)
 const sha = execFileSync('git', ['-C', hso, 'log', '-1', '--format=%h', '--', file], {encoding: 'utf8'}).trim()
+const dirty = execFileSync('git', ['-C', hso, 'status', '--porcelain', '--', file], {encoding: 'utf8'}).trim()
+if (!sha || dirty) {
+  throw new Error(`${file} in ${hso} is ${sha ? 'edited' : 'not committed'}: commit it first, so answeredBy names the code that answered`)
+}
 const path = new URL('../fixtures/slugify-nb-cases.json', import.meta.url)
 const fixture = JSON.parse(readFileSync(path, 'utf8'))
 fixture.answeredBy = `hovinbyen-ny ${sha} ${file}`
