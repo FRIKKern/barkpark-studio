@@ -39,14 +39,18 @@ async function patchAt(task: Task, set: Record<string, Json>): Promise<'ok' | 's
   return 'ok'
 }
 
+const TASKS_PAGE = 500
 const fetchTasks = createServerFn({method: 'GET'}).handler(async () => {
-  const res = await bpFetch(`/v1/data/query/${dataset()}/${TASK_TYPE}?perspective=drafts&limit=500&order=_createdAt:desc`)
-  if (!res.ok) throw new Error(`Could not load the tasks (${res.status})`)
-  const docs = (
-    (await res.json()) as {
-      result: {documents: (Task & {_publishedId: string})[]}
-    }
-  ).result.documents
+  // Page by page, as comments are: one read of 500 dropped the oldest tasks from
+  // Assigned, Subscribed and My tasks. Twenty pages (10,000 tasks) at most.
+  const docs: (Task & {_publishedId: string})[] = []
+  for (let page = 0; page < 20; page++) {
+    const res = await bpFetch(`/v1/data/query/${dataset()}/${TASK_TYPE}?perspective=drafts&limit=${TASKS_PAGE}&offset=${page * TASKS_PAGE}&order=_createdAt:desc`)
+    if (!res.ok) throw new Error(`Could not load the tasks (${res.status})`)
+    const {documents, hasMore} = ((await res.json()) as {result: {documents: (Task & {_publishedId: string})[]; hasMore?: boolean}}).result
+    docs.push(...documents)
+    if (!hasMore || documents.length < TASKS_PAGE) break
+  }
   // A task still being written (Sanity's draft) is sent to its author only.
   const me = currentEditor()?.email ?? null
   return docs
@@ -57,7 +61,7 @@ const fetchTasks = createServerFn({method: 'GET'}).handler(async () => {
     })) as unknown as Json
 })
 
-/** Every task in the dataset (a team's few hundred); the panel's tabs filter them. */
+/** Every task in the dataset (up to 10,000); the panel's tabs filter them. */
 export const tasksQuery = queryOptions({
   queryKey: ['tasks'],
   staleTime: 10_000,
