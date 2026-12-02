@@ -126,3 +126,16 @@ export function pastedRef(v: unknown, weak: boolean | undefined): unknown {
   if (isObj(v) && isObj(v._strengthenOnPublish)) return {...v, _weak: true}
   return refStrength(v) === (weak ? 'weak' : 'strong') ? v : convertedRef(v, weak)
 }
+
+/**
+ * What an empty row of a reference array offers, as Sanity's: no Create when its member says
+ * `options.disableNew`, and neither search nor Create when the array is read-only (its
+ * condition, a role). `of` is the array's member as served, or several reference members:
+ * then Create stays only while some member allows it (lib/array-members mergedReference folds
+ * them the same way).
+ */
+export function refRowOptions(of: unknown, readOnly?: boolean): {disableNew: boolean; readOnly: boolean} {
+  const members = (Array.isArray(of) ? of : [of]).filter(isObj)
+  const disableNew = members.length > 0 && members.every((m) => isObj(m.options) && m.options.disableNew === true)
+  return {disableNew: disableNew || !!readOnly, readOnly: !!readOnly}
+}

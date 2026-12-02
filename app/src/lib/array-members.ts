@@ -53,10 +53,16 @@ export function memberPreview(member: Field, schemas: Pick<Schema, 'name' | 'lis
 /** Several reference members (Sanity's `of: [{type: 'reference', to: a}, {type: 'reference', to: b}]`). */
 export const isReferenceMembers = (members: Field[]) => members.length > 1 && members.every((m) => m.type === 'reference')
 
-/** Reference members as one: its `to` lists every member's targets, in order (task-3324220d080ea394). */
+/**
+ * Reference members as one: its `to` lists every member's targets, in order (task-3324220d080ea394).
+ * Its `options.disableNew` holds only when every member says it (a row's Create offers all the targets).
+ */
 export function mergedReference(members: Field[]): Field {
   const to = [...new Set(members.flatMap((m) => [...(m.to ?? []).map((x) => x.type), ...(m.refType ? [m.refType] : [])]))]
-  return {...members[0]!, type: 'reference', to: to.map((type) => ({type})), refType: to[0]}
+  const first = members[0]!
+  const disableNew = members.every((m) => (m.options as {disableNew?: unknown} | undefined)?.disableNew === true)
+  const options = first.options && !Array.isArray(first.options) ? {...first.options, disableNew} : {disableNew}
+  return {...first, type: 'reference', to: to.map((type) => ({type})), refType: to[0], options}
 }
 
 /**
