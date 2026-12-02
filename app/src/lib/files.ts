@@ -19,6 +19,33 @@ export function mayAccept(accept: string | undefined, type: string): boolean {
   return !type || !rules.length || rules.some((r) => r.startsWith('.')) || accepts(accept, {name: '', type})
 }
 
+/** One entry of the file field's options menu, or a rule between groups ({act: 'rule'}). */
+export type FileMenuItem = {act: 'upload' | 'select' | 'open' | 'download' | 'copy' | 'clear'; label: string; disabled?: boolean; danger?: boolean} | {act: 'rule'}
+
+/**
+ * The file field's options menu, Sanity's order: Upload | Select, Open in new tab, Download,
+ * Copy URL | Clear field. Open shows the file itself (a PDF in the browser's viewer), as
+ * Download saves it; both, and Copy URL, need the file's URL. Read only: what changes the
+ * value is off, what only reads the file stays on.
+ */
+export function fileMenu(readOnly: boolean, hasUrl: boolean): FileMenuItem[] {
+  const reads: FileMenuItem[] = hasUrl
+    ? [
+        {act: 'open', label: 'Open in new tab'},
+        {act: 'download', label: 'Download'},
+        {act: 'copy', label: 'Copy URL'},
+      ]
+    : []
+  return [
+    {act: 'upload', label: 'Upload', disabled: readOnly},
+    {act: 'rule'},
+    {act: 'select', label: 'Select', disabled: readOnly},
+    ...reads,
+    {act: 'rule'},
+    {act: 'clear', label: 'Clear field', disabled: readOnly, danger: true},
+  ]
+}
+
 /** A file in the media library, as a file field shows and picks it. */
 export type FileAsset = {id: string; name: string; size: number; mimeType: string; createdAt: string}
 
