@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {plain, resolveTemplate, templateValue} from './template-resolve.ts'
+import {languageChoices, plain, resolveTemplate, templateValue} from './template-resolve.ts'
+import {translationsOf} from './translation-group.ts'
 import type {Template} from './plugins.ts'
 
 // task-464876895f8ab042: a new document's URL (and an intent link) names its template and
@@ -47,4 +48,22 @@ test("the + menu's config templates drop system fields too, as a template= link 
 test("a parameterised template whose value throws gives templateChoice undefined (a child list's +)", () => {
   assert.equal(templateValue(templates[2]!, {n: '1'}), undefined)
   assert.deepEqual(templateValue(templates[1]!, {authorId: 'a'}), {author: 'a'})
+})
+
+// B15: a translated type's Create new offers one way per language, after the
+// document-internationalization plugin's templates; its language field is set, its own initial values go along.
+test('a translated type gives one choice per language, its language set', () => {
+  const translations = translationsOf({translations: {languages: [{id: 'en', title: 'English'}, 'nb'], languageField: 'lang'}})
+  const choices = languageChoices({name: 'post', title: 'Post', initialValues: {stage: 'draft'}, translations})
+  assert.deepEqual(choices, [
+    {id: 'post-en', title: 'Post (English)', type: 'post', value: {lang: 'en'}, initial: {stage: 'draft'}},
+    {id: 'post-nb', title: 'Post (nb)', type: 'post', value: {lang: 'nb'}, initial: {stage: 'draft'}},
+  ])
+  assert.deepEqual(languageChoices({name: 'page', translations: translationsOf({translations: {languages: ['de']}})})[0], {id: 'page-de', title: 'page (de)', type: 'page', value: {language: 'de'}, initial: {}})
+})
+
+test('an untranslated type, or none, gives no language choice', () => {
+  assert.deepEqual(languageChoices({name: 'category', title: 'Category'}), [])
+  assert.deepEqual(languageChoices({name: 'category', title: 'Category', translations: translationsOf({translations: {languages: ['!!']}})}), [])
+  assert.deepEqual(languageChoices(undefined), [])
 })

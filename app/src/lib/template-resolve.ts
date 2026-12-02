@@ -1,4 +1,5 @@
 import type {Template} from './plugins'
+import type {TranslationConfig} from './translation-group'
 
 // A template named by a URL (a new document's `template=…,<params>`, an intent link). A URL is
 // anyone's input, so only a template for the pane's own type is used; its parameters reach only
@@ -6,7 +7,20 @@ import type {Template} from './plugins'
 // `_rev`, …) comes from a template or its parameters. Anything else gives none: the pane then
 // says the document was not found, as with any id Barkpark doesn't have.
 
-export type Resolved = {id: string; title: string; type: string; value: Record<string, unknown>; params?: Record<string, string>}
+/** `initial`: the type's own initial values that go along with `value` (a language's way to start). */
+export type Resolved = {id: string; title: string; type: string; value: Record<string, unknown>; params?: Record<string, string>; initial?: Record<string, unknown>}
+
+/**
+ * B15, after the document-internationalization plugin's templates: a translated type
+ * (desk.translations) starts one way per language, "Post (English)", its language field set.
+ * The type's own initial values still go along (`initial`), so Barkpark fills them as usual.
+ */
+export function languageChoices(schema: {name: string; title?: string; initialValues?: Record<string, unknown>; translations?: TranslationConfig} | undefined): Resolved[] {
+  const tr = schema?.translations
+  if (!schema || !tr) return []
+  const title = schema.title || schema.name
+  return tr.languages.map((l) => ({id: `${schema.name}-${l.id}`, title: `${title} (${l.title})`, type: schema.name, value: {[tr.languageField]: l.id}, initial: schema.initialValues ?? {}}))
+}
 
 /** A template's value as a plain object without system fields (`_id`, `_type`, `_rev`, …); the + menu's choices go through it too. */
 export const plain = (v: unknown): Record<string, unknown> =>

@@ -3,23 +3,24 @@ import {schemaOf, type Schema} from './data'
 import {createDoc, draftNew} from './edits'
 import {editorMode} from './editor-mode'
 import studio from '../studio.config'
-import {plain, resolveTemplate, templateValue} from './template-resolve'
+import {languageChoices, plain, resolveTemplate, templateValue} from './template-resolve'
 
 // J18, Sanity's initial value templates: each type starts the one way its schema says
 // (its initial values), and the studio config can add more (`templates`). Every Create
 // new offers them all: the navbar "+", a list's "+" (a menu once there are several)
 // and a reference field's Create.
 
-export type Choice = {id: string; title: string; type: string; value: Record<string, unknown>; params?: Record<string, string>}
+export type Choice = {id: string; title: string; type: string; value: Record<string, unknown>; params?: Record<string, string>; initial?: Record<string, unknown>}
 
-/** The ways to start `type`: its own first, then the config's templates for it, in config order. */
+/** The ways to start `type`: its own first, then the config's templates for it, in config order, then one per language (B15). */
 export function choicesFor(schemas: Schema[], type: string): Choice[] {
   const schema = schemaOf(schemas, type)
   const own: Choice = {id: type, title: schema?.title ?? type, type, value: schema?.initialValues ?? {}}
   // A template with parameters waits for a structure item that passes them (templateChoice).
   // No system field from a config template, as with a template= link (lib/template-resolve).
   const configured = (studio.templates ?? []).flatMap((t) => (t.schemaType === type && !t.parameters ? [{id: t.id, title: t.title, type, value: plain(t.value)}] : []))
-  return [own, ...configured]
+  // A config template of the same id wins, as it does in choiceById.
+  return [own, ...configured, ...languageChoices(schema).filter((l) => !configured.some((c) => c.id === l.id))]
 }
 
 /** A parameterised template with its parameters (a child list's "+", Sanity's S.initialValueTemplateItem). */
@@ -33,10 +34,11 @@ export function templateChoice(id: string, params: Record<string, string>): Choi
 
 /** A template named by a URL (a new doc's `template=`, an intent link), checked as user input (lib/template-resolve). */
 export function choiceById(schemas: Schema[], type: string, id: string, params?: Record<string, string>): Choice | undefined {
-  return resolveTemplate(studio.templates ?? [], (t) => {
+  const resolved = resolveTemplate(studio.templates ?? [], (t) => {
     const schema = schemaOf(schemas, t)
     return schema && {title: schema.title ?? t, value: schema.initialValues ?? {}}
   }, type, id, params)
+  return resolved ?? languageChoices(schemaOf(schemas, type)).find((l) => l.id === id)
 }
 
 /**
@@ -50,7 +52,7 @@ export function startNew(qc: QueryClient, schemas: Schema[], choice: Choice, id:
   const own = choice.id === choice.type
   const local = {...(own ? {} : choice.value), ...extra}
   if (editorMode(choice.type, schemaOf(schemas, choice.type)) !== 'none') return createDoc(qc, choice.type, id, {local})
-  draftNew(qc, choice.type, id, {schema: own ? choice.value : {}, local})
+  draftNew(qc, choice.type, id, {schema: own ? choice.value : choice.initial ?? {}, local})
   return Promise.resolve()
 }
 
