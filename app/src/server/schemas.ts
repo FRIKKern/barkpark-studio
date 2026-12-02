@@ -11,8 +11,11 @@ import ICONS from '../lib/desk-icons.json'
 import {withIconBodies, withOptionIconBodies} from '../lib/desk-icon-bodies'
 import {deskId, servesDesk, structurePath} from '../lib/desk-id'
 
-/** This deployment's desk document (STUDIO_DESK_ID, lib/desk-id.ts). An invalid id fails every read here, with the reason. */
-const DESK_ID = deskId(process.env.STUDIO_DESK_ID)
+/**
+ * This deployment's desk document (STUDIO_DESK_ID, lib/desk-id.ts). Read per call, never at
+ * import: an invalid id fails the desk read with its reason and leaves the schema reads working.
+ */
+const studioDeskId = () => deskId(process.env.STUDIO_DESK_ID)
 
 async function readContentModel(path: string) {
   const response = await bpFetch(path, {}, await contentModelToken())
@@ -72,6 +75,7 @@ function asBarkparkServes({list_preview, initial_values, cross_validations, ...s
 // Fixtures mode (CI) has no desk.
 export async function readDesk(): Promise<unknown | null> {
   if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') return null
+  const DESK_ID = studioDeskId()
   const declared = await readContentModel(`/v1/data/doc/${dataset()}/deskStructure/${DESK_ID}?perspective=published`)
   if (declared.status === 404) return null
   if (!declared.ok) throw new Error(`Could not read the desk configuration (${declared.status})`)
@@ -96,10 +100,12 @@ export async function readDesk(): Promise<unknown | null> {
  */
 export async function readRest(): Promise<unknown[]> {
   if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') return []
-  const res = await serviceToken().then((token) => bpFetch(structurePath(dataset(), DESK_ID), {}, token)).catch(() => null)
-  if (!res?.ok) return []
-  // A 200 that is not JSON (a proxy's HTML page) or a tree of an odd shape is a failed read too.
+  // An invalid STUDIO_DESK_ID (readDesk shows its reason), a failed fetch, a 200 that is not
+  // JSON (a proxy's HTML page) or a tree of an odd shape is a failed read too.
   try {
+    const DESK_ID = studioDeskId()
+    const res = await bpFetch(structurePath(dataset(), DESK_ID), {}, await serviceToken())
+    if (!res.ok) return []
     const body = (await res.json()) as {structure?: {items?: {id?: string; items?: unknown[]}[]}; desk?: unknown}
     if (!servesDesk(DESK_ID, body)) return []
     const tree = body.structure
