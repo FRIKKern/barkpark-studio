@@ -2,7 +2,7 @@ import {useRef, useState} from 'react'
 import {copyItem} from '../lib/clipboard'
 import {Close as CloseIcon} from './icons'
 import {SortableRows} from './SortableRows'
-import {NumberInput, TextInput} from './Fields'
+import {NumberInput, ProblemMark, TextInput, useProblems} from './Fields'
 import {useT} from '../lib/i18n'
 import {sent, settle, shown, type Pending} from '../lib/pending-list'
 
@@ -68,6 +68,10 @@ export function PrimitiveArrayInput({id, value, onChange, readOnly, options, max
   const numeric = input === 'number' || input === 'integer'
   const items: unknown[] = numeric ? (Array.isArray(value) ? value : []) : list(value)
   const edit = (i: number) => (x: unknown) => onChange(items.map((y, j) => (j === i ? x : y)))
+  // A row's own error (its member's rule: a max, a pattern, a bad URL) marks that row, as Sanity's,
+  // and the validation panel's jump lands on its input (the row's id is the problem's path).
+  const problems = useProblems()
+  const bad = (i: number) => problems.some((p) => p.path === `${id}[${i}]` && p.level === 'error')
   return (
     <SortableRows
       id={id}
@@ -93,13 +97,16 @@ export function PrimitiveArrayInput({id, value, onChange, readOnly, options, max
       // TextInput keeps what is typed until the list draws it: a bare input bound to the list
       // was put back to its last drawn value after every key (React's controlled input), so
       // keys typed faster than the list redrew were lost ("two-A-yz--23" for "two-by-A-x-y-z-1-2-3").
-      renderItem={(v, i) =>
-        numeric ? (
-          <NumberInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={typeof v === 'number' ? v : undefined} readOnly={readOnly} integer={input === 'integer'} onChange={edit(i)} />
-        ) : (
-          <TextInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={String(v)} readOnly={readOnly} kind={input === 'url' || input === 'email' ? input : undefined} onChange={edit(i)} />
-        )
-      }
+      renderItem={(v, i) => (
+        <>
+          {numeric ? (
+            <NumberInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={typeof v === 'number' ? v : undefined} readOnly={readOnly} integer={input === 'integer'} invalid={bad(i)} onChange={edit(i)} />
+          ) : (
+            <TextInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={String(v)} readOnly={readOnly} kind={input === 'url' || input === 'email' ? input : undefined} invalid={bad(i)} onChange={edit(i)} />
+          )}
+          <ProblemMark path={`${id}[${i}]`} />
+        </>
+      )}
     />
   )
 }

@@ -172,13 +172,13 @@ function checkItems(members: Field[], typed: boolean, value: unknown[], path: st
         const shown = typeof kind === 'string' && opts.fieldsByType?.[kind]
         for (const f of of.fields ?? [])
           if (!shown || shown.includes(f.name)) check(f, (it as Record<string, unknown>)[f.name], `${item}.${f.name}`, [...parents, title, ...own, ...(kindTitle ? [kindTitle] : [])], group, out, target, t, {ask: at.ask, parent: it as Record<string, unknown>, shut, widthOf: at.widthOf})
-      } else {
-        const shape = typeRule(of.type, it, t)
-        if (shape) out.push({path: item, title, message: shape, level: 'error', ...(parents.length ? {parents} : {}), group})
-        // An image member narrower than the member's options.minWidth (a gallery's): a warning on the item.
-        const narrow = narrowImage(of.type, of.options, it, at.widthOf, t)
-        // In rich text an image block is the image: the row names it under the text field.
-        if (narrow) out.push(narrowWarning({path: item, message: narrow, level: 'warning', ...(typed ? {title: own[0]!, parents: [...parents, title]} : {title, ...(parents.length ? {parents} : {})}), group}))
+      } else if (of.type !== 'composite') {
+        // A plain item (a string, a number, a url) by its member's own rules as well as its
+        // type's (Sanity's `of: [{type: 'string', validation: …}]`): required, min, max, pattern
+        // at the row's path, under the array's title. In rich text an image block is the image:
+        // the row names it under the text field.
+        const member = typed ? {...of, title: own[0]!} : {...of, title}
+        check(member, it, item, typed ? [...parents, title] : parents, group, out, target, t, {ask: at.ask, shut, widthOf: at.widthOf})
       }
     })
 }
