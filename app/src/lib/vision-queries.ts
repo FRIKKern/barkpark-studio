@@ -26,10 +26,23 @@ export function writeLocalQueries(list: SavedQuery[]): boolean {
   }
 }
 
-/** The stored list, whatever the pref holds (none, or an older shape: an empty list). */
+const text = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback)
+
+/** The stored list, whatever the pref holds (none, or an older shape: an empty list). An entry
+ *  another client wrote without a title, perspective, dataset or time gets them filled in, so the
+ *  list and its search never meet a missing one: the query stands in for the title. */
 export function readQueries(value: unknown): SavedQuery[] {
   const list = (value as {queries?: unknown} | null)?.queries
-  return Array.isArray(list) ? list.filter((q): q is SavedQuery => !!q && typeof q.key === 'string' && typeof q.query === 'string') : []
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((q): q is Record<string, unknown> & {key: string; query: string} => !!q && typeof q.key === 'string' && typeof q.query === 'string')
+    .map((q) => ({
+      ...q,
+      title: text(q.title, q.query),
+      perspective: text(q.perspective, ''),
+      dataset: text(q.dataset, ''),
+      savedAt: text(q.savedAt, new Date(0).toISOString()),
+    }))
 }
 
 const same = (a: Pick<SavedQuery, 'query' | 'perspective' | 'dataset'>, b: Pick<SavedQuery, 'query' | 'perspective' | 'dataset'>) =>
