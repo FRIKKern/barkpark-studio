@@ -1,4 +1,5 @@
 import type {Template} from './plugins'
+import type {TranslationConfig} from './translation-group'
 
 // A template named by a URL (a new document's `template=…,<params>`, an intent link). A URL is
 // anyone's input, so only a template for the pane's own type is used; its parameters reach only
@@ -19,6 +20,18 @@ export function templateValue(t: Template, params: Record<string, string>): Reco
   } catch {
     return undefined
   }
+}
+
+/**
+ * B15, as the document-internationalization plugin's templates: a translated type offers one
+ * way to start per language ("Post (English)"), its initial values with that language set, so
+ * a new document has its language from the start. Its id is `<type>-<language>`, the plugin's.
+ */
+export function languageChoices(type: string, schema: {title?: string; initialValues?: Record<string, unknown>; translations?: TranslationConfig} | undefined): Resolved[] {
+  const config = schema?.translations
+  if (!config) return []
+  const title = schema.title || type
+  return config.languages.map((l) => ({id: `${type}-${l.id}`, title: `${title} (${l.title})`, type, value: {...plain(schema.initialValues), [config.languageField]: l.id}}))
 }
 
 export function resolveTemplate(templates: Template[], own: (type: string) => {title: string; value: Record<string, unknown>} | undefined, type: string, id: string, params?: Record<string, string>): Resolved | undefined {
