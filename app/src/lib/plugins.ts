@@ -4,7 +4,7 @@ import type {Doc, Field} from './data'
 import type {CustomRule} from './custom-rules'
 import type {IncomingInput} from './incoming-refs'
 import type {DashboardConfig} from './dashboard'
-import type {FieldConditions} from './conditions'
+import {conditionKey, type FieldConditions} from './conditions.ts'
 import type {LocationsResult} from './location-banner'
 
 // J65, the plugin surface, after Sanity's: a studio config names extra tools,
@@ -91,7 +91,10 @@ export type StudioConfig = {
     locations?: (doc: Doc) => LocationsResult
   }
   form?: {
-    /** Keyed `type.path` (`post.excerpt`). */
+    /**
+     * Keyed `type.path` (`post.excerpt`); a field in an array's items leaves the item out
+     * (`post.links.title`), so the input shows in every item, as Sanity's does (inputFor).
+     */
     inputs?: Record<string, ComponentType<InputProps>>
     /**
      * Sanity's `hidden` and `readOnly` callbacks, keyed `type.path` (`post.stage`; a field in an
@@ -145,4 +148,14 @@ export function studioBrand(title: string | undefined) {
   const name = title?.trim() || 'Barkpark Studio'
   const initials = name.split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w) && !/^studio$/i.test(w)).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'B'
   return {name, initials: name === 'Barkpark Studio' ? 'B' : initials}
+}
+
+/**
+ * J65: the config's input for the field at `path` in a `type` document: keyed as conditions
+ * are, with array items left out (`post.links.title` for `links[_key=="a"].title`), else by
+ * the exact path.
+ */
+export function inputFor<T>(inputs: Record<string, T> | undefined, type: string, path: string): T | undefined {
+  if (!inputs) return undefined
+  return inputs[conditionKey(type, path)] ?? inputs[`${type}.${path}`]
 }

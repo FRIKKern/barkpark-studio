@@ -49,6 +49,7 @@ import {modKey, useTip} from './Tip'
 import {intlTag, t as tBrowser, useLocale, useT} from '../lib/i18n'
 import {hasList, listOptions} from '../lib/list-options'
 import studio from '../studio.config'
+import {inputFor} from '../lib/plugins'
 
 // Field rendering for the document form: one component per Barkpark field type.
 // S4a: the editor's bundle loads with the first Portable Text field.
@@ -398,10 +399,10 @@ function InlineDiff({before, after, multiline, children}: {before: unknown; afte
   )
 }
 
-/** J65: the studio config's input for this `type.path` (it can render the default), else the default. */
+/** J65: the studio config's input for this field, array items included (it can render the default), else the default. */
 function CustomOrDefault(props: FieldProps) {
   const type = useContext(DocTypeContext)
-  const Custom = type ? studio.form?.inputs?.[`${type}.${props.path}`] : undefined
+  const Custom = type ? inputFor(studio.form?.inputs, type, props.path) : undefined
   if (!Custom) return <FieldInput {...props} />
   return <Custom field={props.field} path={props.path} value={props.value} onChange={props.onChange} readOnly={props.readOnly} renderDefault={() => <FieldInput {...props} />} />
 }
