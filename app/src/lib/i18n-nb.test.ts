@@ -3,6 +3,19 @@ import assert from 'node:assert/strict'
 import structure from '../i18n/nb/structure.ts'
 import presentation from '../i18n/nb/presentation.ts'
 import fields from '../i18n/nb/fields.ts'
+import access from '../i18n/nb/access.ts'
+import barkpark from '../i18n/nb/barkpark.ts'
+import bulk from '../i18n/nb/bulk.ts'
+import dashboard from '../i18n/nb/dashboard.ts'
+import document from '../i18n/nb/document.ts'
+import media from '../i18n/nb/media.ts'
+import members from '../i18n/nb/members.ts'
+import search from '../i18n/nb/search.ts'
+import tasks from '../i18n/nb/tasks.ts'
+import translations from '../i18n/nb/translations.ts'
+
+// i18n/nb.ts's merge, in its order (a later file wins a key).
+const NB: Record<string, string> = {...structure, ...document, ...fields, ...search, ...media, ...presentation, ...tasks, ...translations, ...dashboard, ...bulk, ...access, ...members, ...barkpark}
 
 // B01: the navbar's tool names in an nb-NO workspace read as LiveView's (Struktur, not Structure).
 test('nb-NO tool names', () => {
@@ -23,4 +36,10 @@ test("nb-NO: the date picker's month and day names are Sanity's", () => {
   assert.equal(fields['calendar month\u0004December'], 'Desember')
   assert.equal(fields['calendar day\u0004Mon'], 'Man')
   assert.equal(fields['calendar day\u0004Sun'], 'Søn')
+})
+
+// Diagnostics' browser row is the network (Tilkoblet); the Members widget's dot is a person signed in (Pålogget).
+test('nb-NO: Online reads Tilkoblet in Diagnostics, Pålogget on a member', () => {
+  assert.equal(NB['Online'], 'Tilkoblet')
+  assert.equal(NB['member\u0004Online'], 'Pålogget')
 })

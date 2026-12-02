@@ -38,7 +38,8 @@ export default {
   '{online} of {total} online': '{online} av {total} pålogget',
   '{total} members': '{total} medlemmer',
   "This studio's token may not list the workspace's members.": 'Dette studioets token har ikke lov til å liste arbeidsområdets medlemmer.',
-  'Online': 'Pålogget',
+  // A member's dot: signed in. Diagnostics' browser row says the network is up (Tilkoblet, nb/structure).
+  'member\u0004Online': 'Pålogget',
   'you': 'deg',
   'and {count} more': 'og {count} til',
   'Studio': 'Studio',
