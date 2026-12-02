@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import type {Field, Schema} from './data.ts'
-import {isObjectMembers, isReferenceMembers, memberChoices, memberFor, memberName, memberPreview, membersOf, mergedReference, newMemberItem, referenceHeads} from './array-members.ts'
+import {checkboxChoices, isObjectMembers, isReferenceMembers, memberChoices, memberFor, memberName, memberPreview, membersOf, mergedReference, newMemberItem, numberItems, primitiveEditor, referenceHeads} from './array-members.ts'
 
 // A made-up page builder: an array whose `of` lists two named object types, as Barkpark
 // serves it (each member expanded, with `namedType`).
@@ -79,4 +79,36 @@ test('an item preview reads through a reference field only, not through an objec
   }
   assert.deepEqual(referenceHeads(section, ['styling.theme', 'cta.text', 'tiles.0.image', 'heading']), [])
   assert.deepEqual(referenceHeads(section, ['linkedDocument.title', 'styling.theme', 'linkedDocument']), ['linkedDocument'])
+})
+
+// Sanity's array of primitives: every plain member gets rows of its own input, not read-only chips.
+test('array of primitives: each plain member type picks its editor', () => {
+  const arr = (type: string, options?: Field['options']): Pick<Field, 'of' | 'options'> => ({of: {name: type, type}, options})
+  assert.equal(primitiveEditor(arr('string')), 'strings')
+  assert.equal(primitiveEditor(arr('text')), 'strings')
+  assert.equal(primitiveEditor(arr('string', {layout: 'tags'})), 'tags')
+  assert.equal(primitiveEditor(arr('number')), 'numbers')
+  assert.equal(primitiveEditor(arr('integer')), 'numbers')
+  assert.equal(primitiveEditor(arr('float')), 'numbers')
+  assert.equal(primitiveEditor(arr('url')), 'urls')
+  assert.equal(primitiveEditor(arr('email')), 'emails')
+  // options.list: checkboxes, for numbers as for strings (not for text, as before).
+  assert.equal(primitiveEditor(arr('string', {list: ['a', 'b']})), 'checkboxes')
+  assert.equal(primitiveEditor(arr('number', {list: [1, 2]})), 'checkboxes')
+  assert.equal(primitiveEditor(arr('text', {list: ['a']})), 'strings')
+  // Objects, references and an array with no member are another input's.
+  assert.equal(primitiveEditor(arr('composite')), undefined)
+  assert.equal(primitiveEditor(arr('reference')), undefined)
+  assert.equal(primitiveEditor({}), undefined)
+})
+
+test('array of numbers: choices and items stay numbers', () => {
+  assert.deepEqual(checkboxChoices([1, {value: 2, title: 'Two'}, 'x', {title: 'no value'}, null]), [
+    {value: 1, title: '1'},
+    {value: 2, title: 'Two'},
+    {value: 'x', title: 'x'},
+  ])
+  // A stored "6" (an import) reads as 6; a typed number stays a number; a blank row stays blank.
+  assert.deepEqual(numberItems([1, '6', 2.5, undefined, 'abc', '']), [1, 6, 2.5, undefined, undefined, undefined])
+  assert.deepEqual(numberItems(undefined), [])
 })

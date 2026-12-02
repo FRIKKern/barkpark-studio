@@ -69,3 +69,39 @@ export function referenceHeads(member: Pick<Field, 'fields'>, paths: string[]): 
   const heads = [...new Set(paths.map((p) => p.split('.')[0]!))]
   return heads.filter((name) => member.fields?.find((f) => f.name === name)?.type === 'reference')
 }
+
+/**
+ * Which editor an array of one plain member gets, as Sanity's array of primitives: checkboxes
+ * when `options.list` is set (strings or numbers), Sanity's tags layout for strings, else
+ * sortable rows of the member's own input. Undefined: not a plain member (another input's).
+ */
+export type PrimitiveEditor = 'checkboxes' | 'tags' | 'strings' | 'numbers' | 'urls' | 'emails'
+const NUMBER_TYPES = ['number', 'integer', 'float']
+export function primitiveEditor(field: Pick<Field, 'of' | 'options'>): PrimitiveEditor | undefined {
+  const type = (field.of as Field | undefined)?.type
+  const options = Array.isArray(field.options) ? undefined : field.options
+  const text = type === 'string' || type === 'text'
+  const number = !!type && NUMBER_TYPES.includes(type)
+  if ((type === 'string' || number) && Array.isArray(options?.list)) return 'checkboxes'
+  if (text) return options?.layout === 'tags' ? 'tags' : 'strings'
+  if (number) return 'numbers'
+  if (type === 'url') return 'urls'
+  if (type === 'email') return 'emails'
+  return undefined
+}
+
+/** A list's choices as checkboxes: bare values or {value, title}, each value kept as the list holds it (6, never "6"). */
+export function checkboxChoices(list: unknown[]): {value: string | number; title: string}[] {
+  return list.flatMap((c) => {
+    if (typeof c === 'string' || typeof c === 'number') return [{value: c, title: String(c)}]
+    const o = c as {value?: unknown; title?: unknown} | null
+    if (!o || (typeof o.value !== 'string' && typeof o.value !== 'number')) return []
+    return [{value: o.value, title: typeof o.title === 'string' ? o.title : String(o.value)}]
+  })
+}
+
+/** A number array's items as numbers: a stored "6" (an import) reads as 6; anything else not a number is an empty row. */
+export function numberItems(value: unknown): (number | undefined)[] {
+  if (!Array.isArray(value)) return []
+  return value.map((v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined))
+}

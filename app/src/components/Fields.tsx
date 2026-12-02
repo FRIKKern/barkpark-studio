@@ -24,9 +24,9 @@ import {toast} from './Toasts'
 import {BlockPresence, FieldPresence} from './Presence'
 import {FieldZone} from './FieldZone'
 import {DateTimeInput, type DateOptions} from './DateTimeInput'
-import {StringArrayInput, TagsInput} from './ArrayInputs'
+import {PrimitiveArrayInput, StringArrayInput, TagsInput} from './ArrayInputs'
 import {ObjectArrayInput} from './ObjectArrayInput'
-import {isObjectMembers, isReferenceMembers, membersOf, mergedReference} from '../lib/array-members'
+import {checkboxChoices, isObjectMembers, isReferenceMembers, membersOf, mergedReference, primitiveEditor} from '../lib/array-members'
 import {RefArrayInput} from './RefArrayInput'
 import {ColorInput, LocalizedTextInput, ReadOnlyJson, SourceView} from './NativeInputs'
 import {CodelistInput} from './CodelistInput'
@@ -638,15 +638,23 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       // Several reference members: one reference to all their types, drawn by RefArrayInput (task-3324220d080ea394).
       if (isReferenceMembers(members)) field = {...field, of: mergedReference(members)}
       if (field.of?.type === 'reference') return <RefArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} openRef={openRef} />
-      // Sanity: an array of strings with `options.list` is a set of checkboxes (a grid with layout 'grid').
-      const choices = !Array.isArray(field.options) && Array.isArray(field.options?.list) ? (field.options.list as (string | {value: string; title?: string})[]) : undefined
-      if (field.of?.type === 'string' && choices) return <CheckboxList id={path} choices={choices} grid={(!Array.isArray(field.options) && field.options?.layout === 'grid') || field.layout === 'grid'} value={items} onChange={onChange} readOnly={readOnly} />
-      if (field.of?.type === 'string' || field.of?.type === 'text')
-        return (field.options as {layout?: string} | undefined)?.layout === 'tags' ? (
-          <TagsInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
-        ) : (
-          <StringArrayInput id={path} value={value} onChange={onChange} readOnly={readOnly} options={field.options} max={maxItems(field.validation)} />
-        )
+      // Sanity's array of primitives (lib/array-members.ts primitiveEditor): checkboxes with
+      // `options.list` (strings or numbers), else rows of the member's own input.
+      const arrayProps = {id: path, value, onChange, readOnly, options: field.options, max: maxItems(field.validation)}
+      switch (primitiveEditor(field)) {
+        case 'checkboxes':
+          return <CheckboxList id={path} choices={checkboxChoices((field.options as {list: unknown[]}).list)} grid={(field.options as {layout?: string}).layout === 'grid' || field.layout === 'grid'} value={items} onChange={onChange} readOnly={readOnly} />
+        case 'tags':
+          return <TagsInput {...arrayProps} />
+        case 'strings':
+          return <StringArrayInput {...arrayProps} />
+        case 'numbers':
+          return <PrimitiveArrayInput {...arrayProps} kind={field.of?.type === 'integer' ? 'integer' : 'number'} sig={signature(field)} />
+        case 'urls':
+          return <PrimitiveArrayInput {...arrayProps} kind="url" sig={signature(field)} />
+        case 'emails':
+          return <PrimitiveArrayInput {...arrayProps} kind="email" sig={signature(field)} />
+      }
       if (field.of?.type === 'composite' || field.of?.type === 'image') return <ObjectArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} openRef={openRef} />
       return (
         <div className="tags" id={path}>
@@ -838,19 +846,18 @@ export function Fieldset({path, fieldset, children}: {path: string; fieldset: Fi
   )
 }
 
-/** An array of strings picked from a list: one checkbox each (Sanity's), in a row of three with layout 'grid'. */
-function CheckboxList({id, choices, grid, value, onChange, readOnly}: {id: string; choices: (string | {value: string; title?: string})[]; grid: boolean; value: unknown[]; onChange: (v: unknown) => void; readOnly?: boolean}) {
-  const opts = choices.map((c) => (typeof c === 'string' ? {value: c, title: c} : {value: c.value, title: c.title ?? c.value}))
+/** An array of strings or numbers picked from a list: one checkbox each (Sanity's), in a row of three with layout 'grid'. Values go out as the list holds them. */
+function CheckboxList({id, choices: opts, grid, value, onChange, readOnly}: {id: string; choices: {value: string | number; title: string}[]; grid: boolean; value: unknown[]; onChange: (v: unknown) => void; readOnly?: boolean}) {
   const set = new Set(value.map(String))
-  const toggle = (v: string, on: boolean) => {
-    const next = opts.map((o) => o.value).filter((o) => (o === v ? on : set.has(o)))
+  const toggle = (v: string | number, on: boolean) => {
+    const next = opts.map((o) => o.value).filter((o) => (o === v ? on : set.has(String(o))))
     onChange(next.length ? next : undefined)
   }
   return (
     <div className="checkbox-list" id={id} role="group" data-grid={grid || undefined}>
       {opts.map((o) => (
-        <label key={o.value} className="checkbox-item">
-          <input type="checkbox" className="checkbox" checked={set.has(o.value)} disabled={readOnly} onChange={(e) => toggle(o.value, e.target.checked)} />
+        <label key={String(o.value)} className="checkbox-item">
+          <input type="checkbox" className="checkbox" checked={set.has(String(o.value))} disabled={readOnly} onChange={(e) => toggle(o.value, e.target.checked)} />
           <span>{o.title}</span>
         </label>
       ))}
@@ -912,7 +919,7 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
 }
 
 /** Keeps what the user typed ("1.", "-") while the stored value stays a number. */
-function NumberInput({id, value, onChange, integer}: {id: string; value: number | undefined; onChange: (v: unknown) => void; integer?: boolean}) {
+export function NumberInput({id, value, onChange, integer, label, readOnly}: {id: string; value: number | undefined; onChange: (v: unknown) => void; integer?: boolean; label?: string; readOnly?: boolean}) {
   const [text, setText] = useState<string | null>(null)
   // The studio's language decides the decimal separator (lib/number.ts): "1,5" is 1.5 in nb;
   // in English "1,500" is not a number, so the field is unset and keeps what was typed.
@@ -943,6 +950,8 @@ function NumberInput({id, value, onChange, integer}: {id: string; value: number 
       className="input"
       // The phone's number pad: digits only for integers.
       inputMode={integer ? 'numeric' : 'decimal'}
+      aria-label={label}
+      readOnly={readOnly}
       value={shown}
       aria-invalid={notNumber || undefined}
       onChange={(e) => {

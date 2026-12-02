@@ -2,7 +2,8 @@ import {useRef, useState} from 'react'
 import {copyItem} from '../lib/clipboard'
 import {Close as CloseIcon} from './icons'
 import {SortableRows} from './SortableRows'
-import {TextInput} from './Fields'
+import {NumberInput, TextInput} from './Fields'
+import {numberItems} from '../lib/array-members'
 import {useT} from '../lib/i18n'
 import {sent, settle, shown, type Pending} from '../lib/pending-list'
 
@@ -83,6 +84,45 @@ export function StringArrayInput({id, value, onChange, readOnly, options, max}: 
       // was put back to its last drawn value after every key (React's controlled input), so
       // keys typed faster than the list redrew were lost ("two-A-yz--23" for "two-by-A-x-y-z-1-2-3").
       renderItem={(v, i) => <TextInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={v} readOnly={readOnly} onChange={(x) => onChange(items.map((y, j) => (j === i ? x : y)))} />}
+    />
+  )
+}
+
+/**
+ * Arrays of numbers, urls or emails: Sanity's array of primitives gives them the rows strings
+ * have, each row that type's own input (a number stays a number). Like strings, no _key.
+ */
+export function PrimitiveArrayInput({id, kind, sig, value, onChange, readOnly, options, max}: Props & {kind: 'number' | 'integer' | 'url' | 'email'; /** The array's clipboard signature (lib/clipboard.ts). */ sig: string}) {
+  const t = useT()
+  const number = kind === 'number' || kind === 'integer'
+  const items: (string | number | undefined)[] = number ? numberItems(value) : list(value)
+  const set = (i: number, x: unknown) => onChange(items.map((y, j) => (j === i ? x : y)))
+  return (
+    <SortableRows
+      id={id}
+      items={items}
+      onChange={onChange}
+      readOnly={readOnly}
+      options={options}
+      max={max}
+      blank={() => (number ? undefined : '')}
+      onAdded={(i) => {
+        let frames = 10
+        const focus = () => {
+          const el = document.getElementById(`${id}[${i}]`)
+          if (el) el.focus()
+          else if (frames-- > 0) requestAnimationFrame(focus)
+        }
+        requestAnimationFrame(focus)
+      }}
+      onCopy={(v, i) => copyItem(id, i, sig, v)}
+      renderItem={(v, i) =>
+        number ? (
+          <NumberInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={v as number | undefined} integer={kind === 'integer'} readOnly={readOnly} onChange={(x) => set(i, x)} />
+        ) : (
+          <TextInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} kind={kind === 'url' ? 'url' : 'email'} value={String(v ?? '')} readOnly={readOnly} onChange={(x) => set(i, x)} />
+        )
+      }
     />
   )
 }
