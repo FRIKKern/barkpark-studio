@@ -7,7 +7,7 @@
 // Nothing is stored for the log: it is read back from the task document's own revisions,
 // as Sanity reads its transaction log (trackFieldChanges, groupChanges).
 
-import type {Thread} from './comment-threads'
+import {mentionsIn, type Thread} from './comment-threads.ts'
 
 export const TASK_TYPE = 'studioTask'
 /** `draft`: started and not created yet; only its author is sent it (lib/tasks.ts). */
@@ -39,6 +39,12 @@ export type TaskInput = {
 
 /** The creator, the assignee, whoever changes or comments, whoever is mentioned: once each. */
 export const followers = (...emails: (string | null | undefined)[]) => [...new Set(emails.filter((e): e is string => !!e))]
+
+/**
+ * Who a task's own fields make followers (Sanity's: the creator or whoever changes it, the
+ * assignee, and everyone its description mentions, as a comment's mentions follow it).
+ */
+export const taskFollowers = (me: string | null | undefined, assignee: string | null | undefined, description: string | null | undefined) => followers(me, assignee, ...mentionsIn(description ?? ''))
 
 /**
  * A change to a task that depends on what it holds now (its followers): read it, write the

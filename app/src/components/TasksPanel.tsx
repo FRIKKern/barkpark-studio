@@ -14,7 +14,7 @@ import {DialogBox, MenuPopover} from './FocusScopes'
 import {DateTimeInput} from './DateTimeInput'
 import {Add, CheckmarkCircle, ChevronDown, ChevronLeft, ChevronRight, Close, DocumentIcon, Ellipsis, UserIcon} from './icons'
 import {usePrimed} from '../lib/prime'
-import {AssigneeField, DATE_HINT, Header, TargetField, TargetTitle} from './TaskFields'
+import {AssigneeField, DATE_HINT, DescriptionBox, Header, TargetField, TargetTitle} from './TaskFields'
 import {CreateTask} from './TaskCreate'
 import {TaskActivity} from './TaskActivity'
 
@@ -387,15 +387,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
                   onBlur={() => void saveBoxes()}
                 />
               </div>
-              <textarea
-                className="input task-description"
-                rows={6}
-                placeholder={t('Add description')}
-                aria-label={t('Add description')}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                onBlur={() => void saveBoxes()}
-              />
+              <DescriptionBox rows={6} value={description} onChange={setDescription} onBlur={() => void saveBoxes()} />
               <label className="task-label">{t('Target')}</label>
               <TargetField target={task.target ? {id: task.target._ref, type: task.targetType ?? ''} : null} onChange={(next) => void save({target: next})} open />
               <label className="task-label" htmlFor={`${ids}-assignee`}>
