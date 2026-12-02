@@ -49,7 +49,7 @@ export function IncomingReferences({id, panes, index, onClose}: {id: string; pan
     <aside className="inspector incoming" aria-label={t('Incoming references')}>
       <header>
         <h2>{t('Incoming references')}</h2>
-        <button type="button" className="icon-btn" aria-label={t('Close incoming references')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('Close incoming references')} data-tip={t('Close incoming references')} onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
