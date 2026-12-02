@@ -1355,6 +1355,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
       <>
       <span className="publish-tip" {...(publishReason ? {} : publishTip.anchor)}>
       <button
+        type="button"
         className="publish"
         disabled={!canPublish || !doc._draft || isPristine(doc, state) || (state !== 'saved' && state !== 'saving') || publishing || blocked > 0 || validating}
         aria-busy={validating || undefined}
@@ -1614,7 +1615,7 @@ function PublishedFooter({doc, single}: {doc: Doc; single: boolean}) {
       </div>
       {/* B13: a singleton is never unpublished (it keeps Publish, Discard and Restore). */}
       {!single && (
-        <button className="publish danger" disabled={!canPublish || none} title={unpublishReason} onClick={() => setConfirm(true)}>
+        <button type="button" className="publish danger" disabled={!canPublish || none} title={unpublishReason} onClick={() => setConfirm(true)}>
           <UnpublishIcon />
           {t('Unpublish')}
         </button>
