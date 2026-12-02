@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {dashboardEnabled, DEFAULT_WIDGETS, docRows, draftsToCheck, dueState, memberRows, membersRefused, openTasks, orderExpr, quietRead, replayFrames, resolveWidgets, taskFrameKind, upcoming, withFrame, withoutFrame, withTaskFrame, type RowsKind, type WidgetConfig} from './dashboard.ts'
+import {dashboardEnabled, DEFAULT_WIDGETS, docRows, draftsToCheck, dueFlag, dueState, localDay, memberRows, membersRefused, openTasks, orderExpr, quietRead, replayFrames, resolveWidgets, taskFrameKind, upcoming, withFrame, withoutFrame, withTaskFrame, type RowsKind, type WidgetConfig} from './dashboard.ts'
 import type {Doc} from './data.ts'
 import type {Task} from './tasks.ts'
 
@@ -210,6 +210,18 @@ test('My tasks: open tasks assigned to me, the soonest deadline first; shared si
   assert.deepEqual(openTasks(tasks, 'me@x.io', 2), {rows: [tasks[2], tasks[0]], total: 3})
   assert.deepEqual(openTasks(tasks, null, 9).rows.map((x) => x._id), ['theirs', 'soon', 'late', 'none'])
   assert.deepEqual([dueState('2026-11-14', '2026-11-15'), dueState('2026-11-15', '2026-11-15'), dueState('2026-11-16', '2026-11-15'), dueState(null, '2026-11-15')], ['overdue', 'today', 'later', 'none'])
+})
+
+test('Tasks sidebar row: an open task due yesterday or today is flagged, a later one is not, a done one never', () => {
+  const today = '2026-11-15'
+  assert.equal(dueFlag(task('late', {dueAt: '2026-11-14'}), today), 'overdue')
+  assert.equal(dueFlag(task('now', {dueAt: '2026-11-15'}), today), 'today')
+  assert.equal(dueFlag(task('soon', {dueAt: '2026-11-16'}), today), undefined)
+  assert.equal(dueFlag(task('none', {}), today), undefined)
+  assert.equal(dueFlag(task('done late', {dueAt: '2026-11-14', state: 'done'}), today), undefined)
+  assert.equal(dueFlag(task('done today', {dueAt: '2026-11-15', state: 'done'}), today), undefined)
+  // The editor's own day, not UTC's: 00:30 local on 1 Feb is still 1 Feb.
+  assert.equal(localDay(new Date(2026, 1, 1, 0, 30)), '2026-02-01')
 })
 
 test('Scheduled: what is still to run, the soonest first', () => {

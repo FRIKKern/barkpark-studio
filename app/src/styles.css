@@ -3345,6 +3345,9 @@ body[data-tasks-open] .panes, body[data-tasks-open] .vision, body[data-tasks-ope
 .task-title { font: inherit; font-weight: 500; text-align: left; padding: 0; border: 0; background: none; color: var(--fg-strong); cursor: pointer; }
 .task-row[data-done] .task-title { color: var(--muted); text-decoration: line-through; }
 .task-meta { display: flex; gap: 8px; font-size: 12px; }
+/* A deadline overdue or due today (never once done): the dashboard's .dash-due tone. */
+.task-due { flex: none; white-space: nowrap; }
+.task-due:is([data-due='overdue'], [data-due='today']) { color: var(--danger-text); font-weight: 500; }
 .task-status { flex: none; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 50%; }
 .task-status:hover { color: var(--fg-strong); }
 .task-status[data-done] { color: var(--positive-fg); }

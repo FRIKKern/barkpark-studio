@@ -266,6 +266,19 @@ export function openTasks(tasks: Task[], me: string | null | undefined, limit: n
 /** A task's deadline against today (`yyyy-mm-dd`, the editor's own day). */
 export const dueState = (dueAt: string | null | undefined, today: string): 'none' | 'overdue' | 'today' | 'later' => (!dueAt ? 'none' : dueAt < today ? 'overdue' : dueAt === today ? 'today' : 'later')
 
+/** The editor's own day, `yyyy-mm-dd`, for dueState (a deadline is a date, not a moment). */
+export const localDay = (now = new Date()) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+
+/**
+ * A task row's deadline flag in the Tasks sidebar (Sanity's due badge, critical once passed):
+ * overdue or due today, else none. A done task is never flagged, however late.
+ */
+export const dueFlag = (task: Pick<Task, 'dueAt' | 'state'>, today: string): 'overdue' | 'today' | undefined => {
+  if (task.state === 'done') return undefined
+  const due = dueState(task.dueAt, today)
+  return due === 'overdue' || due === 'today' ? due : undefined
+}
+
 /** The schedules still to run, the soonest first. */
 export function upcoming(schedules: Schedule[], limit: number): {rows: Schedule[]; total: number} {
   const pending = schedules.filter((s) => s.status === 'scheduled').sort((a, b) => a.publishAt.localeCompare(b.publishAt))
