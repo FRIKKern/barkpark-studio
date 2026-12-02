@@ -1,6 +1,8 @@
 import {createFileRoute, notFound} from '@tanstack/react-router'
 import {requireEditor} from '../lib/structure-route'
 import {Navbar} from '../components/Navbar'
+import {ToolBoundary} from '../components/PaneError'
+import type {Tool} from '../lib/plugins'
 import studio from '../studio.config'
 import {studioName} from '../lib/studio-name'
 
@@ -17,11 +19,21 @@ export const Route = createFileRoute('/$tool')({
 })
 
 function ToolPage() {
-  const Tool = toolOf(Route.useParams().tool)!.component
+  const tool = toolOf(Route.useParams().tool)!
+  // J65: a tool that throws shows its own card under the navbar; the navbar stays, as Sanity's.
   return (
     <>
       <Navbar />
-      <Tool />
+      <ToolBoundary tool={tool}>
+        <ToolBody tool={tool} />
+      </ToolBoundary>
     </>
   )
+}
+
+function ToolBody({tool}: {tool: Tool}) {
+  // e2e probe (J65): this tool throws while rendering, as a plugin bug would.
+  if ((globalThis as {__crashTool?: string}).__crashTool === tool.name) throw new Error(`e2e probe: ${tool.name} crashed`)
+  const Component = tool.component
+  return <Component />
 }
