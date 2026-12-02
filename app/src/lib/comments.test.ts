@@ -58,3 +58,10 @@ test('inline comments: open threads on a span paint, live Points win, moved and 
   assert.deepEqual(rangeMoves(more, 'body', [{id: 'b', ...sel(12)}], new Set(['a', 'b'])), [{id: 'a', selection: null}, {id: 'b', selection: sel(12)}])
   assert.deepEqual(rangeMoves(more, 'body', [{id: 'a', ...sel(0)}, {id: 'b', ...sel(10)}], new Set(['a', 'b'])), [])
 })
+
+test("reactions: a shortName outside Sanity's six is refused", async () => {
+  const {toggleReaction} = await import('./comment-threads.ts')
+  assert.deepEqual(toggleReaction([], ':poop:', 'a@x'), [])
+  const mine = toggleReaction([], ':heart:', 'a@x', 't1')
+  assert.equal(toggleReaction(mine, '<b>x</b>', 'a@x', 't2'), mine)
+})
