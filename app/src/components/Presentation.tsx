@@ -3,7 +3,9 @@ import {useNavigate} from '@tanstack/react-router'
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query'
 import {mintPreviewTokens, mintShare, revokeShares, shareState} from '../lib/preview-links'
 import {toast} from './Toasts'
-import {useT} from '../lib/i18n'
+import {intlTag, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
+import {useNow, useZone} from '../lib/now'
+import {linkExpiry} from '../lib/share-expiry'
 import {deskQuery, docQuery, listQuery, previewTitle, schemaOf, schemasQuery} from '../lib/data'
 import type {Pane} from '../lib/panes'
 import type {MainDocument} from '../lib/plugins'
@@ -533,6 +535,13 @@ function ShareMenu({doc, pageUrl}: {doc: {type: string; id: string} | null; page
   const active = !state?.allowed ? [] : state.listed ? state.active : mine?.expiresAt && Date.parse(mine.expiresAt) > Date.now() ? [{id: mine.id, expiresAt: mine.expiresAt}] : []
   const token = mine && active.some((l) => l.id === mine.id) ? mine.token : null
   const on = active.length > 0
+  // The link this browser made (the QR's), else the one that lasts longest: when it stops working.
+  const until = active.find((l) => l.id === mine?.id)?.expiresAt ?? active.reduce<string | undefined>((last, l) => (!last || l.expiresAt > last ? l.expiresAt : last), undefined)
+  const locale = useLocale()
+  const workspaceZone = useWorkspaceZone()
+  const browserZone = useZone()
+  useNow() // a render every 30 s keeps the time left current
+  const expiry = on && until ? linkExpiry(until, t, intlTag(locale), Date.now(), workspaceZone ?? browserZone) : null
   const url = token ? `${pageUrl}${pageUrl.includes('?') ? '&' : '?'}bp-share=${token}` : null
   useEffect(() => {
     if (!url) return setQr(null)
@@ -581,6 +590,7 @@ function ShareMenu({doc, pageUrl}: {doc: {type: string; id: string} | null; page
               <small>{t('with anyone who has the link')}</small>
             </span>
           </label>
+          {expiry && <p className="share-why share-expiry">{expiry}</p>}
           {(why || error) && (
             <p className="share-why" role={error ? 'alert' : undefined}>
               {error ?? why}
