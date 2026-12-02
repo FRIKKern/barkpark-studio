@@ -5,7 +5,8 @@ import {deleteTask, tasksQuery, updateTask, type Task, type TaskState} from '../
 import {boxSaves, boxShows, duplicateOf} from '../lib/task-activity'
 import {showTasks, useActiveDocument, useTasksView, type TasksTab} from '../lib/tasks-ui'
 import {meQuery, useCanWrite} from '../lib/session'
-import {useLocale, useT} from '../lib/i18n'
+import {intlTag, useLocale, useT} from '../lib/i18n'
+import {dueFlag, localDay} from '../lib/dashboard'
 import {useLive} from '../lib/live'
 import {toast} from './Toasts'
 import {unsavedElsewhere} from '../lib/edits'
@@ -180,6 +181,11 @@ function StatusToggle({task, box = false}: {task: Task; box?: boolean}) {
 function TaskRow({task, list, primed}: {task: Task; list: string[]; primed: (id: string) => boolean}) {
   const t = useT()
   const locale = useLocale()
+  // The deadline as Sanity's due badge: overdue or due today in the critical tone (never once
+  // done), the full date in its tooltip.
+  const due = task.dueAt ? new Date(`${task.dueAt}T00:00:00`) : null
+  const flag = dueFlag(task, localDay())
+  const long = due ? due.toLocaleDateString(intlTag(locale), {dateStyle: 'full'}) : ''
   return (
     <li className="task-row" data-done={task.state === 'done' || undefined}>
       <StatusToggle task={task} box />
@@ -194,7 +200,11 @@ function TaskRow({task, list, primed}: {task: Task; list: string[]; primed: (id:
               <TargetTitle id={task.target._ref} primed={primed(task.target._ref)} />
             </span>
           )}
-          {task.dueAt && <span>{new Date(`${task.dueAt}T00:00:00`).toLocaleDateString(locale === 'nb-NO' ? 'nb-NO' : 'en-US', {month: 'short', day: 'numeric'})}</span>}
+          {due && (
+            <span className="task-due" data-due={flag} data-tip={flag === 'overdue' ? t('Overdue: {date}', {date: long}) : t('Due {date}', {date: long})}>
+              {due.toLocaleDateString(intlTag(locale), {month: 'short', day: 'numeric'})}
+            </span>
+          )}
         </span>
       </div>
       {task.assignee ? (
