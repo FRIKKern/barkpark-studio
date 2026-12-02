@@ -5,6 +5,7 @@ import type {CustomRule} from './custom-rules'
 import type {IncomingInput} from './incoming-refs'
 import type {DashboardConfig} from './dashboard'
 import type {FieldConditions} from './conditions'
+import type {LocationsResult} from './location-banner'
 
 // J65, the plugin surface, after Sanity's: a studio config names extra tools,
 // custom field inputs, document actions, document badges and a preview URL.
@@ -41,8 +42,12 @@ export type StudioConfig = {
   presentation?: {
     previewUrl: string
     mainDocuments?: MainDocument[]
-    /** J62: a document's own pages (paths on the site). `undefined`: the type has no pages, no banner. */
-    locations?: (doc: Doc) => {title: string; href: string}[] | undefined
+    /**
+     * J62: a document's own pages (paths on the site). `undefined`: the type has no pages, no banner.
+     * J59: or Sanity's `{locations, message, tone}`: the banner shows `message` in `tone`
+     * (`positive`, `caution`, `critical`) instead of the page count.
+     */
+    locations?: (doc: Doc) => LocationsResult
   }
   form?: {
     /** Keyed `type.path` (`post.excerpt`). */

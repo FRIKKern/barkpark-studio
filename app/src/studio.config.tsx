@@ -63,7 +63,8 @@ export default defineStudio({
     // Its own pages; Barkpark adds the pages of the documents that reference it.
     locations: (doc) => {
       const slug = typeof doc.slug === 'string' ? doc.slug : (doc.slug as {current?: string} | undefined)?.current
-      if (doc._type === 'post') return slug ? [{title: String(doc.title ?? 'Untitled'), href: `/posts/${slug}`}, {title: 'All posts', href: '/'}] : []
+      // J59: Sanity's {locations, message, tone}: a post with no slug says why it has no page.
+      if (doc._type === 'post') return slug ? [{title: String(doc.title ?? 'Untitled'), href: `/posts/${slug}`}, {title: 'All posts', href: '/'}] : {locations: [], message: 'Add a slug to give this post a page', tone: 'caution'}
       if (doc._type === 'author') return [{title: String(doc.name ?? 'Untitled'), href: `/authors/${doc._publishedId}`}]
     },
   },

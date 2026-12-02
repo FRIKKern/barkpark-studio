@@ -3255,6 +3255,12 @@ html[data-theme='dark'] body .bp-slash-menu { --paper-ink-faint: #a89d8e; }
 /* Sanity's toggle fills only under the pointer, open or closed. */
 .locations-toggle:hover:not(:disabled) { background: var(--card-hover); }
 .locations-toggle:disabled { cursor: default; }
+/* J59: the resolver's tone, Sanity's tinted card. */
+.locations-banner[data-tone] { border-color: transparent; }
+.locations-banner[data-tone='positive'] { background: var(--positive-chip-on); color: var(--positive-fg); }
+.locations-banner[data-tone='caution'] { background: var(--caution-card-bg); color: var(--caution-card-fg); }
+.locations-banner[data-tone='critical'] { background: var(--danger-bg); color: var(--danger-fg); }
+.locations-banner[data-tone] .locations-toggle, .locations-banner[data-tone] .locations-chevron { color: inherit; }
 .locations-banner ul { list-style: none; margin: 0 0 -1px; padding: 4px 0 0; display: grid; gap: 4px; } /* opened, the fields 1 px nearer, as Sanity's */
 /* Sanity's location card: 50 px, its 21 px icon 6 px in, the title medium over the path. */
 .locations-banner .location { display: flex; gap: 6px; padding: 7px 6px; border-radius: 3px; color: var(--fg); text-decoration: none; line-height: 19px; }
