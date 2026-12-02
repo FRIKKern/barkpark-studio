@@ -19,7 +19,7 @@ const flat = (text: string) => text.replace(/(^|[\s{(;,])\/\*[\s\S]*?\*\//gm, '$
 const WRITERS: Record<string, string[]> = {
   'lib/edits': ['createDoc', 'draftNew', 'deleteDoc'],
   'lib/templates': ['startNew', 'startFixed'],
-  'lib/translations': ['createTranslation', 'deleteTranslated'],
+  'lib/translations': ['createTranslation', 'deleteTranslated', 'duplicateWithTranslations'],
   'lib/bulk-run': ['runBulkRow'],
 }
 /** Each door and the guards it asks before it makes or deletes, as written there. */
@@ -42,7 +42,7 @@ const DOORS: Record<string, string[]> = {
 /** Importers of a writer that are no door: why only a door reaches them. */
 const PASS_ON: Record<string, string> = {
   'lib/templates.ts': 'startNew: called by the + menus and the intent page, which ask first; startFixed by DocumentPane, which asks offers()',
-  'lib/translations.ts': 'createTranslation, deleteTranslated: called by TranslationsMenu and DeleteDialog',
+  'lib/translations.ts': "createTranslation, deleteTranslated, duplicateWithTranslations: called by TranslationsMenu, DeleteDialog and DocumentPane's copyable",
   'lib/bulk-run.ts': 'runBulkRow: called by BulkDialog',
   'components/BulkDialog.tsx': "opened only with an action BulkBar offered",
   'components/DeleteDialog.tsx': "opened only by DocumentPane's deletable",

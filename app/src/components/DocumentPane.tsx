@@ -42,6 +42,7 @@ import {changedFields} from '../lib/changes'
 import {DeleteDialog} from './DeleteDialog'
 import {offers, opensFixedNew} from '../lib/fixed-documents'
 import {TranslationsMenu} from './TranslationsMenu'
+import {duplicateWithTranslations, groupQuery, translationsIn} from '../lib/translations'
 import {UnpublishDialog} from './UnpublishDialog'
 import {setActiveDocument} from '../lib/tasks-ui'
 import {DocHeaderMenu, DocShareMenu, Keys, openPreview, useAltName} from './DocHeaderMenu'
@@ -512,6 +513,15 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       (err) => toast({tone: 'critical', title: tt('Could not duplicate the document'), description: reasonOf((err as Error).message) ?? (err as Error).message}),
     )
   }
+  // B15: the plugin's Duplicate with translations, offered when this document has linked translations.
+  const groupId = doc?._publishedId ?? pane.id
+  const {data: group} = useQuery({...groupQuery(groupId), enabled: !!schema?.translations})
+  const groupCopyable = !!schema?.translations && !gone && Object.keys(translationsIn(group, groupId)).length > 1
+  const duplicateGroup = (from: Doc) =>
+    void duplicateWithTranslations(qc, from, schema?.initialValues).then(
+      (id) => (navigate({href: panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}])}), toast({title: tt('The document was successfully duplicated')})),
+      (err) => toast({tone: 'critical', title: tt('Could not duplicate the document'), description: reasonOf((err as Error).message) ?? tt((err as Error).message)}),
+    )
   // Keyed by `base`, the pane chain as a string: a new array each render, the same chain.
   // The field it opens from leaves this pane's `path=` (Sanity's Create new does): a reload
   // focused nothing on a filled reference and kept the form from taking focus.
@@ -1044,7 +1054,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         ? doc && <PublishedFooter doc={doc} single={single} />
         : gone
         ? <GoneFooter type={pane.type} id={pane.id} />
-        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} askDelete={askDelete} onReview={() => navigate({href: withParams(panes, index, {inspect: 'review', rev: undefined})})} />}
+        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} onReview={() => navigate({href: withParams(panes, index, {inspect: 'review', rev: undefined})})} />}
       </div>
       {inspecting && !viewingPublished && <ValidationPanel problems={problems} onPick={goTo} onClose={() => void toggleValidation()} />}
       {pane.inspect === INCOMING && <IncomingReferences id={pane.id} panes={panes} index={index} onClose={() => navigate({href: withParams(panes, index, {inspect: undefined})})} />}
@@ -1242,7 +1252,7 @@ function WithCode({text, code}: {text: string; code: string}) {
 }
 
 /** `single` (B13): a singleton keeps Publish, Discard changes and (in History) Restore only. */
-function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, askDelete, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; askDelete: number; onReview: () => void}) {
+function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, onDuplicateGroup, askDelete, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; onDuplicateGroup?: () => void; askDelete: number; onReview: () => void}) {
   const actionsButton = useRef<HTMLButtonElement>(null)
   const t = useT()
   const locale = useLocale()
@@ -1412,6 +1422,13 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
               <button type="button" role="menuitem" className="menu-item" autoFocus disabled={!canWrite} title={createReason} onClick={() => (setMenu(false), onDuplicate())}>
                 <span className="menu-icon-text">
                   <Copy /> {t('Duplicate')}
+                </span>
+              </button>
+            )}
+            {copyable && onDuplicateGroup && (
+              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} title={createReason} onClick={() => (setMenu(false), onDuplicateGroup())}>
+                <span className="menu-icon-text">
+                  <Copy /> {t('Duplicate with translations')}
                 </span>
               </button>
             )}
