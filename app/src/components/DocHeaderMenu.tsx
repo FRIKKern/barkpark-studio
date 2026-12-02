@@ -44,8 +44,9 @@ function useCopyRef(doc: Doc, after: () => void) {
   const scoped = useScopedHref()
   // Runs on a click (browser only): the global translate.
   const put = (text: string, done: string, failed: string) => {
-    void navigator.clipboard
-      ?.writeText(text)
+    // No clipboard API (plain http, some embedded views) throws inside the chain, so it reaches the failure toast.
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
       .then(() => toast({title: tt(done)}))
       .catch(() => toast({tone: 'critical', title: tt(failed)}))
     after()
