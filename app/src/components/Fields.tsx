@@ -36,8 +36,8 @@ import {TableInput} from './TableInput'
 import {isTableField} from '../lib/table-input'
 import {FieldComments} from './Comments'
 import {useStaticCommentHighlights} from './InlineComments'
-import {InvalidValueCard, KeysAlert, RichTextCard, UnsupportedAssetCard} from './BrokenValues'
-import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unsupportedAsset} from '../lib/broken'
+import {InvalidValueCard, KeysAlert, RichTextCard, UnknownFields, UnsupportedAssetCard} from './BrokenValues'
+import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unknownObjectFields, unsupportedAsset} from '../lib/broken'
 import {isOneLine, isPortableTextField, type PtBlock} from '../lib/pt-value'
 import {FileInput, ImageInput, PortableDocEditor} from './DocEditors'
 import {BodyToolbar} from './BodyToolbar'
@@ -658,6 +658,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       if (isTableField(field)) return <TableInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} />
       // Sanity's geopoint is an object of three numbers (no map without its plugin).
       const fields = field.type === 'geopoint' ? GEOPOINT.map((f) => ({...f, title: t(f.title!)})) : (field.fields ?? [])
+      const unknown = unknownObjectFields(fields, value)
       const sub = (f: Field) => (
         <FieldView
           key={f.name}
@@ -683,6 +684,8 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
           <ParentContext.Provider value={(value as Record<string, unknown> | undefined) ?? {}}>
             {inFieldsets(fields, field.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
           </ParentContext.Provider>
+          {/* B14: keys the object holds that its schema lacks, each with Remove field (Sanity's card, at every depth). */}
+          {unknown.length > 0 && shut(<UnknownFields doc={value as Record<string, unknown>} names={unknown} onRemove={(name) => (editPath ? editPath(`${path}.${name}`, undefined) : onChange(orUnset(withField(value as Record<string, unknown>, name, undefined))))} />)}
         </div>
       )
     }

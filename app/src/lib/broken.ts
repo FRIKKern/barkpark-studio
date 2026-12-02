@@ -99,6 +99,19 @@ export function unknownFields(schema: Schema, doc: Record<string, unknown>): str
   return Object.keys(doc).filter((k) => !k.startsWith('_') && !known.has(k) && !SERVER_KEYS.has(k) && doc[k] !== undefined && doc[k] !== null)
 }
 
+/**
+ * B14: keys of an object (an object field, an array item) its fields don't define, as a
+ * Sanity export brought over with a hand-written schema holds them. Sanity's object input
+ * shows them at every depth, each with Remove field. `_` keys and empty values aside; an
+ * object declaring no fields (an item of a type no member names) shows none.
+ */
+export function unknownObjectFields(fields: Field[], value: unknown): string[] {
+  if (!fields.length || !value || typeof value !== 'object' || Array.isArray(value)) return []
+  const known = new Set(fields.map((f) => f.name))
+  const obj = value as Record<string, unknown>
+  return Object.keys(obj).filter((k) => !k.startsWith('_') && !known.has(k) && obj[k] !== undefined && obj[k] !== null)
+}
+
 export type UnsupportedAsset = {reason: 'sanityAsset' | 'foreignRef'; source: string}
 
 /**
