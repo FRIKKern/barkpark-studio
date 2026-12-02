@@ -32,10 +32,13 @@ test('@evidence J54: a seeded file shows name and size; clear; upload a PDF; can
   await expect(field.getByText('fixture-attachment.txt')).toBeVisible()
   await expect(field.getByText('99 Bytes')).toBeVisible()
   await field.screenshot({path: shot(t.name, '1-seeded')})
+  // The name opens the file in a new tab (Barkpark's; Sanity's name is plain text).
+  if (t.name !== 'sanity') await expect(field.getByRole('link', {name: 'fixture-attachment.txt'})).toHaveAttribute('target', '_blank')
 
   // 2. Clear field: the empty drop box.
   await field.getByRole('button', {name: 'Open file options menu'}).click()
   if (t.name === 'sanity') await page.waitForTimeout(400) // its menu animates in
+  if (t.name !== 'sanity') await expect(page.getByRole('menuitem', {name: 'Open in new tab'})).toHaveAttribute('href', /^\/api\/media\//)
   await page.getByRole('menuitem', {name: 'Clear field'}).click()
   await expect(field.getByText('Drag or paste file here')).toBeVisible()
   await field.screenshot({path: shot(t.name, '2-cleared')})

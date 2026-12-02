@@ -3,6 +3,7 @@ import {BinaryDocumentIcon, Ellipsis, ErrorOutline, Search as SearchIcon, Undo, 
 import type {Field} from '../lib/data'
 import {useFileInfo} from '../lib/file-info'
 import {formatBytes} from '../lib/files'
+import {assetUrl} from '../lib/image'
 import {boxOf as box, boxOf, focusIn, holdAct, settleBox, type Act} from '../lib/held-act'
 import {useLocale, useT} from '../lib/i18n'
 
@@ -103,7 +104,14 @@ export function FileBox({id, field, value, readOnly, live, children}: Props) {
               <span className="file-name">{t('File unavailable')}</span>
             ) : (
               <>
-                <span className="file-name">{name ?? '…'}</span>
+                {/* Once its info is here the name opens the file in a new tab, as the menu's Open in new tab. */}
+                {info.data && ref ? (
+                  <a className="file-name" href={assetUrl(ref)} target="_blank" rel="noopener noreferrer" title={t('Open in new tab')}>
+                    {name ?? '…'}
+                  </a>
+                ) : (
+                  <span className="file-name">{name ?? '…'}</span>
+                )}
                 {info.data && <span className="file-size">{formatBytes(info.data.size, locale)}</span>}
               </>
             )}
