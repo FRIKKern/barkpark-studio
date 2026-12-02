@@ -238,12 +238,12 @@ function ago(n: number, unit: Unit, now: Date) {
   return d
 }
 
+// "In the last N days" counts from the current minute, so the query (and its cache key) holds still between renders.
+const thisMinute = () => new Date(Math.floor(Date.now() / 60_000) * 60_000)
 /**
  * The Barkpark filter for one type, or null when a filter names a field this type
  * lacks (Sanity narrows the types to those holding every filtered field).
  */
-// "In the last N days" counts from the current minute, so the query (and its cache key) holds still between renders.
-const thisMinute = () => new Date(Math.floor(Date.now() / 60_000) * 60_000)
 export function toRefFilter(schema: Schema, filters: SearchFilter[], fields: Map<string, FilterField>, now = thisMinute()): QueryRefFilter | null {
   const out: QueryRefFilter = {}
   const own = new Set(schemaFields(schema).map((f) => f.key))
