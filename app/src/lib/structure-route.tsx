@@ -222,7 +222,7 @@ async function ensurePreviewRefs(qc: QueryClient, schemas: Schema[], docs: Doc[]
   })
 }
 
-/** For each [doc, allRefs]: the preview-subtitle ref, and (allRefs) every reference field. */
+/** For each [doc, allRefs]: the preview subtitle's and title's refs, and (allRefs) every reference field. */
 async function ensureRefs(qc: QueryClient, schemas: Schema[], docs: (readonly [Doc, boolean])[]): Promise<Doc[]> {
   // Keyed by the field's target types ("post,author"): an id is looked up in all of them.
   const byType = new Map<string, Set<string>>()
@@ -235,7 +235,7 @@ async function ensureRefs(qc: QueryClient, schemas: Schema[], docs: (readonly [D
   for (const [doc, allRefs] of docs) {
     const schema = schemaOf(schemas, doc._type)
     if (!schema) continue
-    for (const name of previewRefs(schema.listPreview?.subtitle)) {
+    for (const name of previewRefs(schema.listPreview?.subtitle, schema.listPreview?.title)) {
       const f = schema.fields.find((x) => x.name === name)
       want(f, refId(doc[name]))
     }

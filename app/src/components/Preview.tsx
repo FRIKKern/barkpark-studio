@@ -27,10 +27,30 @@ export const RefsPrimed = createContext<(id: string) => boolean>(() => true)
  */
 function useSubtitle(doc: Doc | null | undefined) {
   const {data: schemas = []} = useQuery(schemasQuery)
+  const spec = doc ? schemaOf(schemas, doc._type)?.listPreview?.subtitle : undefined
+  const deref = usePathRefs(doc, spec)
+  const zone = useWorkspaceZone()
+  if (!spec || !doc) return undefined
+  return subtitleOf(spec, doc, deref, zone)
+}
+
+/**
+ * What a preview title reads through (J56): list_preview.title as a path across
+ * references ("author.name"), read and subscribed as the subtitle's are. Returns the
+ * `deref` previewTitle and docTitle take; a row before its reference is in shows the
+ * document's own title or Untitled.
+ */
+export function useTitleRefs(doc: Doc | null | undefined) {
+  const {data: schemas = []} = useQuery(schemasQuery)
+  return usePathRefs(doc, doc ? schemaOf(schemas, doc._type)?.listPreview?.title : undefined)
+}
+
+/** Subscribes to every document `spec`'s paths have crossed in `doc` so far; the `deref` that reads them. */
+function usePathRefs(doc: Doc | null | undefined, spec: PreviewText | undefined) {
+  const {data: schemas = []} = useQuery(schemasQuery)
   const qc = useQueryClient()
   const primed = useContext(RefsPrimed)
   const schema = doc ? schemaOf(schemas, doc._type) : undefined
-  const spec = schema?.listPreview?.subtitle
   const deref = cachedDoc(qc)
   const typed = new Map(
     previewRefs(spec).flatMap((name) => {
@@ -40,10 +60,8 @@ function useSubtitle(doc: Doc | null | undefined) {
     }),
   )
   const ids = spec && doc ? textRefs(spec, doc, deref) : []
-  const zone = useWorkspaceZone()
   useQueries({queries: ids.map((id) => ({...(typed.has(id) ? docQuery(typed.get(id)!, id) : anyDocQuery(id)), enabled: primed(id)}))})
-  if (!spec || !doc) return undefined
-  return subtitleOf(spec, doc, deref, zone)
+  return deref
 }
 
 /** The subtitle from its spec: a field of the doc, or one a reference chain leads to. `zone`: the workspace's, for `|date`. */
@@ -85,9 +103,10 @@ type Sel = {selected: boolean; active?: boolean}
 export const DocPreview = memo(function DocPreview({doc, href, selected, active, testId, badge, extra, iconless}: {doc: Doc | null | undefined; href?: string; testId?: string; badge?: string; extra?: ReactNode; iconless?: boolean} & Sel) {
   const {data: schemas = []} = useQuery(schemasQuery)
   const subtitle = useSubtitle(doc)
+  const titleRefs = useTitleRefs(doc)
   const t = useT()
   const schema = doc ? schemaOf(schemas, doc._type) : undefined
-  const title = doc ? previewTitle(doc, schema, t) : '…'
+  const title = doc ? previewTitle(doc, schema, t, titleRefs) : '…'
   const lang = schema?.translations && languageOf(doc, schema.translations)
   // The schema's list_preview.media: an image field or an image URL shows as the row's
   // thumbnail, like Sanity. A list of paths is tried in order (lib/preview.ts rowMedia).

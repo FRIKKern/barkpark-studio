@@ -1,7 +1,7 @@
 // J56: prepared previews, read the way Sanity's prepare in reference/sanity/schemaTypes/category.ts reads.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {firstMedia, formatPreview, iconPick, loadRefs, mediaRefs, mediaUrl, pathsOf, previewMedia, previewRefs, readPath, rowMedia, textRefs, type IconPick, type PreviewText} from './preview.ts'
+import {firstMedia, formatPreview, iconPick, loadRefs, mediaRefs, mediaUrl, pathsOf, previewMedia, previewRefs, readPath, rowMedia, textRefs, titleText, type IconPick, type PreviewText} from './preview.ts'
 
 const featured: PreviewText = {parts: ['featuredPost.title', 'featuredPost.publishedAt|date'], join: ' · ', empty: 'No featured post'}
 const read = (values: Record<string, unknown>) => (path: string) => values[path]
@@ -346,4 +346,21 @@ test('a when part with valueField shows only when the two fields relate as the o
   const nested: PreviewText = {parts: [{when: {field: 'r.lo', operator: 'lt', valueField: 'r.hi'}, show: {text: 'ordered'}}], empty: 'not'}
   assert.equal(formatPreview(nested, read({'r.lo': 1, 'r.hi': 2})), 'ordered')
   assert.equal(formatPreview(nested, read({'r.lo': 3, 'r.hi': 2})), 'not')
+})
+
+// J56: a list preview title is a path, as the subtitle is: inside the document or through a reference.
+test('a title path reads inside the document and through a reference, else falls back', () => {
+  assert.equal(titleText({_id: 'p1', slug: {current: 'hello-world'}}, 'slug.current'), 'hello-world')
+  const book = {_id: 'b1', author: {_ref: 'a1'}}
+  const deref = (id: string) => (id === 'a1' ? {_id: 'a1', name: 'Ada Lovelace'} : undefined)
+  assert.equal(titleText(book, 'author.name', deref), 'Ada Lovelace')
+  // The reference the title crosses is the one a row (or a list's batch) reads first.
+  assert.deepEqual(textRefs('author.name', book), ['a1'])
+  // Not loaded yet, or no such field: the document's own title, then its name, then nothing.
+  assert.equal(titleText(book, 'author.name'), undefined)
+  assert.equal(titleText({...book, name: 'Notes'}, 'author.name'), 'Notes')
+  assert.equal(titleText({title: 'Own'}, 'headline'), 'Own')
+  assert.equal(titleText({headline: ''}, 'headline'), undefined)
+  assert.equal(titleText({author: {_ref: 'a1'}}, 'author.name', () => ({name: ''})), undefined)
+  assert.equal(titleText(null, 'title'), undefined)
 })

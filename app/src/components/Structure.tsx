@@ -23,7 +23,7 @@ import {DocumentPane, usePrefetchDocPane} from './DocPane'
 import {FocusModeContext, useFocusMode} from './FocusMode'
 import {DeskIcon} from './DeskIcon'
 import {Add, ArrowLeft, ChevronRight, Close, Ellipsis, Search, Sort as SortIcon, Stack, StackCompact, WarningOutline} from './icons'
-import {DocPreview, RefsPrimed} from './Preview'
+import {DocPreview, RefsPrimed, useTitleRefs} from './Preview'
 import {usePrimed} from '../lib/prime'
 import {mediaRefs, textRefs} from '../lib/preview'
 import {BulkBar} from './BulkBar'
@@ -330,11 +330,13 @@ function usePaneTitle(pane: Pane) {
   const doc = published ? (live === null && draft ? draft : live) : draft
   // J32: a doc someone deleted is "Untitled", as Sanity's (its pane reads this history already).
   const {data: revisions} = useQuery({...historyQuery(type, id), enabled: pane.kind === 'doc' && known && doc === null})
+  // J56: a title path through a reference ("author.name") reads its target.
+  const titleRefs = useTitleRefs(pane.kind === 'doc' ? doc : treeParent)
   if (pane.kind === 'types') return desk?.title ?? t('Content')
   if (pane.kind === 'menu') return paneTitleOf(node) ?? pane.node
   // J18: a child list is titled by its declaration ("Posts"), its parent list by its own ("Authors").
   if (pane.kind === 'list' && pane.treeParent && node?.child) return node.child.title ?? schemaOf(schemas, pane.type)?.title ?? pane.type
-  if (pane.kind === 'list' && pane.treeParent) return previewTitle(treeParent, schemaOf(schemas, pane.type), t)
+  if (pane.kind === 'list' && pane.treeParent) return previewTitle(treeParent, schemaOf(schemas, pane.type), t, titleRefs)
   if (pane.kind === 'list' && node?.child) return node.listTitle ?? paneTitleOf(node) ?? pane.type
   if (pane.kind === 'list') return paneTitleOf(node) ?? schemaOf(schemas, pane.type)?.title ?? t('Unknown pane type')
   const schema = schemaOf(schemas, pane.type)
@@ -342,7 +344,7 @@ function usePaneTitle(pane: Pane) {
   if (doc === null) return revisions?.[0]?.action === 'delete' && !published ? t('Untitled') : t('The document was not found')
   // A desk singleton is named by its desk row (Sanity's S.document().title()).
   if (pane.node && node?.title) return node.title
-  return doc && schema ? docTitle(doc, schema, t) : previewTitle(doc, schema, t)
+  return doc && schema ? docTitle(doc, schema, t, titleRefs) : previewTitle(doc, schema, t, titleRefs)
 }
 
 /** The last pane owns the tab title, including cached edits and browser history. */
@@ -966,7 +968,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   // for. The rows see a new answer only when the set of read ids changes (they are memoised).
   const preview = schemaOf(schemas, type)?.listPreview
   const loaded = useMemo(() => cachedDoc(qc), [qc])
-  const refIds = preview?.media || preview?.subtitle ? [...new Set(rows.flatMap((d) => [...mediaRefs(preview.media, d, loaded), ...textRefs(preview.subtitle, d, loaded)]))].filter((id) => loaded(id) === undefined) : []
+  const refIds = preview?.media || preview?.subtitle || preview?.title ? [...new Set(rows.flatMap((d) => [...mediaRefs(preview.media, d, loaded), ...textRefs(preview.subtitle, d, loaded), ...textRefs(preview.title, d, loaded)]))].filter((id) => loaded(id) === undefined) : []
   const primedNow = usePrimed(refIds.map((id) => ({types: null, id})))
   const primedKey = refIds.filter(primedNow).join(' ')
   const refsPrimed = useMemo(() => {

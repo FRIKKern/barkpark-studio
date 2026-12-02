@@ -298,6 +298,19 @@ export function readPath(doc: unknown, path: string, deref: (id: string) => unkn
   return v
 }
 
+/**
+ * A preview's title (J56): list_preview.title as a dotted path inside the document
+ * (`slug.current`), across references through `deref` (`author.name`, Sanity's
+ * select: {title: 'author.name'}). A path that reads nothing falls back to the
+ * document's own title, then its name; an empty or non-text value is no title.
+ */
+export function titleText(doc: unknown, path: string | undefined, deref: (id: string) => unknown = () => undefined): string | undefined {
+  if (!doc || typeof doc !== 'object') return undefined
+  const own = doc as Record<string, unknown>
+  const v = (path ? readPath(doc, path, deref) : undefined) ?? own.title ?? own.name
+  return typeof v === 'string' && v ? v : undefined
+}
+
 /** The documents a row's media paths read through (loaded ones and the ones still to load). */
 export function mediaRefs(spec: PreviewMediaSpec | undefined, doc: unknown, deref: (id: string) => unknown = () => undefined): string[] {
   const seen = new Set<string>()

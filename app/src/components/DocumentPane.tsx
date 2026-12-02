@@ -14,7 +14,7 @@ import {errorsOf, formOrder, worst, type Problem} from '../lib/validation'
 import {formCheck, refsToRead} from '../lib/publish-check'
 import {advisoryProblems} from '../lib/findings'
 import {docQuery, docTitle, isFixed, isSingleton, previewTitle, publishedQuery, refTypesOf, relatedQuery, schemaOf, schemasQuery, type DeskView, type Doc, type Field, type Schema} from '../lib/data'
-import {DocPreview} from './Preview'
+import {DocPreview, useTitleRefs} from './Preview'
 import {createDoc, discardDraft, discardPending, draftNew, edit, fieldTitle, flush, publish, reasonOf, recoverPending, restorePending, retrySave, setByAction, setKeepScope, undo, unpublish, useAdvisories, useSaveState, type Recovered} from '../lib/edits'
 import {fieldNames, keptText} from '../lib/kept-text'
 import '../kept-edits.css'
@@ -1010,7 +1010,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           >
             {/* The type's name above the title, but not on a singleton: Sanity's FormHeader hides it when the doc's id is its type. */}
             {pane.id !== pane.type && <div className="kind">{schema.title}</div>}
-            <h1 data-off={gone || undefined}>{gone ? t('Untitled') : docTitle(doc, schema, t)}</h1>
+            <h1 data-off={gone || undefined}>{gone ? t('Untitled') : <DocHeading doc={doc} schema={schema} />}</h1>
             {!revision && <LocationsBanner doc={doc} />}
             <GroupTabs schema={schema} doc={revision ? ({...doc, ...revision.content} as Doc) : doc} value={group} onChange={setGroup} problems={problems} disabled={reviewing} />
             {/* The published version is read-only: a disabled fieldset disables every control in it. */}
@@ -1105,6 +1105,13 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       {inspectOpen && doc && schema && <InspectDialog doc={doc} title={docTitle(doc, schema, t)} onClose={() => setInspectOpen(false)} />}
     </section>
   )
+}
+
+/** The document's title over its form; a title path through a reference ("author.name", J56) reads its target. */
+function DocHeading({doc, schema}: {doc: Doc; schema: Schema}) {
+  const t = useT()
+  const titleRefs = useTitleRefs(doc)
+  return <>{docTitle(doc, schema, t, titleRefs)}</>
 }
 
 /** Sanity's validation inspector: every problem, click one to go to its field. */
