@@ -439,7 +439,7 @@ export function CommentsPanel({docId, docType, fieldTitle, focusField, active, o
             </MenuPopover>
           )}
         </div>
-        <button type="button" className="icon-btn" aria-label={t('Close comments')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('Close comments')} data-tip={t('Close comments')} onClick={onClose}>
           <Close />
         </button>
       </header>
@@ -572,14 +572,14 @@ function CommentItem({comment, head, replyIds = [], resolved, onToggle, link}: {
           )}
           <span className="comment-actions">
             {head && onToggle && (
-              <button type="button" className="icon-btn" aria-label={resolved ? t('Re-open') : t('Mark comment as resolved')} title={resolved ? t('Re-open') : t('Mark as resolved')} onClick={onToggle}>
+              <button type="button" className="icon-btn" aria-label={resolved ? t('Re-open') : t('Mark comment as resolved')} data-tip={resolved ? t('Re-open') : t('Mark as resolved')} onClick={onToggle}>
                 {resolved ? <Undo /> : <Check />}
               </button>
             )}
             <ReactionPicker comment={comment} />
             {(
               <span className="menu-wrap" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setMenu(false)}>
-                <button type="button" className="icon-btn" aria-label={t('Open comment actions menu')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+                <button type="button" className="icon-btn" aria-label={t('Open comment actions menu')} data-tip={t('Open comment actions menu')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
                   <Ellipsis />
                 </button>
                 {menu && (

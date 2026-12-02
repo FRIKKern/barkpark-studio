@@ -42,7 +42,7 @@ export function PaperSidebar({doc, published, onEdit, onClose}: {doc: Doc; publi
     <aside ref={root} tabIndex={-1} className="inspector paper-sidebar" aria-label={t('Document metadata')}>
       <header>
         <h2>{t('Document metadata')}</h2>
-        <button type="button" className="icon-btn" aria-label={t('Close document metadata')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('Close document metadata')} data-tip={t('Close document metadata')} onClick={onClose}>
           <CloseIcon />
         </button>
       </header>

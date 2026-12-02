@@ -793,7 +793,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
             type="button"
             className="icon-btn"
             aria-label={t('Document metadata')}
-            title={t('Document metadata')}
+            data-tip={t('Document metadata')}
             aria-pressed={pane.inspect === 'meta'}
             onClick={() => navigate({href: withParams(panes, index, {inspect: pane.inspect === 'meta' ? undefined : 'meta'})})}
           >
@@ -1131,7 +1131,7 @@ function ValidationPanel({problems, onPick, onClose}: {problems: Problem[]; onPi
     <aside className="inspector validation" aria-label={t('Validation')}>
       <header>
         <h2>{t('Validation')}</h2>
-        <button type="button" className="icon-btn" aria-label={t('Close validation')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('Close validation')} data-tip={t('Close validation')} onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
