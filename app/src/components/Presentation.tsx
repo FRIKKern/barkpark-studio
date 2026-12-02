@@ -17,6 +17,7 @@ import {Structure} from './Structure'
 import {LoadedAtContext} from '../lib/pane-clock'
 import {usePresentationComlink} from '../lib/presentation-channels'
 import {frameSrc, ownPath} from '../lib/presentation-comlink'
+import {NARROW_TABS, narrowTabAfter, type NarrowTab} from '../lib/presentation-narrow'
 
 /**
  * J58, Sanity's Presentation tool: the site in an iframe beside the document
@@ -147,6 +148,8 @@ export function Presentation({previewUrl, preview = '/', panes, at, mainDocument
   // The frame mounts after hydration: one rendered on the server can fire its load
   // event before React listens, and the overlay would wait forever.
   const [mounted, setMounted] = useState(false)
+  // J46/J59: the tab shown under 900 px (lib/presentation-narrow.ts).
+  const [narrowTab, setNarrowTab] = useState<NarrowTab>('preview')
   useEffect(() => setMounted(true), [])
   // Overlays only while the page has never connected since it loaded.
   const connecting = s.load === 'loaded' && !s.connected && !s.hadConnection && !s.dismissed
@@ -181,8 +184,11 @@ export function Presentation({previewUrl, preview = '/', panes, at, mainDocument
       }
       if (e.data.type === 'location' && ownPath(e.data.url)) onPage(e.data.url)
       // J59: a click on an outlined value opens its field in the panel.
-      if (e.data.type === 'edit' && typeof e.data.doc?.type === 'string' && typeof e.data.doc?.id === 'string' && typeof e.data.path === 'string')
+      // At phone width the document tab follows, or the field opens in a hidden panel.
+      if (e.data.type === 'edit' && typeof e.data.doc?.type === 'string' && typeof e.data.doc?.id === 'string' && typeof e.data.path === 'string') {
         void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane: `${e.data.doc.type};${e.data.doc.id},path=${e.data.path}`})})
+        setNarrowTab((tab) => narrowTabAfter(tab, {type: 'open pane'}))
+      }
       // Sanity's overlay keys while the page has the focus: Cmd/Ctrl+\ and a held Alt.
       if (e.data.type === 'overlays-toggle') setOverlays((o) => !o)
       if (e.data.type === 'alt' && typeof e.data.held === 'boolean') setAltHeld(e.data.held)
@@ -343,13 +349,13 @@ export function Presentation({previewUrl, preview = '/', panes, at, mainDocument
     panelDoc: lastDoc?.id ?? null,
     focus: lastDoc?.path ? {id: lastDoc.id, path: lastDoc.path} : null,
     onConnected: () => send({type: 'hello'}),
+    onFocus: () => setNarrowTab((tab) => narrowTabAfter(tab, {type: 'open pane'})),
     onPage: (path) => void onPage(path),
     onDocuments: setDocs,
     onOverlays: (enabled) => setOverlays(enabled !== altHeld),
     onReload: reload,
   })
 
-  const [narrowTab, setNarrowTab] = useState<'preview' | 'content'>('preview')
   const busy = s.load === 'loading' || s.refreshing || connecting
   const status = s.load === 'loading' ? t('Loading.') : s.refreshing ? t('Refreshing.') : undefined
   // While an overlay covers the frame it is hidden too (as Sanity's), so a preview site
@@ -360,8 +366,24 @@ export function Presentation({previewUrl, preview = '/', panes, at, mainDocument
     <div className="presentation" data-narrow-tab={narrowTab} style={{'--presentation-panel-w': `${panelWidth}px`} as React.CSSProperties}>
       {/* J46: Sanity's narrow tab bar (under 900 px): one panel at a time, the page or the document. */}
       <div className="presentation-narrow-tabs" role="tablist" aria-label={t('Presentation')}>
-        {(['preview', 'content'] as const).map((tab) => (
-          <button key={tab} type="button" role="tab" id={`presentation-narrow-tab-${tab}`} aria-controls={`presentation-narrow-panel-${tab}`} aria-selected={narrowTab === tab} onClick={() => setNarrowTab(tab)}>
+        {NARROW_TABS.map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            id={`presentation-narrow-tab-${tab}`}
+            aria-controls={`presentation-narrow-panel-${tab}`}
+            aria-selected={narrowTab === tab}
+            tabIndex={narrowTab === tab ? 0 : -1}
+            onClick={() => setNarrowTab(narrowTabAfter(narrowTab, {type: 'click', tab}))}
+            onKeyDown={(e) => {
+              const next = narrowTabAfter(narrowTab, {type: 'key', key: e.key})
+              if (next === narrowTab) return
+              e.preventDefault()
+              setNarrowTab(next)
+              document.getElementById(`presentation-narrow-tab-${next}`)?.focus()
+            }}
+          >
             {tab === 'preview' ? t('Presentation') : t('Structure')}
           </button>
         ))}
