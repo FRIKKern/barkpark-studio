@@ -1,0 +1,6 @@
+/* A boolean's box (lib/boolean-box.ts): title with the description under it, then the mark and presence. */
+.bool-box > .bool-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bool-box > .bool-text > .field-desc { margin: 0; font-weight: 400; }
+.bool-box > .error-icon { margin: -1px 0 -1px 2px; }
+/* Unset: the knob in the middle, as Sanity's indeterminate switch. */
+.switch[data-indeterminate] span::after { left: 9px; }
