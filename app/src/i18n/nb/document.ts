@@ -259,6 +259,8 @@ export default {
   'This document has been deleted.': 'Dette dokumentet har blitt slettet.',
   'This document has not been created yet. Your edits are kept here.': 'Dette dokumentet er ikke opprettet ennå. Endringene dine er tatt vare på her.',
   'This document is still referenced. Remove those references before deleting it.': 'Dette dokumentet er fortsatt referert til. Fjern referansene før du sletter det.',
+  'The {tool} tool crashed': 'Verktøyet {tool} krasjet',
+  'This tool hit an error it could not recover from. The other tools keep working.': 'Dette verktøyet fikk en feil det ikke kunne komme seg etter. De andre verktøyene fungerer fortsatt.',
   'This pane hit an error it could not recover from. The other panes keep working.': 'Dette panelet fikk en feil det ikke kunne komme seg etter. De andre panelene fungerer fortsatt.',
   'This reference has been removed since you opened it.': 'Denne referansen har blitt fjernet siden du åpnet den.',
   'This reference has changed since you opened it.': 'Denne referansen har endret seg siden du åpnet den.',
