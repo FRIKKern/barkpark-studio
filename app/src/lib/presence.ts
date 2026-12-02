@@ -101,6 +101,9 @@ export function usePresenceStream() {
           const was = before.get(p.sessionId)
           if (!was || was.documentId !== p.documentId || was.field !== p.field) moved.set(p.sessionId, now)
         }
+        // A session that left the room takes its move time with it: a tab open all day saw hundreds go.
+        const here = new Set(others.map((p) => p.sessionId))
+        for (const id of moved.keys()) if (!here.has(id)) moved.delete(id)
         shown = withoutSelf(others, selfName)
         // e2e probe: this tab's session and the ones it sees (a spec tells one tab from another).
         Object.assign(window, {__presence: {self, others: others.map((p) => p.sessionId)}})
