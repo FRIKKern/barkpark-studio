@@ -7,6 +7,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {validate} from './validation.ts'
 import {refsToRead} from './publish-check.ts'
+import {refRowOptions} from './refs.ts'
+import {mergedReference} from './array-members.ts'
 
 const to = [{type: 'medlem'}]
 const ref = {type: 'reference', to}
@@ -72,4 +74,34 @@ test('what is read is what is judged: each strong item\'s target once per draft,
   // Each read asks the member's own target types (several members: all of them).
   const flere = refsToRead(schema, draft({flere: [r('e', 'pub')]}))
   assert.deepEqual(flere.map((x) => x.field.to), [[{type: 'medlem'}, {type: 'sak'}]])
+})
+
+// An empty row of a reference array (RefArrayInput) honours its member's options.disableNew and
+// the array's read-only, as a reference field and Sanity's array do (refRowOptions).
+test('an empty reference row offers Create unless its member says disableNew', () => {
+  assert.deepEqual(refRowOptions(ref), {disableNew: false, readOnly: false})
+  assert.deepEqual(refRowOptions({...ref, options: {disableNew: true}}), {disableNew: true, readOnly: false})
+  assert.deepEqual(refRowOptions({...ref, options: {disableNew: false, filter: '_type == "medlem"'}}), {disableNew: false, readOnly: false})
+  // No member, or options that are a list: Create as before.
+  assert.deepEqual(refRowOptions(undefined), {disableNew: false, readOnly: false})
+  assert.deepEqual(refRowOptions({...ref, options: [{disableNew: true}]}), {disableNew: false, readOnly: false})
+})
+
+test('a read-only reference array shuts the row search and its Create', () => {
+  assert.deepEqual(refRowOptions(ref, true), {disableNew: true, readOnly: true})
+  assert.deepEqual(refRowOptions({...ref, options: {disableNew: true}}, true), {disableNew: true, readOnly: true})
+  assert.deepEqual(refRowOptions(ref, false), {disableNew: false, readOnly: false})
+})
+
+test('several reference members: Create goes only when every member says disableNew', () => {
+  const shut = {...ref, options: {disableNew: true}}
+  const open = {type: 'reference', to: [{type: 'sak'}]}
+  assert.deepEqual(refRowOptions([shut, open]), {disableNew: false, readOnly: false})
+  assert.deepEqual(refRowOptions([shut, {...open, options: {disableNew: true}}]), {disableNew: true, readOnly: false})
+  // Merged as Fields draws them (one reference to every target): the same answer.
+  assert.equal(refRowOptions(mergedReference([shut, open] as never)).disableNew, false)
+  assert.equal(refRowOptions(mergedReference([shut, {...open, options: {disableNew: true}}] as never)).disableNew, true)
+  // The first member's other options stay on the merged one.
+  const merged = mergedReference([{...ref, options: {disableNew: true, filter: 'x'}}, open] as never)
+  assert.deepEqual(merged.options, {disableNew: false, filter: 'x'})
 })
