@@ -141,6 +141,17 @@ export const isReadOnly = (f: Field, doc: Record<string, unknown>, parent?: Reco
 
 /** Sanity shows a group's tab only while some field in it shows (`visibleGroups`): one whose fields are all hidden has none. */
 export const groupShows = (fields: Field[], group: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)) => fields.some((f) => f.group === group && !hidden(f))
+/** Sanity drops a fieldset whose members are all hidden: no empty titled box. */
+export const fieldsetShows = (fields: Field[], doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)) => fields.some((f) => !hidden(f))
+/**
+ * The group the form shows: the one wanted while its tab shows, else the schema's default
+ * (Sanity moves a hidden selected group back to it), else All fields (''). An edit that hides
+ * the open group's last field so never leaves a blank form with no tab selected.
+ */
+export function effectiveGroup(fields: Field[], wanted: string, fallback: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)): string {
+  const shows = (g: string) => !g || groupShows(fields, g, doc, hidden)
+  return shows(wanted) ? wanted : shows(fallback) ? fallback : ''
+}
 
 // Sanity's hidden and readOnly callbacks: `({currentUser, document, parent, value, path}) => boolean`.
 // Barkpark's schemas are JSON, so the callbacks live in the studio config, `form.conditions`

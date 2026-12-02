@@ -22,7 +22,7 @@ import {openAfter, paneKey, panesPath, splitRight, withView, type Pane, withPara
 import {choiceById, startFixed} from '../lib/templates'
 import {reportFocus} from '../lib/presence'
 import {useRevealed} from '../lib/reveal'
-import {fieldState, groupShows, keptEditsWait, roleRuled} from '../lib/conditions'
+import {effectiveGroup, fieldState, groupShows, keptEditsWait, roleRuled} from '../lib/conditions'
 import {DeletedBanner, ReferenceBanner, useDeleted} from './PaneBanners'
 import {SignInAgain} from './SignInAgain'
 import {useTip} from './Tip'
@@ -175,9 +175,14 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // Sanity's: while History or Review changes is open the form shows all its fields (every
   // change in view) and the tabs wait; closed, the group chosen before is back.
   const reviewing = pane.inspect === 'history' || pane.inspect === 'review'
-  const group = reviewing ? '' : (chosenGroup ?? defaultGroup)
-  // J13: the schema's rules, checked as you type (the draft only; published is what it is).
+  // A group whose fields an edit hid (its tab gone) falls back to the default, then All fields.
   const schemaForPane = schemaOf(schemas, pane.type)
+  const group = reviewing
+    ? ''
+    : doc && schemaForPane
+      ? effectiveGroup(schemaForPane.fields, chosenGroup ?? defaultGroup, defaultGroup, doc, (f) => fieldState(schemaForPane.name, f, doc, user, studio.form?.conditions).hidden)
+      : (chosenGroup ?? defaultGroup)
+  // J13: the schema's rules, checked as you type (the draft only; published is what it is).
   // The docs this one's strong references point at, at any depth (cached already for their
   // previews). A bare id or Sanity's {_ref} alike (an import).
   const refs = useMemo(() => refsToRead(schemaForPane, doc), [schemaForPane, doc])
@@ -609,7 +614,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     <FormDisabledContext.Provider value={o.disabled}>
     <FreeformBodyContext.Provider value={classicBody}>
     <fieldset className="form-fields" disabled={o.disabled} title={editReason}>
-      {inFieldsets(o.fields, schema?.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`fieldset:${g.set.name}`} fieldset={g.set}>{g.fields.map((f) => fieldView(f, o.values))}</Fieldset> : fieldView(g, o.values)))}
+      {inFieldsets(o.fields, schema?.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`fieldset:${g.set.name}`} fieldset={g.set} fields={g.fields} values={o.values}>{g.fields.map((f) => fieldView(f, o.values))}</Fieldset> : fieldView(g, o.values)))}
       {o.unknown && <UnknownFields doc={o.shown} names={unknownFields(schema!, o.shown)} onRemove={(name) => onEdit(name, undefined)} />}
     </fieldset>
     </FreeformBodyContext.Provider>
