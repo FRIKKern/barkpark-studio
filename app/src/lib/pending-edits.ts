@@ -95,10 +95,6 @@ export async function readDocPending(docKey: string): Promise<[string, Pending][
   return all.filter(([, p]) => p && Array.isArray(p.fields)).sort((a, b) => a[1].at - b[1].at)
 }
 
-/**
- * Several dead pages' entries for one doc as one: a later edit of a field wins, with the
- * base it was made from; the rev only when all were made against the same one.
- */
 /** `p` with only the edits to `fields` (and their bases): what stays kept when those were not put back. */
 export const keptOnly = (p: Pending, fields: string[]): Pending => ({...p, fields: p.fields.filter(([f]) => fields.includes(f)), base: p.base.filter(([f]) => fields.includes(f))})
 
@@ -112,6 +108,10 @@ export function keepPlan(docKey: string | undefined, keys: string[], p: Pending,
   return {...(at && {keep: [at, keptOnly(p, refused)] as [string, Pending]}), drop: keys.filter((k) => k !== at)}
 }
 
+/**
+ * Several dead pages' entries for one doc as one: a later edit of a field wins, with the
+ * base it was made from; the rev only when all were made against the same one.
+ */
 export function combine(entries: Pending[]): Pending | null {
   if (!entries.length) return null
   const fields = new Map<string, unknown>()
