@@ -9,6 +9,7 @@ import {panesPath} from '../lib/panes'
 import {focusFirstField} from '../lib/focus'
 import {Navbar} from '../components/Navbar'
 import {useT} from '../lib/i18n'
+import {reasonOf} from '../lib/edits'
 
 // Sanity's intent links open here as they do in Sanity: edit → the document in its type's
 // list; create → a new document of the type (from the template, with its parameters).
@@ -47,7 +48,8 @@ function IntentPage() {
       if (gone) return
       void navigate({href: panesPath([{kind: 'types'}, {kind: 'list', type: choice.type}, {kind: 'doc', id, type: choice.type}]), replace: true})
       focusFirstField(id)
-    })().catch((e) => !gone && setFailed((e as Error).message))
+    // A failed read or create says Barkpark's reason, never the request line it threw.
+    })().catch((e) => !gone && setFailed(reasonOf(String((e as Error)?.message ?? e)) || t('Could not open this link.')))
     return () => void (gone = true)
   }, [splat])
   return (
