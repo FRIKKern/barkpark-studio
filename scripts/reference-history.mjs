@@ -106,11 +106,13 @@ async function editorB() {
 
 async function barkparkHistory() {
   const tokens = {a: env('BARKPARK_TOKEN'), b: await editorB()}
-  await fetch(`${BP}/v1/data/mutate/${DATASET}`, {
+  // Start over; a 404 only means there was nothing to delete. Any other refusal would leave the old history under the new steps.
+  const res = await fetch(`${BP}/v1/data/mutate/${DATASET}`, {
     method: 'POST',
     headers: {authorization: `Bearer ${tokens.a}`, 'content-type': 'application/json'},
     body: JSON.stringify({mutations: [{delete: {id: ID, type: 'post', force: true}}]}),
   })
+  if (!res.ok && res.status !== 404) fail(`barkpark delete ${res.status} ${await res.text()}`)
   await bp(tokens.a, [{createOrReplace: {_id: ID, _type: 'post', ...toBarkpark(base)}}, {publish: {id: ID, type: 'post'}}])
   for (const [who, action, fields] of STEPS) {
     await pause()
