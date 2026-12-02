@@ -3382,6 +3382,8 @@ body[data-tasks-open] .panes, body[data-tasks-open] .vision, body[data-tasks-ope
 .task-title-input { font: inherit; font-size: 19px; font-weight: 600; border: 0; background: none; color: var(--fg-strong); resize: none; padding: 4px 0; field-sizing: content; }
 .task-title-input:focus { outline: none; }
 .task-description { resize: vertical; }
+.task-description-box { position: relative; display: grid; }
+.task-description-box .mention-menu { left: 0; }
 .task-view-title { display: flex; align-items: flex-start; gap: 4px; }
 .task-target { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 8px; border: 1px solid var(--border); border-radius: 3px; }
 .task-target > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,7 +1,7 @@
 // J66: a task's Activity, read back from its revisions; its duplicate; its thread's place in the comment store.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {activityFeed, boxSaves, boxShows, changeKind, duplicateOf, fencedChange, followers, snapshotRows, taskChanges, type TaskRevision, type TaskSnapshot} from './task-activity.ts'
+import {activityFeed, boxSaves, boxShows, changeKind, duplicateOf, fencedChange, followers, snapshotRows, taskChanges, taskFollowers, type TaskRevision, type TaskSnapshot} from './task-activity.ts'
 import {commentsOn, composerKeepsFocus, threadsOf, type Comment} from './comment-threads.ts'
 
 const A = 'a@example.com'
@@ -113,6 +113,15 @@ test('duplicate: the same task with "(copy)" after its title; followers once eac
   })
   assert.deepEqual(duplicateOf({title: 'Bare'}), {title: 'Bare (copy)', description: '', target: null, assignee: null, dueAt: null})
   assert.deepEqual(followers(A, null, B, A, undefined), [A, B])
+})
+
+test('followers: the creator, the assignee and everyone the description mentions, once each', () => {
+  const C = 'c@example.com'
+  assert.deepEqual(taskFollowers(A, B, `Ask @${C} and @${B} to check it, mail ${A} after.`), [A, B, C])
+  assert.deepEqual(taskFollowers(A, null, `@${C}, please.`), [A, C])
+  // No description, or one without mentions: the creator and the assignee only.
+  assert.deepEqual(taskFollowers(A, B, undefined), [A, B])
+  assert.deepEqual(taskFollowers(null, null, 'a @ sign and an @handle'), [])
 })
 
 test('two editors who follow a task at the same moment are both kept (the write is fenced on the revision read, and tried again)', async () => {

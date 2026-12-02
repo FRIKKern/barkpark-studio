@@ -7,7 +7,7 @@ import {toast} from './Toasts'
 import {MenuPopover} from './FocusScopes'
 import {DateTimeInput} from './DateTimeInput'
 import {Check, ChevronDown, ChevronRight} from './icons'
-import {AssigneeField, DATE_HINT, Header, TargetField} from './TaskFields'
+import {AssigneeField, DATE_HINT, DescriptionBox, Header, TargetField} from './TaskFields'
 
 /**
  * J66, Sanity's create form, and its drafts: a task being written is kept as a draft
@@ -132,7 +132,7 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
       </Header>
       <form className="tasks-body task-form" onSubmit={(e) => (e.preventDefault(), void create())}>
         <textarea ref={titleRef} className="task-title-input" rows={1} placeholder={t('Task title')} aria-label={t('Task title')} value={value.title} onChange={(e) => (change({title: e.target.value}), setError(undefined))} />
-        <textarea className="input task-description" rows={9} placeholder={t('Add description')} aria-label={t('Add description')} value={value.description} onChange={(e) => change({description: e.target.value})} />
+        <DescriptionBox rows={9} value={value.description} onChange={(description) => change({description})} />
         <label className="task-label">{t('Target')}</label>
         <TargetField target={value.target} onChange={(target) => change({target})} />
         <label className="task-label" htmlFor={`${ids}-assignee`}>
