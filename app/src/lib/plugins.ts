@@ -19,7 +19,48 @@ export type InputProps = {field: Field; path: string; value: unknown; onChange: 
 
 /** An action in the footer's "…" menu. `set` edits the draft, like typing in a field. */
 /** `set` writes a field, read-only ones too (the action decides, as Sanity's patch.execute); false: the document is locked here, nothing written. */
-export type DocumentAction = (ctx: {doc: Doc; set: (field: string, value: unknown) => boolean}) => {label: string; onHandle: () => void; disabled?: boolean} | null
+export type DocumentAction = (ctx: {doc: Doc; set: (field: string, value: unknown) => boolean}) => DocumentActionDescription | null
+
+/**
+ * Sanity's DocumentActionDescription: `title` is the item's tooltip (say why it is `disabled`),
+ * `tone: 'critical'` draws it red, and a `dialog` of type `confirm` asks first: a click opens it,
+ * Confirm runs `onConfirm` (or `onHandle`), Cancel runs `onCancel`.
+ */
+export type DocumentActionDescription = {
+  label: string
+  onHandle: () => void
+  disabled?: boolean
+  title?: string
+  tone?: 'default' | 'critical'
+  dialog?: {type: 'confirm'; message: string; onConfirm?: () => void; onCancel?: () => void} | null
+}
+
+/**
+ * What a plugin action's menu item shows: disabled while the plugin or the pane says so, the
+ * plugin's own reason before the pane's (`editReason`), red when critical, and its confirm.
+ */
+export function actionMenuItem(action: DocumentActionDescription, canWrite: boolean, editReason?: string) {
+  const dialog = action.dialog?.type === 'confirm' ? action.dialog : undefined
+  let confirmed = false
+  return {
+    label: action.label,
+    disabled: !canWrite || !!action.disabled,
+    title: action.title ?? editReason,
+    className: action.tone === 'critical' ? 'menu-item danger' : 'menu-item',
+    confirm: dialog && {
+      message: dialog.message,
+      tone: action.tone === 'critical' ? ('danger' as const) : ('primary' as const),
+      run: async () => {
+        ;(dialog.onConfirm ?? action.onHandle)()
+        confirmed = true
+      },
+      /** The dialog closed: after Confirm nothing more, else it was cancelled. */
+      close: () => {
+        if (!confirmed) dialog.onCancel?.()
+      },
+    },
+  }
+}
 
 /** A badge beside the save state, Sanity's colors. */
 export type DocumentBadge = (doc: Doc) => {label: string; color?: 'primary' | 'success' | 'warning' | 'danger'; title?: string} | null

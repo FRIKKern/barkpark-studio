@@ -111,7 +111,14 @@ export default defineStudio({
   document: {
     actions: (type) =>
       type === 'post'
-        ? [({doc, set}) => ({label: doc.featured ? 'Unmark featured' : 'Mark featured', onHandle: () => set('featured', !doc.featured)})]
+        ? [
+            // Unmarking asks first (Sanity's confirm dialog); marking does not.
+            ({doc, set}) => ({
+              label: doc.featured ? 'Unmark featured' : 'Mark featured',
+              onHandle: () => set('featured', !doc.featured),
+              dialog: doc.featured ? {type: 'confirm', message: 'Unmark this post as featured? It is no longer shown first on the site.'} : null,
+            }),
+          ]
         : [],
     badges: (type) => (type === 'post' ? [(doc) => (doc.featured ? {label: 'Featured', color: 'success', title: 'Shown first on the site'} : null)] : []),
     productionUrl: (doc) => {
