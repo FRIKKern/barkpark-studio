@@ -7,6 +7,7 @@ export default {
   '1 property': '1 egenskap',
   '1 validation error': '1 valideringsfeil',
   'A document with the {id} identifier could not be found.': 'Et dokument med identifikatoren {id} kunne ikke bli funnet.',
+  'API token': 'API-token',
   'Added': 'Lagt til',
   'Added by {author}': 'Lagt til av {author}',
   'After': 'Etter',
