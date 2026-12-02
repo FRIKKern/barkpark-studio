@@ -497,7 +497,7 @@ function ItemFields({item, of, named, path, readOnly, openRef, onChange}: ItemPr
         ) : (
           <>
             {/* The member's fieldsets, as a plain object field draws them; a fold is keyed by its path, as Fields.tsx's. */}
-            {itemFieldGroups(of, item).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
+            {itemFieldGroups(of, item).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set} fields={g.fields} base={`${path}.`} values={item}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
             {/* B14: keys the item holds that none of its member's fields define (another type's hidden fields are known). */}
             <UnknownFields doc={item} names={unknownObjectFields(of.fields ?? [], item)} onRemove={(name) => onChange(withField(item, name, undefined))} />
           </>
