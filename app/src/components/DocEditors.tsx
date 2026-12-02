@@ -1,7 +1,7 @@
 import {Suspense, use, useEffect, type ComponentProps, type ComponentType, type ReactNode} from 'react'
 import {holdReleaseUntil, releaseEarlyClicks} from '../lib/hydrated'
 import {isLive} from '../lib/held-act'
-import {FileBox} from './FileBox'
+import {FileBox, FileFrame} from './FileBox'
 import {toast} from './Toasts'
 import {t} from '../lib/i18n'
 import {ImageBox, ImageFrame} from './ImageBox'
@@ -130,6 +130,12 @@ export const ImageInput = (props: ComponentProps<Mod['ImageInput']>) => (
     <ImageLive {...props} />
   </ImageFrame>
 )
-export const FileInput = lazyOf('FileInput', (p) => <FileBox id={p.id} field={p.field} value={p.value} readOnly={p.readOnly} />)
+// A file's own fields (description) likewise (FileBox.tsx FileFrame).
+const FileLive = lazyOf('FileInput', (p) => <FileBox id={p.id} field={p.field} value={p.value} readOnly={p.readOnly} />)
+export const FileInput = (props: ComponentProps<Mod['FileInput']>) => (
+  <FileFrame {...props}>
+    <FileLive {...props} />
+  </FileFrame>
+)
 export const PortableDocEditor = lazyOf('PortableDocEditor')
 export const ReviewChanges = lazyOf('ReviewChanges')
