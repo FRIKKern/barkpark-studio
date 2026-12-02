@@ -58,7 +58,7 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
   // and Fetch and Listen wait until they are.
   const paramsBad = useMemo(() => {
     const p = parseParams(params)
-    return 'error' in p ? (p.detail ? `${t('Parameters are not valid JSON')}: ${p.detail}` : p.error === 'Params are not valid JSON' ? t('Parameters are not valid JSON') : p.error) : null
+    return 'error' in p ? (p.detail ? `${t('Parameters are not valid JSON')}: ${p.detail}` : p.error === 'Params are not valid JSON' ? t('Parameters are not valid JSON') : t(p.error)) : null
   }, [params, t])
   const edits = useRef({query, params})
   edits.current = {query, params}

@@ -119,6 +119,7 @@ export default {
   'No perspective (raw)': 'Uten perspektiv (rå)',
   Params: 'Parametre',
   '$name takes its value from Params.': '$navn får verdien sin fra Parametre.',
+  'Params must be a JSON object, like {"title": "post"}': 'Parametrene må være et JSON-objekt, som {"title": "post"}',
   "Who's online": 'Hvem er pålogget',
   'Who is here': 'Hvem er her',
   'Global presence': 'Hvem er her',
