@@ -6,6 +6,7 @@ import {insertItemProps, ptDeprecated} from '../lib/deprecated'
 import '../deprecated.css'
 import {loadCanvas} from '../lib/canvas-bundle'
 import {linkHref} from '../lib/link-href'
+import {tipKeys} from '../lib/hotkeys'
 import {useQuery} from '@tanstack/react-query'
 import {DocPreview} from './Preview'
 import {schemaOf, schemasQuery, type Doc} from '../lib/data'
@@ -33,12 +34,13 @@ type Vocabulary = {styles?: string[]; lists?: string[]; marks?: string[]; annota
 const STYLES = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote']
 const STYLE_LABEL: Record<string, string> = {normal: 'Normal', h1: 'Heading 1', h2: 'Heading 2', h3: 'Heading 3', h4: 'Heading 4', h5: 'Heading 5', h6: 'Heading 6', blockquote: 'Quote'}
 // The canvas's mark names; the schema says strikethrough where the canvas says strike.
-const MARKS: [mark: string, schema: string, label: string, icon: () => ReactNode][] = [
-  ['strong', 'strong', 'Strong', BoldIcon],
-  ['em', 'em', 'Italic', ItalicIcon],
-  ['code', 'code', 'Code', CodeIcon],
-  ['underline', 'underline', 'Underline', UnderlineIcon],
-  ['strike', 'strikethrough', 'Strike', StrikeIcon],
+// Each hotkey is the one the canvas binds for that mark (its tooltip names it, J57).
+const MARKS: [mark: string, schema: string, label: string, icon: () => ReactNode, hotkey: string][] = [
+  ['strong', 'strong', 'Strong', BoldIcon, 'Mod+B'],
+  ['em', 'em', 'Italic', ItalicIcon, 'Mod+I'],
+  ['code', 'code', 'Code', CodeIcon, 'Mod+E'],
+  ['underline', 'underline', 'Underline', UnderlineIcon, 'Mod+U'],
+  ['strike', 'strikethrough', 'Strike', StrikeIcon, 'Mod+Shift+S'],
 ]
 const LISTS: [kind: string, label: string, icon: () => ReactNode][] = [
   ['bullet', 'Bulleted list', UlistIcon],
@@ -161,16 +163,16 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
   // Sanity's fold: a narrow field puts the tail of each group (the marks, lists and links;
   // the inserts) behind a "Show more" menu at that group's end, so nothing spills past the
   // field. Widths are read with everything shown and kept per tool.
-  type Tool = {key: string; label: string; icon: ReactNode; pressed?: boolean; disabled: boolean; run: () => void; node: ReactNode; sep?: boolean; extra?: ReturnType<typeof insertItemProps>}
+  type Tool = {key: string; label: string; keys?: string; icon: ReactNode; pressed?: boolean; disabled: boolean; run: () => void; node: ReactNode; sep?: boolean; extra?: ReturnType<typeof insertItemProps>}
   const linkPopover = linking !== null && <LinkInput initial={linking} onDone={(href) => (setLinking(null), href && act('toggleMark', {mark: 'link', href}))} />
   const docPopover = docLinking && canvas?.wikilinkSource && (
     <DocLinkInput search={canvas.wikilinkSource} types={internalTypes} onDone={(hit) => (setDocLinking(false), hit && act('toggleMark', {mark: 'wikilink', docId: hit.id, target: hit.title}))} />
   )
   const actions: Tool[] = [
-    ...marks.map(([mark, , label, Icon]): Tool => ({key: mark, label: t(label), icon: <Icon />, pressed: state.marks.includes(mark), disabled: !can('toggleMark', {mark}), run: () => act('toggleMark', {mark}), node: null})),
+    ...marks.map(([mark, , label, Icon, hotkey]): Tool => ({key: mark, label: t(label), keys: tipKeys(hotkey), icon: <Icon />, pressed: state.marks.includes(mark), disabled: !can('toggleMark', {mark}), run: () => act('toggleMark', {mark}), node: null})),
     ...lists.map(([kind, label, Icon], i): Tool => ({key: kind, label: t(label), icon: <Icon />, pressed: state.list === kind, disabled: !can('toggleList', {kind}), run: () => act('toggleList', {kind}), node: null, sep: i === 0 && marks.length > 0})),
   ]
-  for (const tool of actions) tool.node = <ToolButton label={tool.label} pressed={!!tool.pressed} disabled={tool.disabled} onClick={tool.run}>{tool.icon}</ToolButton>
+  for (const tool of actions) tool.node = <ToolButton label={tool.label} keys={tool.keys} pressed={!!tool.pressed} disabled={tool.disabled} onClick={tool.run}>{tool.icon}</ToolButton>
   if (link) {
     // A link in place is removed; otherwise the address is asked for (it needs a selection).
     const run = () => (onWake ? onWake() : state.link ? act('toggleMark', {mark: 'link'}) : setLinking(''))
@@ -322,9 +324,9 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
   )
 }
 
-function ToolButton({label, pressed, disabled, onClick, children}: {label: string; pressed: boolean; disabled: boolean; onClick: () => void; children: ReactNode}) {
+function ToolButton({label, keys, pressed, disabled, onClick, children}: {label: string; keys?: string; pressed: boolean; disabled: boolean; onClick: () => void; children: ReactNode}) {
   return (
-    <button type="button" className="icon-btn body-tool" aria-label={label} data-tip={label} data-tip-side="top" aria-pressed={pressed} disabled={disabled} onClick={onClick}>
+    <button type="button" className="icon-btn body-tool" aria-label={label} data-tip={label} data-tip-keys={keys} data-tip-side="top" aria-pressed={pressed} disabled={disabled} onClick={onClick}>
       {children}
     </button>
   )
