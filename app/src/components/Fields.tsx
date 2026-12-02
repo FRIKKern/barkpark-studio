@@ -14,7 +14,7 @@ import {pasteFieldWith} from '../lib/paste-reads'
 import {setPath} from '../lib/paths'
 import {useCurrentUser} from '../lib/person-source'
 import {mapCaret} from '../lib/merge'
-import {textDiff} from '../lib/changes'
+import {inlineDiffAt, textDiff} from '../lib/changes'
 import {FieldClashCard} from './FieldClash'
 import {markedAt, worst, type Level, type Problem} from '../lib/validation'
 import {RefInput} from './RefInput'
@@ -279,6 +279,8 @@ function ObjectField(props: FieldProps & {label: string; titleId: string; change
 function FieldBody(props: FieldProps) {
   if (alwaysReadOnly(props.field)) props = {...props, readOnly: true}
   const changes = useContext(ChangesContext)
+  // A block's dialog writes no paths of its own (null here): its paths are not the document's.
+  const inForm = useContext(EditPathContext) !== null
   const label = props.field.title ?? props.field.name
   // The field's visible title: it describes the field's action and comment buttons (one per field, same names).
   const titleId = useId()
@@ -304,6 +306,11 @@ function FieldBody(props: FieldProps) {
     return (
       <ObjectField {...props} label={label} titleId={titleId} changed={!!changes?.changed.has(props.path)} review={changes?.review} />
     )
+  // J68: a text field at any depth (seo.metaTitle) shows its diff in place, while its top-level field is changed.
+  const diff =
+    changes?.inline && inForm && INLINE_DIFF_TYPES.has(props.field.type) && changes.changed.has(props.path.split(/[.[]/)[0]!)
+      ? inlineDiffAt(changes.published, props.path, props.value)
+      : null
   return (
     <div ref={box} className="field" data-invalid={invalid} data-readonly={props.readOnly || undefined}>
       <FieldActions {...props} titleId={titleId} />
@@ -326,8 +333,8 @@ function FieldBody(props: FieldProps) {
       <FieldZone field={props.field} path={props.path} value={props.value} />
       {props.field.description && <p className="field-desc" id={descId(props.path)}>{props.field.description}</p>}
       <FieldClashCard path={props.path} readOnly={!!props.readOnly} />
-      {changes?.inline && changes.changed.has(props.path) && INLINE_DIFF_TYPES.has(props.field.type) ? (
-        <InlineDiff before={changes.published?.[props.path]} after={props.value} multiline={props.field.type === 'text' || props.field.type === 'markdown'}>
+      {diff?.changed ? (
+        <InlineDiff before={diff.before} after={props.value} multiline={props.field.type === 'text' || props.field.type === 'markdown'}>
           <CustomOrDefault {...props} />
         </InlineDiff>
       ) : (

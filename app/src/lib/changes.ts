@@ -1,6 +1,7 @@
 import {cleanupSemantic, makeDiff, DIFF_DELETE, DIFF_INSERT} from '@sanity/diff-match-patch'
 import type {Field, Schema} from './data'
 import type {Revision} from './history'
+import {getPath} from './paths.ts'
 
 // Review changes (J15): what the draft changed since it was last published, per
 // field, and who changed it. Barkpark keeps snapshots only, so everything here is
@@ -14,6 +15,18 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 /** Top-level fields whose draft value differs from the published one, in schema order. */
 export function changedFields(schema: Schema, published: Record<string, unknown> | null | undefined, draft: Record<string, unknown>): FieldChange[] {
   return schema.fields.filter((f) => !same(published?.[f.name], draft[f.name])).map((f) => ({field: f, before: published?.[f.name], after: draft[f.name], authors: []}))
+}
+
+/**
+ * J68: the published value at a field path ("seo.metaTitle", or into an array item by
+ * key) and whether `value` differs from it, so Inline changes marks text at any depth,
+ * as Sanity's does. A missing parent reads as no value; with nothing published,
+ * nothing is marked.
+ */
+export function inlineDiffAt(published: Record<string, unknown> | null | undefined, path: string, value: unknown): {changed: boolean; before: unknown} {
+  if (!published) return {changed: false, before: undefined}
+  const before = getPath(published, path)
+  return {changed: !same(before, value), before}
 }
 
 /**
