@@ -1,4 +1,5 @@
 import {announce} from '../lib/announce'
+import {foldsOnTheWay} from '../lib/item-fields'
 import {GroupIcon} from './GroupIcon'
 import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {NarrowContext, OpenedPanesContext} from '../lib/layout'
@@ -227,17 +228,8 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const toggleValidation = () => navigate({href: withParams(panes, index, {inspect: inspecting ? undefined : 'validation', rev: undefined})})
   // A field inside collapsed objects and fieldsets: open each one on the way (J13/J14),
   // as Sanity's expandFieldSet. A fieldset's fold is keyed as Fieldset draws it.
-  const openTheWay = (path: string) => {
-    const names = path.split('[')[0]!.split('.')
-    let fields = schemaForPane?.fields
-    names.forEach((name, i) => {
-      const f = fields?.find((x) => x.name === name)
-      const at = names.slice(0, i).join('.')
-      if (f?.fieldset) openObjects.toggle(at ? `${at}.${f.fieldset}` : `fieldset:${f.fieldset}`, true)
-      if (i < names.length - 1) openObjects.toggle(names.slice(0, i + 1).join('.'), true)
-      fields = f?.fields
-    })
-  }
+  // Into an array item too: a fieldset in its dialog (lib/item-fields.ts).
+  const openTheWay = (path: string) => foldsOnTheWay(schemaForPane?.fields, path).forEach((key) => openObjects.toggle(key, true))
   const goTo = (p: Pick<Problem, 'path' | 'group'>) => {
     // A document rule's problem names no field: picking it goes nowhere, as Sanity's.
     if (!p.path) return

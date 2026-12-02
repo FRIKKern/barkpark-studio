@@ -11,12 +11,13 @@ import {toast} from './Toasts'
 import {Thumb, TypeIcon} from './Preview'
 import {copyItem, signature} from '../lib/clipboard'
 import '../array-tools.css'
-import {EditPathContext, FieldView, FormDisabledContext, ProblemMark, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
+import {EditPathContext, Fieldset, FieldView, FormDisabledContext, ProblemMark, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
 import {SortableRows} from './SortableRows'
 import {Close as CloseIcon, PanelLeftIcon, Upload} from './icons'
 import {translate, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {usePrimed} from '../lib/prime'
 import {withField} from '../lib/with-field'
+import {itemFieldGroups, memberTypes} from '../lib/item-fields'
 import {unknownObjectFields} from '../lib/broken'
 import {UnknownFields} from './BrokenValues'
 import {codeOptions, codePreview, isCodeField} from '../lib/code-input'
@@ -287,29 +288,6 @@ function useTreeTitles(): Titles {
 }
 
 /**
- * J33 (decision 0005): several item types in one Barkpark arrayOf (it takes one member shape until
- * task-b3ebbd3ab1575e2a). The member says which select names the type and which fields
- * each type has: `options: {typeField: "kind", fieldsByType: {externalLink: ["title", "url"]}}`.
- * Then adding asks the type (Sanity's insert menu) and an item shows its type's fields
- * only. Barkpark's LiveView ignores these options and shows the select and every field.
- */
-type Typing = {field: string; types: {value: string; title: string; icon?: {icon: string; iconSvg?: string}}[]; fieldsByType: Record<string, string[]>}
-function memberTypes(of: Field): Typing | undefined {
-  const o = (Array.isArray(of.options) ? undefined : of.options) as {typeField?: string; fieldsByType?: Record<string, string[]>} | undefined
-  const select = of.fields?.find((f) => f.name === o?.typeField)
-  const list = select && Array.isArray(select.options) ? (select.options as {value: string; title?: string; icon?: string; iconSvg?: string}[]) : undefined
-  if (!o?.typeField || !o.fieldsByType || !list) return undefined
-  return {field: o.typeField, types: list.map((t) => ({value: t.value, title: t.title ?? t.value, ...(t.icon ? {icon: {icon: t.icon, iconSvg: t.iconSvg}} : {})})), fieldsByType: o.fieldsByType}
-}
-
-/** The fields an item shows: its type's, without the type select; all of them when it has no type. */
-function fieldsOf(of: Field, item: Item): Field[] {
-  const typing = memberTypes(of)
-  const names = typing && typeof item[typing.field] === 'string' ? typing.fieldsByType[item[typing.field] as string] : undefined
-  return names ? names.map((n) => of.fields?.find((f) => f.name === n)).filter((f): f is Field => !!f) : of.fields ?? []
-}
-
-/**
  * An item's preview (J33, J56): title, subtitle and media per the member's
  * `preview`, read like a list preview (lib/preview.ts). A path may go through one
  * reference ("linkedDocument.title"); a bare reference field reads as the
@@ -505,6 +483,7 @@ function ItemDialog({parentTitle, position, item, of, named, path, readOnly, ope
 function ItemFields({item, of, named, path, readOnly, openRef, onChange}: ItemProps) {
   const t = useT()
   const formDisabled = useContext(FormDisabledContext)
+  const sub = (f: Field) => <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={item[f.name]} openRef={openRef} onChange={(v) => onChange(withField(item, f.name, v))} />
   return (
     // The dialog is drawn outside the form's own disabled fieldset (PaneOverlay), so a read-only form (Published, a revision) locks it here.
     <fieldset className="form-fields" disabled={readOnly || formDisabled}>
@@ -517,7 +496,8 @@ function ItemFields({item, of, named, path, readOnly, openRef, onChange}: ItemPr
           <FieldView field={{...of, name: memberName(of), title: of.title ?? t(isTableField(of) ? 'Table' : 'Code')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _key: item._key})} />
         ) : (
           <>
-            {fieldsOf(of, item).map((f) => <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={item[f.name]} openRef={openRef} onChange={(v) => onChange(withField(item, f.name, v))} />)}
+            {/* The member's fieldsets, as a plain object field draws them; a fold is keyed by its path, as Fields.tsx's. */}
+            {itemFieldGroups(of, item).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
             {/* B14: keys the item holds that none of its member's fields define (another type's hidden fields are known). */}
             <UnknownFields doc={item} names={unknownObjectFields(of.fields ?? [], item)} onRemove={(name) => onChange(withField(item, name, undefined))} />
           </>
