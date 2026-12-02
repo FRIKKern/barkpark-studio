@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {actionMenuItem, studioBrand} from './plugins.ts'
+import {actionMenuItem, inputFor, studioBrand} from './plugins.ts'
 
 test('studio brand: initials skip words that start with a dash or punctuation', () => {
   assert.equal(studioBrand('Gyldendal - Pensum Studio').initials, 'GP')
@@ -37,4 +37,18 @@ test('plugin action item: a confirm runs onConfirm (or onHandle) on Confirm, onC
   assert.equal(own.tone, 'danger')
   await own.run()
   assert.deepEqual(calls, ['cancel', 'handle', 'confirm'])
+})
+
+test('custom input: a field in an array\'s items resolves to its key without the item, in every item', () => {
+  const inputs = {'post.excerpt': 'counted', 'post.links.title': 'linkTitle', 'post.seo.metaTitle': 'meta'}
+  assert.equal(inputFor(inputs, 'post', 'excerpt'), 'counted')
+  assert.equal(inputFor(inputs, 'post', 'links[_key=="a"].title'), 'linkTitle')
+  assert.equal(inputFor(inputs, 'post', 'links[_key=="b"].title'), 'linkTitle')
+  assert.equal(inputFor(inputs, 'post', 'seo.metaTitle'), 'meta')
+  // Another field in the item, another type, or no config: the default input.
+  assert.equal(inputFor(inputs, 'post', 'links[_key=="a"].url'), undefined)
+  assert.equal(inputFor(inputs, 'author', 'links[_key=="a"].title'), undefined)
+  assert.equal(inputFor(undefined, 'post', 'excerpt'), undefined)
+  // A key written with the exact item path still matches that one item.
+  assert.equal(inputFor({'post.links[_key=="a"].title': 'one'}, 'post', 'links[_key=="a"].title'), 'one')
 })

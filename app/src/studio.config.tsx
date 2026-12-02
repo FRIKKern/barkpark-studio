@@ -69,7 +69,8 @@ export default defineStudio({
     },
   },
   form: {
-    inputs: {'post.excerpt': CountedInput},
+    // J65: a field in an array's items is keyed without the item, and shows in every item.
+    inputs: {'post.excerpt': CountedInput, 'post.links.title': CountedInput},
     // Sanity's defineIncomingReferenceDecoration: an author's form lists the posts that name them,
     // last edited first, with "Add item" (a schema says the same in its `desk.incoming`).
     incomingReferences: {author: [{name: 'posts', title: 'Posts by this author', types: [{type: 'post', by: 'author'}]}]},
