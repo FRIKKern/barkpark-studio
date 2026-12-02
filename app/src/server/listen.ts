@@ -339,8 +339,16 @@ function dispatch(hub: Hub, frame: string) {
   // Not to the welcome's id on a resume: it comes before the replay (lib/listen-resume).
   hub.lastEventId = resumeAt(hub.lastEventId, event, id)
   if (event !== 'mutation' || data.length === 0) return
-  const payload = JSON.parse(data.join('\n')) as {documentId?: string; type?: string; mutation?: string}
-  if (!payload.documentId || !id) return
+  // One frame that is not JSON is skipped, not thrown out of pump(): that would drop
+  // the upstream, and with it the live stream of every tab on this hub.
+  let payload: {documentId?: string; type?: string; mutation?: string} | null
+  try {
+    payload = JSON.parse(data.join('\n'))
+  } catch {
+    console.error('[listen] skipped a mutation frame that is not JSON, id:', id)
+    return
+  }
+  if (!payload?.documentId || !id) return
   const n = Number(id)
   if (buffer.length && n <= buffer[buffer.length - 1].id) return // replayed by upstream after a reconnect
   const docId = publishedId(payload.documentId)
