@@ -52,3 +52,15 @@ test('custom input: a field in an array\'s items resolves to its key without the
   // A key written with the exact item path still matches that one item.
   assert.equal(inputFor({'post.links[_key=="a"].title': 'one'}, 'post', 'links[_key=="a"].title'), 'one')
 })
+
+test('custom input: an object or image field resolves by its own path, its subfields by theirs', () => {
+  const inputs = {'post.seo': 'seo', 'post.mainImage': 'image', 'post.links.meta': 'linkMeta'}
+  assert.equal(inputFor(inputs, 'post', 'seo'), 'seo')
+  assert.equal(inputFor(inputs, 'post', 'mainImage'), 'image')
+  // An object in an array's items: the item left out, in every item.
+  assert.equal(inputFor(inputs, 'post', 'links[_key=="a"].meta'), 'linkMeta')
+  // A subfield of the object has its own key: the object's input is not drawn again inside it.
+  assert.equal(inputFor(inputs, 'post', 'seo.metaTitle'), undefined)
+  assert.equal(inputFor(inputs, 'post', 'mainImage.alt'), undefined)
+  assert.equal(inputFor(inputs, 'author', 'seo'), undefined)
+})
