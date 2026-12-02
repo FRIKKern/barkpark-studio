@@ -123,10 +123,10 @@ export async function readRest(): Promise<unknown[]> {
  * desk's icons come (lib/desk-icon-bodies.ts). A row with no media draws it, as Sanity draws
  * the type's icon (components/Preview.tsx). No icon, no keys.
  */
+export const schemaIcon = (icon: unknown): {icon?: string; iconSvg?: string} => (typeof icon === 'string' && icon ? (withIconBodies({icon}, ICONS) as {icon: string; iconSvg?: string}) : {})
+
 /** A schema's fields with their select options' icons drawn the same way (an insert menu's member types). */
 export const fieldIcons = <T,>(fields: T): T => withOptionIconBodies(fields, ICONS)
-
-export const schemaIcon = (icon: unknown): {icon?: string; iconSvg?: string} => (typeof icon === 'string' && icon ? (withIconBodies({icon}, ICONS) as {icon: string; iconSvg?: string}) : {})
 
 /**
  * The content model as one short string (each type's name and Barkpark's schemaHash):
