@@ -50,11 +50,18 @@ test('@local J65: the studio config adds a tool, an input, an action, a badge an
   await excerpt.pressSequentially('!')
   await expect(page.getByText(`${length + 1} characters`)).toBeVisible()
 
-  // The action edits the draft like a field would; the badge follows it.
+  // The action edits the draft like a field would; the badge follows it. Unmarking asks first.
   const badge = page.locator('.doc-footer').getByText('Featured', {exact: true})
+  const confirm = page.getByRole('dialog', {name: 'Unmark featured'})
   await expect(badge).toBeVisible()
   await t.docMenu(page).click()
   await page.getByRole('menuitem', {name: 'Unmark featured'}).click()
+  await confirm.getByRole('button', {name: 'Cancel'}).click()
+  await expect(confirm).toBeHidden()
+  await expect(badge).toBeVisible()
+  await t.docMenu(page).click()
+  await page.getByRole('menuitem', {name: 'Unmark featured'}).click()
+  await confirm.getByRole('button', {name: 'Unmark featured'}).click()
   await expect(badge).toBeHidden()
   await t.docMenu(page).click()
   await expect(page.getByRole('menuitem', {name: 'Mark featured'})).toBeVisible()

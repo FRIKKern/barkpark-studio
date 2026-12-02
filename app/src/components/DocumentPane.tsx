@@ -68,6 +68,7 @@ import {deleteSchedule, publishScheduledNow} from '../lib/schedule-actions'
 import {ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
+import {actionMenuItem} from '../lib/plugins'
 import {useSchemaActions} from './SchemaActions'
 import {LocationsBanner} from './LocationsBanner'
 import {IncomingReferences} from './IncomingReferences'
@@ -1256,6 +1257,8 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const [scheduling, setScheduling] = useState(false)
   const [unscheduling, setUnscheduling] = useState(false)
   const [publishingNow, setPublishingNow] = useState(false)
+  // J65: a plugin action that asks first (its `dialog`), while it asks.
+  const [confirming, setConfirming] = useState<ReturnType<typeof actionMenuItem>>()
   const scheduleQ = useQuery(scheduleQuery(doc._publishedId, doc._type))
   const schedule = scheduleQ.data?.schedule ?? null
   const paused = schedule?.status === 'paused'
@@ -1429,11 +1432,14 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
               </button>
             )}
             {/* J65: the studio config's actions, after Sanity's built-in ones and before Delete. */}
-            {actions.map((action) => (
-              <button key={action.label} type="button" role="menuitem" className="menu-item" disabled={!canWrite || action.disabled} title={editReason} onClick={() => (setMenu(false), action.onHandle())}>
-                {action.label}
-              </button>
-            ))}
+            {actions.map((action) => {
+              const item = actionMenuItem(action, canWrite, editReason)
+              return (
+                <button key={item.label} type="button" role="menuitem" className={item.className} disabled={item.disabled} title={item.title} onClick={() => (setMenu(false), item.confirm ? setConfirming(item) : action.onHandle())}>
+                  {item.label}
+                </button>
+              )
+            })}
             {/* B10: the schema's own actions (a plugin's), as LiveView lists them last. */}
             {schemaActions.items}
             {deletable && (
@@ -1478,6 +1484,16 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           action={t('Yes, delete schedule')}
           run={() => deleteSchedule(qc, doc, schedule)}
           onClose={() => setUnscheduling(false)}
+        />
+      )}
+      {confirming?.confirm && (
+        <ConfirmDialog
+          title={confirming.label}
+          body={confirming.confirm.message}
+          action={confirming.label}
+          tone={confirming.confirm.tone}
+          run={confirming.confirm.run}
+          onClose={() => (confirming.confirm?.close(), setConfirming(undefined))}
         />
       )}
       {discarding && (
