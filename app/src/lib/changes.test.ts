@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {asText, authorsByField, changedFields, sinceLastPublish, textDiff} from './changes.ts'
+import {asText, authorsByField, changedFields, inlineDiffAt, sinceLastPublish, textDiff} from './changes.ts'
 
 const rev = (id: string, action: string, author: string) => ({id, action, author, status: 'draft' as const, timestamp: ''})
 
@@ -32,4 +32,21 @@ test('textDiff and asText', () => {
   assert.equal(asText({blocks: [{content: [{type: 'text', value: 'Status '}, {type: 'chip', text: 'Reviewed', tone: 'positive'}]}]}), 'Status Reviewed')
   assert.equal(asText({x: 1}), undefined)
   assert.equal(asText([{_type: 'block', children: [{text: 'Hi'}]}, {_type: 'block', children: [{text: 'there'}]}]), 'Hi\nthere')
+})
+test('inlineDiffAt reads the published value at a nested path', () => {
+  const published = {title: 'A', seo: {metaTitle: 'Old title', metaDescription: 'Same'}, items: [{_key: 'k1', label: 'One'}]}
+  // A string inside an object changed: marked, with the published text to diff against.
+  assert.deepEqual(inlineDiffAt(published, 'seo.metaTitle', 'New title'), {changed: true, before: 'Old title'})
+  // An unchanged nested value is not marked.
+  assert.deepEqual(inlineDiffAt(published, 'seo.metaDescription', 'Same'), {changed: false, before: 'Same'})
+  // The parent object is missing from the published version: all of the text is added.
+  assert.deepEqual(inlineDiffAt({title: 'A'}, 'seo.metaTitle', 'Hi'), {changed: true, before: undefined})
+  assert.equal(inlineDiffAt({title: 'A'}, 'seo.metaTitle', undefined).changed, false)
+  // A top-level field, as before.
+  assert.deepEqual(inlineDiffAt(published, 'title', 'B'), {changed: true, before: 'A'})
+  assert.equal(inlineDiffAt(published, 'title', 'A').changed, false)
+  // Into an array item by its key.
+  assert.deepEqual(inlineDiffAt(published, 'items[_key=="k1"].label', 'Uno'), {changed: true, before: 'One'})
+  // Nothing published: nothing is marked.
+  assert.equal(inlineDiffAt(null, 'seo.metaTitle', 'Hi').changed, false)
 })
