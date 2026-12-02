@@ -4,7 +4,7 @@ import {Navbar} from '../components/Navbar'
 import {Structure} from '../components/Structure'
 import {LoadedAtContext} from './pane-clock'
 import {anyDocQuery, cachedDoc, deskQuery, docQuery, ensureAnyDocs, ensureDocs, refId, fetchModelScope, fetchResumeMark, fetchViewportHint, listQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Field, type Schema} from './data'
-import {deskIndex, deskSort, listFilter, parseDeskPanes, rootDesk, unsupportedOps, type DeskNode} from './desk'
+import {defaultSortOf, deskIndex, listFilter, parseDeskPanes, rootDesk, unsupportedOps, type DeskNode} from './desk'
 import {parseSingletonPanes, type Pane} from './panes'
 import {startsAtStudioItem, studioDesk} from './structure-config'
 import {loadRefs, mediaRefs, previewRefs, textRefs} from './preview'
@@ -12,7 +12,7 @@ import {chainMayStart, meQuery, provisionalMe} from './session'
 import {withinBudget} from './ssr-budget'
 import {handOff, letsIn, readMeWithHeadStart} from './gate-head-start'
 import {adopt, modelMemory, modelWithReadsAhead, type Ahead} from './early-reads'
-import {DEFAULT_SORT, fetchListPrefs, ListPrefsContext, readListPrefsCookie, writeListPrefs, type ListPrefs} from './list-prefs'
+import {fetchListPrefs, ListPrefsContext, readListPrefsCookie, writeListPrefs, type ListPrefs} from './list-prefs'
 import {useEffect, useState} from 'react'
 import {useLivePausedToast, useReconnectingToast} from './connection'
 import {resumeLive} from './live'
@@ -164,7 +164,7 @@ function paneReads(queryClient: QueryClient, panes: Pane[], nodes: ReturnType<ty
         const node = p.node ? nodes?.get(p.node) : undefined
         const filter = listFilter(node, p.treeParent)
         if (unsupportedOps(filter).length) return []
-        return [settle(queryClient.ensureQueryData(listQuery(p.type, listPrefs[p.type]?.sort ?? deskSort(node) ?? DEFAULT_SORT, undefined, filter)).then((l) => l.docs))]
+        return [settle(queryClient.ensureQueryData(listQuery(p.type, listPrefs[p.type]?.sort ?? defaultSortOf(node), undefined, filter)).then((l) => l.docs))]
       }),
     ),
     // A tree level shows its parent category on top (B12): that doc too.

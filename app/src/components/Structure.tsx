@@ -6,10 +6,10 @@ import {MenuPopover} from './FocusScopes'
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query'
 import {cachedDoc, deskQuery, restQuery, docQuery, docTitle, isFixed, isSingleton, LIST_MAX, LIST_PAGE, listQuery, listSearchQuery, orderingSort, previewTitle, publishedListQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
 import {historyQuery} from '../lib/history'
-import {deskIndex, deskSort, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
+import {defaultSortOf, deskIndex, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
 import {usePublishedPerspective} from '../lib/perspective'
 import {announce} from '../lib/announce'
-import {DEFAULT_SORT, DEFAULT_VIEW, ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
+import {DEFAULT_VIEW, ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
 import {collapsed, NARROW, NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {useLive} from '../lib/live'
 import {flushOnUnload} from '../lib/edits'
@@ -738,8 +738,9 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   // B12: a desk list reads its own filter (or one tree level) and opens in its own order.
   const filter = listFilter(node, treeParent)
   const missingOps = unsupportedOps(filter)
-  const {sort: prefSort, view, set} = useListPrefs(type)
-  const sort = prefs[type]?.sort ?? deskSort(node) ?? prefSort
+  const {view, set} = useListPrefs(type)
+  const defaultSort = defaultSortOf(node)
+  const sort = prefs[type]?.sort ?? defaultSort
   const tree = !!node?.tree
   const {data: parentDoc} = useQuery({...docQuery(type, treeParent ?? ''), enabled: tree && !!treeParent})
   // J18: a list whose rows open their own child list (Sanity's .child((id) => …)).
@@ -1001,7 +1002,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
           />
         )}
         {/* J18: a structure's child list is Sanity's S.documentList(): no menu items, so no "…". */}
-        {!childTemplate && !(treeParent && node?.child) && <ListMenu schema={schemaOf(schemas, type)} sort={sort} view={view} set={set} selecting={selectable ? selecting || picked.size > 0 : undefined} onSelecting={(on) => (on ? setSelecting(true) : stopSelecting())} onResetOrder={ord.on ? ord.reset : undefined} />}
+        {!childTemplate && !(treeParent && node?.child) && <ListMenu schema={schemaOf(schemas, type)} sort={sort} defaultSort={defaultSort} view={view} set={set} selecting={selectable ? selecting || picked.size > 0 : undefined} onSelecting={(on) => (on ? setSelecting(true) : stopSelecting())} onResetOrder={ord.on ? ord.reset : undefined} />}
       </header>
       <div className="search">
         <span className="search-icon">
@@ -1148,7 +1149,7 @@ function byOrder(sort: string, locale: Locale) {
  * J25 + J55: the list's "…" menu, Sanity's: the type's own orderings when it
  * declares any, else "Sort by <title field>"; then last edited, created; layout.
  */
-function ListMenu({schema, sort, view, set, selecting, onSelecting, onResetOrder}: {schema: Schema | undefined; sort: Sort; view: View; set: (p: {sort?: Sort; view?: View}) => void; selecting?: boolean; onSelecting?: (on: boolean) => void; /** Under the manual order: Sanity's "Reset Order". */ onResetOrder?: () => void}) {
+function ListMenu({schema, sort, defaultSort, view, set, selecting, onSelecting, onResetOrder}: {schema: Schema | undefined; sort: Sort; /** J55: the list's declared order, else Last edited. */ defaultSort: Sort; view: View; set: (p: {sort?: Sort; view?: View}) => void; selecting?: boolean; onSelecting?: (on: boolean) => void; /** Under the manual order: Sanity's "Reset Order". */ onResetOrder?: () => void}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -1192,7 +1193,8 @@ function ListMenu({schema, sort, view, set, selecting, onSelecting, onResetOrder
             : item(t('Sort by {field}', {field: titleFieldTitle(schema, t)}), sort === 'title', () => set({sort: 'title'}), false, <SortIcon />)}
           {item(t('Sort by Last Edited'), sort === 'updated', () => set({sort: 'updated'}), false, <SortIcon />)}
           {item(t('Sort by Created'), sort === 'created', () => set({sort: 'created'}), false, <SortIcon />)}
-          {item(t('Default sort'), null, () => set({sort: DEFAULT_SORT}), sort === DEFAULT_SORT && t('Already using the default sort order'))}
+          {/* J55: clears the kept sort, so the list opens in its declared order again (Sanity's defaultOrdering). */}
+          {item(t('Default sort'), null, () => set({sort: undefined}), sort === defaultSort && t('Already using the default sort order'))}
           {onResetOrder && item(t('Reset order'), null, onResetOrder)}
           <hr />
           <div className="menu-label">{t('Layout')}</div>
