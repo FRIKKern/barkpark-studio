@@ -7,6 +7,7 @@ import {parseIntent} from '../lib/intent'
 import {choiceById, choicesFor, startNew} from '../lib/templates'
 import {panesPath} from '../lib/panes'
 import {focusFirstField} from '../lib/focus'
+import {reasonOf} from '../lib/edits'
 import {Navbar} from '../components/Navbar'
 import {useT} from '../lib/i18n'
 
@@ -47,7 +48,8 @@ function IntentPage() {
       if (gone) return
       void navigate({href: panesPath([{kind: 'types'}, {kind: 'list', type: choice.type}, {kind: 'doc', id, type: choice.type}]), replace: true})
       focusFirstField(id)
-    })().catch((e) => !gone && setFailed((e as Error).message))
+      // A failed read or create shows Barkpark's reason, or a plain sentence: never the thrown text.
+    })().catch((e) => !gone && setFailed(reasonOf(String((e as Error)?.message ?? e)) || t('Could not open this link.')))
     return () => void (gone = true)
   }, [splat])
   return (

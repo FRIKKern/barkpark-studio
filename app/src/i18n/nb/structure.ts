@@ -283,6 +283,7 @@ export default {
   'Page not found': 'Fant ikke siden',
   'Opening…': 'Åpner…',
   'This link is not one the Studio knows.': 'Studioet kjenner ikke denne lenken.',
+  'Could not open this link.': 'Kunne ikke åpne denne lenken.',
   // Sanity's pane divider.
   'Resize pane': 'Endre bredden på ruten',
   // Manual order (Sanity's orderable document list; components/OrderableRows.tsx).
