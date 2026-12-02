@@ -58,3 +58,10 @@ test('inline comments: open threads on a span paint, live Points win, moved and 
   assert.deepEqual(rangeMoves(more, 'body', [{id: 'b', ...sel(12)}], new Set(['a', 'b'])), [{id: 'a', selection: null}, {id: 'b', selection: sel(12)}])
   assert.deepEqual(rangeMoves(more, 'body', [{id: 'a', ...sel(0)}, {id: 'b', ...sel(10)}], new Set(['a', 'b'])), [])
 })
+
+test("a reaction outside Sanity's six is refused; the list stays as it was", async () => {
+  const {toggleReaction} = await import('./comment-threads.ts')
+  assert.deepEqual(toggleReaction([], ':poop:', 'a@x'), [])
+  const one = toggleReaction([], ':+1:', 'a@x', 't1')
+  assert.deepEqual(toggleReaction(one, '<b>hi</b>', 'b@x', 't2'), one)
+})
