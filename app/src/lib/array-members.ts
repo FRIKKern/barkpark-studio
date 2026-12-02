@@ -69,3 +69,38 @@ export function referenceHeads(member: Pick<Field, 'fields'>, paths: string[]): 
   const heads = [...new Set(paths.map((p) => p.split('.')[0]!))]
   return heads.filter((name) => member.fields?.find((f) => f.name === name)?.type === 'reference')
 }
+
+/** How an array of one plain member is edited (Sanity's array of primitives): each row its type's input. */
+export type PrimitiveEditor = 'checkboxes' | 'tags' | 'text' | 'number' | 'integer' | 'url' | 'email'
+
+const NUMBERS = new Set(['number', 'integer', 'float'])
+
+/**
+ * The editor for an array of `member`: checkboxes for a string or number list with
+ * `options.list`, chips for strings with `layout: 'tags'`, else sortable rows of the member's
+ * own input. Undefined: no plain editor (objects, references, a type with no row input).
+ */
+export function primitiveEditor(member: Pick<Field, 'type'> | undefined, options: unknown): PrimitiveEditor | undefined {
+  const type = member?.type
+  const o = options && typeof options === 'object' && !Array.isArray(options) ? (options as {list?: unknown; layout?: unknown}) : {}
+  const numeric = !!type && NUMBERS.has(type)
+  if ((type === 'string' || numeric) && Array.isArray(o.list)) return 'checkboxes'
+  if (type === 'string' || type === 'text') return o.layout === 'tags' ? 'tags' : 'text'
+  if (numeric) return type === 'integer' ? 'integer' : 'number'
+  if (type === 'url' || type === 'email') return type
+  return undefined
+}
+
+export type Choice = string | number | {value: string | number; title?: string}
+
+/** A list's choices as checkboxes draw them: the value as the list holds it (6, never "6"), and its title. */
+export const choiceOptions = (choices: Choice[]): {value: string | number; title: string}[] =>
+  choices.map((c) => (c && typeof c === 'object' ? {value: c.value, title: c.title ?? String(c.value)} : {value: c, title: String(c)}))
+
+/** The checked values after `value` is turned on or off: in the list's order, as the list holds them. */
+export function toggleChoice(choices: Choice[], checked: unknown[], value: string | number, on: boolean): (string | number)[] {
+  const set = new Set(checked.map(String))
+  return choiceOptions(choices)
+    .map((o) => o.value)
+    .filter((v) => (String(v) === String(value) ? on : set.has(String(v))))
+}
