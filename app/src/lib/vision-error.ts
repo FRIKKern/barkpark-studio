@@ -23,12 +23,14 @@ export function queryError(query: string, body: string): QueryError | null {
   // the line it is on, with carets under start..end. Barkpark's generic hint (about JSON
   // bodies) says nothing about a query, so it is left out.
   if (typeof error.start === 'number') {
-    const at = Math.max(0, Math.min(error.start, query.length))
+    // start and end are UTF-8 byte offsets; å, ø or an emoji before them would push the
+    // carets right, so they become string indexes first.
+    const at = byteIndex(query, error.start)
     const before = query.slice(0, at).split('\n')
     const lineNumber = before.length
     const line = query.split('\n')[lineNumber - 1] ?? ''
     const column = before.at(-1)!.length
-    const end = typeof error.end === 'number' ? error.end : at + 1
+    const end = typeof error.end === 'number' ? byteIndex(query, error.end) : at + 1
     const message = typeof error.description === 'string' ? error.description : error.message
     const columnEnd = Math.min(line.length + 1, Math.max(column + 1, column + (end - at)))
     return {
@@ -67,6 +69,19 @@ export function queryError(query: string, body: string): QueryError | null {
     details,
     spot: hit ? {line: text, lineNumber: 1, column: hit.start, columnEnd: hit.end} : undefined,
   }
+}
+
+/** The string index of a UTF-8 byte offset into text (one landing inside a character counts that character as passed), clamped to the text. */
+function byteIndex(text: string, byte: number) {
+  let bytes = 0
+  let index = 0
+  for (const ch of text) {
+    if (bytes >= byte) break
+    const code = ch.codePointAt(0)!
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    index += ch.length
+  }
+  return index
 }
 
 // B01: Barkpark words its query errors in English only. In another locale the refusals
