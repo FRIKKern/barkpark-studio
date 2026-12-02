@@ -41,8 +41,8 @@ mutation batching.
 2. **Real browser only.** Unit tests and server tests do not count as a pass.
 3. **No self-sign-off.** Whoever built a journey cannot close it. The quality owner does.
 4. **Deep, not wide.** No new journey starts until the current one passes.
-5. **Few, fast tests.** Add an automated test only if it is fast (< 5 s each, whole
-   e2e suite < 60 s in CI) and guards something that can break silently: the crown
+5. **Few, fast tests.** Add an automated test only if it is fast (< 5 s each, each CI
+   group < 60 s) and guards something that can break silently: the crown
    journeys (J21 J08 J22 J23) and live edit (J05 J06). One spec covering several
    journeys beats many small ones. A spec that blows the budget is merged or cut.
    Specs for other journeys are tagged `@local`: `pnpm test` runs them, CI doesn't.
