@@ -43,8 +43,9 @@ export const REACTIONS: {shortName: string; title: string; emoji: string}[] = [
   {shortName: ':eyes:', title: 'Eyes', emoji: '👀'},
 ]
 
-/** A reaction added by `user`, or taken back when they already gave it (Sanity's toggle). */
+/** A reaction added by `user`, or taken back when they already gave it (Sanity's toggle). A shortName outside REACTIONS changes nothing. */
 export function toggleReaction(reactions: Reaction[] = [], shortName: string, user: string | null, now = new Date().toISOString()): Reaction[] {
+  if (!REACTIONS.some((r) => r.shortName === shortName)) return reactions
   const mine = reactions.find((r) => r.shortName === shortName && r.userId === user)
   return mine ? reactions.filter((r) => r !== mine) : [...reactions, {_key: `${shortName}-${now}`.replace(/[^\w-]/g, ''), shortName, userId: user, addedAt: now}]
 }
