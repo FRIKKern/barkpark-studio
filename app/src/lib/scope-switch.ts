@@ -73,9 +73,14 @@ export const placesQuery = queryOptions({queryKey: ['scope-places'], queryFn: as
 // as many of them, from the left, as the target has too: each list's type in its schema,
 // each document there (draft or published). The rest close; none kept, the root.
 const SLUG = /^[a-z0-9][a-z0-9_-]*$/
+// Each doc pane is one Barkpark read on this editor's token, one after another: a call
+// asks about at most this many (more than the desk ever opens), each a type and maybe an id.
+const MAX_PANES = 12
 const fetchKept = createServerFn({method: 'GET'})
   .validator((d: {at: Scope; panes: {type: string; id?: string}[]}) => {
-    if (![d.at.workspace, d.at.project, d.at.dataset].every((x) => SLUG.test(x))) throw new Error('not a scope')
+    if (![d?.at?.workspace, d?.at?.project, d?.at?.dataset].every((x) => typeof x === 'string' && SLUG.test(x))) throw new Error('not a scope')
+    if (!Array.isArray(d.panes) || d.panes.length > MAX_PANES) throw new Error('not a pane list')
+    if (!d.panes.every((p) => typeof p?.type === 'string' && (p.id === undefined || typeof p.id === 'string'))) throw new Error('not a pane list')
     return d
   })
   .handler(async ({data: {at, panes}}) => {
@@ -119,7 +124,7 @@ export async function switchedPath(to: Scope, here: {pathname: string; search: s
     else if (p.kind === 'doc') asked.push({type: p.type, id: p.id})
     else break
   }
-  const kept = asked.length ? await fetchKept({data: {at: to, panes: asked}}).catch(() => 0) : 0
+  const kept = asked.length ? await fetchKept({data: {at: to, panes: asked.slice(0, MAX_PANES)}}).catch(() => 0) : 0
   const keep = panes.slice(0, 1 + kept)
   return scopedPath(to, panesPath(keep)) + (kept === panes.length - 1 ? here.search : '')
 }
