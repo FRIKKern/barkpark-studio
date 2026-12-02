@@ -17,7 +17,7 @@ const VERSION = /^v(1|X|\d{4}-\d{2}-\d{2})$/
 
 /** An API version typed under Sanity's "Other" (its validateApiVersion): the "v" optional, 1, X or a date. As sent, or null. */
 export function customApiVersion(text: string): string | null {
-  const v = text.replace(/^v/, '').trim().toUpperCase()
+  const v = text.trim().replace(/^v/i, '').toUpperCase()
   if (v === '1' || v === 'X') return `v${v}`
   return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? `v${v}` : null
 }
