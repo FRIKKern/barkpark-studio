@@ -17,6 +17,8 @@ import {Close as CloseIcon, PanelLeftIcon, Upload} from './icons'
 import {translate, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {usePrimed} from '../lib/prime'
 import {withField} from '../lib/with-field'
+import {unknownObjectFields} from '../lib/broken'
+import {UnknownFields} from './BrokenValues'
 import {codeOptions, codePreview, isCodeField} from '../lib/code-input'
 import {isTableField, tablePreview} from '../lib/table-input'
 import {memberChoices, memberFor, memberName, memberPreview, membersOf, newMemberItem, referenceHeads} from '../lib/array-members'
@@ -514,7 +516,11 @@ function ItemFields({item, of, named, path, readOnly, openRef, onChange}: ItemPr
           // A code item is the code editor itself, not its four subfields; a table item its grid.
           <FieldView field={{...of, name: memberName(of), title: of.title ?? t(isTableField(of) ? 'Table' : 'Code')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _key: item._key})} />
         ) : (
-          fieldsOf(of, item).map((f) => <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={item[f.name]} openRef={openRef} onChange={(v) => onChange(withField(item, f.name, v))} />)
+          <>
+            {fieldsOf(of, item).map((f) => <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={item[f.name]} openRef={openRef} onChange={(v) => onChange(withField(item, f.name, v))} />)}
+            {/* B14: keys the item holds that none of its member's fields define (another type's hidden fields are known). */}
+            <UnknownFields doc={item} names={unknownObjectFields(of.fields ?? [], item)} onRemove={(name) => onChange(withField(item, name, undefined))} />
+          </>
         )}
       </ParentContext.Provider>
     </fieldset>
