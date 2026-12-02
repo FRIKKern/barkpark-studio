@@ -62,7 +62,7 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
             {t('Review changes')}
           </button>
         </div>
-        <button type="button" className="icon-btn" aria-label={t('Close history')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('Close history')} data-tip={t('Close history')} onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
