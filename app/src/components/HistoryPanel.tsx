@@ -144,13 +144,14 @@ export function Row({e, selected, child, onPick, children}: {e: HistoryEntry; se
   const locale = useLocale()
   const zone = useZone()
   const when = ago(e.revision.timestamp, locale, undefined, zone)
-  // Who, by name (lib/person.ts); a service token's row keeps its label.
-  const who = usePersonName(e.revision.author) ?? e.revision.author
+  // Who, by name (lib/person.ts); a service token's row its label, in the Studio's language.
+  const name = usePersonName(e.revision.author) ?? e.revision.author
+  const who = name === 'API token' ? t('API token') : name
   return (
     <li data-current={selected ? '' : undefined} data-child={child || undefined}>
       <button type="button" onClick={onPick} aria-label={`${who} ${t(e.label)} ${when}`} aria-current={selected ? 'true' : undefined}>
         <span className="avatar" title={who}>
-          {initials(who)}
+          {initials(name)}
           <Badge kind={BADGE[e.label] ?? 'edited'} />
         </span>
         <span className="history-text">
