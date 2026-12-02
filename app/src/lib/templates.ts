@@ -3,7 +3,7 @@ import {schemaOf, type Schema} from './data'
 import {createDoc, draftNew} from './edits'
 import {editorMode} from './editor-mode'
 import studio from '../studio.config'
-import {plain, resolveTemplate, templateValue} from './template-resolve'
+import {languageChoices, plain, resolveTemplate, templateValue} from './template-resolve'
 
 // J18, Sanity's initial value templates: each type starts the one way its schema says
 // (its initial values), and the studio config can add more (`templates`). Every Create
@@ -12,14 +12,14 @@ import {plain, resolveTemplate, templateValue} from './template-resolve'
 
 export type Choice = {id: string; title: string; type: string; value: Record<string, unknown>; params?: Record<string, string>}
 
-/** The ways to start `type`: its own first, then the config's templates for it, in config order. */
+/** The ways to start `type`: its own first, then one per language (a translated type), then the config's templates for it, in config order. */
 export function choicesFor(schemas: Schema[], type: string): Choice[] {
   const schema = schemaOf(schemas, type)
   const own: Choice = {id: type, title: schema?.title ?? type, type, value: schema?.initialValues ?? {}}
   // A template with parameters waits for a structure item that passes them (templateChoice).
   // No system field from a config template, as with a template= link (lib/template-resolve).
   const configured = (studio.templates ?? []).flatMap((t) => (t.schemaType === type && !t.parameters ? [{id: t.id, title: t.title, type, value: plain(t.value)}] : []))
-  return [own, ...configured]
+  return [own, ...languageChoices(type, schema), ...configured]
 }
 
 /** A parameterised template with its parameters (a child list's "+", Sanity's S.initialValueTemplateItem). */
@@ -33,10 +33,12 @@ export function templateChoice(id: string, params: Record<string, string>): Choi
 
 /** A template named by a URL (a new doc's `template=`, an intent link), checked as user input (lib/template-resolve). */
 export function choiceById(schemas: Schema[], type: string, id: string, params?: Record<string, string>): Choice | undefined {
-  return resolveTemplate(studio.templates ?? [], (t) => {
+  const resolved = resolveTemplate(studio.templates ?? [], (t) => {
     const schema = schemaOf(schemas, t)
     return schema && {title: schema.title ?? t, value: schema.initialValues ?? {}}
   }, type, id, params)
+  // A language's way to start (B15) opens again from its link, as a config template does.
+  return resolved ?? languageChoices(type, schemaOf(schemas, type)).find((c) => c.id === id)
 }
 
 /**
