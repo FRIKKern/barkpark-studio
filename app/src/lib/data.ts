@@ -12,7 +12,7 @@ import {collate, translate, type T} from './i18n'
 import {deskFilterParams, normalizeDesk, orGroupRefused, type DeskFilter, type DeskNode} from './desk'
 import {listSearch} from './list-search'
 import type {Sort} from './list-prefs'
-import {pathsOf, type PreviewMediaSpec, type PreviewText} from './preview'
+import {pathsOf, titleText, type PreviewMediaSpec, type PreviewText} from './preview'
 import {readDocOf} from './refs'
 import {METADATA_TYPE, translatedFields, type TranslationConfig} from './translation-group'
 import {excluded, memberPreviewRefs, parseTextQuery, refBoost, textScore, tieLength} from './text-search'
@@ -719,16 +719,14 @@ export function referringTypes(schemas: Schema[], type: string): string[] {
 }
 
 /**
- * Preview title per Sanity's rules: list_preview.title, else title/name. Without one,
- * the placeholder: 'Untitled', or with `t` in the editor's language (anything shown
- * or announced passes it; sorting and matching don't).
+ * Preview title per Sanity's rules: list_preview.title, a path ("slug.current", J56),
+ * else title/name. `deref`: the documents a path through a reference reads
+ * ("author.name"; cachedDoc, components/Preview.tsx useTitleRefs). Without one, the
+ * placeholder: 'Untitled', or with `t` in the editor's language (anything shown or
+ * announced passes it; sorting and matching don't).
  */
-export function previewTitle(doc: Doc | null | undefined, schema?: Schema, t?: T): string {
-  const none = t ? t('Untitled') : 'Untitled'
-  if (!doc) return none
-  const key = schema?.listPreview?.title
-  const v = (key && doc[key]) ?? doc.title ?? doc.name
-  return typeof v === 'string' && v ? v : none
+export function previewTitle(doc: Doc | null | undefined, schema?: Schema, t?: T, deref?: (id: string) => unknown): string {
+  return titleText(doc, schema?.listPreview?.title, deref) ?? (t ? t('Untitled') : 'Untitled')
 }
 
 export type {QueryClient}
@@ -738,8 +736,8 @@ export type {QueryClient}
  * edit saves a draft); anything else untitled, a draft too, is "Untitled". `t`: the
  * render's translate (English when not given).
  */
-export const docTitle = (doc: Doc, schema: Schema, t: T = (en, vars) => translate('en', en, vars)) => {
-  const title = previewTitle(doc, schema)
+export const docTitle = (doc: Doc, schema: Schema, t: T = (en, vars) => translate('en', en, vars), deref?: (id: string) => unknown) => {
+  const title = previewTitle(doc, schema, undefined, deref)
   if (title !== 'Untitled') return title
   // A singleton without a title field is named by its type, as Sanity's fixed
   // preview titles do ("Forside", "Nettstedsinnstillinger").

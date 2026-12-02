@@ -30,7 +30,7 @@ export function DocRows({docs, label, aside}: {docs: Doc[]; label: string; aside
     ...new Set(
       docs.flatMap((d) => {
         const preview = schemaOf(schemas, d._type)?.listPreview
-        return preview?.media || preview?.subtitle ? [...mediaRefs(preview.media, d, loaded), ...textRefs(preview.subtitle, d, loaded)] : []
+        return preview?.media || preview?.subtitle || preview?.title ? [...mediaRefs(preview.media, d, loaded), ...textRefs(preview.subtitle, d, loaded), ...textRefs(preview.title, d, loaded)] : []
       }),
     ),
   ].filter((id) => loaded(id) === undefined)
