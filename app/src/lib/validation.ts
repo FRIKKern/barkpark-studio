@@ -38,6 +38,9 @@ const rulesOf = (field: Field): Rule[] => (Array.isArray(field.validation) ? fie
 export type Shut = (f: Field, at: {path: string; value: unknown; parent?: Record<string, unknown>}) => boolean
 const open: Shut = () => false
 
+/** A value as JSON with every object's keys sorted, so {a, b} and {b, a} read alike (Sanity's deep-equal for Rule.unique). */
+const keyOrderFree = (v: unknown) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x))
+
 /** Where a field sits: the object around it, the rule to ask, whether an object around it is shut already (readOnly or hidden for this person), and what is known of an image's width. */
 type Scope = {ask: Shut; parent?: Record<string, unknown>; shut: boolean; widthOf?: WidthOf}
 
@@ -59,7 +62,7 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
     if (mismatch) push(r, mismatch)
     // An arrayOf with no two items alike (Sanity's Rule.unique()): the same reference or value.
     if (r.unique && Array.isArray(value)) {
-      const seen = value.map((it) => refId(it) ?? JSON.stringify(it && typeof it === 'object' ? {...(it as object), _key: undefined} : it))
+      const seen = value.map((it) => refId(it) ?? keyOrderFree(it && typeof it === 'object' ? {...(it as object), _key: undefined} : it))
       if (new Set(seen).size !== seen.length) push(r, t("Can't be a duplicate"))
     }
     // A number min / max is a length or a number; a string one on a date is a date (lib/validation-rules).

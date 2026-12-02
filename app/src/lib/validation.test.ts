@@ -15,6 +15,7 @@ const schema: Schema = {
     {name: 'note', type: 'string', validation: {pattern: '^ok', level: 'warning'}},
     {name: 'broken', type: 'string', validation: {pattern: '('}},
     {name: 'tags', type: 'arrayOf', of: {name: 'tag', type: 'reference', refType: 'tag'}, validation: {unique: true}},
+    {name: 'pairs', type: 'arrayOf', of: {name: 'pair', type: 'composite', fields: [{name: 'a', type: 'string'}, {name: 'b', type: 'string'}]}, validation: {unique: true}},
   ],
 }
 const doc = (fields: Record<string, unknown>) => ({_id: 'p', _publishedId: 'p', _type: 'post', _draft: true, _rev: 'r', _updatedAt: '', ...fields}) as Doc
@@ -33,6 +34,11 @@ test('pattern: its message, or Sanity\'s; on a slug\'s current; a warning level'
 test('unique: an arrayOf with the same reference or value twice', () => {
   assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't1'}]}), ["tags error: Can't be a duplicate"])
   assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't2'}]}), [])
+})
+
+test('unique: two object items alike but for key order are a duplicate', () => {
+  assert.deepEqual(messages({slug: 'a', pairs: [{_key: 'x', a: '1', b: '2'}, {_key: 'y', b: '2', a: '1'}]}), ["pairs error: Can't be a duplicate"])
+  assert.deepEqual(messages({slug: 'a', pairs: [{_key: 'x', a: '1', b: '2'}, {_key: 'y', b: '1', a: '2'}]}), [])
 })
 
 
