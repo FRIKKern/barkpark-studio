@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {reasonOf} from '../lib/edits'
 import {DialogBox} from './FocusScopes'
 import {Close as CloseIcon} from './icons'
 import {useT} from '../lib/i18n'
@@ -43,7 +44,7 @@ export function ConfirmDialog({title, body, action, run, onClose, tone = 'danger
                 await run()
                 onClose()
               } catch (err) {
-                setError((err as Error).message)
+                setError(reasonOf((err as Error).message) ?? (err as Error).message)
               } finally {
                 setBusy(false)
               }
