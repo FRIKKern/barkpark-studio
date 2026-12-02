@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {plain, resolveTemplate} from './template-resolve.ts'
+import {plain, resolveTemplate, templateValue} from './template-resolve.ts'
 import type {Template} from './plugins.ts'
 
 // task-464876895f8ab042: a new document's URL (and an intent link) names its template and
@@ -42,4 +42,9 @@ test('no system field from a template or its parameters', () => {
 test("the + menu's config templates drop system fields too, as a template= link does", () => {
   assert.deepEqual(plain({_id: 'x', _type: 'author', _rev: 'r', a: 1}), {a: 1})
   assert.deepEqual(plain(undefined), {})
+})
+
+test("a parameterised template whose value throws gives templateChoice undefined (a child list's +)", () => {
+  assert.equal(templateValue(templates[2]!, {n: '1'}), undefined)
+  assert.deepEqual(templateValue(templates[1]!, {authorId: 'a'}), {author: 'a'})
 })

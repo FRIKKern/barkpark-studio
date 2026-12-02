@@ -12,6 +12,15 @@ export type Resolved = {id: string; title: string; type: string; value: Record<s
 export const plain = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !k.startsWith('_'))) : {}
 
+/** A template's value for `params`, without system fields; none when its function throws (a bad config template must not take a pane down). */
+export function templateValue(t: Template, params: Record<string, string>): Record<string, unknown> | undefined {
+  try {
+    return plain(typeof t.value === 'function' ? t.value(params) : t.value)
+  } catch {
+    return undefined
+  }
+}
+
 export function resolveTemplate(templates: Template[], own: (type: string) => {title: string; value: Record<string, unknown>} | undefined, type: string, id: string, params?: Record<string, string>): Resolved | undefined {
   // The type's own way to start (its initial values): the template id is the type.
   if (id === type) {
@@ -27,9 +36,6 @@ export function resolveTemplate(templates: Template[], own: (type: string) => {t
     if (typeof v !== 'string') return undefined
     clean[name] = v
   }
-  try {
-    return {id, title: t.title, type, value: plain(t.value(clean)), params: clean}
-  } catch {
-    return undefined
-  }
+  const value = templateValue(t, clean)
+  return value && {id, title: t.title, type, value, params: clean}
 }

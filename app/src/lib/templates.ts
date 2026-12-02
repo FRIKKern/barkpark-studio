@@ -3,7 +3,7 @@ import {schemaOf, type Schema} from './data'
 import {createDoc, draftNew} from './edits'
 import {editorMode} from './editor-mode'
 import studio from '../studio.config'
-import {plain, resolveTemplate} from './template-resolve'
+import {plain, resolveTemplate, templateValue} from './template-resolve'
 
 // J18, Sanity's initial value templates: each type starts the one way its schema says
 // (its initial values), and the studio config can add more (`templates`). Every Create
@@ -26,7 +26,9 @@ export function choicesFor(schemas: Schema[], type: string): Choice[] {
 export function templateChoice(id: string, params: Record<string, string>): Choice | undefined {
   const t = studio.templates?.find((x) => x.id === id)
   if (!t) return undefined
-  return {id: t.id, title: t.title, type: t.schemaType, value: plain(typeof t.value === 'function' ? t.value(params) : t.value), params}
+  const value = templateValue(t, params)
+  // A template that throws gives none: the list's + falls back to choicesFor.
+  return value && {id: t.id, title: t.title, type: t.schemaType, value, params}
 }
 
 /** A template named by a URL (a new doc's `template=`, an intent link), checked as user input (lib/template-resolve). */
