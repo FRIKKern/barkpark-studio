@@ -13,7 +13,6 @@ import tableInputCss from '../table-input.css?url'
 import dashboardCss from '../dashboard.css?url'
 import bulkCss from '../bulk-actions.css?url'
 import membersCss from '../members.css?url'
-// Preloaded so text doesn't reflow (a layout shift) when the font arrives late.
 import {IconTips} from '../components/Tip'
 import {ToastHost} from '../components/Toasts'
 import {SessionGate} from '../components/SessionGate'
@@ -30,6 +29,7 @@ import {withinBudget} from '../lib/ssr-budget'
 import {madeBySession, meQuery} from '../lib/session'
 import {asksAgain} from '../lib/me-query'
 import studio from '../studio.config'
+// Preloaded so text doesn't reflow (a layout shift) when the font arrives late.
 import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
 
 export const Route = createRootRouteWithContext<{queryClient: QueryClient; scope: ScopeRef}>()({
