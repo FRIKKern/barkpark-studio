@@ -143,7 +143,7 @@ export function FileBox({id, field, value, readOnly, live, children}: Props) {
             )}
           </span>
           <div className="menu-wrap" onBlur={(e) => live && !e.currentTarget.contains(e.relatedTarget) && live.onMenuBlur()}>
-            <button id={`${id}-menuButton`} type="button" className="icon-btn" data-act="menu" aria-label={t('Open file options menu')} aria-haspopup="menu" aria-expanded={!!live?.menu} onClick={press('menu')}>
+            <button id={`${id}-menuButton`} type="button" className="icon-btn" data-act="menu" aria-label={t('Open file options menu')} data-tip={t('Open file options menu')} aria-haspopup="menu" aria-expanded={!!live?.menu} onClick={press('menu')}>
               <Ellipsis />
             </button>
             {live?.menu && live.menuItems}
