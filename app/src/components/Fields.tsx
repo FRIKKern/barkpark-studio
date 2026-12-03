@@ -1,6 +1,7 @@
 import {createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type RefObject} from 'react'
 import {MenuPopover} from './FocusScopes'
 import {descId, fieldAria, problemId} from '../lib/field-aria'
+import {booleanBox} from '../lib/boolean-box'
 import {anyDocQuery, refId, refTypesOf, type Doc, type Field} from '../lib/data'
 import {refFilterOf} from '../lib/ref-filter'
 import {objectKinds} from '../lib/object-block'
@@ -289,20 +290,30 @@ function FieldBody(props: FieldProps) {
   const invalid = useProblems().some((p) => p.path === props.path && p.level === 'error') || undefined
   const box = useRef<HTMLDivElement>(null)
   useFieldAria(box, props.path, titleId, fieldAria(props.path, props.field, !!invalid))
-  // Sanity: a boolean is a switch with its label beside it, in a box.
-  if (props.field.type === 'boolean' && !invalidValue(props.field, props.value))
+  // Sanity's BooleanInput: a switch with its title and description beside it, in a box, the
+  // validation mark and presence on its right (lib/boolean-box.ts). A config input replaces the switch.
+  if (props.field.type === 'boolean' && !invalidValue(props.field, props.value)) {
+    const {description} = booleanBox(props.field, props.value)
     return (
-      <div className="field">
+      <div ref={box} className="field" data-invalid={invalid} data-readonly={props.readOnly || undefined}>
         <FieldActions {...props} titleId={titleId} />
         <FieldComments path={props.path} title={label} titleId={titleId} />
         {changes?.changed.has(props.path) && <ChangeBar onClick={changes.review} />}
         <label className="bool-box">
-          <FieldInput {...props} />
+          <CustomOrDefault {...props} />
           <span id={titleId}>{label}</span>
           <DeprecatedNote field={props.field} path={props.path} />
+          {description && <span className="bool-desc" id={descId(props.path)}>{description}</span>}
+          {/* A click on the mark or an avatar does not flip the switch. */}
+          <span className="bool-status" onClick={(e) => e.preventDefault()}>
+            <ProblemMark path={props.path} id={problemId(props.path)} />
+            <FieldPresenceHere path={props.path} />
+          </span>
         </label>
+        <FieldClashCard path={props.path} readOnly={!!props.readOnly} />
       </div>
     )
+  }
   // An object (or an image, with its own fields below it): a fieldset with its title as the legend.
   if (props.field.type === 'composite' || props.field.type === 'image' || props.field.type === 'geopoint')
     return (
@@ -599,17 +610,19 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       return <DateTimeInput id={path} value={value as string | undefined} onChange={onChange} readOnly={readOnly} options={field.options as DateOptions | undefined} />
     case 'select':
       return <SelectInput id={path} field={field} value={value} onChange={onChange} />
-    case 'boolean':
+    case 'boolean': {
       // Sanity's `options.layout: 'checkbox'`: a checkbox instead of the switch.
-      // Not set yet: Sanity draws the checkbox indeterminate (a dash), not unchecked.
-      if ((field.options as {layout?: string} | undefined)?.layout === 'checkbox')
-        return <input id={path} type="checkbox" className="checkbox" checked={!!value} ref={(el) => void (el && (el.indeterminate = value === undefined || value === null))} onChange={(e) => onChange(e.target.checked)} />
+      // Not set yet: Sanity draws either indeterminate (a dash, the switch's thumb midway), not off.
+      const bool = booleanBox(field, value)
+      if (bool.layout === 'checkbox')
+        return <input id={path} type="checkbox" className="checkbox" checked={bool.checked} ref={(el) => void (el && (el.indeterminate = bool.indeterminate))} onChange={(e) => onChange(e.target.checked)} />
       return (
-        <span className="switch">
-          <input id={path} type="checkbox" role="switch" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+        <span className="switch" data-indeterminate={bool.indeterminate || undefined}>
+          <input id={path} type="checkbox" role="switch" checked={bool.checked} onChange={(e) => onChange(e.target.checked)} />
           <span />
         </span>
       )
+    }
     case 'reference':
       return (
         <RefInput
