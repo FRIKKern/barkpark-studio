@@ -11,6 +11,8 @@ import {toast} from './Toasts'
 import {ago, dateTitle, intlTag, t as tt, useLocale, useT, type Locale} from '../lib/i18n'
 import {initialsOf, usePersonName} from '../lib/person'
 import {onTabListKey} from '../lib/tablist'
+import {useCanWrite} from '../lib/session'
+import {revertOffer} from '../lib/timeline'
 
 // Sanity's History inspector (J16), beside the document: a timeline of what
 // happened, who did it and when; picking an entry shows the document as it was
@@ -211,6 +213,9 @@ export function RevisionFooter({type, revisionId, timestamp, onRestored}: {type:
   const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [asking, setAsking] = useState(false)
+  // A Viewer sees Revert to revision disabled, with the role's reason (J49).
+  const {canWrite, editReason} = useCanWrite()
+  const locked = revertOffer({canWrite}) === 'locked'
   const revert = async () => {
     setBusy(true)
     try {
@@ -232,10 +237,10 @@ export function RevisionFooter({type, revisionId, timestamp, onRestored}: {type:
         {t('Revision from')} <strong>{timestamp ? revisionDate(timestamp, locale) : '…'}</strong>
       </span>
       <div className="menu-wrap">
-        <button type="button" className="publish caution" disabled={busy} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
+        <button type="button" className="publish caution" disabled={busy || locked} title={locked ? editReason : undefined} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
           <Undo /> {t('Revert to revision')}
         </button>
-        {asking && (
+        {asking && !locked && (
           <DialogBox className="popover confirm up" aria-label={t('Restore this document?')} onClose={() => setAsking(false)}>
             <p>{t('Are you sure you want to restore this document?')}</p>
             <div className="confirm-actions">

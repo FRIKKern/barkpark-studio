@@ -8,7 +8,8 @@ import {TableChanges} from './TableChanges'
 import {isTableField} from '../lib/table-input'
 import {asText, authorsByField, changedFields, sinceLastPublish, textDiff, type FieldChange} from '../lib/changes'
 import {revisionQuery, useTimeline, type HistoryEntry, type Revision} from '../lib/history'
-import {flatEntries, rangeOptions, reviewRange, timeline} from '../lib/timeline'
+import {flatEntries, rangeOptions, revertOffer, reviewRange, timeline} from '../lib/timeline'
+import {useCanWrite} from '../lib/session'
 import {docDiff, type AttrChange, type DocBlock, type DocInline, type Piece} from '../lib/doc-diff'
 import {anyDocQuery, docQuery, previewTitle, refId, refTypesOf, schemaOf, schemasQuery, type Doc, type Field, type Schema} from '../lib/data'
 import {arrayDiff} from '../lib/array-diff'
@@ -58,6 +59,10 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
   const toEntry = entries.find((e) => e.revision.id === picked.to) ?? null
   const custom = !!(picked.from || picked.to) && !!fromEntry
   const range = custom ? reviewRange(revisions, fromEntry!, toEntry) : undefined
+  // Revert writes into today's draft: offered only when To is now, and locked for a Viewer (J49).
+  const {canWrite, editReason} = useCanWrite()
+  const offer = revertOffer({to: toEntry?.revision.id, newest: entries[0]?.revision.id, canWrite})
+  const locked = offer === 'locked' ? editReason : undefined
   // Nothing unpublished (just published): Sanity shows what the last publish changed,
   // from the publish before it to that one, not an empty panel.
   const publishes = revisions.filter((r) => r.action === 'publish')
@@ -111,16 +116,18 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
                 </div>
                 <div className="review-body">
                   <ChangeView change={c} author={c.authors[0]} />
-                  <Revert label={t('Revert changes to {field}', {field: c.field.title ?? c.field.name})} onConfirm={() => onRevert([c])}>
-                    <Undo />
-                  </Revert>
+                  {offer !== 'hidden' && (
+                    <Revert label={t('Revert changes to {field}', {field: c.field.title ?? c.field.name})} locked={locked} onConfirm={() => onRevert([c])}>
+                      <Undo />
+                    </Revert>
+                  )}
                 </div>
               </li>
             ))}
           </ul>
           {/* Sanity offers Revert all only when there is more than one change. */}
-          {changes.length > 1 && (
-            <Revert label={t('Revert all')} className="revert-all" count={changes.length} onConfirm={() => onRevert(changes)}>
+          {changes.length > 1 && offer !== 'hidden' && (
+            <Revert label={t('Revert all')} className="revert-all" count={changes.length} locked={locked} onConfirm={() => onRevert(changes)}>
               <Undo /> {t('Revert all')}
             </Revert>
           )}
@@ -509,16 +516,17 @@ function RangePicker({label, text, options, selected, more, onPick}: {label: str
 }
 
 /** A revert button that asks first, with Sanity's words. */
-function Revert({label, className = 'revert-one', count, onConfirm, children}: {label: string; className?: string; count?: number; onConfirm: () => void; children: React.ReactNode}) {
+function Revert({label, className = 'revert-one', count, locked, onConfirm, children}: {label: string; className?: string; count?: number; locked?: string; onConfirm: () => void; children: React.ReactNode}) {
   const t = useT()
   // Sanity's per-field revert is an icon with a "Revert change" tooltip; Revert all keeps its words
   // and asks about all `count` changes.
-  const title = className === 'revert-one' ? t('Revert change') : undefined
+  // Locked (a Viewer): disabled, its title the role's reason.
+  const title = locked ?? (className === 'revert-one' ? t('Revert change') : undefined)
   const question = count ? t('Are you sure you want to revert all {count} changes?', {count}) : t('Are you sure you want to revert the change?')
   const [asking, setAsking] = useState(false)
   return (
     <span className="menu-wrap">
-      <button type="button" className={className} aria-label={label} title={title} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
+      <button type="button" className={className} aria-label={label} title={title} disabled={!!locked} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
         {children}
       </button>
       {asking && (

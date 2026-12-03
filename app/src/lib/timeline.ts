@@ -81,3 +81,14 @@ export function rangeOptions(revisions: Revision[], all: HistoryEntry[], from: H
   const fromStart = at(from.revision.id) + from.count - 1
   return {from: all.filter((e) => at(e.revision.id) + e.count - 1 >= toAt), to: all.filter((e) => at(e.revision.id) <= fromStart)}
 }
+
+/**
+ * Whether Revert is offered, as Sanity's: only against the current version (no To
+ * picked, or To is the newest entry), since a revert writes into today's draft and an
+ * older To would overwrite the edits after it. `locked`: offered, but the editor may
+ * not write (a Viewer sees it disabled, with the role's reason); `hidden`: not shown.
+ */
+export function revertOffer({to, newest, canWrite}: {to?: string | null; newest?: string; canWrite: boolean}): 'offered' | 'locked' | 'hidden' {
+  if (to && to !== newest) return 'hidden'
+  return canWrite ? 'offered' : 'locked'
+}
