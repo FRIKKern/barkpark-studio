@@ -134,7 +134,7 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
 const imageRefOf = (v: unknown) => imageRef(v)
 
 /** One side of an image change: the picture, then its file name and size (Sanity's MetaInfo, "640 × 400"). */
-function ImageSide({asset, alt}: {asset: string; alt: string}) {
+export function ImageSide({asset, alt}: {asset: string; alt: string}) {
   const {data: info} = useFileInfo(asset)
   const size = sizeLabel(info)
   return (
@@ -196,7 +196,7 @@ function ChangeView({change, author}: {change: FieldChange; author?: string}) {
       </p>
     )
   // Portable Text: each changed block's words, a table cell by cell (lib/pt-diff.ts).
-  if (isPortableText(change.before) || isPortableText(change.after)) return <PtChanges before={change.before} after={change.after} author={author} />
+  if (isPortableText(change.before) || isPortableText(change.after)) return <PtChanges before={change.before} after={change.after} author={author} field={change.field} />
   // An array: each item added, removed or moved, as Sanity's array diff.
   if (Array.isArray(change.before) || Array.isArray(change.after)) {
     const items = arrayDiff((change.before ?? []) as unknown[], (change.after ?? []) as unknown[]).filter((x) => x.kind !== 'kept')
@@ -444,7 +444,7 @@ function DocTitle({id}: {id: string}) {
 }
 
 /** A block's or an image's other properties that changed: name, then before → after. */
-function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[]; by: (what: string) => string}) {
+export function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[]; by: (what: string) => string}) {
   const t = useT()
   const NAMES: Record<string, string> = {tone: t('Tone'), level: t('Level'), alt: t('Alternative text'), caption: t('Caption'), hotspot: t('Hotspot'), crop: t('Crop')}
   const show = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? null : String(v))
