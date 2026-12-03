@@ -34,6 +34,35 @@ export function groqPath(dataset: string, version: string, query: string, params
   return `/${v}/data/query/${dataset}?${qs}`
 }
 
+/** A copied Query URL read back (groqPath's reverse, as Sanity's Vision reads a pasted one). */
+export type QueryUrl = {query: string; params: Params; dataset: string; version: string; perspective?: string}
+
+/**
+ * A pasted Query URL (`https://…/w/<ws>/p/<project>/v2025-02-19/data/query/<dataset>?query=…`,
+ * or the path alone from `/v…`) as its query, `$params`, dataset, API version and perspective.
+ * Anything else, or a `$param` that is not JSON, is null, so a normal paste stays a paste.
+ */
+export function parseQueryUrl(text: string): QueryUrl | null {
+  const raw = text.trim()
+  if (!/^(https?:\/\/\S+|\/\S+)$/.test(raw)) return null
+  try {
+    const url = new URL(raw, 'http://localhost')
+    const path = /^(?:\/w\/[^/]+\/p\/[^/]+)?\/(v[^/]+)\/data\/query\/([^/]+)\/?$/.exec(url.pathname)
+    const query = url.searchParams.get('query')
+    if (!path || !VERSION.test(path[1]!) || query === null) return null
+    const params: Params = {}
+    for (const [k, v] of url.searchParams) {
+      if (!k.startsWith('$')) continue
+      if (!/^\$[A-Za-z_]\w*$/.test(k)) return null
+      params[k.slice(1)] = JSON.parse(v) as unknown // not JSON: throws, so null
+    }
+    const perspective = url.searchParams.get('perspective')
+    return {query, params, dataset: decodeURIComponent(path[2]!), version: path[1]!, ...(perspective ? {perspective} : {})}
+  } catch {
+    return null
+  }
+}
+
 /** The document types a GROQ query names (`_type == "post"`, `_type in ["a", "b"]`): what Listen follows. */
 export function groqTypes(query: string): string[] {
   const types = new Set<string>()
