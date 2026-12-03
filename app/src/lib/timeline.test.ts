@@ -37,3 +37,18 @@ test('Review changes range: From is the state before its changes, To the state a
   assert.ok(!opts.to.includes(created!) && opts.to.includes(eb!))
   assert.ok(!opts.from.includes(eb!) && opts.from.includes(created!))
 })
+
+test('Revert is offered only against the current version, and locked for a Viewer', async () => {
+  const {revertOffer} = await import('./timeline.ts')
+  // No To picked (Review changes' default) or the footer's revert: offered to an editor.
+  assert.equal(revertOffer({canWrite: true}), 'offered')
+  assert.equal(revertOffer({to: null, newest: 'r9', canWrite: true}), 'offered')
+  // To is the newest entry: still the current version.
+  assert.equal(revertOffer({to: 'r9', newest: 'r9', canWrite: true}), 'offered')
+  // To is an older revision: reverting would overwrite later edits, so no Revert.
+  assert.equal(revertOffer({to: 'r3', newest: 'r9', canWrite: true}), 'hidden')
+  assert.equal(revertOffer({to: 'r3', newest: 'r9', canWrite: false}), 'hidden')
+  // A Viewer: shown, but locked.
+  assert.equal(revertOffer({canWrite: false}), 'locked')
+  assert.equal(revertOffer({to: 'r9', newest: 'r9', canWrite: false}), 'locked')
+})
