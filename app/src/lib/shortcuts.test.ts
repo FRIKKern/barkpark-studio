@@ -49,11 +49,13 @@ test('the listed bindings match the aria-keyshortcuts in the components', () => 
     'Expand editor': 'Fields.tsx',
     'Fetch in Vision': 'Vision.tsx',
     'Search media': 'MediaLibrary.tsx',
+    'Comment on the selected text': 'InlineComments.tsx',
   }
   for (const [label, file] of Object.entries(where)) assert.ok(announced(file).includes(ariaKeys(find(label).keys)), `${label} in ${file}`)
-  // Two have no element to announce them; their handlers name the keys.
+  // Save has no element to announce it; its handler names the key.
   assert.match(read('Structure.tsx'), /e\.key\.toLowerCase\(\) !== 's'/)
-  assert.match(read('PtInlineComments.tsx'), /e\.code !== 'KeyM' \|\| !e\.altKey/)
+  // The comment key is tested in comments.test.ts; both inline comment kinds listen for it.
+  for (const f of ['InlineComments.tsx', 'PtInlineComments.tsx']) assert.match(read(f), /startsInlineComment\(e, /, f)
 })
 
 test('every title and label has its Norwegian', async () => {

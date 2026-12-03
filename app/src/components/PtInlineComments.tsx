@@ -3,7 +3,7 @@ import {useQueryClient} from '@tanstack/react-query'
 import {useEditor, useEditorSelector} from '@portabletext/editor'
 import {CommentsContext} from './Comments'
 import {CommentOffer, DRAFT, moveSaver, paintCommentHighlights, selectionBox, useMayComment} from './InlineComments'
-import {commentRangesOf, type CommentSelection, type Point} from '../lib/comment-threads'
+import {commentRangesOf, startsInlineComment, type CommentSelection, type Point} from '../lib/comment-threads'
 import {blockPoint, findPtRange, mapPtRanges, placedPtRanges, ptCommentMode, ptRangeText, ptSpanSaves, type PtRange} from '../lib/pt-comment-ranges'
 import {caretOf} from '../lib/pt-value'
 import {glide} from '../lib/layout'
@@ -244,7 +244,7 @@ export function PtInlineComments({bridge, field, title}: {bridge: PtCommentBridg
     }
     // Mod+Alt+M, as other editors' "add comment": the offer's button without the mouse.
     const key = (e: KeyboardEvent) => {
-      if (e.code !== 'KeyM' || !e.altKey || !(e.metaKey || e.ctrlKey) || !inText(e) || !latest.current.offer) return
+      if (!startsInlineComment(e, bridge.el, latest.current.offer)) return
       e.preventDefault()
       startRef.current()
     }
