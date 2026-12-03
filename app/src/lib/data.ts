@@ -16,6 +16,7 @@ import {pathsOf, titleText, type PreviewMediaSpec, type PreviewText} from './pre
 import {readDocOf} from './refs'
 import {METADATA_TYPE, translatedFields, type TranslationConfig} from './translation-group'
 import {excluded, memberPreviewRefs, parseTextQuery, refBoost, textScore, tieLength} from './text-search'
+import {compareBy, parseOrder, valueCompare} from './search-order'
 import {groqKeepPath, isGroqFilter, referencingPath, refFilterParams, type RefFilter} from './ref-filter'
 import {draftsPaths, parseIncoming, relatedPath, shadowable, unshadowed, type IncomingDecl, type Related} from './incoming-refs'
 
@@ -424,13 +425,15 @@ const fetchTextSearch = createServerFn({method: 'GET'})
     const extra = viaRefs.filter((d) => !kept.flat().includes(d._id))
     if (extra.length) kept.push(extra.flatMap((d) => [d._id, d._publishedId]))
     const keep = new Set(kept.flat())
-    const [key, dir] = data.order.split(':') as [string, string]
-    const lengths = new Map(hits.map((d) => [d._id, key === '_score' ? tieLength(d, q, schemaOf(d)) : 0]))
+    // A type's own ordering may hold several keys ('a:asc,b:desc', lib/search-order).
+    const keys = parseOrder(data.order)
+    const byOrder = compareBy(keys, cmp)
+    const lengths = new Map(hits.map((d) => [d._id, keys[0]?.field === '_score' ? tieLength(d, q, schemaOf(d)) : 0]))
     hits = hits
       .filter((d) => keep.has(d._id))
       // Equal scores: the shorter doc first (Sanity's BM25, lib/text-search), then the dataset's
       // order, oldest first.
-      .sort((a, b) => (dir === 'desc' ? -1 : 1) * cmp(a[key], b[key]) || lengths.get(a._id)! - lengths.get(b._id)! || cmp(a._createdAt, b._createdAt) || cmp(a._id, b._id))
+      .sort((a, b) => byOrder(a, b) || lengths.get(a._id)! - lengths.get(b._id)! || cmp(a._createdAt, b._createdAt) || cmp(a._id, b._id))
     return hits.slice(0, data.limit) as unknown as Json
   })
 /**
@@ -486,7 +489,7 @@ async function previewRefHits(raw: string, q: ReturnType<typeof parseTextQuery>,
   return {docs: hits.flat(), refIds}
 }
 const REF_IDS_MAX = 50
-const cmp = (a: unknown, b: unknown) => (typeof a === 'number' && typeof b === 'number' ? a - b : collate(String(a ?? ''), String(b ?? '')))
+const cmp = valueCompare(collate)
 
 export const textSearchQuery = (q: string, asked: {type: string; filter: RefFilter}[], order: string, limit: number) =>
   queryOptions({

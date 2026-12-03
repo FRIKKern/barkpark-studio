@@ -16,6 +16,7 @@ import {linkPress, structureHref} from '../lib/link-click'
 import {allFields, BUILTINS, filterLabel, isComplete, labelText, toRefFilter, type FilterField, type SearchFilter} from '../lib/search-filters'
 import {loadSearchFilters, SearchFilters, SearchOrdering} from './Panels'
 import {typesLabel, type SearchSort} from './search-labels'
+import {compareBy, fitSort, orderExpr, sortKeys, typeOrderings, valueCompare} from '../lib/search-order'
 
 /**
  * Global search, Sanity's: Cmd/Ctrl+K or the navbar button opens it, results
@@ -100,15 +101,6 @@ function same(a: Recent, b: Recent) {
 const addRecent = (list: Recent[], r: Recent) => [r, ...list.filter((x) => !same(x, r))].slice(0, 5)
 const strip = (filters: SearchFilter[]) => filters.filter(isComplete).map(({id: _, ...f}) => f)
 
-const ORDER: Record<SearchSort, [string, string]> = {
-  // Best match: by score when there is a query (lib/text-search), else the dataset's own order, oldest first.
-  best: ['_createdAt', 'asc'],
-  createdAsc: ['_createdAt', 'asc'],
-  createdDesc: ['_createdAt', 'desc'],
-  updatedAsc: ['_updatedAt', 'asc'],
-  updatedDesc: ['_updatedAt', 'desc'],
-}
-
 type Kept = {q: string; types: string[]; filters: SearchFilter[]; sort: SearchSort}
 // Sanity keeps the search (query, types, filters, order) while the Studio is open:
 // it comes back on reopen, across navigation. Module state, so only this tab has it.
@@ -127,7 +119,11 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
   const [query, setQuery] = useState(kept.current.q.trim())
   const [types, setTypes] = useState(kept.current.types)
   const [filters, setFilters] = useState(kept.current.filters)
-  const [sort, setSort] = useState(kept.current.sort)
+  const [picked, setSort] = useState(kept.current.sort)
+  // A type's own ordering holds only while that type alone is picked; then best match again.
+  // Before the schemas arrive the kept sort stands (a reopen must not lose it).
+  const sort = schemaResult.data ? fitSort(picked, schemas, types) : picked
+  useEffect(() => void (sort !== picked && setSort(sort)), [sort, picked])
   kept.current = {q, types, filters, sort}
   const [recent, setRecent] = useState(readRecent)
   // The editor's own list from Barkpark, once it arrives (another device's searches too),
@@ -161,17 +157,18 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
   const showRecent = !searching && recent.length > 0
   // Ask once the typed query has settled (debounced), never for the empty one in between.
   const asking = !!query || types.length > 0 || filters.some(isComplete)
-  const [key, dir] = ORDER[sort]
+  const keys = sortKeys(sort, typeOrderings(schemas, types))
+  const order = orderExpr(keys)
   // A query searches every text field at once, ranked by Sanity's score (lib/text-search);
   // types and filters alone list each type in the chosen order.
   const textResult = useQuery({
-    ...textSearchQuery(query, asked.map(({s, filter}) => ({type: s.name, filter})), sort === 'best' ? '_score:desc' : `${key}:${dir}`, 50),
+    ...textSearchQuery(query, asked.map(({s, filter}) => ({type: s.name, filter})), sort === 'best' ? '_score:desc' : order, 50),
     enabled: !!query && asked.length > 0,
     placeholderData: keepPreviousData,
     retry: false,
   })
   const listResults = useQueries({
-    queries: asking && !query ? asked.map(({s, filter}) => ({...searchQuery(s.name, '', filter, `${key}:${dir}`, 50), placeholderData: keepPreviousData, retry: false})) : [],
+    queries: asking && !query ? asked.map(({s, filter}) => ({...searchQuery(s.name, '', filter, order, 50), placeholderData: keepPreviousData, retry: false})) : [],
   })
   const perType = query ? [textResult] : listResults
   const results: Doc[] = !searching
@@ -180,7 +177,7 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
       ? (textResult.data ?? [])
       : perType
           .flatMap((r) => r.data ?? [])
-          .sort((a, b) => (dir === 'desc' ? -1 : 1) * collate(String(a[key]), String(b[key])))
+          .sort(compareBy(keys, valueCompare(collate)))
           .slice(0, 50)
   const rows = showRecent ? recent.length : results.length
   useEffect(() => setActive(0), [query, types, filters, sort, showRecent])
@@ -293,7 +290,7 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
         <Suspense fallback={null}>
           {filtersShown && <SearchFilters schemas={docTypes} fields={fields} types={types} onTypes={setTypes} filters={filters} onFilters={setFilters} />}
           {/* Sanity drops the order row when nothing matches. */}
-          {filtersShown && searching && !(results.length === 0 && settled) && <SearchOrdering sort={sort} onSort={setSort} />}
+          {filtersShown && searching && !(results.length === 0 && settled) && <SearchOrdering sort={sort} onSort={setSort} schemas={docTypes} types={types} />}
         </Suspense>
         {searching && (offline ? <p className="search-empty" role="status">{t("You're offline. Reconnect to search.")}</p> : failed ? (
           <div className="search-empty" role="alert">

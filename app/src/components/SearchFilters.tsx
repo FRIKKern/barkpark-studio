@@ -1,6 +1,7 @@
 import {Fragment, useEffect, useId, useRef, useState, type ReactNode} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {docQuery, previewTitle, schemaOf, schemasQuery, type Schema} from '../lib/data'
+import {docQuery, previewTitle, schemaOf, schemasQuery, type Ordering, type Schema} from '../lib/data'
+import {orderingItems, typeOrderings} from '../lib/search-order'
 import {collate, intlTag, useLocale, useT, type T} from '../lib/i18n'
 import {useFocusScope} from '../lib/focus-scope'
 import {
@@ -544,33 +545,35 @@ function Choices({q, setQ, placeholder, items, pick, open = false}: {q: string; 
 }
 
 
-export function SearchOrdering({sort, onSort}: {sort: SearchSort; onSort: (s: SearchSort) => void}) {
+/** With exactly one type picked, its own orderings follow below a divider (lib/search-order). */
+export function SearchOrdering({sort, onSort, schemas, types}: {sort: SearchSort; onSort: (s: SearchSort) => void; schemas: Schema[]; types: string[]}) {
   const t = useT()
+  const orderings = typeOrderings(schemas, types)
   const [open, setOpen] = useState(false)
   return (
     <div className="search-order">
       <div className="menu-wrap">
         <button type="button" className="chip-btn plain" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Sort /> {sortLabel(sort, t)}
+          <Sort /> {sortLabel(sort, t, orderings)}
         </button>
-        {open && <SortMenu sort={sort} onPick={(s) => (onSort(s), setOpen(false))} onClose={() => setOpen(false)} />}
+        {open && <SortMenu sort={sort} orderings={orderings} own={orderingItems(schemas, types)} onPick={(s) => (onSort(s), setOpen(false))} onClose={() => setOpen(false)} />}
       </div>
     </div>
   )
 }
 
-function SortMenu({sort, onPick, onClose}: {sort: SearchSort; onPick: (s: SearchSort) => void; onClose: () => void}) {
+function SortMenu({sort, orderings, own, onPick, onClose}: {sort: SearchSort; orderings: Ordering[]; own: [SearchSort, string][]; onPick: (s: SearchSort) => void; onClose: () => void}) {
   const t = useT()
   const scope = useFocusScope<HTMLDivElement>({menu: true, onDismiss: onClose})
   const outside = useOutside(onClose)
   return (
     <div ref={(el) => ((outside.current = el), scope(el))} className="popover menu" role="menu">
-      {SORTS.map((g, i) => (
+      {[...SORTS, own].filter((g) => g.length).map((g, i) => (
         <Fragment key={i}>
           {i > 0 && <hr />}
-          {g.map(([k, label]) => (
+          {g.map(([k]) => (
             <button key={k} type="button" role="menuitemradio" aria-checked={sort === k} className="menu-item" onClick={() => onPick(k)}>
-              {t(label)}
+              {sortLabel(k, t, orderings)}
             </button>
           ))}
         </Fragment>
