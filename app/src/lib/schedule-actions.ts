@@ -1,7 +1,8 @@
 import type {QueryClient} from '@tanstack/react-query'
 import {previewTitle, schemaOf, schemasQuery, type Doc, type Schema} from './data'
 import {publish} from './edits'
-import {cancelSchedule, schedulePublish, type Schedule} from './schedules'
+import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, type Schedule} from './schedules'
+import {rescheduleSteps} from './schedule-read'
 import {t as tt} from './i18n'
 import {toast} from '../components/Toasts'
 
@@ -32,4 +33,32 @@ export async function deleteSchedule(qc: QueryClient, doc: Doc, schedule: Schedu
   await cancelSchedule({data: {scheduleId: schedule._id}})
   toast({tone: 'positive', title: tt('The scheduled draft document {title} has been deleted.', {title: titleOf(qc, doc)})})
   await refresh(qc, doc)
+}
+
+/**
+ * "Edit schedule": the same schedule at a new time (rescheduleSteps). If the new time is
+ * refused after an active one was paused, it is put back at its own time when that is
+ * still ahead, so a failed edit does not leave it paused.
+ */
+export async function editSchedule(qc: QueryClient, doc: Doc, schedule: Schedule, publishAt: string) {
+  const steps = rescheduleSteps(schedule.status)
+  if (!steps) throw new Error(tt('Could not change the schedule'))
+  let paused = false
+  try {
+    for (const step of steps) {
+      if (step === 'pause') {
+        // A Barkpark without pause cannot resume either: nothing was changed.
+        if (!(await pauseSchedule({data: {scheduleId: schedule._id}})).paused) throw new Error(tt('Could not change the schedule'))
+        paused = true
+      } else {
+        await resumeSchedule({data: {scheduleId: schedule._id, publishAt}}).catch(async (e: unknown) => {
+          if (paused && new Date(schedule.publishAt).getTime() > Date.now()) await resumeSchedule({data: {scheduleId: schedule._id, publishAt: schedule.publishAt}}).catch(() => {})
+          throw e
+        })
+      }
+    }
+  } finally {
+    await refresh(qc, doc)
+  }
+  toast({tone: 'positive', title: tt('Scheduled draft successfully')})
 }

@@ -68,7 +68,7 @@ import {intlTag, t as tt, useLocale, useT, type Locale} from '../lib/i18n'
 import {BoundDatasetCard, ReadErrorCard, RefusedTokenCard} from './PaneError'
 import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, scheduleQuery, type Schedule} from '../lib/schedules'
 import {ScheduleDialog} from './ScheduleDialog'
-import {deleteSchedule, publishScheduledNow} from '../lib/schedule-actions'
+import {deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
 import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
@@ -1289,6 +1289,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const [discarding, setDiscarding] = useState(false)
   const [scheduling, setScheduling] = useState(false)
   const [unscheduling, setUnscheduling] = useState(false)
+  const [rescheduling, setRescheduling] = useState(false)
   const [publishingNow, setPublishingNow] = useState(false)
   // J65: a plugin action that asks first (its `dialog`), while it asks.
   const [confirming, setConfirming] = useState<ReturnType<typeof actionMenuItem>>()
@@ -1453,6 +1454,14 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
                 </span>
               </button>
             )}
+            {/* Sanity's Edit schedule on an active one (a paused one has Schedule publish, from its own time). */}
+            {schedule && !paused && (
+              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} title={editReason} onClick={() => (setMenu(false), setRescheduling(true))}>
+                <span className="menu-icon-text">
+                  <Calendar /> {t('Edit schedule')}
+                </span>
+              </button>
+            )}
             {schedule && (
               <button type="button" role="menuitem" className="menu-item danger" disabled={!canWrite} title={editReason} onClick={() => (setMenu(false), setUnscheduling(true))}>
                 <span className="menu-icon-text">
@@ -1505,6 +1514,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           onClose={() => setScheduling(false)}
         />
       )}
+      {rescheduling && schedule && <ScheduleDialog initial={new Date(schedule.publishAt)} run={(publishAt) => editSchedule(qc, doc, schedule, publishAt)} onClose={() => setRescheduling(false)} />}
       {publishingNow && schedule && (
         <ConfirmDialog
           title={t('Publish draft now')}
