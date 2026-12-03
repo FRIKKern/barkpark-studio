@@ -2,6 +2,7 @@ import type {ReactNode} from 'react'
 import type {Invalid, KeyProblem, RichTextProblem, UnsupportedAsset} from '../lib/broken'
 import {ErrorOutline, WarningOutline} from './icons'
 import {useT} from '../lib/i18n'
+import {fixWords} from '../lib/pt-fix'
 
 // J39: the cards Sanity draws in place of an input whose stored value it can't edit,
 // with its wording. Each offers the fix (convert, reset, add keys, remove); the form's
@@ -157,6 +158,25 @@ export function RichTextCard({problem, onChange}: {problem: RichTextProblem; onC
     >
       <button type="button" className="btn broken-btn warn" onClick={() => onChange(problem.fixed)}>
         {onlyIds ? t('Add missing block ids') : t('Fix blocks (drops the broken ones)')}
+      </button>
+    </Card>
+  )
+}
+
+/**
+ * Rich text the editor can't read: Sanity's "Invalid Portable Text value", with the editor's
+ * resolution (lib/pt-fix.ts). `onFix` is null when its patches can't apply to the stored value.
+ */
+export function PtInvalidCard({resolution, onFix, onIgnore}: {resolution: Parameters<typeof fixWords>[0] & {item?: unknown}; onFix: (() => void) | null; onIgnore: () => void}) {
+  const t = useT()
+  const words = fixWords(resolution)
+  return (
+    <Card tone="warn" title={t('Invalid Portable Text value')} text={t(words.description, words.vars)} dev={<pre className="broken-value">{json(resolution.item)}</pre>} devOpen={false}>
+      <button type="button" className="btn broken-btn" onClick={onIgnore}>
+        {t('Ignore')}
+      </button>
+      <button type="button" className="btn broken-btn warn" disabled={!onFix} onClick={onFix ?? undefined}>
+        {t(words.action, words.vars)}
       </button>
     </Card>
   )
