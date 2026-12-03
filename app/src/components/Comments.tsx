@@ -393,7 +393,7 @@ export function CommentsPanel({docId, docType, fieldTitle, focusField, active, o
   onGoToField: (path: string) => void
   onClose: () => void
 }) {
-  const {data, isPending, isError} = useQuery(commentsQuery(docId))
+  const {data, isPending, isError, isFetching, refetch} = useQuery(commentsQuery(docId))
   const t = useT()
   const [status, setStatus] = useState<CommentStatus>('open')
   const [menu, setMenu] = useState(false)
@@ -445,7 +445,14 @@ export function CommentsPanel({docId, docType, fieldTitle, focusField, active, o
       </header>
       <div className="comments-list" ref={list}>
         {isPending && <p className="muted" role="status">{t('Loading comments')}</p>}
-        {isError && <p role="alert">{t('Something went wrong')}</p>}
+        {isError && (
+          <p role="alert">
+            {t('Something went wrong')}{' '}
+            <button type="button" className="btn" disabled={isFetching} onClick={() => void refetch()}>
+              {t('Retry')}
+            </button>
+          </p>
+        )}
         {data && threads.length === 0 && (
           <div className="comments-empty">
             <p className="title">{status === 'open' ? t('No open comments yet') : t('No resolved comments yet')}</p>
