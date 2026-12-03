@@ -3651,6 +3651,10 @@ input.checkbox:disabled { cursor: default; opacity: .5; }
 .pt-placeholder { color: var(--placeholder); } /* the editor puts it at left 0 of the nearest positioned box: its block, so it sits where the text starts */
 .pt-editable .pt-block:has(.pt-placeholder) { position: relative; }
 .pt-remote-selection { position: absolute; background: color-mix(in srgb, var(--who) 25%, transparent); }
+/* J07 in Portable Text, as Sanity's: the people whose caret is in a block, at its right edge, in a gutter the text leaves them while anyone is there. */
+.pt-block-presence { position: absolute; pointer-events: auto; } /* their names on hover */
+.pt-block-presence .p-avatars { padding: 0; }
+.pt-input .pt-editable:has(~ .pt-remote-layer .pt-block-presence) { padding-right: 48px; }
 .pt-toolbar { margin: 0; min-width: 0; border: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 40px 4px 6px; border-bottom: 1px solid var(--line); }
 .pt-toolbar:disabled { opacity: 0.6; }
 /* J35 for Portable Text: Expand at the bar's right end after a rule, as Sanity's; expanded,
