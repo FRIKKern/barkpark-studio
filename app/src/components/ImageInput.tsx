@@ -12,7 +12,7 @@ import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import type {Field} from '../lib/data'
 import {useT} from '../lib/i18n'
 import {UnsupportedAssetCard} from './BrokenValues'
-import {assetUrl, cropView, sanityImageId, dragCrop, fitHotspot, imageSrc, TILE_PX, hotspotPreview, imageRef, moveCrop, pickedImage, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot, type Crop, type CropSide, type Hotspot, type ImageValue} from '../lib/image'
+import {assetUrl, cropView, sanityImageId, dragCrop, fitHotspot, imageSrc, TILE_PX, hotspotPreview, imageRef, moveCrop, pickedImage, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot, type Crop, type CropSide, type Hotspot, type ImageValue, imageAccept, mayTakeImage, takesImage} from '../lib/image'
 import {uploadFile, uploadReason, UploadError} from '../lib/upload'
 import {uploadMeta} from '../lib/image-meta'
 import {useFileInfo} from '../lib/file-info'
@@ -31,12 +31,11 @@ import {usePrimed} from '../lib/prime'
 
 type Props = {id: string; field: Field; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; openRef: OpenRef}
 
-const imageOf = (list: FileList | DataTransferItemList | undefined | null): File | undefined => {
-  for (const item of Array.from((list ?? []) as ArrayLike<File | DataTransferItem>)) {
+const filesOf = (list: FileList | DataTransferItemList | undefined | null): File[] =>
+  Array.from((list ?? []) as ArrayLike<File | DataTransferItem>).flatMap((item) => {
     const f = item instanceof File ? item : item.kind === 'file' ? item.getAsFile() : null
-    if (f && f.type.startsWith('image/')) return f
-  }
-}
+    return f ? [f] : []
+  })
 
 // task-05dc: this is the live part only, inside ImageFrame (ImageBox.tsx), which draws the
 // field's box and the image's own fields (alt) outside the chunk, so they never swap with it.
@@ -48,7 +47,9 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   const file = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState<{name: string; progress: number; stop: AbortController} | null>(null)
   const [failed, setFailed] = useState<File | null>(null)
-  const [over, setOver] = useState(false)
+  const [over, setOver] = useState<'ok' | 'rejected' | null>(null)
+  // options.accept (default 'image/*'), as Sanity reads it for the chooser and for refusing files.
+  const accept = imageAccept(field.options)
   const [menu, setMenu] = useState(false)
   const [editing, setEditing] = useState(false)
   const [browsing, setBrowsing] = useState(false)
@@ -82,12 +83,12 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
       setUploading((u) => (u?.stop === stop ? null : u))
     }
   }
-  // Only an image goes up: a file the chooser let through ("All files") or a dropped one that is
-  // not an image is refused and said, as Sanity's refuses it (it was uploaded and stored as the image).
-  const take = (list: FileList | DataTransferItemList | null) => {
-    const f = imageOf(list)
+  // Only an image the field accepts goes up: a file the chooser let through ("All files"), or a dropped
+  // or pasted one that is not an image or not of options.accept, is refused and said, as Sanity's refuses it.
+  const take = (list: File[]) => {
+    const f = list.find((file) => takesImage(accept, file))
     if (f) void upload(f)
-    else if (list?.length) toast({tone: 'critical', title: t("Can't upload this file here")})
+    else if (list.length) toast({tone: 'critical', title: t("Can't upload this file here")})
   }
   const pick = () => file.current?.click()
   const url = ref ? assetUrl(ref) : undefined
@@ -95,22 +96,31 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   const target = readOnly
     ? {}
     : {
-        onDragEnter: (e: DragEvent<HTMLElement>) => carriesFiles(e) && (e.preventDefault(), setOver(true)),
+        onDragEnter: (e: DragEvent<HTMLElement>) =>
+          carriesFiles(e) && (e.preventDefault(), setOver([...e.dataTransfer.items].some((i) => i.kind === 'file' && mayTakeImage(accept, i.type)) ? 'ok' : 'rejected')),
         onDragOver: (e: DragEvent<HTMLElement>) => carriesFiles(e) && e.preventDefault(),
-        onDragLeave: (e: DragEvent<HTMLElement>) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false),
+        onDragLeave: (e: DragEvent<HTMLElement>) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null),
         onDrop: (e: DragEvent<HTMLElement>) => {
           e.preventDefault()
-          setOver(false)
-          take(e.dataTransfer.files)
+          setOver(null)
+          take(filesOf(e.dataTransfer.files))
         },
         onPaste: (e: ClipboardEvent<HTMLElement>) => {
-          const f = imageOf(e.clipboardData.files) ?? imageOf(e.clipboardData.items)
-          if (f) (e.preventDefault(), void upload(f))
+          const list = filesOf(e.clipboardData.files).length ? filesOf(e.clipboardData.files) : filesOf(e.clipboardData.items)
+          if (list.length) (e.preventDefault(), take(list))
         },
       }
   const overlay = over && (
-    <div className="drop-overlay" aria-live="polite">
-      <Upload /> {t('Drop to upload')}
+    <div className="drop-overlay" aria-live="polite" data-rejected={over === 'rejected' || undefined}>
+      {over === 'rejected' ? (
+        <>
+          <ErrorOutline /> {t("Can't upload this file here")}
+        </>
+      ) : (
+        <>
+          <Upload /> {t('Drop to upload')}
+        </>
+      )}
     </div>
   )
   const act = (a: Act) => (a === 'upload' ? pick() : a === 'select' ? setBrowsing(true) : a === 'menu' ? setMenu((m) => !m) : setEditing(true))
@@ -136,9 +146,9 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
         readOnly={readOnly}
         live={{
           target,
-          over,
+          over: !!over,
           overlay,
-          chooser: <input ref={file} type="file" accept="image/*" hidden onChange={(e) => (take(e.target.files), (e.target.value = ''))} />,
+          chooser: <input ref={file} type="file" accept={accept} hidden onChange={(e) => (take(filesOf(e.target.files)), (e.target.value = ''))} />,
           uploading: uploading && <UploadProgress name={uploading.name} progress={uploading.progress} onCancel={() => uploading.stop.abort()} />,
           failed: !!failed,
           onRetry: () => failed && void upload(failed),

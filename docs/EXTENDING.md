@@ -94,6 +94,10 @@ error, also on a required field; on an image list's member (`of.options`) it war
 No known width (not read, or none stored) and an SVG give nothing. The width is the asset's
 `/api/media/<id>/info`: a Sanity image id's own size, else the asset's metadata.
 
+An image's `options.accept` (the `<input accept>` grammar, default `image/*`) is what its
+chooser offers and what a drop or paste may upload: `image/png` refuses a JPEG with "Can't
+upload this file here", also while it is dragged over the field.
+
 A slug's Generate is Sanity's default (speakingurl) unless `options.slugify` names a built-in
 table: `"nb"` is HSO's Norwegian rule (æ → ae, ø → o, å → a, other accents dropped, anything
 else one hyphen), still cut at `maxLength`, its own option: HSO's rule cut at 96, so give it
