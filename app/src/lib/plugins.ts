@@ -75,7 +75,7 @@ export type StudioConfig = {
    * The Dashboard tool (Sanity's @sanity/dashboard), on when this is set: `widgets` in a grid, each
    * one of the studio's own (`{type: 'drafts' | 'recent' | 'tasks' | 'scheduled' | 'members' |
    * 'projectInfo'}`), Sanity's document list (`{type: 'documentList', title, types, order, limit,
-   * createNew}`) or a component of yours (`{name, component, layout: {width}}`). No `widgets`: the
+   * query, params, createNew}`) or a component of yours (`{name, component, layout: {width}}`). No `widgets`: the
    * default five (lib/dashboard.ts).
    */
   dashboard?: DashboardConfig
