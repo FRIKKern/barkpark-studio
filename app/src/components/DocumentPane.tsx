@@ -36,6 +36,7 @@ import {meQuery, useBoundElsewhere, useCanWrite, useStudioTokenRefused} from '..
 import {useCurrentUser} from '../lib/person-source'
 import {currentScopeQuery} from '../lib/scope-switch'
 import {editorMode, viewOf, viewParam, type View} from '../lib/editor-mode'
+import {onTabListKey, tabStop} from '../lib/tablist'
 import {InPresentationContext, PaneLink, usePaneNavigate, useStructureNavigate} from './PaneLink'
 import {UnknownFields} from './BrokenValues'
 import {unknownFields} from '../lib/broken'
@@ -928,9 +929,9 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       <div className="doc-title-bar">
         {header}
         {/* Sanity shows the view tabs only when a document has more than one view, and none in Presentation. */}
-        {views.length > 1 && !inPresentation && <div className="view-tabs" role="tablist" aria-label={t('Views')}>
-          {views.map((v) => (
-            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
+        {views.length > 1 && !inPresentation && <div className="view-tabs" role="tablist" aria-label={t('Views')} onKeyDown={onTabListKey}>
+          {views.map((v, i) => (
+            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} tabIndex={tabStop(i, views.findIndex((w) => w.id === view))} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
               {v.icon}
               {v.title}
             </button>
