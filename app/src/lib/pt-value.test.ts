@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {applyPatches, parsePatch} from '@sanity/diff-match-patch'
 import {mergeList3} from './merge.ts'
-import {caretOf, changedBlocks, remoteBlockPatches, remoteCarets, spanTextChanges, textPatches, withRemote, declaredVocabulary, editorSchema, equal, inferFields, insertable, isOutsideValue, isPortableTextField, markdownNames, mergeValue, newKey, objectChanges, objectFields, objectTitle, observedVocabulary, offeredAnnotations, pastesLinks, refTargets, storedShape, type PtBlock} from './pt-value.ts'
+import {caretOf, changedBlocks, remoteBlockPatches, remoteCarets, spanTextChanges, textPatches, withRemote, declaredVocabulary, editorSchema, equal, inferFields, insertable, isOutsideValue, isPortableTextField, markdownNames, mergeValue, newKey, objectChanges, objectFields, objectTitle, observedVocabulary, offeredAnnotations, pastesLinks, refTargets, selectedInlineObject, storedShape, type PtBlock} from './pt-value.ts'
 
 // Made-up content only (the repo is public).
 const stored = (): PtBlock[] => [
@@ -420,4 +420,19 @@ test('their pasted block with the same text as one on screen is still inserted (
   // And stored: this editor's next save, typing in p1, keeps it.
   const mine = [pb('p1', 'Start QQ!'), pb('r', 'rr text')]
   assert.deepEqual(textsOf(mergeList3(was, mine, pasted) as PtBlock[]), ['Start QQ!', 'rr text', 'rr text'])
+})
+
+test('the selection on an inline object names its block, its key and the object; on text, across more or gone, none', () => {
+  const value = stored()
+  const at = (block: string, child: string, offset = 0) => ({path: [{_key: block}, 'children', {_key: child}], offset})
+  const on = (anchor: ReturnType<typeof at>, focus = anchor) => selectedInlineObject({anchor, focus}, value)
+  assert.deepEqual(on(at('b2', 'i1')), {block: 'b2', child: 'i1', node: {_key: 'i1', _type: 'teaChip', label: 'Green', tint: 4}, path: [{_key: 'b2'}, 'children', {_key: 'i1'}]})
+  // A caret in text, a range from text onto the object, no selection, a block object, a child that is gone.
+  assert.equal(on(at('b2', 's2', 3)), null)
+  assert.equal(on(at('b2', 's2', 3), at('b2', 'i1')), null)
+  assert.equal(selectedInlineObject(null, value), null)
+  assert.equal(selectedInlineObject({anchor: {path: [{_key: 'c1'}], offset: 0}, focus: {path: [{_key: 'c1'}], offset: 0}}, value), null)
+  assert.equal(on(at('b2', 'gone')), null)
+  assert.equal(on(at('b1', 'i1')), null)
+  assert.equal(selectedInlineObject({anchor: at('b2', 'i1'), focus: at('b2', 'i1')}, undefined), null)
 })

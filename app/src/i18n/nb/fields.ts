@@ -234,6 +234,9 @@ export default {
   // The popover over an annotation (Sanity's nb pack).
   'Edit annotation': 'Rediger annotasjon',
   'Remove annotation': 'Fjern annotasjon',
+  // The popover over an inline object (Sanity's nb pack).
+  'Edit object': 'Rediger objekt',
+  'Remove object': 'Fjern objekt',
   // S4c, custom blocks and inline objects.
   'Insert': 'Sett inn',
   'Normal': 'Normal',
