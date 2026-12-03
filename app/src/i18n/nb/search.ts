@@ -172,6 +172,8 @@ export default {
   'Could not copy the URL': 'Kunne ikke kopiere URL-en',
   'Hide saved queries': 'Skjul lagrede spørringer',
   'Show saved queries': 'Vis lagrede spørringer',
+  'Resize query and result': 'Endre bredden på spørringen',
+  'Resize query and params': 'Endre høyden på spørringen',
   'Save result as': 'Lagre resultatet som',
   'Result cannot be encoded as CSV': 'Resultatet kan ikke lagres som CSV',
   '{count} items': '{count} elementer',
