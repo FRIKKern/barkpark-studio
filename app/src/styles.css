@@ -3651,6 +3651,9 @@ input.checkbox:disabled { cursor: default; opacity: .5; }
 .pt-placeholder { color: var(--placeholder); } /* the editor puts it at left 0 of the nearest positioned box: its block, so it sits where the text starts */
 .pt-editable .pt-block:has(.pt-placeholder) { position: relative; }
 .pt-remote-selection { position: absolute; background: color-mix(in srgb, var(--who) 25%, transparent); }
+/* J07: the people in a block, at its right edge as Sanity's text block; their names on hover. */
+.pt-remote-block { position: absolute; display: flex; pointer-events: auto; }
+.pt-remote-block .p-avatars { margin: 0; padding: 0; }
 .pt-toolbar { margin: 0; min-width: 0; border: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 40px 4px 6px; border-bottom: 1px solid var(--line); }
 .pt-toolbar:disabled { opacity: 0.6; }
 /* J35 for Portable Text: Expand at the bar's right end after a rule, as Sanity's; expanded,

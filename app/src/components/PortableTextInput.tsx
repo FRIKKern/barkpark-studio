@@ -44,7 +44,9 @@ import type {CodeOptions} from '../lib/code-input'
 import {EditPathContext, ExpandButton, useExpandArea, type OpenRef} from './Fields'
 import {DocIdContext} from './doc-ids'
 import {onKeyedMiss, whenSaved} from '../lib/edits'
-import {reportSelection, usePresences} from '../lib/presence'
+import {reportSelection, usePresences, type Presence} from '../lib/presence'
+import {blockPeople} from '../lib/presence-people'
+import {AvatarStack} from './Presence'
 import {usePersonNamer} from '../lib/person'
 import {MenuPopover} from './FocusScopes'
 import {PtCommentValue, PtInlineComments, type PtCommentBridge} from './PtInlineComments'
@@ -398,24 +400,27 @@ const spanKeys = (p: RemotePatch) => p.path.flatMap((s) => (typeof s === 'string
  * presence in this field, so a caret goes when its editor leaves the field. Drawn on a layer
  * over the text, never in it (task-5318637e9d1cfc7e): as range decorations they split the text
  * a caret sat in, and this editor's own selection there fell to the block's start.
+ * J07, as Sanity's text block: the people in a block show as avatars at its right edge.
  */
 function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
   const docId = useContext(DocIdContext)
   const nameOf = usePersonNamer()
-  const here = usePresences()
-    .filter((p) => p.documentId === docId && p.field === id && p.selection)
-    .map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
+  const inField = usePresences().filter((p) => p.documentId === docId && p.field === id && p.selection)
+  const here = inField.map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
   const key = JSON.stringify(here.map((p) => [p.sessionId, p.color, p.name, p.selection]))
   // The value only while another editor's caret is here: text moving under a caret moves it.
   const anyone = here.length > 0
   const value = useEditorSelector(useEditor(), (s) => (anyone ? s.context.value : undefined))
   const layer = useRef<HTMLDivElement>(null)
   const [marks, setMarks] = useState<CaretMark[]>([])
+  const [blocks, setBlocks] = useState<BlockMark[]>([])
   useLayoutEffect(() => {
     const box = layer.current?.parentElement
     const text = document.getElementById(id)
-    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m))
+    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m)), setBlocks((m) => (m.length ? [] : m))
     const carets = remoteCarets(value, here)
+    // Their names as presence gives them: the avatars name each one themselves.
+    const groups = blockPeople(value, inField)
     let frame = 0
     const draw = () => {
       cancelAnimationFrame(frame)
@@ -426,6 +431,8 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
         Object.assign(layer.current!.style, {left: `${t.left - b.left}px`, top: `${t.top - b.top}px`, width: `${t.width}px`, height: `${t.height}px`})
         const next = caretMarks(text, carets)
         setMarks((m) => (JSON.stringify(m) === JSON.stringify(next) ? m : next))
+        const placed = blockMarks(text, groups)
+        setBlocks((m) => (JSON.stringify(m) === JSON.stringify(placed) ? m : placed))
       })
     }
     draw()
@@ -451,9 +458,26 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
             )}
           </Fragment>
         ))}
+        {blocks.map((b) => (
+          <span key={b.key} className="pt-remote-block" style={{top: b.top, right: b.right}} data-testid={`block-presence-${b.key}`}>
+            <AvatarStack people={b.people} />
+          </span>
+        ))}
       </div>
     </>
   )
+}
+
+type BlockMark = {key: string; top: number; right: number; people: Presence[]}
+
+/** Each block's people at its right edge, in the layer's box: level with the block's top, clear of a scrollbar. */
+function blockMarks(text: HTMLElement, groups: {key: string; people: Presence[]}[]): BlockMark[] {
+  const at = text.getBoundingClientRect()
+  const right = Math.round(at.width - text.clientLeft - text.clientWidth) + 2
+  return groups.flatMap(({key, people}) => {
+    const el = [...text.children].find((e) => e.getAttribute('data-pt-path') === `[_key=="${key}"]`)
+    return el ? [{key, top: Math.round(el.getBoundingClientRect().top - at.top), right, people}] : []
+  })
 }
 
 type Box = {x: number; y: number; w: number; h: number}

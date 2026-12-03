@@ -1,7 +1,7 @@
 // J07: presence per person, and Sanity's avatar stack overflow.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {people, stack, withoutSelf} from './presence-people.ts'
+import {blockPeople, people, stack, withoutSelf} from './presence-people.ts'
 
 const s = (sessionId: string, name: string, documentId: string | null = null, field: string | null = null) => ({sessionId, name, color: `c-${sessionId}`, documentId, field})
 
@@ -30,4 +30,18 @@ test('the stack shows up to max, then max - 1 and a counter of the rest (never a
   assert.deepEqual(stack(n(7), 3), {hidden: 5, shown: [6, 7]})
   assert.deepEqual(stack(n(2), 2), {hidden: 0, shown: [1, 2]})
   assert.deepEqual(stack(n(3), 2), {hidden: 2, shown: [3]})
+})
+
+test('rich text: the people in each block, as one stack per block in the value\'s order', () => {
+  const value = [{_key: 'a', _type: 'block'}, {_key: 'b', _type: 'block'}, {_key: 'c', _type: 'block'}]
+  const at = (sessionId: string, blockId: string | null) => ({sessionId, selection: blockId === null ? null : {anchor: {blockId, path: 's', offset: 0}, head: {blockId, path: 's', offset: 2}}})
+  const all = [at('1', 'c'), at('2', 'a'), at('3', 'c'), at('4', null), {sessionId: '5'}, at('6', 'gone')]
+  assert.deepEqual(blockPeople(value, all).map((b) => [b.key, b.people.map((p) => p.sessionId)]), [
+    ['a', ['2']],
+    ['c', ['1', '3']],
+  ], 'two in one block are one stack; no selection skipped; a block not in the value dropped')
+  // Where the caret is (its head), not where the selection started.
+  const across = {sessionId: '7', selection: {anchor: {blockId: 'a', offset: 0}, head: {blockId: 'b', offset: 1}}}
+  assert.deepEqual(blockPeople(value, [across]).map((b) => b.key), ['b'])
+  assert.deepEqual(blockPeople(undefined, all), [])
 })
