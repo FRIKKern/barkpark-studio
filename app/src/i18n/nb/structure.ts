@@ -12,6 +12,7 @@ export default {
   Menu: 'Meny',
   'Open menu': 'Åpne meny',
   'Close menu': 'Lukk meny',
+  More: 'Mer',
   'Open user menu': 'Åpne brukermeny',
   System: 'System',
   Dark: 'Mørk',
