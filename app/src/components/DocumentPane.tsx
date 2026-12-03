@@ -17,6 +17,7 @@ import {formCheck, refsToRead} from '../lib/publish-check'
 import {advisoryProblems} from '../lib/findings'
 import {docQuery, docTitle, isFixed, isSingleton, previewTitle, publishedQuery, refTypesOf, relatedQuery, schemaOf, schemasQuery, type DeskView, type Doc, type Field, type Schema} from '../lib/data'
 import {DocPreview, useTitleRefs} from './Preview'
+import {commentTrail} from '../lib/comment-trail'
 import {createDoc, discardDraft, discardPending, draftNew, edit, fieldTitle, flush, publish, reasonOf, recoverPending, restorePending, retrySave, setByAction, setKeepScope, undo, unpublish, useAdvisories, useSaveState, type Recovered} from '../lib/edits'
 import {fieldNames, keptText} from '../lib/kept-text'
 import '../kept-edits.css'
@@ -1075,7 +1076,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         <CommentsPanel
           docId={pane.id}
           docType={pane.type}
-          fieldTitle={(path) => path.split('.').map((part, i) => (i === 0 ? fieldLabels[part] ?? part : part)).join(' › ')}
+          fieldTitle={(path) => commentTrail(schema?.fields ?? [], doc, path, schemas).join(' › ')}
           focusField={commentField}
           active={commentThread}
           onSelect={setCommentThread}
