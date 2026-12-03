@@ -170,6 +170,7 @@ export default {
   'Copy to clipboard': 'Kopier til utklippstavlen',
   'Copy URL': 'Kopier URL',
   'Could not copy the URL': 'Kunne ikke kopiere URL-en',
+  'Query URL read into Query, Params, Dataset, API version and Perspective': 'Spørrings-URL-en er lest inn i spørring, parametere, datasett, API-versjon og perspektiv',
   'Hide saved queries': 'Skjul lagrede spørringer',
   'Show saved queries': 'Vis lagrede spørringer',
   'Resize query and result': 'Endre bredden på spørringen',

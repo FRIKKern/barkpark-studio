@@ -2,7 +2,7 @@ import {lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties
 import {useQuery} from '@tanstack/react-query'
 import {PERSPECTIVES, runVisionQuery, type Perspective, type VisionResult} from '../lib/vision'
 import {resultRows, toCsv} from '../lib/vision-csv'
-import {apiVersions, customApiVersion} from '../lib/vision-groq'
+import {apiVersions, customApiVersion, parseQueryUrl} from '../lib/vision-groq'
 import {useNow} from '../lib/now'
 import {dashLine, localQueryError, queryError} from '../lib/vision-error'
 import {parseParams} from '../lib/vision-params'
@@ -243,6 +243,20 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
       .then((url) => navigator.clipboard.writeText(url))
       .then(() => toast({title: t('The URL is copied to the clipboard')}))
       .catch(() => toast({tone: 'critical', title: t('Could not copy the URL')}))
+  // Sanity's: a Query URL pasted into Query is read back into Query, Params, Dataset, API
+  // version and Perspective (lib/vision-groq.ts parseQueryUrl); any other paste is text.
+  const pasteUrl = (text: string) => {
+    const u = parseQueryUrl(text)
+    if (!u) return false
+    editQuery(u.query)
+    editParams(Object.keys(u.params).length ? JSON.stringify(u.params, null, 2) : NO_PARAMS)
+    if (readable(u.dataset)) setDataset(u.dataset)
+    if (versions.includes(u.version)) (setCustom(null), setVersion(u.version))
+    else (setVersion(u.version), setCustom(u.version))
+    if (u.perspective && (PERSPECTIVES as readonly string[]).includes(u.perspective)) setPerspective(u.perspective as Perspective)
+    toast({title: t('Query URL read into Query, Params, Dataset, API version and Perspective')})
+    return true
+  }
   return (
     <main className="vision">
       <h1 className="sr-only">{t('Vision')}</h1>
@@ -351,11 +365,12 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
                   spellCheck={false}
                   value={query}
                   onChange={(e) => editQuery(e.target.value)}
+                  onPaste={(e) => pasteUrl(e.clipboardData.getData('text/plain')) && e.preventDefault()}
                   onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && (e.preventDefault(), void fetchIt())}
                 />
               }
             >
-              <VisionEditor id="vision-query" label={t('Query')} language="query" value={query} onChange={editQuery} onRun={(text) => void fetchIt({query: text})} />
+              <VisionEditor id="vision-query" label={t('Query')} language="query" value={query} onChange={editQuery} onRun={(text) => void fetchIt({query: text})} onPaste={pasteUrl} />
             </Suspense>
           </div>
           <VisionResizer
