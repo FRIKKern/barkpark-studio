@@ -49,6 +49,12 @@ export type DeskNode = {
    * Sanity's initialValueTemplates): «Landingssider» → {pageType: 'landingPage'}.
    */
   initialValues?: Record<string, unknown>
+  /**
+   * document_type_list, a studio config item (Sanity's `.initialValueTemplates([...])`): the
+   * template ids its "+" offers, in this order (a type's own id, a language's, a config
+   * template's). `[]`: no "+". Absent: every way to start the type.
+   */
+  templates?: string[]
   items?: DeskNode[]
 }
 
@@ -100,6 +106,17 @@ export const paneTitleOf = (node: DeskNode | undefined) => node?.paneTitle || no
 export function newDocPreset(node: DeskNode | undefined, childTemplate: boolean): Record<string, unknown> {
   if (childTemplate || !node?.initialValues || typeof node.initialValues !== 'object') return {}
   return node.initialValues
+}
+
+/**
+ * The ways a list's "+" offers to start a document: the ones the node's `templates` names,
+ * in its order (an id with no such choice is skipped), or all of them when it names none.
+ * An empty result hides the "+".
+ */
+export function listChoices<C extends {id: string}>(node: DeskNode | undefined, choices: C[]): C[] {
+  const ids = node?.templates
+  if (!Array.isArray(ids)) return choices
+  return ids.flatMap((id) => choices.find((c) => c.id === id) ?? [])
 }
 
 /** Every desk node by id (ids are unique in Barkpark's tree). */
