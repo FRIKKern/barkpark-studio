@@ -1,6 +1,6 @@
 import {tabTitle} from '../lib/tab-title'
 import {studioName} from '../lib/studio-name'
-import {Fragment, useCallback, useContext, useDeferredValue, useId, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {createContext, Fragment, useCallback, useContext, useDeferredValue, useId, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {usePrefetchDocEditors} from './DocEditors'
 import {MenuPopover} from './FocusScopes'
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query'
@@ -214,15 +214,35 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
   )
   // Remembering a field in the URL is not pane navigation. Keep an expanded
   // earlier split open while its field path updates, or typing loses its input.
-  const path = panesPath(panes.map((p) => p.kind === 'doc' ? {...p, path: undefined} : p))
+  const flat = panes.map((p) => p.kind === 'doc' ? {...p, path: undefined} : p)
+  const path = panesPath(flat)
   // A clicked strip takes focus until the path changes.
   const [focus, setFocus] = useState<{path: string; index: number} | null>(null)
   const focusIndex = focus?.path === path ? focus.index : panes.length - 1
+  // The panes the editor folded by their title (Sanity's PaneHeader), each by its own path,
+  // so a fold stays while panes open or close after it.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
+  const paneIds = flat.map((_, i) => panesPath(flat.slice(0, i + 1)))
+  const foldedAt = useRef<number | null>(null)
   const isCollapsed = collapsed(
     panes.map((p) => (p.kind === 'doc' && p.inspect && p.inspect !== 'on' ? 'docInspect' : p.kind)),
     width,
     focusIndex,
+    paneIds.map((id) => folded.has(id)),
   )
+  const fold = (i: number) => {
+    setFolded((s) => new Set(s).add(paneIds[i]!))
+    if (focusIndex === i) setFocus(null)
+    foldedAt.current = i
+  }
+  const unfold = (i: number) => {
+    setFolded((s) => {
+      const next = new Set(s)
+      next.delete(paneIds[i]!)
+      return next
+    })
+    setFocus({path, index: i})
+  }
   const chain = useRef({path: '', keys: [] as string[]})
   const opened = useRef(new Set<string>())
   if (chain.current.path !== path) {
@@ -236,6 +256,10 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
     const moved = previousPath.current !== path
     previousPath.current = path
     const area = ref.current
+    // A folded pane's title button is gone: keyboard focus moves to its strip.
+    const strip = foldedAt.current === null ? null : area?.querySelector<HTMLElement>(`[data-pane-collapsed][data-pane-index="${foldedAt.current}"]`)
+    foldedAt.current = null
+    if (strip && document.activeElement === document.body) strip.focus({preventScroll: true})
     const pane = area?.querySelector<HTMLElement>(`[data-pane-index="${focusIndex}"]`)
     if (!area || !pane) return
     // Expanding replaces the strip; following/closing a pane can remove the
@@ -250,7 +274,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
     const target = pane.getBoundingClientRect()
     if (target.right > bounds.right) area.scrollLeft += target.right - bounds.right
     else if (target.left < bounds.left) area.scrollLeft += target.left - bounds.left
-  }, [path, focusIndex, focus, width, ref])
+  }, [path, focusIndex, focus, folded, width, ref])
 
   // J42: a narrow window shows only the last pane; its back link walks the URL back.
   const narrow = width < NARROW
@@ -258,8 +282,11 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
   const [focusMode, setFocusMode] = useState<{path: string; index: number} | null>(null)
   const focused = focusMode?.path === path && panes[focusMode.index]?.kind === 'doc' ? focusMode.index : null
   const focusCtx = useMemo(() => ({focused, toggle: (i: number) => setFocusMode(focused === i ? null : {path, index: i})}), [focused, path])
+  // Every pane but the last folds by its title, where panes sit side by side.
+  const foldCtx = !narrow && focused === null ? {fold, last: panes.length - 1} : null
   return (
     <NarrowContext.Provider value={narrow}>
+      <FoldContext.Provider value={foldCtx}>
       <OpenedPanesContext.Provider value={opened}>
       <FocusModeContext.Provider value={focusCtx}>
       <main className="panes" ref={ref} data-testid="panes" data-narrow={narrow ? '' : undefined} data-focus-mode={focused !== null ? '' : undefined}>
@@ -278,7 +305,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
             <Fragment key={paneKey(pane) + i}>
               {/* Sanity's divider: drag it to widen or narrow the pane on its left. */}
               {open && i > 0 && !isCollapsed[i - 1] && !isCollapsed[i] && <PaneResizer />}
-              {open && isCollapsed[i] ? <Strip pane={pane} index={i} onOpen={() => setFocus({path, index: i})} /> : shown && view}
+              {open && isCollapsed[i] ? <Strip pane={pane} index={i} onOpen={() => unfold(i)} /> : shown && view}
             </Fragment>
           )
         })}
@@ -286,6 +313,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
       </main>
       </FocusModeContext.Provider>
       </OpenedPanesContext.Provider>
+      </FoldContext.Provider>
     </NarrowContext.Provider>
   )
 }
@@ -424,7 +452,7 @@ function PaneView({panes, index}: {panes: Pane[]; index: number}) {
         <span className="title-row">
           {/* Presentation's document pane closes from its header instead, as Sanity's. */}
           {!inPresentation && <BackLink panes={panes} index={index} />}
-          {focused === index ? <FocusCrumbs panes={panes} index={index} /> : <PaneTitle pane={pane} />}
+          {focused === index ? <FocusCrumbs panes={panes} index={index} /> : <PaneTitle pane={pane} index={index} />}
         </span>
       }
       closeIcon={<Close />}
@@ -456,8 +484,23 @@ function FocusCrumbs({panes, index}: {panes: Pane[]; index: number}) {
   )
 }
 
-function PaneTitle({pane}: {pane: Pane}) {
-  return <span className="title">{usePaneTitle(pane)}</span>
+/** Folds a pane into a strip; null where panes don't fold (a narrow window, focus mode). */
+const FoldContext = createContext<{fold: (index: number) => void; last: number} | null>(null)
+
+/** A pane's title; given its index, Sanity's title button that folds the pane into a strip. */
+function PaneTitle({pane, index}: {pane: Pane; index?: number}) {
+  return <FoldTitle index={index}>{usePaneTitle(pane)}</FoldTitle>
+}
+
+function FoldTitle({index, children}: {index?: number; children: string}) {
+  const ctx = useContext(FoldContext)
+  const t = useT()
+  if (index === undefined || !ctx || index >= ctx.last) return <span className="title">{children}</span>
+  return (
+    <button type="button" className="title pane-fold" aria-label={t('Collapse {title}', {title: children})} onClick={() => ctx.fold(index)}>
+      {children}
+    </button>
+  )
 }
 
 /** The first pane, and a nested desk list: the declared desk's items, or the plain type list. */
@@ -519,7 +562,7 @@ function DeskPane({panes, index, node}: {panes: Pane[]; index: number; node: Des
     <section className="pane types" aria-label={paneTitleOf(node) ?? (isRoot ? t('Content') : t('List'))} data-testid="pane" data-pane={isRoot ? 'types' : `menu:${node?.id ?? ''}`} data-pane-index={index}>
       <header className="pane-header">
         <BackLink panes={panes} index={index} />
-        <span className="title">{paneTitleOf(node) ?? (isRoot ? t('Content') : '')}</span>
+        <FoldTitle index={index}>{paneTitleOf(node) ?? (isRoot ? t('Content') : '')}</FoldTitle>
       </header>
       <div className="pane-body" onKeyDown={rowKeys}>
         {!node && <p className="list-empty">{t('This list is not in the desk')}</p>}
@@ -597,7 +640,7 @@ function TypesPane({panes, index, selected}: {panes: Pane[]; index: number; sele
   return (
     <section className="pane types" aria-label={t('Content')} data-testid="pane" data-pane="types" data-pane-index={index}>
       <header className="pane-header">
-        <span className="title">{t('Content')}</span>
+        <FoldTitle index={index}>{t('Content')}</FoldTitle>
       </header>
       <div className="pane-body" onKeyDown={rowKeys}>
         {types.map((s) => (
@@ -979,7 +1022,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
     <section className="pane list" aria-label={listTitle} aria-busy={!page || sortBusy || undefined} data-testid="pane" data-pane={`list:${type}`} data-desk-node={nodeId} data-pane-index={index}>
       <header className="pane-header">
         <BackLink panes={panes} index={index} />
-        <PaneTitle pane={panes[index]} />
+        <PaneTitle pane={panes[index]} index={index} />
         {/* B13: a singleton type has its one document, never a new one. */}
         {/* A fixed set of documents (lib/fixed-documents.ts) is not added to here either. */}
         {!isSingleton(schemas, type) && !isFixed(schemas, type) && (
