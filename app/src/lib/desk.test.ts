@@ -1,7 +1,7 @@
 // B12: desk URLs read against a declared desk, Sanity-style, and print back unchanged.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {defaultSortOf, deskFilterParams, deskSort, orGroupRefused, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
+import {defaultSortOf, deskFilterParams, deskSort, orGroupRefused, listChoices, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
 import {panesPath} from './panes.ts'
 
 // The shape GET /v1/structure returns for the Agency twin, cut down.
@@ -133,6 +133,23 @@ test("a declared list's initialValues go on the document its + starts (Barkpark 
   // normalizeDesk keeps it.
   const root = normalizeDesk({id: 'root', type: 'list', items: [landing]})
   assert.deepEqual(newDocPreset(root.items![0], false), {pageType: 'landingPage'})
+})
+
+test("a structure item's templates narrow its + to the named ones, in its order (Sanity's initialValueTemplates)", () => {
+  const choices = [{id: 'post'}, {id: 'post-nb'}, {id: 'post-by-alan'}, {id: 'post-featured'}]
+  const featured: DeskNode = {id: 'featured-posts', type: 'document_type_list', typeName: 'post'}
+  // Absent: every way to start the type, as before.
+  assert.deepEqual(listChoices(featured, choices), choices)
+  assert.deepEqual(listChoices(undefined, choices), choices)
+  // One named: the + starts it directly, no menu.
+  assert.deepEqual(listChoices({...featured, templates: ['post-featured']}, choices), [{id: 'post-featured'}])
+  // Several: the declared order, not the type's; an unknown id is skipped.
+  assert.deepEqual(listChoices({...featured, templates: ['post-by-alan', 'gone', 'post']}, choices), [{id: 'post-by-alan'}, {id: 'post'}])
+  // Empty: no + at all.
+  assert.deepEqual(listChoices({...featured, templates: []}, choices), [])
+  // normalizeDesk keeps it.
+  const root = normalizeDesk({id: 'root', type: 'list', items: [{...featured, templates: ['post']}]})
+  assert.deepEqual(listChoices(root.items![0], choices), [{id: 'post'}])
 })
 
 test("a desk filter with neqOrMissing (GROQ's !=, Barkpark #23913) can be listed", () => {

@@ -6,7 +6,7 @@ import {MenuPopover} from './FocusScopes'
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query'
 import {cachedDoc, deskQuery, restQuery, docQuery, docTitle, isFixed, isSingleton, LIST_MAX, LIST_PAGE, listQuery, listSearchQuery, orderingSort, previewTitle, publishedListQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
 import {historyQuery} from '../lib/history'
-import {defaultSortOf, deskIndex, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
+import {defaultSortOf, deskIndex, listChoices, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
 import {newDocHref, usePublishedPerspective} from '../lib/perspective'
 import {announce} from '../lib/announce'
 import {DEFAULT_VIEW, ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
@@ -791,6 +791,9 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   // J18: a list whose rows open their own child list (Sanity's .child((id) => …)).
   const child = treeParent ? undefined : node?.child
   const childTemplate = treeParent && node?.child?.template ? templateChoice(node.child.template.id, {[node.child.template.param]: treeParent}) : undefined
+  // A structure item's `templates` narrow its own "+" (Sanity's initialValueTemplates), not its child list's.
+  const createChoices = childTemplate ? [childTemplate] : listChoices(treeParent && node?.child ? undefined : node, choicesFor(schemas, type))
+  const declaredOne = !childTemplate && node?.templates && createChoices.length === 1 ? createChoices[0] : undefined
   // J41: the first LIST_PAGE rows; near the end, up to LIST_MAX (Sanity's numbers).
   const [limit, setLimit] = useState(LIST_PAGE)
   const readable = !missingOps.length
@@ -1025,10 +1028,11 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
         <PaneTitle pane={panes[index]} index={index} />
         {/* B13: a singleton type has its one document, never a new one. */}
         {/* A fixed set of documents (lib/fixed-documents.ts) is not added to here either. */}
-        {!isSingleton(schemas, type) && !isFixed(schemas, type) && (
+        {/* An item declaring no templates (`templates: []`) has no "+". */}
+        {!isSingleton(schemas, type) && !isFixed(schemas, type) && createChoices.length > 0 && (
           <NewInList
-            choices={childTemplate ? [childTemplate] : choicesFor(schemas, type)}
-            label={childTemplate ? childTemplate.title : t('Create new {type}', {type: schemaOf(schemas, type)?.title ?? type})}
+            choices={createChoices}
+            label={childTemplate ? childTemplate.title : declaredOne && declaredOne.id !== type ? declaredOne.title : t('Create new {type}', {type: schemaOf(schemas, type)?.title ?? type})}
             disabledReason={canWrite ? undefined : createReason}
             onPick={(choice) => {
               // J18: a new doc opens in the next pane with the chosen template's values;
