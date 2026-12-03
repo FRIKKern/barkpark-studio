@@ -138,7 +138,7 @@ type Live = {
 const fetching = (qc: QueryClient, key: Key) => qc.isFetching({queryKey: key, exact: true}) > 0
 const publishedIdOf = (f: Frame) => f.documentId.replace(/^drafts\./, '')
 const isRemoved = (f: Frame) => !f.result || f.mutation === 'delete' || f.mutation === 'discardDraft'
-const kindOf = (key: Key) => ({only: key[2], types: key[3], order: key[4], limit: key[5]}) as RowsKind
+const kindOf = (key: Key) => ({only: key[2], types: key[3], order: key[4], limit: key[5], query: key[6] ?? undefined, params: key[7] ?? undefined}) as RowsKind
 
 /** Whether a frame is this widget's business: tasks for My tasks, the desk's documents (of its types) for the others. */
 function concerns(key: Key, f: Frame) {
@@ -209,7 +209,8 @@ function land(live: Live, key: Key, frames: Frame[]) {
 
 /** A frame the rows cannot take: one read, unless it is a draft a last-created list already knows is none of its rows. */
 function askForRow(live: Live, key: Key, rows: Doc[], f: RowFrame) {
-  if (f.doc?._draft && kindOf(key).order === '_createdAt desc' && !rows.some((r) => r._publishedId === f.id)) {
+  // (A list of its own query cannot know that: the draft may match it after its next edit.)
+  if (f.doc?._draft && !kindOf(key).query && kindOf(key).order === '_createdAt desc' && !rows.some((r) => r._publishedId === f.id)) {
     const k = JSON.stringify(key)
     if (live.outside.get(k)?.has(f.id)) return
     live.outside.set(k, (live.outside.get(k) ?? new Set()).add(f.id))
