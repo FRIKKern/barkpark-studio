@@ -2351,10 +2351,10 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 .vision-top .menu-label { padding: 7px 0 10px; color: var(--fg); }
 /* Sanity's custom API version until it reads as one: its critical tone (measured light and dark). */
 .vision-top .input[aria-invalid='true'] { background: var(--input-invalid-bg); box-shadow: inset 0 0 0 1px var(--input-invalid-ring); color: var(--input-invalid-fg); }
-.vision-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 301px) 1fr 275px; grid-template-rows: minmax(0, 1fr); }
+.vision-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--vision-query-w, minmax(240px, 301px)) 1fr 275px; grid-template-rows: minmax(0, 1fr); }
 /* Saved queries (Sanity Vision's right-hand panel). */
 .vision-saved { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); }
-.vision-body[data-saved=off] { grid-template-columns: minmax(240px, 301px) 1fr; }
+.vision-body[data-saved=off] { grid-template-columns: var(--vision-query-w, minmax(240px, 301px)) 1fr; }
 /* Sanity's hide toggle: a small square on the result's right edge, half way down. */
 .vision-result { position: relative; }
 .vision-saved-toggle { position: absolute; right: -1px; top: calc(50% - 1px); width: 32px; height: 32px; transform: translateY(-50%); border-radius: 3px 0 0 3px; box-shadow: inset 0 0 0 1px var(--border); background: var(--bg-soft); color: var(--muted); }
@@ -2413,8 +2413,8 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 .vision-share-dialog footer .btn { padding: 3px 8px; line-height: 19px; }
 .vision-share-dialog footer .btn:not(.btn-primary) { color: var(--menu-fg); } /* Sanity's Cancel */
 /* Sanity keeps its three columns (301 | result | 275, rules included) at laptop widths; only a phone or tablet stacks them. */
-@media (max-width: 768px) { .vision-body { grid-template-columns: minmax(240px, 301px) 1fr; } .vision-saved { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); max-height: 40vh; } }
-.vision-query { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg); }
+@media (max-width: 768px) { .vision-body { grid-template-columns: var(--vision-query-w, minmax(240px, 301px)) 1fr; } .vision-saved { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); max-height: 40vh; } }
+.vision-query { position: relative; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg); }
 .vision-result .menu-label { padding: 2px 0 4px; }
 .vision-code { font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg); }
 textarea.vision-code { flex: 1; resize: none; border: 0; outline: none; padding: 32px 4px 4px 33px; background: none; }
@@ -2425,8 +2425,21 @@ textarea.vision-code:focus-visible { box-shadow: inset 0 0 0 1px var(--ring); bo
    each label over its editor's top left (the first line starts below it), and Fetch beside
    Listen under a rule. The editors run to the column's left edge, gutter and all. */
 .vision-pane { position: relative; display: flex; min-height: 0; }
-.vision-pane:first-child { flex: 0 0 round(down, (100vh - var(--nav-h)) / 2, 1px); }
-.vision-pane.vision-params { flex: 1; border-top: 1px solid var(--border); }
+.vision-pane:first-child { flex: 0 1 var(--vision-query-h, round(down, (100vh - var(--nav-h)) / 2, 1px)); }
+.vision-pane.vision-params { flex: 1; min-height: 80px; border-top: 1px solid var(--border); }
+/* Sanity's split-pane dividers (Vision.tsx VisionDivider): the query column's right rule, and
+   the rule between Query and Params; a 9 px band to grab, lit under the pointer or in focus. */
+.vision-divider { flex: none; z-index: 3; }
+.vision-divider[aria-orientation=vertical] { position: absolute; top: 0; bottom: 0; right: -1px; width: 0; }
+.vision-divider[aria-orientation=horizontal] { position: relative; height: 0; }
+.vision-divider::after { content: ''; position: absolute; }
+.vision-divider[aria-orientation=vertical]::after { inset: 0 -5px 0 -4px; cursor: ew-resize; }
+.vision-divider[aria-orientation=horizontal]::after { inset: -4px 0 -5px; cursor: ns-resize; }
+.vision-divider:hover::after { background: color-mix(in srgb, var(--ring) 35%, transparent); }
+.vision-divider:focus-visible { outline: none; }
+.vision-divider:focus-visible::after { background: color-mix(in srgb, var(--focus-ring) 60%, transparent); }
+@media (max-width: 768px) { .vision-divider[aria-orientation=horizontal] { display: none; } }
+@media (max-width: 600px) { .vision-divider { display: none; } }
 /* Stacked on a phone the column is short: the query takes what Params (a third) leaves. */
 @media (max-width: 768px) { .vision-pane:first-child { flex: 1 1 0; } .vision-pane.vision-params { flex: 0 0 33%; } }
 /* A phone (and 1280 px at 400 %, WCAG reflow): one column, as Sanity's, scrolled inside

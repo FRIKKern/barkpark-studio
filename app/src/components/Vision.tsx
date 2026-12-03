@@ -6,6 +6,7 @@ import {apiVersions, customApiVersion} from '../lib/vision-groq'
 import {useNow} from '../lib/now'
 import {dashLine, localQueryError, queryError} from '../lib/vision-error'
 import {parseParams} from '../lib/vision-params'
+import {clampSize, EDITOR_MIN_HEIGHT, LAYOUT_KEY, LAYOUT_STEP, parseLayout, QUERY_MIN_WIDTH, RESULT_MIN_WIDTH, type VisionLayout} from '../lib/vision-layout'
 import {listen, LISTEN_KEEP, type ListenEvent} from '../lib/vision-listen'
 import {addQuery, deleteQuery, findSaved, QUERIES_PREF, readLocalQueries, readQueries, renameQuery, updateQuery, writeLocalQueries, type SavedQuery} from '../lib/vision-queries'
 import {deleteSharedQuery, listSharedQueries, SHARED_TYPE, shareQuery, updateSharedQuery, type SharedQuery} from '../lib/vision-shared'
@@ -35,6 +36,8 @@ const VisionEditor = lazy(() => import('./VisionEditor'))
 const KEY = 'bp-vision'
 const EXAMPLE = '*[_type == "post"] | order(_updatedAt desc)[0...5]{_id, title}'
 const NO_PARAMS = '{\n  \n}'
+/** The saved queries' column (styles.css .vision-body). */
+const SAVED_WIDTH = 275
 /** `ran`: the query as last run, null if none was (since task-10a746cc9a4d067c); missing in an older keep, which was saved only on a run. */
 const load = (): {query: string; perspective: Perspective; dataset?: string; params?: string; version?: string; ran?: string | null} => {
   try {
@@ -90,6 +93,37 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
       } catch {}
       return !open
     })
+  // Sanity's split panes: the query column's width and the query editor's height, set by
+  // dragging their dividers and kept here (lib/vision-layout.ts); unset, the CSS defaults.
+  const [layout, setLayout] = useState<VisionLayout>(() => {
+    try {
+      return parseLayout(localStorage.getItem(LAYOUT_KEY))
+    } catch {
+      return {}
+    }
+  })
+  const resize = (next: VisionLayout, keep: boolean) =>
+    setLayout((cur) => {
+      const l = {...cur, ...next}
+      if (keep)
+        try {
+          localStorage.setItem(LAYOUT_KEY, JSON.stringify(l))
+        } catch {}
+      return l
+    })
+  const queryCol = useRef<HTMLElement>(null)
+  const resultCol = useRef<HTMLElement>(null)
+  const queryPane = useRef<HTMLDivElement>(null)
+  const paramsPane = useRef<HTMLDivElement>(null)
+  const height = (el: HTMLElement | null) => el?.getBoundingClientRect().height ?? 0
+  const width = (el: HTMLElement | null) => el?.getBoundingClientRect().width ?? 0
+  const measureWidth = () => (queryCol.current && resultCol.current ? {size: width(queryCol.current), min: QUERY_MIN_WIDTH, max: width(queryCol.current) + width(resultCol.current) - RESULT_MIN_WIDTH} : null)
+  const measureHeight = () => (queryPane.current && paramsPane.current ? {size: height(queryPane.current), min: EDITOR_MIN_HEIGHT, max: height(queryPane.current) + height(paramsPane.current) - EDITOR_MIN_HEIGHT} : null)
+  // The kept width never squeezes the result below its minimum when the window is narrower.
+  const bodyStyle = {
+    '--vision-query-w': layout.queryWidth ? `max(${QUERY_MIN_WIDTH}px, min(${layout.queryWidth}px, 100% - ${RESULT_MIN_WIDTH + (savedOpen ? SAVED_WIDTH : 0)}px))` : undefined,
+    '--vision-query-h': layout.queryHeight ? `${layout.queryHeight}px` : undefined,
+  } as React.CSSProperties
   // Listen: the open stream (Stop aborts it), its mutations (newest first) and why it ended.
   const [listening, setListening] = useState<{stop: AbortController; open: boolean; events: ListenEvent[]; error?: string}>()
   const bound = useQuery(meQuery).data?.boundDataset ?? null
@@ -298,10 +332,10 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
           </div>
         )}
       </div>
-      <div className="vision-body" data-saved={savedOpen ? undefined : 'off'}>
-        <section className="vision-query">
+      <div className="vision-body" data-saved={savedOpen ? undefined : 'off'} style={bodyStyle}>
+        <section className="vision-query" ref={queryCol}>
           {/* Sanity's: each label sits in its editor's top left, over a gutter that runs the full height. */}
-          <div className="vision-pane">
+          <div className="vision-pane" ref={queryPane}>
             <label htmlFor="vision-query" className="menu-label vision-label-help">
               {t('Query')}
               <span className="vision-help" role="img" aria-label={t('About queries')} title={`${t('A GROQ query, like *[_type == "post"][0...10]{title}.')} ${t('$name takes its value from Params.')}`}>
@@ -324,7 +358,8 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
               <VisionEditor id="vision-query" label={t('Query')} language="query" value={query} onChange={editQuery} onRun={(text) => void fetchIt({query: text})} />
             </Suspense>
           </div>
-          <div className="vision-pane vision-params" data-invalid={paramsBad ? '' : undefined}>
+          <VisionDivider vertical={false} label={t('Resize query and params')} measure={measureHeight} onSize={(px, keep) => resize({queryHeight: px}, keep)} />
+          <div className="vision-pane vision-params" ref={paramsPane} data-invalid={paramsBad ? '' : undefined}>
             <label htmlFor="vision-params" className="menu-label">
               {t('Params')}
             </label>
@@ -356,8 +391,9 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
               {live ? <StopIcon /> : <PlayIcon />} {live ? t('Stop') : t('Listen')}
             </button>
           </div>
+          <VisionDivider vertical label={t('Resize query and result')} measure={measureWidth} onSize={(px, keep) => resize({queryWidth: px}, keep)} />
         </section>
-        <section className="vision-result" aria-label={t('Result')} aria-busy={busy}>
+        <section className="vision-result" ref={resultCol} aria-label={t('Result')} aria-busy={busy}>
           <div className="menu-label">{t('Result')}</div>
           <div className="vision-out-wrap" data-error={failure || result?.error || (result && !result.ok) ? '' : undefined}>
           {listening ? (
@@ -451,6 +487,54 @@ function QueryErrorCard({status, error}: {status: number; error: ReturnType<type
       )}
     </div>
   )
+}
+
+/**
+ * Sanity Vision's split-pane divider (as Structure's PaneResizer): drag it, or use the arrow
+ * keys, to size the pane before it; the size is kept once the drag ends.
+ */
+function VisionDivider({vertical, label, measure, onSize}: {vertical: boolean; label: string; measure: () => {size: number; min: number; max: number} | null; onSize: (px: number, keep: boolean) => void}) {
+  const ref = useRef<HTMLDivElement>(null)
+  // A focusable separator says its value (axe: aria-required-attr).
+  useEffect(() => {
+    const m = measure()
+    if (!m || !ref.current) return
+    ref.current.setAttribute('aria-valuenow', String(Math.round(m.size)))
+    ref.current.setAttribute('aria-valuemin', String(m.min))
+    ref.current.setAttribute('aria-valuemax', String(Math.max(m.min, Math.round(m.max))))
+  })
+  const to = (px: number, keep: boolean) => {
+    const m = measure()
+    if (m) onSize(clampSize(px, m.min, m.max), keep)
+  }
+  const at = (e: {clientX: number; clientY: number}) => (vertical ? e.clientX : e.clientY)
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const m = measure()
+    if (!m || e.button !== 0) return
+    e.preventDefault()
+    const handle = e.currentTarget
+    handle.setPointerCapture(e.pointerId)
+    const [p0, s0] = [at(e), m.size]
+    let last = s0
+    const move = (ev: PointerEvent) => to((last = s0 + at(ev) - p0), false)
+    const up = () => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', up)
+      handle.removeEventListener('pointercancel', up)
+      to(last, true)
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', up)
+  }
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const step = (vertical ? {ArrowLeft: -LAYOUT_STEP, ArrowRight: LAYOUT_STEP} : {ArrowUp: -LAYOUT_STEP, ArrowDown: LAYOUT_STEP})[e.key]
+    const m = measure()
+    if (!step || !m) return
+    e.preventDefault()
+    to(m.size + step, true)
+  }
+  return <div ref={ref} className="vision-divider" role="separator" aria-orientation={vertical ? 'vertical' : 'horizontal'} aria-label={label} tabIndex={0} onPointerDown={onPointerDown} onKeyDown={onKeyDown} />
 }
 
 /**
