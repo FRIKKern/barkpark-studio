@@ -13,7 +13,7 @@ import {createContext} from 'react'
 // width, even when focused, and counts as one in the sums, so the others get its room.
 // Ported from Sanity (MIT, Copyright (c) 2016 - 2026 Sanity.io): see THIRD-PARTY.md.
 export const STRIP = 51
-const MIN = {types: 320, menu: 320, list: 320, doc: 600, docInspect: 920} as const
+const MIN = {types: 320, menu: 320, component: 320, list: 320, doc: 600, docInspect: 920} as const
 
 export type LayoutKind = keyof typeof MIN
 export function collapsed(kinds: LayoutKind[], width: number, focus = kinds.length - 1, folded: readonly boolean[] = []): boolean[] {

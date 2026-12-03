@@ -5,6 +5,7 @@
 // parent-child tree. Without one, nothing here runs and the type list stays.
 import {parseDocSegments, parsePanes, type Pane} from './panes.ts'
 import type {Sort} from './list-prefs.ts'
+import type {ComponentType} from 'react'
 
 /**
  * Barkpark's filter shape, as the query API reads it: {field: {op: value}}, plus an optional
@@ -14,8 +15,13 @@ import type {Sort} from './list-prefs.ts'
 export type DeskFilter = {[field: string]: Record<string, unknown> | DeskFilter[]}
 export type DeskNode = {
   id: string
-  type: 'list' | 'divider' | 'document' | 'document_type_list'
+  type: 'list' | 'divider' | 'document' | 'document_type_list' | 'component'
   title?: string
+  /**
+   * component, a studio config item only (Sanity's `S.component(MyPane)`): drawn as a pane of
+   * its own, under the item's title (or `paneTitle`), at its own place in the URL.
+   */
+  component?: ComponentType
   icon?: string
   /** The icon's SVG body, added by the server ('' for an unknown name; server/desk-icons.ts). */
   iconSvg?: string
@@ -215,6 +221,11 @@ export function parseDeskPanes(splat: string | undefined, root: DeskNode): Pane[
         panes.push({kind: 'menu', node: child.id})
         menu = child
         continue
+      }
+      // A custom component pane (Sanity's S.component()) opens nothing further.
+      if (child.type === 'component') {
+        panes.push({kind: 'component', node: child.id})
+        break
       }
       menu = undefined
       if (child.type === 'document') {

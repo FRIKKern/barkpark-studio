@@ -8,3 +8,15 @@ function JsonView({document}: {document: {displayed: unknown}}) {
 
 export const defaultDocumentNode: DefaultDocumentNodeResolver = (S) =>
   S.document().views([S.view.form(), S.view.component(JsonView).title('JSON')])
+
+// A custom pane (J18, Sanity's S.component()): the structure's "House style" item under
+// Editorial draws this, as the studio's config draws its own (app/src/studio.config.tsx).
+export function HouseStyle() {
+  return (
+    <ul style={{margin: 0, padding: '12px 16px 12px 34px'}}>
+      <li>Headlines in sentence case, under 70 characters.</li>
+      <li>Every post gets an excerpt and a main image with alt text.</li>
+      <li>Schedule a launch post; never publish one by hand at midnight.</li>
+    </ul>
+  )
+}

@@ -361,7 +361,7 @@ function usePaneTitle(pane: Pane) {
   // J56: a title path through a reference ("author.name") reads its target.
   const titleRefs = useTitleRefs(pane.kind === 'doc' ? doc : treeParent)
   if (pane.kind === 'types') return desk?.title ?? t('Content')
-  if (pane.kind === 'menu') return paneTitleOf(node) ?? pane.node
+  if (pane.kind === 'menu' || pane.kind === 'component') return paneTitleOf(node) ?? pane.node
   // J18: a child list is titled by its declaration ("Posts"), its parent list by its own ("Authors").
   if (pane.kind === 'list' && pane.treeParent && node?.child) return node.child.title ?? schemaOf(schemas, pane.type)?.title ?? pane.type
   if (pane.kind === 'list' && pane.treeParent) return previewTitle(treeParent, schemaOf(schemas, pane.type), t, titleRefs)
@@ -415,6 +415,7 @@ function PaneView({panes, index}: {panes: Pane[]; index: number}) {
   if ((globalThis as {__crashPane?: string}).__crashPane === paneKey(pane)) throw new Error(`e2e probe: ${paneKey(pane)} crashed`)
   const next = panes[index + 1]
   if (pane.kind === 'types' || pane.kind === 'menu') return <RootPane panes={panes} index={index} />
+  if (pane.kind === 'component') return <ComponentPane panes={panes} index={index} id={pane.node} />
   // J02: Sanity's words. A document of a type the schema lacks, or a list pane of one.
   if (!schemaOf(schemas, pane.type)) return (
     <section className="pane" data-pane-index={index}>
@@ -523,8 +524,25 @@ function RootPane({panes, index}: {panes: Pane[]; index: number}) {
     )
   // Without a declared desk the first pane is the type list; a nested list of the studio's
   // own structure items (J18, Sanity's S.list() under an S.listItem()) is its own pane.
-  if (!desk && pane.kind !== 'menu') return <TypesPane panes={panes} index={index} selected={next?.kind === 'list' ? next.node ?? next.type : next?.kind === 'menu' ? next.node : next?.kind === 'doc' ? next.id : undefined} />
+  if (!desk && pane.kind !== 'menu') return <TypesPane panes={panes} index={index} selected={next?.kind === 'list' ? next.node ?? next.type : next?.kind === 'menu' || next?.kind === 'component' ? next.node : next?.kind === 'doc' ? next.id : undefined} />
   return <DeskPane panes={panes} index={index} node={pane.kind === 'menu' ? menu : desk ?? undefined} />
+}
+
+/** A studio config item's own pane (Sanity's S.component()): its component, under the item's title. */
+function ComponentPane({panes, index, id}: {panes: Pane[]; index: number; id: string}) {
+  const node = useDeskNode(id)
+  const t = useT()
+  const title = paneTitleOf(node) ?? id
+  const Body = node?.type === 'component' ? node.component : undefined
+  return (
+    <section className="pane component" aria-label={title} data-testid="pane" data-pane={`component:${id}`} data-pane-index={index}>
+      <header className="pane-header">
+        <BackLink panes={panes} index={index} />
+        <FoldTitle index={index}>{title}</FoldTitle>
+      </header>
+      <div className="pane-body">{Body ? <Body /> : <p className="list-empty">{t('Unknown pane type')}</p>}</div>
+    </section>
+  )
 }
 
 /** Barkpark's "…Rest" row for a type with no schema (orphaned): a count, nothing to open. */
@@ -533,6 +551,7 @@ const orphan = (item: DeskNode) => item.type === 'document' && !item.docId && it
 /** The pane a desk node opens: one of its rows. */
 function opens(item: DeskNode): Pane | undefined {
   if (item.type === 'list') return {kind: 'menu', node: item.id}
+  if (item.type === 'component') return {kind: 'component', node: item.id}
   if (orphan(item)) return undefined
   if (item.type === 'document') return {kind: 'doc', id: item.docId ?? item.id, type: item.typeName ?? '', node: item.id}
   if (item.type === 'document_type_list') return {kind: 'list', type: item.typeName ?? '', node: item.id}
@@ -555,7 +574,7 @@ function rowIcon(item: DeskNode, isRoot: boolean, schemas: Schema[]): {name?: st
 function DeskPane({panes, index, node}: {panes: Pane[]; index: number; node: DeskNode | undefined}) {
   const {data: schemas = []} = useQuery(schemasQuery)
   const next = panes[index + 1]
-  const selected = next && (next.kind === 'menu' || next.kind === 'list' || next.kind === 'doc') ? next.node : undefined
+  const selected = next && next.kind !== 'types' ? next.node : undefined
   const isRoot = panes[index].kind === 'types'
   const t = useT()
   return (

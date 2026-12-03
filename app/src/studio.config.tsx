@@ -33,6 +33,15 @@ function HouseStyle() {
   )
 }
 
+/** The same rules as a pane of its own under Editorial (Sanity's S.component()). */
+function HouseStylePane() {
+  return (
+    <div style={{padding: '8px 16px'}}>
+      <HouseStyle />
+    </div>
+  )
+}
+
 export default defineStudio({
   // Sanity's `title`. VITE_STUDIO_TITLE names one deployment ("Gyldendal Agency Studio").
   title: import.meta.env.VITE_STUDIO_TITLE || 'Barkpark Studio',
@@ -94,7 +103,7 @@ export default defineStudio({
         child: {typeName: 'post', title: 'Posts', field: 'author', template: {id: 'post-by-author', param: 'authorId'}},
       },
       // The reference's nested list (reference/sanity/structure.ts): filtered post lists, a
-      // titled divider and a type list.
+      // titled divider, a type list and a custom component pane.
       {id: 'd-editorial', type: 'divider'},
       {
         id: 'editorial',
@@ -105,6 +114,8 @@ export default defineStudio({
           {id: 'top-rated', type: 'document_type_list', title: 'Top rated', typeName: 'post', filter: {rating: {gte: 4}}},
           {id: 'd-taxonomy', type: 'divider', title: 'Taxonomy'},
           {id: 'category', type: 'document_type_list', title: 'Category', typeName: 'category'},
+          // A custom pane (Sanity's S.component()): any component, under the item's title.
+          {id: 'house-style', type: 'component', title: 'House style', component: HouseStylePane},
         ],
       },
     ],
