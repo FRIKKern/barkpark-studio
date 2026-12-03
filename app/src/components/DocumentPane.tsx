@@ -85,6 +85,7 @@ import {previewViewTemplate} from '../lib/preview-url'
 import {formLocked, freeformCanvas, paneFieldLock, unlessLocked} from '../lib/form-lock'
 import {segments} from '../lib/paths'
 import {hideDoc, showDoc} from '../lib/doc-lock'
+import {inspectorOpener, inspectorReturn} from '../lib/inspector-return'
 
 type Props = {panes: Pane[]; index: number; split?: boolean; closeHref: string; header: ReactNode; closeIcon: ReactNode}
 
@@ -232,7 +233,21 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const openObjects = useOpenObjects(pane.id)
   // Sanity's `inspect=…/validation`: the panel survives a reload and a copied link.
   const inspecting = pane.inspect === 'validation'
-  const toggleValidation = () => navigate({href: withParams(panes, index, {inspect: inspecting ? undefined : 'validation', rev: undefined})})
+  // QUALITY F13: an inspector remembers the control that opened it (a menu item: its menu
+  // button) and hands focus back to it on close, else to the document actions button.
+  const inspectorFrom = useRef<HTMLElement | null>(null)
+  const actionsMenu = () => paneRoot.current?.querySelector<HTMLElement>('[data-doc-actions]') ?? null
+  const openInspector = (params: Parameters<typeof withParams>[2]) => {
+    inspectorFrom.current = inspectorOpener(document.activeElement as HTMLElement | null, actionsMenu(), document.body)
+    return navigate({href: withParams(panes, index, params)})
+  }
+  const closeInspector = (params: Parameters<typeof withParams>[2] = {inspect: undefined}) =>
+    navigate({href: withParams(panes, index, params)}).then(() => {
+      const target = inspectorReturn(inspectorFrom.current, actionsMenu())
+      inspectorFrom.current = null
+      target?.focus()
+    })
+  const toggleValidation = () => (inspecting ? closeInspector({inspect: undefined, rev: undefined}) : openInspector({inspect: 'validation', rev: undefined}))
   // A field inside collapsed objects and fieldsets: open each one on the way (J13/J14),
   // as Sanity's expandFieldSet. A fieldset's fold is keyed as Fieldset draws it.
   // Into an array item too: a fieldset in its dialog (lib/item-fields.ts).
@@ -267,7 +282,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   openComments.current = (path, thread) => {
     setCommentField(path)
     setCommentThread(thread)
-    if (pane.inspect !== 'comments') void navigate({href: withParams(panes, index, {inspect: 'comments', rev: undefined})})
+    if (pane.inspect !== 'comments') void openInspector({inspect: 'comments', rev: undefined})
   }
   const commentsApi = useMemo(
     () => ({docId: pane.id, docType: pane.type, threads: threadsOf(commentsQ.data ?? []), open: (path?: string, thread?: string) => openComments.current(path, thread), active: commentThread, select: setCommentThread, otherVersion: viewingPublished || !!revision}),
@@ -806,7 +821,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
             data-tip={t('Comments')}
             title={t('Comments')}
             aria-pressed={pane.inspect === 'comments'}
-            onClick={() => navigate({href: withParams(panes, index, {inspect: pane.inspect === 'comments' ? undefined : 'comments', rev: undefined})})}
+            onClick={() => void (pane.inspect === 'comments' ? closeInspector({inspect: undefined, rev: undefined}) : openInspector({inspect: 'comments', rev: undefined}))}
           >
             <CommentIcon />
           </button>
@@ -819,7 +834,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           </button>
         )}
         {doc && schema && (
-          <DocHeaderMenu doc={doc} schema={schema} readOnly={locked} onEdit={onEdit} onInspect={() => setInspectOpen(true)} onHistory={() => navigate({href: withParams(panes, index, {inspect: 'history'})})} onIncoming={() => navigate({href: withParams(panes, index, {inspect: INCOMING, rev: undefined})})} onCompare={comparable ? compare.open : undefined} inline={inline} onInline={compare.toggleInline} />
+          <DocHeaderMenu doc={doc} schema={schema} readOnly={locked} onEdit={onEdit} onInspect={() => setInspectOpen(true)} onHistory={() => void openInspector({inspect: 'history'})} onIncoming={() => void openInspector({inspect: INCOMING, rev: undefined})} onCompare={comparable ? compare.open : undefined} inline={inline} onInline={compare.toggleInline} />
         )}
         {/* Sanity's Presentation: no focus mode, and a close that goes back to the page's documents. */}
         {inPresentation && (
@@ -1052,10 +1067,10 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         ? doc && <PublishedFooter doc={doc} single={single} />
         : gone
         ? <GoneFooter type={pane.type} id={pane.id} />
-        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} onReview={() => navigate({href: withParams(panes, index, {inspect: 'review', rev: undefined})})} />}
+        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} onReview={() => void openInspector({inspect: 'review', rev: undefined})} />}
       </div>
       {inspecting && !viewingPublished && <ValidationPanel problems={problems} onPick={goTo} onClose={() => void toggleValidation()} />}
-      {pane.inspect === INCOMING && <IncomingReferences id={pane.id} panes={panes} index={index} onClose={() => navigate({href: withParams(panes, index, {inspect: undefined})})} />}
+      {pane.inspect === INCOMING && <IncomingReferences id={pane.id} panes={panes} index={index} onClose={() => void closeInspector()} />}
       {pane.inspect === 'comments' && (
         <CommentsPanel
           docId={pane.id}
@@ -1065,7 +1080,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           active={commentThread}
           onSelect={setCommentThread}
           onGoToField={(path) => goTo({path, group: (schema?.fields.find((f) => f.name === path.split('.')[0]) as {group?: string} | undefined)?.group})}
-          onClose={() => (setCommentThread(undefined), navigate({href: withParams(panes, index, {inspect: undefined})}))}
+          onClose={() => (setCommentThread(undefined), void closeInspector())}
         />
       )}
       {(pane.inspect === 'history' || pane.inspect === 'review') && (
@@ -1086,7 +1101,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           }
           selected={pane.rev}
           onPick={(e) => navigate({href: withParams(panes, index, {rev: e?.revision.id})})}
-          onClose={() => navigate({href: withParams(panes, index, {inspect: undefined, rev: undefined})})}
+          onClose={() => void closeInspector({inspect: undefined, rev: undefined})}
         />
       )}
       </div>
