@@ -421,7 +421,7 @@ a { color: inherit; text-decoration: none; }
 }
 .pane:last-child { border-right: 0; }
 /* Sanity's widths are inside the 1 px line after each pane (panes start at 0, 321, 642 at 1440): ours is a border, so add it. */
-.pane.list, .pane.types { flex: 1 1 0; min-width: 321px; max-width: 351px; }
+.pane.list, .pane.types, .pane.component { flex: 1 1 0; min-width: 321px; max-width: 351px; }
 .pane.doc { flex: 2.5 1 0; min-width: 320px; container: document-pane / inline-size; }
 /* Long chains can leave a small editor even in a wide window. Keep both
    perspectives readable: the action buttons wrap to a second row only when the

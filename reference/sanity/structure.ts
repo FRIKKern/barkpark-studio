@@ -1,4 +1,5 @@
 import type {StructureResolver} from 'sanity/structure'
+import {HouseStyle} from './views'
 
 // J18: Sanity's default structure, plus one custom item: "Posts by author" lists the
 // authors; an author opens their posts, and that list's "+" starts a post from the
@@ -35,7 +36,7 @@ export const structure: StructureResolver = (S) =>
             ),
         ),
       // A nested list (S.list() under an S.listItem()): two filtered post lists, a titled
-      // divider and a type list. Its rows show icons (Sanity's FolderIcon, none being named).
+      // divider, a type list and a custom component pane. Its rows show icons (Sanity's FolderIcon, none being named).
       S.divider(),
       S.listItem()
         .id('editorial')
@@ -49,6 +50,7 @@ export const structure: StructureResolver = (S) =>
               S.listItem().id('top-rated').title('Top rated').child(S.documentTypeList('post').id('top-rated').title('Top rated').filter('_type == "post" && rating >= $min').params({min: 4})),
               S.divider().title('Taxonomy'),
               S.documentTypeListItem('category'),
+              S.listItem().id('house-style').title('House style').child(S.component(HouseStyle).id('house-style').title('House style')),
             ]),
         ),
     ])

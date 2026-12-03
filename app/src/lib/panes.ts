@@ -8,10 +8,12 @@
 // node ids, as in Sanity's custom structures: /structure/utgivelser;uten-omslag;pub-1.
 // A `menu` is a nested desk list; a `list` may carry its desk `node` and, in a
 // parent-child tree, the `treeParent` whose children it lists; a singleton `doc`
-// carries the `node` that opened it, which is what its URL segment says.
+// carries the `node` that opened it, which is what its URL segment says. A `component`
+// is a studio config item's own pane (Sanity's S.component()), named by its node id.
 export type Pane =
   | {kind: 'types'}
   | {kind: 'menu'; node: string}
+  | {kind: 'component'; node: string}
   | {kind: 'list'; type: string; node?: string; treeParent?: string}
   | {kind: 'doc'; id: string; type: string; parentRefPath?: string; view?: string; sibling?: boolean; inspect?: string; rev?: string; path?: string; node?: string; untyped?: boolean; template?: string; templateParams?: Record<string, string>}
 
@@ -113,7 +115,7 @@ export function parseSingletonPanes(splat: string | undefined, singletons: Set<s
 export function panesPath(panes: Pane[]): string {
   const segs: string[] = []
   for (const [i, p] of panes.entries()) {
-    if (p.kind === 'menu') segs.push(encodeURIComponent(p.node))
+    if (p.kind === 'menu' || p.kind === 'component') segs.push(encodeURIComponent(p.node))
     if (p.kind === 'list') segs.push(encodeURIComponent(p.treeParent ?? p.node ?? p.type))
     if (p.kind === 'doc') {
       // The list this doc was opened from: the nearest one to its left.
@@ -182,4 +184,4 @@ export function withParams(panes: Pane[], index: number, params: {inspect?: stri
 export const closeFrom = (panes: Pane[], index: number) => panesPath(panes.slice(0, index))
 
 export const paneKey = (p: Pane) =>
-  p.kind === 'types' ? 'types' : p.kind === 'menu' ? `menu:${p.node}` : p.kind === 'list' ? `list:${[p.type, p.node, p.treeParent].filter(Boolean).join(':')}` : `doc:${p.id}`
+  p.kind === 'types' ? 'types' : p.kind === 'menu' || p.kind === 'component' ? `${p.kind}:${p.node}` : p.kind === 'list' ? `list:${[p.type, p.node, p.treeParent].filter(Boolean).join(':')}` : `doc:${p.id}`

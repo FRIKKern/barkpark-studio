@@ -210,3 +210,20 @@ test('a Barkpark without $or groups gets the advisory, not a failed list', () =>
   assert.equal(orGroupRefused({a: {eq: '1'}}, 400, old), false)
   assert.equal(orGroupRefused(f, 400, {error: {code: 'invalid_filter', message: 'unknown filter operator "bogus"', details: {field: 'a'}}}), false)
 })
+
+// Sanity's S.component(): a studio config item drawn as a pane of its own, with its place in the URL.
+test('a component item opens its own pane, its URL round-trips, and an unknown id falls back', () => {
+  const Pane = () => null
+  const own: DeskNode = {
+    id: '__studio',
+    type: 'list',
+    items: [{id: 'editorial', type: 'list', title: 'Editorial', items: [{id: 'category', type: 'document_type_list', typeName: 'category'}, {id: 'house-style', type: 'component', title: 'House style', component: Pane}]}],
+  }
+  assert.deepEqual(parseDeskPanes('editorial;house-style', own), [{kind: 'types'}, {kind: 'menu', node: 'editorial'}, {kind: 'component', node: 'house-style'}])
+  assert.equal(panesPath(parseDeskPanes('editorial;house-style', own)), '/structure/editorial;house-style')
+  // Nothing opens to its right: a segment after it is dropped.
+  assert.equal(panesPath(parseDeskPanes('editorial;house-style;post-1', own)), '/structure/editorial;house-style')
+  // An id the list lacks opens the list only; a first segment no item names reads as a type list.
+  assert.equal(panesPath(parseDeskPanes('editorial;no-such-pane', own)), '/structure/editorial')
+  assert.deepEqual(parseDeskPanes('house-style', own), [{kind: 'types'}, {kind: 'list', type: 'house-style'}])
+})
