@@ -738,6 +738,7 @@ textarea.input { resize: vertical; }
 .switch span::after { content: ''; position: absolute; top: 5px; left: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--bg); transition: left 0.1s; }
 .switch input:checked + span { background: var(--switch-on); }
 .switch input:checked + span::after { left: 13px; }
+.switch[data-indeterminate] span::after { left: 9px; } /* unset: Sanity's thumb midway, neither off nor on */
 .switch input:focus-visible + span { box-shadow: 0 0 0 2px var(--selected); }
 
 /* Reference input */
@@ -1205,6 +1206,13 @@ button.chip[data-tone=positive]:not([data-active], [data-off]):hover { backgroun
 /* Sanity's boolean card, 51 px: the switch or box 9 px in, its label 8 px after at 500 (post Featured, field-types Agree, 1440). */
 .bool-box { display: flex !important; align-items: center; gap: 8px; padding: 16px 8px 16px 9px; margin: 0 !important; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--line); font-weight: 500 !important; cursor: pointer; }
 .field > label.bool-box { gap: 8px; } /* over .field > label's 4 px */
+/* Sanity's BooleanInput: the description under the title inside the box (13 px, muted, past the switch or
+   checkbox, as the deprecated reason), the validation mark and presence on the box's right. */
+.bool-box:has(> .bool-desc) { flex-wrap: wrap; }
+.bool-box > .bool-desc { order: 10; flex: 0 0 100%; min-width: 0; margin-top: -6px; padding-left: 33px; font-size: 13px; font-weight: 400; line-height: 19px; color: var(--muted); overflow-wrap: anywhere; }
+.bool-box:has(> .checkbox) > .bool-desc { padding-left: 25px; }
+.bool-box > .bool-status { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; cursor: default; }
+.bool-box > .bool-status:empty { display: none; }
 fieldset.object-field { border: 0; padding: 0; margin: -4px 0 59px; min-width: 0; }
 fieldset.object-field > legend { padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; margin-bottom: 11px; }
 
