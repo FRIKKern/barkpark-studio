@@ -57,6 +57,13 @@ export default {
   Diagnostics: 'Diagnostikk',
   "What's new": 'Hva er nytt',
   Changelog: 'Endringslogg',
+  // Help > Keyboard shortcuts (lib/shortcuts.ts).
+  'Keyboard shortcuts': 'Hurtigtaster',
+  Global: 'Overalt',
+  Editing: 'Redigering',
+  'Your work is saved automatically': 'Arbeidet ditt lagres automatisk',
+  'Comment on the selected text': 'Kommenter den markerte teksten',
+  'Fetch in Vision': 'Hent i Vision',
   'Full changelog on GitHub': 'Hele endringsloggen på GitHub',
   'No changes are listed in this build.': 'Denne versjonen viser ingen endringer.',
   'Manage project': 'Administrer prosjekt',
