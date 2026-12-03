@@ -1,20 +1,21 @@
 import {memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject} from 'react'
 import {MenuPopover} from './FocusScopes'
 import {useRevealed} from '../lib/reveal'
-import {Add, AddDocument, ChevronDown, ChevronUp, Copy, DragHandle, Ellipsis, InsertAbove, InsertBelow, Trash} from './icons'
+import {Add, AddDocument, ChevronDown, ChevronUp, ClipboardIcon, Copy, DragHandle, Ellipsis, InsertAbove, InsertBelow, Trash} from './icons'
 import {DocIdContext, fieldClipboard, UrlPathContext} from './Fields'
 import {FieldPresence} from './Presence'
 import {useT} from '../lib/i18n'
 import {InsertMenu} from './InsertMenu'
 import {menuSetup, type Choice, type MenuSetup} from '../lib/insert-menu'
 import {itemLimit} from '../lib/array-tree'
-import {rowParts, type ItemEntry} from '../lib/array-options'
+import {actions, rowParts, type ItemEntry} from '../lib/array-options'
+import {pasteAt} from '../lib/array-paste'
 import {atMax, MAX_REACHED} from '../lib/array-max'
 import '../array-options.css'
 
 // Sanity's array rows (J34 strings, J33 objects, J09 references): a drag handle
 // (pointer drag; or Space to pick up, arrows, Space to drop, Escape to cancel),
-// the item, an item "…" menu (Remove, Copy, Duplicate, Add item before/after) and
+// the item, an item "…" menu (Remove, Copy, Duplicate, Add item before/after, Paste item before/after) and
 // "Add item" below. Changes hand the whole array to `onChange`. The array's options take
 // some away, as Sanity's: disableActions, and sortable: false (no handles) (lib/array-options.ts).
 
@@ -61,6 +62,8 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
   const parts = useMemo(() => rowParts(options, !!onCopy), [options, !!onCopy])
   // Sanity's maxReached: Add item, Add item before/after (and ours: Duplicate) say why they are off.
   const full = atMax(max, items.length) ? t(MAX_REACHED) : undefined
+  // An array that copies its items pastes them at a row too, unless disableActions takes 'add'.
+  const pasteable = !!onCopy && actions(options).paste
   const stable = useStableKeys(items)
   const keyOf = keyOfProp ?? ((_: T, i: number) => stable[i]!)
   // While a row is being moved: which row (original index), and where it is now.
@@ -120,6 +123,13 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
     onChange(next)
     onAdded?.(at, next)
   }
+  // A row's paste goes through the array field's own (Fields.tsx: the type, the max, locked items), at its place.
+  const paste = (at: number) => {
+    for (let el = rows.current?.parentElement ?? null; el; el = el.parentElement) {
+      const entry = fieldClipboard.get(el)
+      if (entry?.paste && entry.path === id) return entry.paste(at)
+    }
+  }
 
   const onHandleKey = (i: number) => (e: KeyboardEvent<HTMLButtonElement>) => {
     if (!parts.handle) return
@@ -170,8 +180,8 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
 
   // What a row does, read at the moment it does it: rows are memoized (J44: editing
   // one row of 300 re-renders that row), so they never hold a stale `items`.
-  const latest = useRef({items, onChange, insert, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types, menu, limit, parts, full})
-  latest.current = {items, onChange, insert, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types, menu, limit, parts, full}
+  const latest = useRef({items, onChange, insert, paste, pasteable, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types, menu, limit, parts, full})
+  latest.current = {items, onChange, insert, paste, pasteable, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types, menu, limit, parts, full}
   // An action the options took away does nothing, whatever reaches it.
   const may = (entry: ItemEntry) => latest.current.parts.menu.includes(entry)
   const [act] = useState<RowActions<T>>(() => ({
@@ -189,6 +199,8 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
       latest.current.onDuplicated?.(orig + 1, next)
     },
     insert: (at, type) => latest.current.insert(at, type),
+    paste: (at) => latest.current.pasteable && latest.current.paste(at),
+    hasPaste: () => latest.current.pasteable,
     types: () => latest.current.types,
     menu: () => latest.current.menu,
     extra: (item, orig) => latest.current.extraActions?.(item, orig) ?? [],
@@ -215,6 +227,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
               act={act}
               parts={parts}
               full={full}
+              pasteable={pasteable}
             />
           )
           return gap > 0 ? [<div key={`gap-${i}`} className="array-gap" aria-hidden="true" style={{height: gap * win.rowH}} />, row] : [row]
@@ -283,16 +296,19 @@ type RowActions<T> = {
   hasCopy: () => boolean
   duplicate: (orig: number) => void
   insert: (at: number, type?: string) => void
+  /** Paste the copied items in at this index (lib/array-paste.ts). */
+  paste: (at: number) => void
+  hasPaste: () => boolean
   types: () => Choice[] | undefined
   menu: () => MenuSetup | undefined
   extra: (item: T, orig: number) => {label: string; run: () => void; last?: boolean; icon?: ReactNode}[]
 }
 
-type RowProps<T> = {rowKey: string | number; item: T; orig: number; at: number; moving: boolean; readOnly?: boolean; path: string; renderItem: (item: T, index: number) => ReactNode; act: RowActions<T>; parts: ReturnType<typeof rowParts>; /** Why nothing may be added (the max), else undefined: a prop, so the memoized row redraws when it flips. */ full?: string}
+type RowProps<T> = {rowKey: string | number; item: T; orig: number; at: number; moving: boolean; readOnly?: boolean; path: string; renderItem: (item: T, index: number) => ReactNode; act: RowActions<T>; parts: ReturnType<typeof rowParts>; /** Why nothing may be added (the max), else undefined: a prop, so the memoized row redraws when it flips. */ full?: string; pasteable?: boolean}
 
 // One row. Re-renders when its item, place or state changes, or when the caller's
 // renderItem does (callers keep it steady with useCallback where it matters).
-const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path, renderItem, act, parts, full}: RowProps<T>) {
+const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path, renderItem, act, parts, full, pasteable}: RowProps<T>) {
   const t = useT()
   return (
     // J07: the item's own path, so focus in it shows as presence on this row (Sanity's).
@@ -303,8 +319,8 @@ const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path
       data-at={at}
       data-moving={moving || undefined}
       data-presence-path={path}
-      // J29: Cmd/Ctrl+C on a focused row copies that item.
-      ref={(el) => void (el && act.hasCopy() && fieldClipboard.set(el, {copy: () => act.copy(orig)}))}
+      // J29: Cmd/Ctrl+C on a focused row copies that item; Cmd/Ctrl+V pastes the copy after it.
+      ref={(el) => void (el && (act.hasCopy() || act.hasPaste()) && fieldClipboard.set(el, {copy: () => act.copy(orig), paste: act.hasPaste() ? () => act.paste(pasteAt(orig, true)) : undefined}))}
     >
       {parts.handle && (
         <button
@@ -334,6 +350,8 @@ const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path
         types={act.types()}
         menu={act.menu()}
         onAdd={(after, type) => act.insert(orig + (after ? 1 : 0), type)}
+        paste={pasteable}
+        onPaste={(after) => act.paste(pasteAt(orig, after))}
         full={full}
       />
     </div>
@@ -406,7 +424,7 @@ export const reorder = <T,>(xs: T[], from: number, to: number) => {
   return out
 }
 
-function ItemMenu(props: {id: string; disabled?: boolean; full?: string; entries: ItemEntry[]; extra: {label: string; run: () => void; last?: boolean; icon?: ReactNode}[]; onRemove: () => void; onCopy: () => void; onDuplicate: () => void; types?: Choice[]; menu?: MenuSetup; onAdd: (after: boolean, type?: string) => void}) {
+function ItemMenu(props: {id: string; disabled?: boolean; full?: string; entries: ItemEntry[]; extra: {label: string; run: () => void; last?: boolean; icon?: ReactNode}[]; onRemove: () => void; onCopy: () => void; onDuplicate: () => void; types?: Choice[]; menu?: MenuSetup; onAdd: (after: boolean, type?: string) => void; paste?: boolean; onPaste: (after: boolean) => void}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   // With several item types, "Add item before…" turns the menu into the type list (Sanity's).
@@ -419,7 +437,7 @@ function ItemMenu(props: {id: string; disabled?: boolean; full?: string; entries
   const dots = props.types ? '...' : ''
   const has = (entry: ItemEntry) => props.entries.includes(entry)
   // Every action taken away (disableActions) and nothing else to offer: no "…", as Sanity's.
-  if (!props.entries.length && !props.extra.length) return null
+  if (!props.entries.length && !props.extra.length && !props.paste) return null
   return (
     <div className="menu-wrap item-actions" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && close()}>
       <button id={props.id} type="button" className="icon-btn" aria-label={t('Item actions')} data-tip={t('Show more')} data-tip-side="right" aria-haspopup="menu" aria-expanded={open} disabled={props.disabled} onClick={() => (open ? close() : setOpen(true))}>
@@ -477,6 +495,14 @@ function ItemMenu(props: {id: string; disabled?: boolean; full?: string; entries
               </span>
             </button>
           )}
+          {props.paste &&
+            ([false, true] as const).map((after) => (
+              <button key={String(after)} type="button" role="menuitem" className="menu-item" {...off} onClick={props.full ? undefined : pick(() => props.onPaste(after))}>
+                <span className="menu-icon-text">
+                  <ClipboardIcon /> {after ? t('Paste item after') : t('Paste item before')}
+                </span>
+              </button>
+            ))}
           {props.extra.some((a) => a.last) && <hr />}
           {props.extra.filter((a) => a.last).map((a) => (
             <button key={a.label} type="button" role="menuitem" className="menu-item" onClick={pick(a.run)}>
