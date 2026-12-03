@@ -25,6 +25,7 @@ import {studioBrand} from '../lib/plugins'
 import {usePublishedPerspective, withPerspective} from '../lib/perspective'
 import {useRouterState} from '@tanstack/react-router'
 import {fitTools} from '../lib/navbar-fit'
+import {SHORTCUTS, shortcutCaps} from '../lib/shortcuts'
 
 /** Sanity's navbar name and initials, from the studio config's title. */
 const brand = studioBrand(studio.title)
@@ -287,6 +288,7 @@ function Help({inDrawer = false}: {inDrawer?: boolean}) {
   const [diagnostics, setDiagnostics] = useState(false)
   const [version, setVersion] = useState(false)
   const [whatsNew, setWhatsNew] = useState(false)
+  const [shortcuts, setShortcuts] = useState(false)
   const [reloading, setReloading] = useState(false)
   const reload = async () => {
     setReloading(true)
@@ -333,6 +335,9 @@ function Help({inDrawer = false}: {inDrawer?: boolean}) {
               <BugIcon /> {t('Diagnostics')}
             </span>
           </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={() => (setOpen(false), setShortcuts(true))}>
+            {t('Keyboard shortcuts')}
+          </button>
           <hr />
           {/* Up to date, it opens the version dialog, as Sanity's; with a newer build, it reloads to it. */}
           <button type="button" role="menuitem" className="menu-item studio-version" disabled={reloading} data-update={next ? '' : undefined} onClick={() => (next ? void reload() : (setOpen(false), setVersion(true)))}>
@@ -370,6 +375,7 @@ function Help({inDrawer = false}: {inDrawer?: boolean}) {
       )}
       {version && <VersionDialog onClose={() => setVersion(false)} />}
       {whatsNew && <WhatsNewDialog onClose={() => setWhatsNew(false)} />}
+      {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
     </div>
   )
 }
@@ -412,6 +418,45 @@ function WhatsNewDialog({onClose}: {onClose: () => void}) {
             {t('Full changelog on GitHub')} →
           </a>
         </footer>
+      </DialogBox>
+    </div>,
+    document.body,
+  )
+}
+
+/** Help > Keyboard shortcuts: the studio's shortcuts (lib/shortcuts.ts), in this platform's key caps. */
+function ShortcutsDialog({onClose}: {onClose: () => void}) {
+  useHtmlMark('diagnostics-open') // toasts above it (styles.css)
+  const t = useT()
+  const platform = navigator.platform // opened by a click: always in the browser
+  return createPortal(
+    <div className="dialog-backdrop diagnostics-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <DialogBox className="dialog shortcuts-dialog" aria-modal="true" aria-label={t('Keyboard shortcuts')} onClose={onClose}>
+        <header>
+          <h2>{t('Keyboard shortcuts')}</h2>
+          <button type="button" className="icon-btn" aria-label={t('Close')} onClick={onClose}>
+            <Close />
+          </button>
+        </header>
+        <div className="dialog-body">
+          {SHORTCUTS.map((g) => (
+            <section key={g.title} className="shortcuts-group">
+              <h3>{t(g.title)}</h3>
+              <dl className="shortcuts">
+                {g.shortcuts.map((s) => (
+                  <div key={`${s.keys} ${s.label}`}>
+                    <dt>{t(s.label)}</dt>
+                    <dd>
+                      {shortcutCaps(s.keys, platform).map((k) => (
+                        <kbd key={k}>{k}</kbd>
+                      ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
       </DialogBox>
     </div>,
     document.body,
