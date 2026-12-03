@@ -31,7 +31,7 @@ import {useT} from '../lib/i18n'
 import {insertItemProps, ptDeprecated} from '../lib/deprecated'
 import {OneLine, oneLineEditable} from '../lib/pt-one-line'
 import {MINE_WAIT_MS, startsHold, waitsForMine as waitsForMineSince} from '../lib/pt-hold'
-import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
+import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, selectedInlineObject, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
 import {parsePatch} from '@sanity/diff-match-patch'
 import {applyText} from '../lib/merge'
 import {mergeBlock} from '../lib/pt-keep'
@@ -188,21 +188,21 @@ function BlockCard({node, path, title, code, readOnly, attributes, children}: {n
   )
 }
 
-/** An inline object: its type's title (and a line of its text); a click opens it. */
+/** An inline object: its type's title (and a line of its text); a click selects it, and its popover (InlineObjectPopover) edits or removes it. */
 function InlineChip({node, path, title, readOnly, attributes, children}: {node: Obj; path: unknown[]; title: string; readOnly: boolean; attributes: Record<string, unknown>; children: ReactNode}) {
-  const t = useT()
+  const editor = useEditor()
   const edit = useContext(EditObject)
   const line = preview(node)
+  const select = () => {
+    if (readOnly || !edit) return
+    const point = {path, offset: 0}
+    editor.send({type: 'select', at: {anchor: point, focus: point} as never})
+    editor.send({type: 'focus'})
+  }
   return (
-    <span {...attributes} className="pt-inline-object" data-type={node._type}>
+    <span {...attributes} className="pt-inline-object" data-type={node._type} data-key={node._key}>
       {children}
-      <span
-        contentEditable={false}
-        role={readOnly || !edit ? undefined : 'button'}
-        tabIndex={readOnly || !edit ? undefined : -1}
-        aria-label={readOnly || !edit ? undefined : t('Edit {name}', {name: title})}
-        onClick={() => !readOnly && edit?.({kind: 'inline', node, path})}
-      >
+      <span contentEditable={false} role={readOnly || !edit ? undefined : 'button'} tabIndex={readOnly || !edit ? undefined : -1} onClick={select}>
         {line ? `${title}: ${line}` : title}
       </span>
     </span>
@@ -330,6 +330,7 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
             {!locked && <Toolbar id={id} field={field} stored={stored} schemas={schemas} openRef={openRef} ready={ready} tables={tables} />}
             <Editable id={id} oneLine={isOneLine(field)} />
             {!locked && <AnnotationPopover field={field} />}
+            {!locked && <InlineObjectPopover field={field} schemas={schemas} />}
             {!locked && <ImagePaste field={field} />}
           </AnnotationOpeners.Provider>
         </EditObject.Provider>
@@ -975,6 +976,7 @@ function InsertMenu({field, schemas, tables}: {field: Field; schemas: SchemaLike
 
 /** A custom block's or inline object's fields: what changed sets on it, an emptied field goes. */
 function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id: string; edit: ObjectEdit; field: Field; stored: PtBlock[]; schemas: SchemaLike[]; openRef: OpenRef; onClose: () => void}) {
+  const t = useT()
   const editor = useEditor()
   const {kind, node, path} = edit
   const title = objectTitle(field, kind, node._type, schemas)
@@ -1001,7 +1003,13 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
     }
     editor.send({type: 'focus'})
   }
-  return <BlockObjectDialog key={JSON.stringify(path)} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} />
+  // An inline object's dialog removes it too, as its popover does.
+  const remove = () => {
+    onClose()
+    editor.send({type: 'delete.child', at: path as never})
+    editor.send({type: 'focus'})
+  }
+  return <BlockObjectDialog key={JSON.stringify(path)} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} onRemove={kind === 'inline' ? remove : undefined} removeLabel={t('Remove object')} />
 }
 
 type Selection = NonNullable<ReturnType<ReturnType<typeof useEditor>['getSnapshot']>['context']['selection']>
@@ -1142,6 +1150,65 @@ function AnnotationPopover({field}: {field: Field}) {
               </button>
             </span>
           ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * Sanity's popover over an inline object: with it selected (a click on its chip, or the
+ * arrows onto it) and the editor focused, its title, Edit object (its dialog) and Remove
+ * object, centred 4 px above the chip. Which object: lib/pt-value.ts.
+ */
+function InlineObjectPopover({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
+  const t = useT()
+  const editor = useEditor()
+  const edit = useContext(EditObject)
+  const selection = useEditorSelector(editor, (s) => s.context.selection)
+  const value = useEditorSelector(editor, (s) => s.context.value)
+  const picked = useMemo(() => selectedInlineObject(selection, value), [selection, value])
+  const [focused, setFocused] = useState(false)
+  const [at, setAt] = useState<{left: number; top: number} | null>(null)
+  const ref = useRef<HTMLSpanElement>(null)
+  const show = focused && !!picked && !!edit
+  useLayoutEffect(() => {
+    const box = ref.current?.closest('.pt-input')
+    const scroller = box?.querySelector('.pt-editable')
+    if (!show || !picked || !box || !scroller) return setAt(null)
+    const place = () => {
+      const chip = scroller.querySelector(`.pt-inline-object[data-key="${CSS.escape(picked.child)}"]`)
+      if (!chip) return setAt(null)
+      const r = chip.getBoundingClientRect()
+      const view = scroller.getBoundingClientRect()
+      const outer = box.getBoundingClientRect()
+      setAt(r.bottom < view.top || r.top > view.bottom ? null : {left: r.left + r.width / 2 - outer.left, top: r.top - outer.top - 4})
+    }
+    place()
+    scroller.addEventListener('scroll', place)
+    return () => scroller.removeEventListener('scroll', place)
+  }, [show, picked])
+  const remove = () => {
+    if (!picked) return
+    editor.send({type: 'delete.child', at: picked.path as never})
+    editor.send({type: 'focus'})
+  }
+  return (
+    <>
+      <EventListenerPlugin on={(e) => (e.type === 'focused' ? setFocused(true) : e.type === 'blurred' && setFocused(false))} />
+      <span ref={ref} hidden />
+      {show && picked && at && (
+        // Its buttons keep the editor's focus (and so the popover) while clicked.
+        <div className="pt-annotation-pop pt-inline-pop" style={{left: at.left, top: at.top}} onMouseDown={(e) => e.preventDefault()}>
+          <span className="pt-annotation-pop-row">
+            <span className="pt-annotation-pop-title">{objectTitle(field, 'inline', picked.node._type, schemas)}</span>
+            <button type="button" className="icon-btn" aria-label={t('Edit object')} data-tip={t('Edit object')} data-tip-side="top" onClick={() => edit?.({kind: 'inline', node: picked.node, path: picked.path})}>
+              <EditIcon />
+            </button>
+            <button type="button" className="icon-btn" aria-label={t('Remove object')} data-tip={t('Remove object')} data-tip-side="top" onClick={remove}>
+              <Trash />
+            </button>
+          </span>
         </div>
       )}
     </>

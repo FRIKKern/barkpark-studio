@@ -170,7 +170,9 @@ test('@local Portable Text: insert a custom block and an inline object, edit sto
   for (const b of draft) if (b._key !== 'c1') expect(JSON.stringify(b)).toBe(JSON.stringify(before.find((x) => x._key === b._key)))
 
   // The stored inline object: its label edited from its chip, its tint kept.
+  // A click selects it; its popover's Edit object opens it (Sanity's).
   await editor.locator('.pt-inline-object[data-type="teaChip"] [role="button"]').click()
+  await page.locator('.pt-inline-pop').getByRole('button', {name: 'Edit object'}).click()
   const tea = page.getByRole('dialog', {name: 'Tea Chip'})
   await tea.locator('[id="body.teaChip.label"]').fill('Black')
   await tea.getByRole('button', {name: 'Close dialog'}).click()
@@ -182,6 +184,13 @@ test('@local Portable Text: insert a custom block and an inline object, edit sto
   expect(p2.children![2]).toEqual({_key: 'p2i1', _type: 'teaChip', label: 'Black', tint: 4})
   expect(JSON.stringify(p2.markDefs)).toBe(JSON.stringify(stored[1].markDefs))
   for (const b of draft) if (b._key !== 'p2') expect(JSON.stringify(b)).toBe(JSON.stringify(before.find((x) => x._key === b._key)))
+
+  // Its popover's Remove object takes the chip out of the text.
+  await editor.locator('.pt-inline-object[data-type="teaChip"] [role="button"]').click()
+  await page.locator('.pt-inline-pop').getByRole('button', {name: 'Remove object'}).click()
+  await expect(editor.locator('.pt-inline-object[data-type="teaChip"]')).toHaveCount(0)
+  await savesLanded(page)
+  await expect.poll(async () => JSON.stringify((await body()).find((b) => b._key === 'p2')?.children), {timeout: 10_000}).not.toContain('teaChip')
 })
 
 // Sanity's default editor plugins (task-a375ab49a1e5ffff, task-03219d1c3ae221d7,

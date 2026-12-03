@@ -934,3 +934,17 @@ export function remoteCarets<P extends {sessionId: string; selection?: {anchor: 
     return [{person, kind: 'selection' as const, selection: {anchor, focus: head, backward}}, caret]
   })
 }
+
+/**
+ * The inline object a selection is on (Sanity's inline object popover shows over it): its
+ * block's and its own key, the object as the value holds it, and its path for the editor.
+ * Null on text, across more than the one object, or where the value has no such child.
+ */
+export function selectedInlineObject(selection: {anchor: Point; focus: Point} | null | undefined, value: unknown): {block: string; child: string; node: Obj & {_type: string; _key: string}; path: [Keyed, 'children', Keyed]} | null {
+  const at = selection && caretOf(selection)
+  if (!at || at.anchor.blockId !== at.head.blockId || at.anchor.path !== at.head.path) return null
+  const block = Array.isArray(value) ? (value as unknown[]).find((b): b is PtBlock => isText(b) && b._key === at.head.blockId) : undefined
+  const node = (Array.isArray(block?.children) ? (block.children as unknown[]) : []).find((c): c is Obj => isObj(c) && c._key === at.head.path)
+  if (!node || typeof node._type !== 'string' || node._type === 'span') return null
+  return {block: at.head.blockId, child: at.head.path!, node: node as Obj & {_type: string; _key: string}, path: [{_key: at.head.blockId}, 'children', {_key: at.head.path!}]}
+}
