@@ -160,6 +160,7 @@ export default {
   List: 'Liste',
   Settings: 'Innstillinger',
   'Expand {title}': 'Utvid {title}',
+  'Collapse {title}': 'Skjul {title}',
   'Go back': 'Gå tilbake',
   'Unknown document type': 'Ukjent dokumenttype',
   'Unknown document type:': 'Ukjent dokumenttype:',
