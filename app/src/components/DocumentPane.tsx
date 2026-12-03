@@ -1,7 +1,7 @@
 import {announce} from '../lib/announce'
 import {foldsOnTheWay} from '../lib/item-fields'
 import {GroupIcon} from './GroupIcon'
-import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
 import {NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {AnchoredLayer, DialogBox, MenuPopover} from './FocusScopes'
 import {ConfirmDialog} from './ConfirmDialog'
@@ -16,6 +16,7 @@ import {formCheck, refsToRead} from '../lib/publish-check'
 import {advisoryProblems} from '../lib/findings'
 import {docQuery, docTitle, isFixed, isSingleton, previewTitle, publishedQuery, refTypesOf, relatedQuery, schemaOf, schemasQuery, type DeskView, type Doc, type Field, type Schema} from '../lib/data'
 import {DocPreview, useTitleRefs} from './Preview'
+import {publishFlow} from '../lib/publish-flow'
 import {createDoc, discardDraft, discardPending, draftNew, edit, fieldTitle, flush, publish, reasonOf, recoverPending, restorePending, retrySave, setByAction, setKeepScope, undo, unpublish, useAdvisories, useSaveState, type Recovered} from '../lib/edits'
 import {fieldNames, keptText} from '../lib/kept-text'
 import '../kept-edits.css'
@@ -559,9 +560,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       if (!publishingKey.current && !pristine && (doc._draft || saveState !== 'saved')) {
         publishingKey.current = true
         // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-        void custom
-          .check()
-          .then((ps) => (ps.some((p) => p.level === 'error') ? undefined : publishAndTell(qc, doc)))
+        void publishChecked(qc, doc, custom.check)
           .catch((err: Error) => failedPublish(err))
           .finally(() => (publishingKey.current = false))
       }
@@ -1263,7 +1262,11 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   // A fixed set of documents (lib/fixed-documents.ts): no Duplicate, and no Delete of a listed one.
   const copyable = !single && offers(fixed, 'duplicate', doc._publishedId)
   const deletable = !single && offers(fixed, 'delete', doc._publishedId)
-  const [publishing, setPublishing] = useState(false)
+  // The button's Publishing… / Published / Publish, shared with Ctrl+Alt+P (lib/publish-flow.ts).
+  const phase = useSyncExternalStore(publishFlow.subscribe, () => publishFlow.phaseOf(doc._publishedId))
+  const publishing = phase === 'publishing'
+  // The next edit (a draft again) ends "Published" at once.
+  useEffect(() => void (doc._draft && publishFlow.edited(doc._publishedId)), [doc._draft, doc._publishedId])
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
   const [deleting, setDeleting] = useState(false)
@@ -1382,19 +1385,17 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           // The button disables itself now, which drops keyboard focus on the page; it
           // goes to "…" beside it instead, in the same footer.
           if (document.activeElement === e.currentTarget) actionsButton.current?.focus()
-          setPublishing(true)
           try {
             // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-            if (!(await checkRules?.())?.some((p) => p.level === 'error')) await publishAndTell(qc, doc)
+            await publishChecked(qc, doc, checkRules)
           } catch (e) {
             failedPublish(e as Error)
-          } finally {
-            setPublishing(false)
           }
         }}
       >
-        <PublishIcon />
-        {publishing ? t('Publishing…') : t('Publish')}
+        {/* Sanity's: a check and "Published" for a few seconds once it lands. */}
+        {phase === 'published' ? <CheckmarkCircle /> : <PublishIcon />}
+        {publishing ? t('Publishing…') : phase === 'published' ? t('Published') : t('Publish')}
       </button>
       {publishTip.tip}
       </span>
@@ -1541,6 +1542,14 @@ async function publishAndTell(qc: QueryClient, doc: Doc) {
   await publish(qc, doc)
   toast({tone: 'positive', title: named(qc, qc.getQueryData<Doc>(['doc', doc._publishedId]) ?? doc, tt('was published'))})
 }
+
+/** The footer button's publish and Ctrl+Alt+P's: Publishing…, then Published for a moment (lib/publish-flow.ts). An error from a rule stops it. */
+const publishChecked = (qc: QueryClient, doc: Doc, check?: () => Promise<Problem[]>) =>
+  publishFlow.run(doc._publishedId, async () => {
+    if ((await check?.())?.some((p) => p.level === 'error')) return false
+    await publishAndTell(qc, doc)
+    return true
+  })
 
 /** J65: the studio config's badges, beside the save state, Sanity's colors. */
 /**
