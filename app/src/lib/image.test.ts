@@ -2,7 +2,7 @@
 // moves (measured 2026-10-06 on reference/sanity, e2e/journeys/image.spec.ts).
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assetUrl, cropView, dragCrop, fitHotspot, frame, hotspotPreview, imageFileName, imageRef, pickedImage, sanityImageId, sanityImagePath, moveCrop, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot} from './image.ts'
+import {assetUrl, cropView, dragCrop, fitHotspot, frame, hotspotPreview, imageAccept, imageFileName, imageRef, mayTakeImage, takesImage, pickedImage, sanityImageId, sanityImagePath, moveCrop, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot} from './image.ts'
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≉ ${b}`)
 
@@ -115,4 +115,27 @@ test('cropView: the image input shows the crop only, as the rect Sanity asks for
   assert.equal(cropView({top: 0, bottom: 0, left: 0, right: 0}, {width: 640, height: 400}), null)
   assert.equal(cropView(undefined, {width: 640, height: 400}), null)
   assert.equal(cropView({top: 0.6, bottom: 0.6, left: 0, right: 0}, {width: 640, height: 400}), null)
+})
+
+test("options.accept: image/png refuses a GIF, the default takes any image, an extension rule judges the name", () => {
+  const png = {name: 'logo.png', type: 'image/png'}
+  const gif = {name: 'cat.gif', type: 'image/gif'}
+  const svg = {name: 'icon.svg', type: 'image/svg+xml'}
+  assert.equal(imageAccept({accept: 'image/png'}), 'image/png')
+  assert.equal(takesImage(imageAccept({accept: 'image/png'}), png), true)
+  assert.equal(takesImage(imageAccept({accept: 'image/png'}), gif), false)
+  // No accept (or an empty one): Sanity's default, any image and nothing else.
+  for (const options of [undefined, {}, {accept: ''}, {hotspot: true}]) assert.equal(imageAccept(options), 'image/*')
+  for (const f of [png, gif, svg]) assert.equal(takesImage(imageAccept(undefined), f), true)
+  assert.equal(takesImage('image/*', {name: 'notes.txt', type: 'text/plain'}), false)
+  // An extension rule reads the name; a non-image never goes up as the image, whatever the rule.
+  assert.equal(takesImage('.png,.JPG', {name: 'Photo.jpg', type: 'image/jpeg'}), true)
+  assert.equal(takesImage('.png,.jpg', gif), false)
+  assert.equal(takesImage('.pdf', {name: 'a.pdf', type: 'application/pdf'}), false)
+  // Dragged, only the type shows: refused when the type can't match, a maybe for an extension rule.
+  assert.equal(mayTakeImage('image/png', 'image/gif'), false)
+  assert.equal(mayTakeImage('image/png', 'image/png'), true)
+  assert.equal(mayTakeImage('.png', 'image/gif'), true)
+  assert.equal(mayTakeImage('image/*', 'application/pdf'), false)
+  assert.equal(mayTakeImage('image/png', ''), true)
 })
