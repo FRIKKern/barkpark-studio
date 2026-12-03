@@ -109,6 +109,8 @@ export default {
   'A locked item stays, so this would pass the maximum': 'Et låst element blir stående, så dette ville gått over maksimum',
   'Open in new tab': 'Åpne i ny fane',
   'Paste field': 'Lim inn felt',
+  'Paste item after': 'Lim inn etter',
+  'Paste item before': 'Lim inn før',
   'Reference to {types}': 'Referanse til {types}',
   'References of type "{source}" is not allowed in reference field that accepts types "{target}"': 'Referanser av typen «{source}» er ikke tillatt i et referansefelt som godtar typene «{target}»',
   'Referenced document must be published': 'Referert dokument må være publisert',

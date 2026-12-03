@@ -423,9 +423,10 @@ function ChangeBar({onClick}: {onClick: () => void}) {
  * J29: Cmd/Ctrl+C and V on a focused field that isn't text (an object, an image, a
  * switch, an array row) copy and paste it, as Sanity's form does. Each field (and
  * array row) registers its copy/paste on its element; the pane's keydown finds the
- * nearest one (see DocumentPane).
+ * nearest one (see DocumentPane). `path`: an array field's, so its rows find it; a row's
+ * paste passes `at`, where the copied items go in (lib/array-paste.ts).
  */
-export const fieldClipboard = new WeakMap<Element, {copy: () => void; paste?: () => void}>()
+export const fieldClipboard = new WeakMap<Element, {copy: () => void; paste?: (at?: number) => void; path?: string}>()
 
 function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldProps & {titleId: string}) {
   const t = useT()
@@ -437,12 +438,12 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
   const doc = {id: useContext(DocIdContext) ?? undefined, type: useContext(DocTypeContext) ?? undefined}
   const doCopy = () => void copy({kind: 'field', field: {name: field.name, sig: signature(field), value}}, doc)
   // What the system clipboard holds now: anything but a copied field is nothing to paste (Sanity's info toast).
-  const doPaste = async () => {
+  const doPaste = async (at?: number) => {
     const clip = await read()
     const item = clip?.kind === 'field' ? clip.field : undefined
     // Nothing copied, something else copied since, or an empty copy (kept by an older studio): nothing to paste.
     if (!item || isEmpty(item.value)) return toast({title: tBrowser('Nothing to paste')})
-    const pasted = transfer(item, field, value)
+    const pasted = transfer(item, field, value, at)
     if ('why' in pasted) return toast({tone: 'critical', title: tBrowser('Invalid clipboard item'), description: pasted.why})
     // Inside this object or its items, a field read-only, or hidden from this person but shown to another role, keeps its value (lib/paste-locked.ts).
     // A rich-text object is walked as its dialog shows it, with the dialog's schemas: waited for, never guessed.
@@ -465,7 +466,7 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
     wrap.current = el
     const host = el?.parentElement
     // Registered even with both taken away: Cmd/Ctrl+C or V then stops here, not at the field around it.
-    if (host) fieldClipboard.set(host, {copy: () => latest.current.allow.copy && latest.current.doCopy(), paste: () => latest.current.allow.paste && !latest.current.readOnly && latest.current.doPaste()})
+    if (host) fieldClipboard.set(host, {path, copy: () => latest.current.allow.copy && latest.current.doCopy(), paste: (at) => latest.current.allow.paste && !latest.current.readOnly && latest.current.doPaste(at)})
   }
   // Sanity's opens to the right of the button; with no room before the pane's edge (ours clips), above it.
   useLayoutEffect(() => {

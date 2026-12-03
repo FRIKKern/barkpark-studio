@@ -4,6 +4,7 @@ import {hasList, listValues} from './list-options'
 import {toast} from '../components/Toasts'
 import {t} from './i18n'
 import {fromBase64, toBase64} from './clipboard-base64'
+import {insertItems} from './array-paste'
 
 // Sanity's copy/paste (J29): "Copy field" / "Paste field" on a field's "…" menu,
 // "Copy document" / "Paste document" on the document's, through the system clipboard
@@ -40,8 +41,9 @@ export function signature(f: Field): string {
  * What a copied `item` pastes as in field `f` (now holding `current`), as Sanity's transferValue,
  * or why it can't, in Sanity's words. A number goes into text as its digits (Count 3 -> Title '3'),
  * and a number or text into a list of strings as one more item; a field with a list takes only its values.
+ * `at`: a row's Paste item before/after (lib/array-paste.ts): the copied items go in at that index.
  */
-export function transfer(item: ClipField, f: Field, current: unknown): {value: unknown} | {why: string} {
+export function transfer(item: ClipField, f: Field, current: unknown, at?: number): {value: unknown} | {why: string} {
   const target = signature(f)
   let {sig, value, append} = item
   if (['number', 'integer', 'float'].includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
@@ -55,7 +57,9 @@ export function transfer(item: ClipField, f: Field, current: unknown): {value: u
   // A bare id made an object in a list gets a key, as every list item has one.
   if (f.type === 'arrayOf' && f.of?.type === 'reference' && Array.isArray(value))
     value = value.map((v) => (typeof v === 'string' && f.of!.weak ? {_key: crypto.randomUUID().replace(/-/g, '').slice(0, 12), ...(pastedRef(v, true) as object)} : pastedRef(v, f.of!.weak)))
-  return {value: append ? [...(Array.isArray(current) ? current : []), ...rekeyed(value as unknown[])] : value}
+  // Pasted at a row, a whole list copied goes in there too, its items beside the row's.
+  if (at !== undefined && Array.isArray(value)) append = true
+  return {value: append ? insertItems(current, rekeyed(value as unknown[]), at) : value}
 }
 
 function mismatch(sig: string, value: unknown, target: string): string {
