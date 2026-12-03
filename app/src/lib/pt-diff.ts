@@ -1,17 +1,21 @@
 import {textDiff, type Segment} from './changes.ts'
 import {isTable, type TableRow} from './pt-table.ts'
+import {imageRef} from './image.ts'
 
 // Review changes for a Portable Text field: what changed block by block, by key, as words.
 // A text block's words (added, removed or changed in place); a table cell by cell, each
-// named by its row and column; any other block by its type. Pure: the page draws it
-// (components/PtChanges.tsx).
+// named by its row and column; any other block (a callout, a code block, an image) by its
+// type, the fields that changed in it and, for an image, the asset before and after, as
+// Sanity's object diff. Pure: the page draws it (components/PtChanges.tsx).
 
 type Obj = Record<string, unknown>
+/** A changed field of an object block: its name, then before → after. */
+export type PtField = {name: string; before: unknown; after: unknown}
 export type PtPart = {row: number; column?: number; change: 'added' | 'removed' | 'changed'; segments: Segment[]}
 export type PtChange =
   | {kind: 'text'; key: string; change: 'added' | 'removed' | 'changed'; segments: Segment[]}
   | {kind: 'table'; key: string; change: 'added' | 'removed' | 'changed'; parts: PtPart[]}
-  | {kind: 'object'; key: string; change: 'added' | 'removed' | 'changed'; type: string}
+  | {kind: 'object'; key: string; change: 'added' | 'removed' | 'changed'; type: string; fields: PtField[]; image?: {before?: string; after?: string}}
 
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -20,6 +24,15 @@ const text = (b: unknown) => (isText(b) ? ((b as Obj).children as unknown[]).map
 const cellText = (c: Obj | undefined) => (Array.isArray(c?.value) ? c.value.map(text).join(' ') : '')
 const rowText = (r: TableRow) => r.cells.map(cellText).join(' | ')
 const all = (kind: 'added' | 'removed', t: string): Segment[] => (t ? [{kind, text: t}] : [])
+// What an object block's fields leave out: its keys, and an image's asset (shown as thumbnails).
+const NOT_FIELDS = new Set(['_key', '_type', 'asset', 'assetId', 'url'])
+
+/** An object block's fields that changed, by name; an added or removed block lists none. */
+function objectFields(a: Obj | undefined, b: Obj | undefined): PtField[] {
+  if (!a || !b) return []
+  const names = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !NOT_FIELDS.has(k)).sort()
+  return names.flatMap((name) => (same(a[name], b[name]) ? [] : [{name, before: a[name], after: b[name]}]))
+}
 const byKey = <T extends Obj>(list: T[]) => new Map(list.filter((x) => typeof x?._key === 'string').map((x) => [x._key as string, x]))
 
 /** A value that is Portable Text: a list with a text block or a table in it. */
@@ -59,7 +72,8 @@ export function ptChanges(before: unknown, after: unknown): PtChange[] {
     const block = (b ?? a)!
     if (isTable(block)) return {kind: 'table', key, change, parts: tableParts(a, b)}
     if (isText(block)) return {kind: 'text', key, change, segments: a && b ? textDiff(text(a), text(b)) : all(change === 'added' ? 'added' : 'removed', text(block))}
-    return {kind: 'object', key, change, type: String(block._type ?? '')}
+    const [was, now] = [imageRef(a), imageRef(b)]
+    return {kind: 'object', key, change, type: String(block._type ?? ''), fields: objectFields(a, b), ...(was !== now ? {image: {before: was, after: now}} : {})}
   }
   return [
     ...now.flatMap((b, i) => {
