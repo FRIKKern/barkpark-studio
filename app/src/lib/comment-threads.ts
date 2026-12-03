@@ -79,6 +79,20 @@ export function threadsOf(comments: Comment[]): Thread[] {
   return comments.filter((c) => !c.parentCommentId).map((root) => ({root, replies: replies.get(root._id) ?? [], status: root.state ?? 'open'}))
 }
 
+/** Replies a folded thread still shows: the newest few, as Sanity's comments list does. */
+export const SHOWN_REPLIES = 5
+
+/**
+ * A long thread's replies, folded: the newest SHOWN_REPLIES shown, the older ones behind
+ * an "N more replies" button. `expanded` shows them all, and so does `keep`, a reply that
+ * must be drawn (the one a #comment- link points at), when it is among the older ones.
+ */
+export function foldReplies<C extends Pick<Comment, '_id'>>(replies: C[], expanded: boolean, keep?: string | null): {shown: C[]; hidden: C[]} {
+  const cut = replies.length - SHOWN_REPLIES
+  if (expanded || cut <= 0 || (keep && replies.slice(0, cut).some((r) => r._id === keep))) return {shown: replies, hidden: []}
+  return {shown: replies.slice(cut), hidden: replies.slice(0, cut)}
+}
+
 /** Painted in the body: an open thread on a span of text that is still there. */
 const painted = (th: Thread, fieldPath: string) => th.status === 'open' && th.root.fieldPath === fieldPath && !!th.root.selection && !th.root.textDeleted
 
