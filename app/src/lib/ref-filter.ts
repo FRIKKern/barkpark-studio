@@ -5,6 +5,8 @@
 // search as before, then keep the hits `*[_id in $bpCandidateIds && (<filter>)]`.
 // Pure, so node's tests load it.
 
+import {conditionKey, sanityPath, type PathSegment} from './conditions.ts'
+
 export type QueryRefFilter = Record<string, Record<string, string>>
 export type GroqRefFilter = {groq: string; params: Record<string, unknown>}
 export type RefFilter = QueryRefFilter | GroqRefFilter
@@ -20,6 +22,46 @@ export function refFilterOf(options: unknown): RefFilter | undefined {
     return groq ? {groq, params} : undefined
   }
   return o?.filter && typeof o.filter === 'object' && !Array.isArray(o.filter) ? (o.filter as QueryRefFilter) : undefined
+}
+
+/** What a studio config's reference filter is asked with (Sanity's filter callback's, plus `value` and `path`). */
+export type RefFilterContext = {document: Record<string, unknown>; parent: unknown; value: unknown; path: PathSegment[]}
+/**
+ * Sanity's `filter: ({document, parent}) => ({filter, params})`, from the studio config's
+ * `form.referenceFilters`: a GROQ filter that follows the open document; `undefined`, none.
+ */
+export type ReferenceFilter = (context: RefFilterContext) => {filter: string; params?: Record<string, unknown>} | undefined
+
+const told = new Set<string>()
+const tell = (msg: string) => told.has(msg) || (told.add(msg), console.error(msg))
+
+/**
+ * The config's filter for the reference at `path` in a `type` document, asked of the document as
+ * it is: keyed as `form.conditions` (`post.author`; array items left out, `post.links.author`),
+ * else by the exact path. It wins over the schema's filter; none (no entry, an answer with no
+ * filter, a callback that throws or returns a Promise) leaves the schema's. A param left
+ * `undefined` (`document.category?._ref` before one is picked) goes as null.
+ */
+export function configRefFilter(filters: Record<string, ReferenceFilter> | undefined, type: string, path: string, at: {document: Record<string, unknown>; parent?: unknown; value: unknown}): GroqRefFilter | undefined {
+  const key = conditionKey(type, path)
+  const fn = filters?.[key] ?? filters?.[`${type}.${path}`]
+  if (typeof fn !== 'function') return undefined
+  let out: unknown
+  try {
+    out = fn({document: at.document, parent: at.parent ?? at.document, value: at.value, path: sanityPath(path)})
+  } catch (err) {
+    tell(`An error occurred while running form.referenceFilters['${key}']: ${(err as Error)?.message ?? err}`)
+    return undefined
+  }
+  if (out && typeof (out as {then?: unknown}).then === 'function') {
+    tell(`form.referenceFilters['${key}'] returned a Promise; only a filter returned at once is used.`)
+    return undefined
+  }
+  const r = out as {filter?: unknown; params?: unknown} | undefined
+  const groq = typeof r?.filter === 'string' ? r.filter.trim() : ''
+  if (!groq) return undefined
+  const given = r!.params && typeof r!.params === 'object' && !Array.isArray(r!.params) ? (r!.params as Record<string, unknown>) : {}
+  return {groq, params: Object.fromEntries(Object.entries(given).map(([k, v]) => [k, v === undefined ? null : v]))}
 }
 
 /** The query-string terms of a filter (none for a GROQ one: that runs as a second read). */
