@@ -1,7 +1,8 @@
 import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {useFocusScope} from '../lib/focus-scope'
 import {Calendar, ChevronLeft, ChevronRight, ChevronDown, EarthGlobe} from './icons'
-import {intlTag, translate, useLocale, useT, type Locale} from '../lib/i18n'
+import {translate, useLocale, useT, type Locale} from '../lib/i18n'
+import {dayName, monthGrid, weekdayShort} from '../lib/calendar-days'
 import {formatDate, formatWall, onTimeStep, parseDate} from '../lib/date-format'
 import {calendarView, formatIn, instantIn, onZoneStep, parseIn} from '../lib/field-zone'
 import {unsavedElsewhere} from '../lib/edits'
@@ -23,18 +24,11 @@ const STORED_DATE = 'YYYY-MM-DD'
 export type DateOptions = {dateFormat?: string; timeFormat?: string; timeStep?: number; displayTimeZone?: string; allowTimeZoneSwitch?: boolean}
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 // The names as Sanity's calendar words them (its nb-NO pack: Januar, Mars; Man, Tir, Søn), by a
-// context key, so "May" and "Sun" stay the calendar's own.
+// context key, so "May" and "Sun" stay the calendar's own. The week (Monday first in Norwegian)
+// and the day names come from lib/calendar-days, shared with the Releases calendar.
 const monthNames = (locale: Locale) => MONTHS.map((m) => translate(locale, `calendar month\u0004${m}`))
-// The week's first day: Sunday in English (Sanity's calendar), Monday in Norwegian.
-const weekStart = (locale: Locale) => (locale === 'nb-NO' ? 1 : 0)
-const dayNames = (locale: Locale) => {
-  const names = DAYS.map((d) => translate(locale, `calendar day\u0004${d}`))
-  return [...names.slice(weekStart(locale)), ...names.slice(0, weekStart(locale))]
-}
-const dayLabel = (d: Date, locale: Locale) =>
-  locale === 'en' ? d.toDateString() : d.toLocaleDateString(intlTag(locale), {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'})
+const dayLabel = (d: Date, locale: Locale) => dayName(d.getFullYear(), d.getMonth(), d.getDate(), locale)
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, d.getHours(), d.getMinutes())
 
@@ -204,11 +198,7 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
   const moveMonth = (delta: number) => setFocused(new Date(focused.getFullYear(), focused.getMonth() + delta, Math.min(focused.getDate(), 28)))
 
   // Whole weeks from the week's first day on or before the 1st, as many as the month needs.
-  const first = new Date(focused.getFullYear(), focused.getMonth(), 1)
-  const lead = (first.getDay() - weekStart(locale) + 7) % 7
-  const start = addDays(first, -lead)
-  const inMonth = new Date(focused.getFullYear(), focused.getMonth() + 1, 0).getDate()
-  const days = Array.from({length: Math.ceil((lead + inMonth) / 7) * 7}, (_, i) => addDays(start, i))
+  const days = monthGrid(focused.getFullYear(), focused.getMonth(), locale).map((d) => new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
 
   const onGridKey = (e: KeyboardEvent) => {
     const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[e.key]
@@ -262,7 +252,7 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
         </button>
       </div>
       <div className="dp-grid" ref={grid} onKeyDown={onGridKey}>
-        {dayNames(locale).map((d, i) => (
+        {weekdayShort(locale, t).map((d, i) => (
           <span key={i} className="dp-weekday">
             {d}
           </span>
