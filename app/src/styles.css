@@ -1483,7 +1483,7 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 .toast strong { font-weight: 500; }
 .toast[data-tone=default] { background: var(--toast-bg); box-shadow: var(--toast-shadow); color: var(--toast-fg); }
 .toast[data-tone=default][data-timed]::after { background: var(--toast-bar); opacity: 1; }
-/* Sanity's time bar: fills along the bottom while the toast is up. */
+.toast[data-timed][data-paused]::after { animation-play-state: paused; } /* Sanity's time bar (below) fills along the bottom while the toast is up; it stops while the toast is held (lib/toast-timer.ts). */
 .toast[data-timed]::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; border-radius: 0 0 0 6px; background: currentColor; opacity: 0.5; transform-origin: left; animation: toast-time var(--toast-ms) linear forwards; }
 @keyframes toast-time { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) { .toast[data-timed]::after { animation: none; display: none; } }
