@@ -4,7 +4,7 @@ import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
-import {composerKeepsFocus, foldReplies, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups} from '../lib/comment-threads'
+import {composerKeepsFocus, foldReplies, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {ago} from './HistoryPanel'
@@ -678,10 +678,34 @@ function CommentItem({comment, head, replyIds = [], resolved, onToggle, link}: {
   )
 }
 
+/**
+ * A reaction on `comment`, shown at once: every cached comment list under ['comments']
+ * gets it first (Sanity applies a reaction locally), then the server writes it. A refused
+ * or offline write puts the lists back and says so, as resolve and delete do.
+ */
+function useReact(comment: Comment) {
+  const t = useT()
+  const qc = useQueryClient()
+  const {data: me} = useQuery(meQuery)
+  return async (shortName: string) => {
+    // A refetch already on its way would land the old counts over the new one.
+    await qc.cancelQueries({queryKey: ['comments']})
+    const before = qc.getQueriesData<Comment[]>({queryKey: ['comments']})
+    qc.setQueriesData<Comment[]>({queryKey: ['comments']}, (list) => withReaction(list, comment._id, shortName, me?.email ?? null))
+    try {
+      await reactToComment({data: {id: comment._id, shortName}})
+    } catch (err) {
+      for (const [key, list] of before) qc.setQueryData(key, list)
+      toast({tone: 'critical', title: t('Could not add the reaction'), description: reasonOf(String((err as Error)?.message ?? err))})
+    }
+    void qc.invalidateQueries({queryKey: ['comments']})
+  }
+}
+
 /** Sanity's reactions under a comment: each with its count; yours pressed; a click takes yours back or adds it. */
 function Reactions({comment}: {comment: Comment}) {
   const t = useT()
-  const qc = useQueryClient()
+  const react = useReact(comment)
   const {data: me} = useQuery(meQuery)
   const {data: known} = useQuery(peopleNamesQuery)
   const groups = reactionGroups(comment.reactions)
@@ -693,7 +717,7 @@ function Reactions({comment}: {comment: Comment}) {
         const mine = g.users.includes(me?.email ?? null)
         const tip = t('{users} reacted with {reaction}', {users: names(g.users), reaction: t(g.title)})
         return (
-          <button key={g.shortName} type="button" className="reaction" aria-pressed={mine} aria-label={tip} data-tip={tip} onClick={() => void reactToComment({data: {id: comment._id, shortName: g.shortName}}).then(() => qc.invalidateQueries({queryKey: ['comments']}))}>
+          <button key={g.shortName} type="button" className="reaction" aria-pressed={mine} aria-label={tip} data-tip={tip} onClick={() => void react(g.shortName)}>
             <span aria-hidden="true">{g.emoji}</span> {g.users.length}
           </button>
         )
@@ -705,7 +729,7 @@ function Reactions({comment}: {comment: Comment}) {
 /** Sanity's "Add reaction": its six, by name. */
 function ReactionPicker({comment}: {comment: Comment}) {
   const t = useT()
-  const qc = useQueryClient()
+  const react = useReact(comment)
   const [open, setOpen] = useState(false)
   return (
     <span className="menu-wrap" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
@@ -715,7 +739,7 @@ function ReactionPicker({comment}: {comment: Comment}) {
       {open && (
         <MenuPopover className="popover menu reaction-menu" onClose={() => setOpen(false)} aria-label={t('Add reaction')}>
           {REACTIONS.map((r) => (
-            <button key={r.shortName} type="button" role="menuitem" className="menu-item" aria-label={t('React with {reaction}', {reaction: t(r.title)})} data-tip={t(r.title)} onClick={() => (setOpen(false), void reactToComment({data: {id: comment._id, shortName: r.shortName}}).then(() => qc.invalidateQueries({queryKey: ['comments']})))}>
+            <button key={r.shortName} type="button" role="menuitem" className="menu-item" aria-label={t('React with {reaction}', {reaction: t(r.title)})} data-tip={t(r.title)} onClick={() => (setOpen(false), void react(r.shortName))}>
               {r.emoji}
             </button>
           ))}

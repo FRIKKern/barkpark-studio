@@ -50,6 +50,17 @@ export function toggleReaction(reactions: Reaction[] = [], shortName: string, us
   return mine ? reactions.filter((r) => r !== mine) : [...reactions, {_key: `${shortName}-${now}`.replace(/[^\w-]/g, ''), shortName, userId: user, addedAt: now}]
 }
 
+/**
+ * A cached comment list with one comment's reaction toggled for `user`, as the server
+ * will toggle it: a click shows at once (Sanity applies a reaction locally first). The
+ * list is left as it was, so a refused write can put it back. A list without that
+ * comment (or no list yet) comes back unchanged.
+ */
+export function withReaction<C extends Pick<Comment, '_id' | 'reactions'>>(comments: C[] | undefined, id: string, shortName: string, user: string | null, now?: string): C[] | undefined {
+  if (!Array.isArray(comments) || !comments.some((c) => c._id === id)) return comments
+  return comments.map((c) => (c._id === id ? {...c, reactions: toggleReaction(c.reactions, shortName, user, now)} : c))
+}
+
 /** Reactions grouped as Sanity shows them: in REACTIONS order, each with who gave it. */
 export const reactionGroups = (reactions: Reaction[] = []) =>
   REACTIONS.flatMap((r) => {
