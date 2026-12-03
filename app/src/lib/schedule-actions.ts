@@ -35,6 +35,13 @@ export async function deleteSchedule(qc: QueryClient, doc: Doc, schedule: Schedu
   await refresh(qc, doc)
 }
 
+/** "Delete schedule" for a schedule whose document no longer exists: no title to name, keyed by its id. */
+export async function deleteOrphanSchedule(qc: QueryClient, schedule: Schedule) {
+  await cancelSchedule({data: {scheduleId: schedule._id}})
+  toast({tone: 'positive', title: tt('The schedule has been deleted.')})
+  await Promise.all([qc.invalidateQueries({queryKey: ['schedule', schedule.documentId]}), qc.invalidateQueries({queryKey: ['schedules']})])
+}
+
 /**
  * "Edit schedule": the same schedule at a new time (rescheduleSteps). If the new time is
  * refused after an active one was paused, it is put back at its own time when that is

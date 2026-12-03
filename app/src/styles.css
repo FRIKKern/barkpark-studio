@@ -2712,7 +2712,7 @@ hr.desk-divider { margin: 4px 12px; padding: 0; border: 0; border-top: 1px solid
 .releases-actions .menu-wrap { position: relative; display: flex; justify-content: flex-end; }
 .releases-actions .icon-btn { width: 25px; height: 25px; }
 .releases-menu { right: 0; top: 100%; }
-.releases-gone { font-size: 13px; color: var(--muted); padding-left: 8px; }
+.releases-gone { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); padding-left: 8px; } .releases-gone strong { font-weight: 500; color: var(--fg); }
 .releases-none { text-align: center; font-size: 13px; color: var(--muted); }
 /* Archived past the first page (barkpark#23803), as the asset dialogs' Load more. */
 .releases-more { display: block; margin: 16px auto; box-shadow: inset 0 0 0 1px var(--btn-secondary-ring); }

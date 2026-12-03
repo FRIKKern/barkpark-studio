@@ -69,3 +69,17 @@ export function rescheduleSteps(status: string): RescheduleStep[] | null {
   if (status === 'scheduled') return ['pause', 'resume']
   return null
 }
+
+export type ReleasesTab = 'active' | 'paused' | 'archived'
+export type RowAction = 'publish' | 'edit' | 'pause' | 'delete'
+
+/**
+ * What a Releases row's menu offers. Finished schedules (Archived): nothing. A pending or
+ * paused one whose document read came back empty ('missing') will fail at its time, so it
+ * offers Delete schedule only; nothing while the read is still out ('loading').
+ */
+export function rowActions(tab: ReleasesTab, doc: 'loading' | 'missing' | 'found'): RowAction[] {
+  if (tab === 'archived' || doc === 'loading') return []
+  if (doc === 'missing') return ['delete']
+  return tab === 'active' ? ['publish', 'edit', 'pause', 'delete'] : ['publish', 'edit', 'delete']
+}
