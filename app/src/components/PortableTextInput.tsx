@@ -45,6 +45,8 @@ import {EditPathContext, ExpandButton, useExpandArea, type OpenRef} from './Fiel
 import {DocIdContext} from './doc-ids'
 import {onKeyedMiss, whenSaved} from '../lib/edits'
 import {reportSelection, usePresences} from '../lib/presence'
+import {byBlock} from '../lib/presence-people'
+import {AvatarStack} from './Presence'
 import {usePersonNamer} from '../lib/person'
 import {MenuPopover} from './FocusScopes'
 import {PtCommentValue, PtInlineComments, type PtCommentBridge} from './PtInlineComments'
@@ -402,19 +404,25 @@ const spanKeys = (p: RemotePatch) => p.path.flatMap((s) => (typeof s === 'string
 function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
   const docId = useContext(DocIdContext)
   const nameOf = usePersonNamer()
-  const here = usePresences()
-    .filter((p) => p.documentId === docId && p.field === id && p.selection)
-    .map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
+  const present = usePresences().filter((p) => p.documentId === docId && p.field === id && p.selection)
+  const here = present.map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
   const key = JSON.stringify(here.map((p) => [p.sessionId, p.color, p.name, p.selection]))
   // The value only while another editor's caret is here: text moving under a caret moves it.
   const anyone = here.length > 0
   const value = useEditorSelector(useEditor(), (s) => (anyone ? s.context.value : undefined))
   const layer = useRef<HTMLDivElement>(null)
   const [marks, setMarks] = useState<CaretMark[]>([])
+  // J07, as Sanity's text block: the people in each block, at its right edge.
+  const blocks = byBlock(value, present)
+  const [tops, setTops] = useState<Record<string, number>>({})
   useLayoutEffect(() => {
     const box = layer.current?.parentElement
     const text = document.getElementById(id)
-    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m))
+    if (!anyone || !box || !text) {
+      setMarks((m) => (m.length ? [] : m))
+      setTops((t) => (Object.keys(t).length ? {} : t))
+      return
+    }
     const carets = remoteCarets(value, here)
     let frame = 0
     const draw = () => {
@@ -426,6 +434,8 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
         Object.assign(layer.current!.style, {left: `${t.left - b.left}px`, top: `${t.top - b.top}px`, width: `${t.width}px`, height: `${t.height}px`})
         const next = caretMarks(text, carets)
         setMarks((m) => (JSON.stringify(m) === JSON.stringify(next) ? m : next))
+        const at = blockTops(text, blocks.map(([k]) => k))
+        setTops((t) => (JSON.stringify(t) === JSON.stringify(at) ? t : at))
       })
     }
     draw()
@@ -451,9 +461,29 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
             )}
           </Fragment>
         ))}
+        {blocks.map(([k, ps]) =>
+          tops[k] === undefined ? null : (
+            <span key={k} className="pt-block-presence" style={{top: tops[k]}} data-testid={`block-presence-${k}`}>
+              <AvatarStack people={ps} />
+            </span>
+          ),
+        )}
       </div>
     </>
   )
+}
+
+/** Each block's top, in the layer's box (the text's, as it is scrolled); a block not drawn has none. */
+function blockTops(text: HTMLElement, keys: string[]): Record<string, number> {
+  const top = text.getBoundingClientRect().top
+  const out: Record<string, number> = {}
+  const spans = [...text.querySelectorAll('[data-pt-path]')]
+  for (const k of keys) {
+    const span = spans.find((e) => e.getAttribute('data-pt-path')?.startsWith(`[_key=="${k}"].children`))
+    const block = span?.closest('.pt-block') ?? span
+    if (block) out[k] = Math.round(block.getBoundingClientRect().top - top)
+  }
+  return out
 }
 
 type Box = {x: number; y: number; w: number; h: number}

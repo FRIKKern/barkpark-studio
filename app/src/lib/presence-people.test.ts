@@ -1,7 +1,7 @@
 // J07: presence per person, and Sanity's avatar stack overflow.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {people, stack, withoutSelf} from './presence-people.ts'
+import {byBlock, people, stack, withoutSelf} from './presence-people.ts'
 
 const s = (sessionId: string, name: string, documentId: string | null = null, field: string | null = null) => ({sessionId, name, color: `c-${sessionId}`, documentId, field})
 
@@ -30,4 +30,19 @@ test('the stack shows up to max, then max - 1 and a counter of the rest (never a
   assert.deepEqual(stack(n(7), 3), {hidden: 5, shown: [6, 7]})
   assert.deepEqual(stack(n(2), 2), {hidden: 0, shown: [1, 2]})
   assert.deepEqual(stack(n(3), 2), {hidden: 2, shown: [3]})
+})
+
+test('a Portable Text field\'s people by the block their caret is in, in the value\'s order', () => {
+  const value = [{_key: 'p1'}, {_key: 'p2'}, {_key: 'p3'}]
+  const at = (sessionId: string, blockId: string | null) => ({sessionId, selection: blockId ? {anchor: {blockId: 'p1', offset: 0}, head: {blockId, offset: 2}} : null})
+  const all = [at('1', 'p3'), at('2', 'p1'), at('3', 'p3'), at('4', null), {sessionId: '5'}, at('6', 'gone')]
+  const keys = (groups: [string, {sessionId: string}[]][]) => groups.map(([k, ps]) => [k, ps.map((p) => p.sessionId)])
+  // Two people in the third block are one stack there; the head, not the anchor, places them.
+  assert.deepEqual(keys(byBlock(value, all)), [
+    ['p1', ['2']],
+    ['p3', ['1', '3']],
+  ])
+  // No selection (or none at all) is no block; a block key the value lacks is dropped.
+  assert.deepEqual(keys(byBlock(value, [all[3]!, all[4]!, all[5]!])), [])
+  assert.deepEqual(keys(byBlock(undefined, all)), [])
 })

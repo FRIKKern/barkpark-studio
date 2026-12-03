@@ -35,3 +35,18 @@ export function stack<T>(items: T[], max: number): {hidden: number; shown: T[]} 
   const hidden = items.length > max ? items.length - (max - 1) : 0
   return hidden > 1 ? {hidden, shown: items.slice(hidden)} : {hidden: 0, shown: items}
 }
+
+/**
+ * J07, as Sanity's text block: the people in a Portable Text field by the block their caret
+ * is in (the selection's head), blocks in the value's order. People with no selection, and
+ * blocks this value does not have, are left out.
+ */
+export function byBlock<P extends {selection?: {head: {blockId: string}} | null}>(value: unknown, people: P[]): [key: string, people: P[]][] {
+  const keys = Array.isArray(value) ? value.map((b) => (b && typeof b === 'object' ? (b as {_key?: unknown})._key : undefined)) : []
+  const at = new Map<string, P[]>()
+  for (const p of people) {
+    const key = p.selection?.head?.blockId
+    if (typeof key === 'string' && keys.includes(key)) at.set(key, [...(at.get(key) ?? []), p])
+  }
+  return keys.filter((k): k is string => typeof k === 'string' && at.has(k)).map((k) => [k, at.get(k)!])
+}
