@@ -304,6 +304,13 @@ export default {
   // Review changes for a table (components/PtChanges.tsx).
   'Row {row}': 'Rad {row}',
   'Row {row}, column {column}': 'Rad {row}, kolonne {column}',
+  // ... and for a text block's style, list and annotations.
+  'Changed block style from {before} to {after}': 'Endret blokkstil fra {before} til {after}',
+  'Changed list from {before} to {after}': 'Endret liste fra {before} til {after}',
+  'Added {annotation}': 'La til {annotation}',
+  'Removed {annotation}': 'Fjernet {annotation}',
+  'Changed {annotation}': 'Endret {annotation}',
+  'None': 'Ingen',
   'Use a web, mail or phone address (https:, mailto:, tel:) or a path.': 'Bruk en nett-, e-post- eller telefonadresse (https:, mailto:, tel:) eller en sti.',
   // The code field (components/CodeInput.tsx; Sanity's @sanity/code-input).
   'Language': 'Språk',
