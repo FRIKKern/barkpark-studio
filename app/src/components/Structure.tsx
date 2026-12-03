@@ -7,7 +7,7 @@ import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query'
 import {cachedDoc, deskQuery, restQuery, docQuery, docTitle, isFixed, isSingleton, LIST_MAX, LIST_PAGE, listQuery, listSearchQuery, orderingSort, previewTitle, publishedListQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
 import {historyQuery} from '../lib/history'
 import {defaultSortOf, deskIndex, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
-import {usePublishedPerspective} from '../lib/perspective'
+import {newDocHref, usePublishedPerspective} from '../lib/perspective'
 import {announce} from '../lib/announce'
 import {DEFAULT_VIEW, ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
 import {collapsed, NARROW, NarrowContext, OpenedPanesContext} from '../lib/layout'
@@ -1041,7 +1041,8 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
               // A child list's template opens the new doc under its type's own list, as Sanity's create intent does.
               // Its URL names the template (and parameters), as Sanity's: a reload before the first edit rebuilds it.
               const made = {kind: 'doc' as const, id, type, template: choice.id, ...(choice.params && {templateParams: choice.params})}
-              void navigate({href: childTemplate ? panesPath([{kind: 'types'}, {kind: 'list', type}, made]) : openAfter(panes, index, made)})
+              // A new document opens in Drafts, never as the Published perspective's read-only stub.
+              void navigate({href: newDocHref(childTemplate ? panesPath([{kind: 'types'}, {kind: 'list', type}, made]) : openAfter(panes, index, made))})
               focusFirstField(id)
             }}
           />

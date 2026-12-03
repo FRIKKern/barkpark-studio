@@ -11,7 +11,7 @@ import {fileInfoQuery} from '../lib/file-info'
 import {useCustomRules} from '../lib/use-custom-rules'
 import {useParseErrors} from '../lib/parse-errors'
 import {useQueries, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
-import {useInlineChanges, usePublishedPerspective} from '../lib/perspective'
+import {newDocHref, useInlineChanges, usePublishedPerspective} from '../lib/perspective'
 import {errorsOf, formOrder, worst, type Problem} from '../lib/validation'
 import {formCheck, refsToRead} from '../lib/publish-check'
 import {advisoryProblems} from '../lib/findings'
@@ -521,7 +521,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     const fields = withCopyNulls(schema?.initialValues, copyFields(from, copyRank(qc, from)))
     // A copy as it is: a "$today" typed into a field stays text.
     const created = createDoc(qc, from._type, id, {asIs: fields})
-    navigate({href: panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}])})
+    navigate({href: newDocHref(panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}]))})
     created.then(
       () => toast({title: tt('The document was successfully duplicated')}),
       (err) => toast({tone: 'critical', title: tt('Could not duplicate the document'), description: reasonOf((err as Error).message) ?? (err as Error).message}),
@@ -533,7 +533,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const groupCopyable = !!schema?.translations && !gone && Object.keys(translationsIn(translationGroup, groupId)).length > 1
   const duplicateGroup = (from: Doc) =>
     void duplicateWithTranslations(qc, from, schema?.initialValues).then(
-      (id) => (navigate({href: panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}])}), toast({title: tt('The document was successfully duplicated')})),
+      (id) => (navigate({href: newDocHref(panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}]))}), toast({title: tt('The document was successfully duplicated')})),
       (err) => toast({tone: 'critical', title: tt('Could not duplicate the document'), description: reasonOf((err as Error).message) ?? tt((err as Error).message)}),
     )
   // Keyed by `base`, the pane chain as a string: a new array each render, the same chain.
