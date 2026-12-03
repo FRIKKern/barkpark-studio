@@ -1,7 +1,8 @@
 import {announce} from '../lib/announce'
 import {foldsOnTheWay} from '../lib/item-fields'
 import {GroupIcon} from './GroupIcon'
-import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
+import {publishes} from '../lib/publish-phase'
 import {NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {AnchoredLayer, DialogBox, MenuPopover} from './FocusScopes'
 import {ConfirmDialog} from './ConfirmDialog'
@@ -67,7 +68,7 @@ import {BoundDatasetCard, ReadErrorCard, RefusedTokenCard} from './PaneError'
 import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, scheduleQuery, type Schedule} from '../lib/schedules'
 import {ScheduleDialog} from './ScheduleDialog'
 import {deleteSchedule, publishScheduledNow} from '../lib/schedule-actions'
-import {ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
+import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
 import {actionMenuItem} from '../lib/plugins'
@@ -559,9 +560,8 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       if (!publishingKey.current && !pristine && (doc._draft || saveState !== 'saved')) {
         publishingKey.current = true
         // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-        void custom
-          .check()
-          .then((ps) => (ps.some((p) => p.level === 'error') ? undefined : publishAndTell(qc, doc)))
+        void publishes
+          .track(doc._publishedId, () => custom.check().then((ps) => !ps.some((p) => p.level === 'error') && publishAndTell(qc, doc).then(() => true)))
           .catch((err: Error) => failedPublish(err))
           .finally(() => (publishingKey.current = false))
       }
@@ -1263,7 +1263,10 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   // A fixed set of documents (lib/fixed-documents.ts): no Duplicate, and no Delete of a listed one.
   const copyable = !single && offers(fixed, 'duplicate', doc._publishedId)
   const deletable = !single && offers(fixed, 'delete', doc._publishedId)
-  const [publishing, setPublishing] = useState(false)
+  // "Publishing…", then "Published" with a check for a moment (lib/publish-phase.ts). Only while
+  // the draft is gone, as Sanity's: the next edit (or one typed during the publish) ends it.
+  const phase = useSyncExternalStore(publishes.subscribe, () => publishes.phase(doc._publishedId), () => 'idle' as const)
+  useEffect(() => void (phase === 'published' && doc._draft && publishes.edited(doc._publishedId)), [phase, doc._draft])
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
   const [deleting, setDeleting] = useState(false)
@@ -1374,7 +1377,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
       <button
         type="button"
         className="publish"
-        disabled={!canPublish || !doc._draft || isPristine(doc, state) || (state !== 'saved' && state !== 'saving') || publishing || blocked > 0 || validating}
+        disabled={!canPublish || !doc._draft || isPristine(doc, state) || (state !== 'saved' && state !== 'saving') || phase !== 'idle' || blocked > 0 || validating}
         aria-busy={validating || undefined}
         title={publishReason}
         aria-keyshortcuts="Control+Alt+P"
@@ -1382,19 +1385,16 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           // The button disables itself now, which drops keyboard focus on the page; it
           // goes to "…" beside it instead, in the same footer.
           if (document.activeElement === e.currentTarget) actionsButton.current?.focus()
-          setPublishing(true)
           try {
             // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-            if (!(await checkRules?.())?.some((p) => p.level === 'error')) await publishAndTell(qc, doc)
+            await publishes.track(doc._publishedId, async () => !(await checkRules?.())?.some((p) => p.level === 'error') && (await publishAndTell(qc, doc), true))
           } catch (e) {
             failedPublish(e as Error)
-          } finally {
-            setPublishing(false)
           }
         }}
       >
-        <PublishIcon />
-        {publishing ? t('Publishing…') : t('Publish')}
+        {phase === 'published' ? <Check /> : <PublishIcon />}
+        {phase === 'publishing' ? t('Publishing…') : phase === 'published' ? t('Published') : t('Publish')}
       </button>
       {publishTip.tip}
       </span>
