@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {asText, authorsByField, changedFields, inlineDiffAt, sinceLastPublish, textDiff} from './changes.ts'
+import {asText, authorsByField, changedFields, inlineDiffAt, revertSubField, sinceLastPublish, textDiff} from './changes.ts'
 
 const rev = (id: string, action: string, author: string) => ({id, action, author, status: 'draft' as const, timestamp: ''})
 
@@ -49,4 +49,18 @@ test('inlineDiffAt reads the published value at a nested path', () => {
   assert.deepEqual(inlineDiffAt(published, 'items[_key=="k1"].label', 'Uno'), {changed: true, before: 'One'})
   // Nothing published: nothing is marked.
   assert.equal(inlineDiffAt(null, 'seo.metaTitle', 'Hi').changed, false)
+})
+test('revertSubField sets one sub-field back and keeps the others', () => {
+  const before = {_type: 'image', asset: {_ref: 'image-old'}, alt: 'Old alt', crop: {top: 0}}
+  const after = {_type: 'image', asset: {_ref: 'image-new'}, alt: 'New alt', crop: {top: 0.1}, caption: 'Added'}
+  // Restore a sub-key: the alt goes back, the new image and crop stay.
+  assert.deepEqual(revertSubField(before, after, 'alt'), {_type: 'image', asset: {_ref: 'image-new'}, alt: 'Old alt', crop: {top: 0.1}, caption: 'Added'})
+  // Remove one that was added.
+  assert.deepEqual(revertSubField(before, after, 'caption'), {_type: 'image', asset: {_ref: 'image-new'}, alt: 'New alt', crop: {top: 0.1}})
+  // Keep the other sub-keys of an object; the value now is not changed in place.
+  const now = {title: 'New', description: 'Same'}
+  assert.deepEqual(revertSubField({title: 'Old', description: 'Same'}, now, 'title'), {title: 'Old', description: 'Same'})
+  assert.deepEqual(now, {title: 'New', description: 'Same'})
+  // Nothing before: the sub-field is removed.
+  assert.deepEqual(revertSubField(undefined, {alt: 'x', caption: 'y'}, 'alt'), {caption: 'y'})
 })
