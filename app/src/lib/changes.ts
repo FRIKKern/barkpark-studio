@@ -75,3 +75,18 @@ export function asText(v: unknown): string | undefined {
     return v.map((b) => ((b as {children?: {text?: unknown}[]}).children ?? []).map((c) => (typeof c?.text === 'string' ? c.text : '')).join('')).join('\n')
   return undefined
 }
+
+/**
+ * A field's value with one sub-field (an image's alt text or crop, an object's
+ * inner field) set back to what it was before, the rest kept as it is now:
+ * Review changes' revert of one nested change, as Sanity's. A sub-field that was
+ * absent before is removed.
+ */
+export function revertSubField(before: unknown, after: unknown, key: string): Record<string, unknown> {
+  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+  const out = {...(isObj(after) ? after : {})}
+  const was = isObj(before) ? before[key] : undefined
+  if (was === undefined) delete out[key]
+  else out[key] = was
+  return out
+}

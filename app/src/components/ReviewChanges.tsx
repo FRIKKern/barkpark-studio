@@ -6,7 +6,7 @@ import {CodeChanges} from './CodeChanges'
 import {codeOptions, isCodeField} from '../lib/code-input'
 import {TableChanges} from './TableChanges'
 import {isTableField} from '../lib/table-input'
-import {asText, authorsByField, changedFields, sinceLastPublish, textDiff, type FieldChange} from '../lib/changes'
+import {asText, authorsByField, changedFields, revertSubField, sinceLastPublish, textDiff, type FieldChange} from '../lib/changes'
 import {revisionQuery, useTimeline, type HistoryEntry, type Revision} from '../lib/history'
 import {flatEntries, rangeOptions, revertOffer, reviewRange, timeline} from '../lib/timeline'
 import {useCanWrite} from '../lib/session'
@@ -115,7 +115,8 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
                   <span className="review-field">{c.field.title ?? c.field.name}</span>
                 </div>
                 <div className="review-body">
-                  <ChangeView change={c} author={c.authors[0]} />
+                  {/* Each sub-field of an object or image reverts on its own; the field keeps its own revert. */}
+                  <ChangeView change={c} author={c.authors[0]} revert={offer === 'hidden' ? undefined : {locked, onRevert: (key) => onRevert([{...c, before: revertSubField(c.before, c.after, key)}])}} />
                   {offer !== 'hidden' && (
                     <Revert label={t('Revert changes to {field}', {field: c.field.title ?? c.field.name})} locked={locked} onConfirm={() => onRevert([c])}>
                       <Undo />
@@ -158,7 +159,7 @@ export function ImageSide({asset, alt}: {asset: string; alt: string}) {
 }
 
 /** One field's change; text is tinted with its author's colour, as Sanity's. */
-function ChangeView({change, author}: {change: FieldChange; author?: string}) {
+function ChangeView({change, author, revert}: {change: FieldChange; author?: string; revert?: SubRevert}) {
   const t = useT()
   const by = (what: string) => (author ? t(`${what} by {author}`, {author}) : t(what))
   // A code object: its code line by line.
@@ -185,7 +186,7 @@ function ChangeView({change, author}: {change: FieldChange; author?: string}) {
             {thumb(change.after, 'After')}
           </p>
         )}
-        <Attrs attrs={subs} fields={change.field.fields} by={by} />
+        <Attrs attrs={subs} fields={change.field.fields} by={by} revert={revert} />
       </div>
     )
   }
@@ -241,7 +242,7 @@ function ChangeView({change, author}: {change: FieldChange; author?: string}) {
       .map((name): AttrChange => ({name, before: then[name], after: nowObj[name]}))
     return (
       <div className="review-diff" style={userColorVars(author ?? 'unknown')}>
-        <Attrs attrs={subs} fields={change.field.fields} by={by} />
+        <Attrs attrs={subs} fields={change.field.fields} by={by} revert={revert} />
       </div>
     )
   }
@@ -450,8 +451,11 @@ function DocTitle({id}: {id: string}) {
   return <>{doc ? previewTitle(doc, schemaOf(schemas, doc._type), t) : id}</>
 }
 
-/** A block's or an image's other properties that changed: name, then before → after. */
-export function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[]; by: (what: string) => string}) {
+/** Reverting one row of Attrs: sets that sub-field back to before (Sanity's per nested field "Revert change"). */
+type SubRevert = {locked?: string; onRevert: (key: string) => void}
+
+/** A block's or an image's other properties that changed: name, then before → after, each with its own revert when `revert` is given. */
+export function Attrs({attrs, fields, by, revert}: {attrs: AttrChange[]; fields?: Field[]; by: (what: string) => string; revert?: SubRevert}) {
   const t = useT()
   const NAMES: Record<string, string> = {tone: t('Tone'), level: t('Level'), alt: t('Alternative text'), caption: t('Caption'), hotspot: t('Hotspot'), crop: t('Crop')}
   const show = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? null : String(v))
@@ -461,7 +465,8 @@ export function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[
         const label = fields?.find((f) => f.name === name)?.title ?? NAMES[name] ?? name
         const [b, a] = [show(before), show(after)]
         return (
-          <p key={name} className="review-attr">
+          // A div, not a p: the revert's confirm is a div.
+          <div key={name} className="review-attr">
             <span className="review-attr-name">{label}</span>
             {b === null || a === null ? (
               <span className="muted">{t('Changed')}</span>
@@ -472,7 +477,12 @@ export function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[
                 <ins title={by('Added')}>{a}</ins>
               </>
             )}
-          </p>
+            {revert && (
+              <Revert label={`${label}: ${t('Revert change')}`} locked={revert.locked} onConfirm={() => revert.onRevert(name)}>
+                <Undo />
+              </Revert>
+            )}
+          </div>
         )
       })}
     </>
