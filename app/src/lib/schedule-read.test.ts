@@ -1,7 +1,7 @@
 // J40: the schedules list as the studio reads it.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {FAILED_FALLBACK, mergeSchedules, readPage, readSchedules, rescheduleSteps, scheduleState} from './schedule-read.ts'
+import {FAILED_FALLBACK, mergeSchedules, readPage, readSchedules, rescheduleSteps, rowActions, scheduleState} from './schedule-read.ts'
 
 const row = (status: string) => ({_id: `s-${status}`, documentId: 'post-01', type: 'post', publishAt: '2026-10-20T08:00:00Z', status})
 
@@ -55,4 +55,16 @@ test('schedules: Edit schedule resumes a paused one at the new time, pauses an a
   for (const status of ['scheduled', 'paused']) assert.ok(!rescheduleSteps(status)!.includes('delete' as never))
   // Finished, failed or deleted ones have nothing to move.
   for (const status of ['completed', 'published', 'cancelled', 'failed', 'missed']) assert.equal(rescheduleSteps(status), null)
+})
+
+test("schedules: a Releases row whose document is gone offers Delete schedule only", () => {
+  assert.deepEqual(rowActions('active', 'missing'), ['delete'])
+  assert.deepEqual(rowActions('paused', 'missing'), ['delete'])
+  // Its document still there: the full menu (Pause to edit only while active).
+  assert.deepEqual(rowActions('active', 'found'), ['publish', 'edit', 'pause', 'delete'])
+  assert.deepEqual(rowActions('paused', 'found'), ['publish', 'edit', 'delete'])
+  // Still reading, or finished: no menu.
+  assert.deepEqual(rowActions('active', 'loading'), [])
+  assert.deepEqual(rowActions('archived', 'missing'), [])
+  assert.deepEqual(rowActions('archived', 'found'), [])
 })
