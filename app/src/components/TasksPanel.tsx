@@ -18,6 +18,7 @@ import {usePrimed} from '../lib/prime'
 import {AssigneeField, DATE_HINT, DescriptionBox, Header, TargetField, TargetTitle} from './TaskFields'
 import {CreateTask} from './TaskCreate'
 import {TaskActivity} from './TaskActivity'
+import {onTabListKey, tabStop} from '../lib/tablist'
 
 /**
  * J66, Sanity's Tasks sidebar: the navbar's Tasks button opens it on the Assigned /
@@ -93,9 +94,9 @@ function TaskList({tab}: {tab: TasksTab}) {
           <Add /> {t('New task')}
         </button>
       </Header>
-      <div className="tasks-tabs" role="tablist" aria-label={t('Tasks')}>
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => showTasks({kind: 'list', tab: id})}>
+      <div className="tasks-tabs" role="tablist" aria-label={t('Tasks')} onKeyDown={onTabListKey}>
+        {TABS.map(([id, label], i) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tabStop(i, TABS.findIndex(([x]) => x === tab))} onClick={() => showTasks({kind: 'list', tab: id})}>
             {t(label)}
           </button>
         ))}

@@ -10,6 +10,7 @@ import {Add, ChevronDown, ChevronLeft, Close as CloseIcon, EditIcon, InfoOutline
 import {toast} from './Toasts'
 import {ago, dateTitle, intlTag, t as tt, useLocale, useT, type Locale} from '../lib/i18n'
 import {initialsOf, usePersonName} from '../lib/person'
+import {onTabListKey} from '../lib/tablist'
 
 // Sanity's History inspector (J16), beside the document: a timeline of what
 // happened, who did it and when; picking an entry shows the document as it was
@@ -58,11 +59,11 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
   return (
     <aside className="inspector history" aria-label={t('History')}>
       <header>
-        <div className="view-tabs" role="tablist" aria-label={t('Inspector')}>
-          <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => onTab('history')}>
+        <div className="view-tabs" role="tablist" aria-label={t('Inspector')} onKeyDown={onTabListKey}>
+          <button type="button" role="tab" aria-selected={tab === 'history'} tabIndex={tab === 'history' ? 0 : -1} onClick={() => onTab('history')}>
             {t('History')}
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'review'} onClick={() => onTab('review')}>
+          <button type="button" role="tab" aria-selected={tab === 'review'} tabIndex={tab === 'review' ? 0 : -1} onClick={() => onTab('review')}>
             {t('Review changes')}
           </button>
         </div>
