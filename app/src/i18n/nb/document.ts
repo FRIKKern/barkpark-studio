@@ -439,6 +439,7 @@ export default {
   'Scheduled for': 'Planlagt for',
   Scheduled: 'Planlagt',
   Failed: 'Mislyktes',
+  'Could not be published at the scheduled time': 'Kunne ikke publiseres på planlagt tidspunkt',
   'Scheduled draft actions': 'Handlinger for planlagt utkast',
   'View Scheduled Drafts': 'Vis planlagte utkast',
   'No Scheduled Drafts': 'Ingen planlagte utkast',

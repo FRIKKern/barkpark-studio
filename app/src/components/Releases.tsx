@@ -3,7 +3,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {docQuery, ensureDocs, type Doc} from '../lib/data'
 import {panesPath} from '../lib/panes'
 import {fetchMoreSchedules, pauseSchedule, schedulesQuery, type Schedule} from '../lib/schedules'
-import {mergeSchedules} from '../lib/schedule-read'
+import {FAILED_FALLBACK, mergeSchedules, scheduleState} from '../lib/schedule-read'
 import {deleteSchedule, publishScheduledNow} from '../lib/schedule-actions'
 import {intlTag, useLocale, useT} from '../lib/i18n'
 import {DocPreview} from './Preview'
@@ -12,6 +12,7 @@ import {dayKey, localZone, storedZone, zoneShort} from '../lib/timezone'
 import {useZone} from '../lib/now'
 import {reasonOf} from '../lib/edits'
 import {ConfirmDialog} from './ConfirmDialog'
+import '../releases-failed.css'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {toast} from './Toasts'
 import {ArrowLeft, Calendar, Close, Ellipsis, FilterLines, LockIcon, PublishIcon, ReleaseIllustration, Trash, EditIcon, Sync} from './icons'
@@ -232,8 +233,6 @@ function Empty({text}: {text: string}) {
   )
 }
 
-const STATUS: Record<string, string> = {scheduled: 'Scheduled', paused: 'Paused', completed: 'Published', published: 'Published', cancelled: 'Deleted', failed: 'Failed'}
-
 function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone: string; primed: boolean}) {
   const t = useT()
   const locale = useLocale()
@@ -244,6 +243,8 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
   // In the picked zone; named when it is not this computer's, as Sanity's "(EDT)".
   const at = new Date(schedule.publishAt)
   const when = at.toLocaleString(intlTag(locale), {month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: zone}) + (zone === localZone() ? '' : ` (${zoneShort(zone, at)})`)
+  const state = scheduleState(schedule, reasonOf)
+  const reason = state.reason === FAILED_FALLBACK ? t(FAILED_FALLBACK) : state.reason
   const href = panesPath([{kind: 'types'}, {kind: 'list', type: schedule.type}, {kind: 'doc', id: schedule.documentId, type: schedule.type}])
   const pause = () =>
     pauseSchedule({data: {scheduleId: schedule._id}})
@@ -254,10 +255,15 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
       <td>{doc === null ? <span className="releases-gone">{schedule.documentId}</span> : <DocPreview doc={doc} href={href} selected={false} iconless={false} />}</td>
       <td>
         <span className="releases-when">
-          <span className="releases-state">
-            {tab === 'active' && <LockIcon />} {t(STATUS[schedule.status] ?? schedule.status)} ·
+          <span className="releases-state" data-tone={state.tone}>
+            {tab === 'active' && <LockIcon />} {t(state.label)} ·
           </span>
           <span>{when}</span>
+          {reason && (
+            <span className="releases-reason" data-tone={state.tone} title={reason}>
+              {reason}
+            </span>
+          )}
         </span>
       </td>
       <td className="releases-actions">

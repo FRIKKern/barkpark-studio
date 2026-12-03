@@ -2,6 +2,25 @@
 
 export type Schedule = {_id: string; documentId: string; type: string; publishAt: string; status: string; reason?: string | null}
 export type ScheduleState = {supported: boolean; schedule: Schedule | null}
+export type ScheduleLook = {label: string; tone: 'default' | 'critical'; reason: string | null}
+
+/** What a failed schedule says when Barkpark gave no reason (Sanity: "could not be published"). */
+export const FAILED_FALLBACK = 'Could not be published at the scheduled time'
+
+const LABEL: Record<string, string> = {scheduled: 'Scheduled', paused: 'Paused', completed: 'Published', published: 'Published', cancelled: 'Deleted', failed: 'Failed'}
+
+/**
+ * A Releases row's state: its label, its tone, and for a failed publish the reason
+ * Barkpark kept (`plain` reads a JSON error as words: edits.ts reasonOf), else the
+ * fallback. As in Sanity, a failed scheduled draft is critical. Labels are English keys.
+ */
+export function scheduleState(schedule: Schedule, plain: (msg: string) => string | undefined = () => undefined): ScheduleLook {
+  const label = LABEL[schedule.status] ?? schedule.status
+  if (schedule.status !== 'failed') return {label, tone: 'default', reason: null}
+  const raw = schedule.reason?.trim()
+  const said = raw ? plain(raw) || raw : ''
+  return {label, tone: 'critical', reason: said ? said[0]!.toUpperCase() + said.slice(1) : FAILED_FALLBACK}
+}
 
 /**
  * A 404 is a Barkpark without /v1/data/schedules: no Schedule action. Otherwise the

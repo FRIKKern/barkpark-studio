@@ -1,7 +1,7 @@
 // J40: the schedules list as the studio reads it.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mergeSchedules, readPage, readSchedules} from './schedule-read.ts'
+import {FAILED_FALLBACK, mergeSchedules, readPage, readSchedules, scheduleState} from './schedule-read.ts'
 
 const row = (status: string) => ({_id: `s-${status}`, documentId: 'post-01', type: 'post', publishAt: '2026-10-20T08:00:00Z', status})
 
@@ -30,4 +30,20 @@ test('schedules: a paging Barkpark names the next page; an older one offers none
   // Before barkpark#23803: no page, no Load more.
   assert.deepEqual(readPage({result: {schedules: rows}}), {schedules: rows, next: null})
   assert.deepEqual(readPage(null), {schedules: [], next: null})
+})
+
+test('schedules: a failed publish is critical and says why; others are plain', () => {
+  const failed = (reason?: string | null) => ({...row('failed'), reason})
+  assert.deepEqual(scheduleState(failed('the draft changed after it was scheduled')), {label: 'Failed', tone: 'critical', reason: 'The draft changed after it was scheduled'})
+  // No reason, or only spaces: Sanity's words.
+  assert.deepEqual(scheduleState(failed()), {label: 'Failed', tone: 'critical', reason: FAILED_FALLBACK})
+  assert.deepEqual(scheduleState(failed(null)).reason, FAILED_FALLBACK)
+  assert.deepEqual(scheduleState(failed('  ')).reason, FAILED_FALLBACK)
+  // A JSON error is read as words by the reader it is given (edits.ts reasonOf in the studio).
+  const plain = (msg: string) => (msg.startsWith('{') ? (JSON.parse(msg) as {error: {message: string}}).error.message : undefined)
+  assert.equal(scheduleState(failed('{"error":{"message":"Title is required."}}'), plain).reason, 'Title is required.')
+  assert.equal(scheduleState(failed('{:timeout, 5000}'), () => undefined).reason, '{:timeout, 5000}')
+  assert.deepEqual(scheduleState({...row('cancelled'), reason: 'cancelled by an editor'}), {label: 'Deleted', tone: 'default', reason: null})
+  assert.deepEqual(scheduleState(row('completed')), {label: 'Published', tone: 'default', reason: null})
+  assert.deepEqual(scheduleState(row('missed')), {label: 'missed', tone: 'default', reason: null})
 })
