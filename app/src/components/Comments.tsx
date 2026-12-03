@@ -4,7 +4,7 @@ import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
-import {composerKeepsFocus, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups} from '../lib/comment-threads'
+import {composerKeepsFocus, foldReplies, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {ago} from './HistoryPanel'
@@ -482,6 +482,14 @@ export const ThreadCard = memo(function ThreadCard({thread, docId, docType, acti
   const t = useT()
   const refresh = () => void qc.invalidateQueries({queryKey: ['comments']})
   const resolved = thread.status === 'resolved'
+  // A long thread shows its newest replies, the older ones behind a button (Sanity's); once
+  // opened it stays open. The picked thread and a linked reply's thread open themselves.
+  const linked = typeof location !== 'undefined' && location.hash.startsWith('#comment-') ? location.hash.slice('#comment-'.length) : null
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => {
+    if (active) setExpanded(true)
+  }, [active])
+  const {shown, hidden} = foldReplies(thread.replies, expanded || active, linked)
   const toggle = async () => {
     try {
       await setThreadStatus({data: {threadId: thread.root._id, status: resolved ? 'open' : 'resolved'}})
@@ -506,7 +514,12 @@ export const ThreadCard = memo(function ThreadCard({thread, docId, docType, acti
     >
       {thread.root.selection && <CommentedText text={thread.root.contentSnapshot ?? ''} gone={!!thread.root.textDeleted} />}
       <CommentItem comment={thread.root} replyIds={thread.replies.map((r) => r._id)} head onToggle={host ? undefined : toggle} resolved={resolved} link={host?.link} />
-      {thread.replies.map((r) => (
+      {hidden.length > 0 && (
+        <button type="button" className="chip-btn plain comment-more" onClick={() => setExpanded(true)}>
+          {hidden.length === 1 ? t('1 more reply') : t('{n} more replies', {n: hidden.length})}
+        </button>
+      )}
+      {shown.map((r) => (
         <CommentItem key={r._id} comment={r} link={host?.link} />
       ))}
       {!resolved && (

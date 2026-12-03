@@ -65,3 +65,18 @@ test("reactions: a shortName outside Sanity's six is refused", async () => {
   const mine = toggleReaction([], ':heart:', 'a@x', 't1')
   assert.equal(toggleReaction(mine, '<b>x</b>', 'a@x', 't2'), mine)
 })
+
+test('a long thread folds its older replies: the newest five shown, the rest behind a button', async () => {
+  const {foldReplies} = await import('./comment-threads.ts')
+  const replies = (n: number) => Array.from({length: n}, (_, i) => c(`r${i + 1}`, {parentCommentId: 'a', threadId: 'a'}))
+  const ids = (cs: Comment[]) => cs.map((r) => r._id)
+  // Five replies: nothing to fold.
+  assert.deepEqual(foldReplies(replies(5), false).hidden, [])
+  // Eight: the three oldest hidden, the newest five shown in order; expanded, all eight.
+  const eight = foldReplies(replies(8), false)
+  assert.deepEqual([ids(eight.hidden), ids(eight.shown)], [['r1', 'r2', 'r3'], ['r4', 'r5', 'r6', 'r7', 'r8']])
+  assert.deepEqual(ids(foldReplies(replies(8), true).shown), ids(replies(8)))
+  // A link to an old reply keeps its thread open, so the reply is there to scroll to; one to a shown reply folds as usual.
+  assert.deepEqual(foldReplies(replies(8), false, 'r2'), {shown: replies(8), hidden: []})
+  assert.equal(foldReplies(replies(8), false, 'r7').hidden.length, 3)
+})

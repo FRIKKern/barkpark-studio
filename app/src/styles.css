@@ -2936,6 +2936,7 @@ body > .popover.comment-popover { right: auto; z-index: 60; }
 .reaction-menu { flex-direction: row; min-width: 0; }
 .reaction-menu .menu-item { padding: 4px 6px; font-size: 16px; }
 .add-reaction { font-size: 15px; line-height: 1; }
+.comment-thread .comment-more { align-self: flex-start; margin-left: 33px; font-size: 12px; color: var(--muted); }
 .comment-item[data-linked] { border-radius: 4px; box-shadow: 0 0 0 2px var(--selected); }
 .comment-actions .icon-btn { width: 25px; height: 25px; }
 .comment-actions .menu-wrap { position: relative; }

@@ -175,6 +175,8 @@ export default {
   'Go to {field} field': 'Gå til {field}-feltet',
   'Could not update the comment': 'Kunne ikke oppdatere kommentaren',
   'Reply': 'Svar',
+  '1 more reply': '1 svar til',
+  '{n} more replies': '{n} svar til',
   '(edited)': '(redigert)',
   'Re-open': 'Gjenåpne',
   'Mark comment as resolved': 'Merk kommentar som løst',
