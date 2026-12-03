@@ -9,18 +9,20 @@ import {createContext} from 'react'
 //    (min - 51) of it, a collapsed one 51 more (Sanity's accounting, kept exact).
 // Min widths: list 320, document 600 (DOCUMENT_PANEL_INITIAL_MIN_WIDTH), and 920
 // with an inspector open (DocumentPanel: 600 + 320, so earlier panes give way).
+// A pane the editor folded (its title clicked, Sanity's PaneHeader) is a strip at any
+// width, even when focused, and counts as one in the sums, so the others get its room.
 // Ported from Sanity (MIT, Copyright (c) 2016 - 2026 Sanity.io): see THIRD-PARTY.md.
 export const STRIP = 51
 const MIN = {types: 320, menu: 320, list: 320, doc: 600, docInspect: 920} as const
 
 export type LayoutKind = keyof typeof MIN
-export function collapsed(kinds: LayoutKind[], width: number, focus = kinds.length - 1): boolean[] {
+export function collapsed(kinds: LayoutKind[], width: number, focus = kinds.length - 1, folded: readonly boolean[] = []): boolean[] {
   const order = [focus, ...kinds.map((_, i) => kinds.length - 1 - i).filter((i) => i !== focus)]
   const out = kinds.map(() => false)
   let remaining = width - (kinds.length - 1) * STRIP
   for (const i of order) {
     const min = MIN[kinds[i]]
-    out[i] = i !== focus && min > remaining
+    out[i] = !!folded[i] || (i !== focus && min > remaining)
     remaining -= out[i] ? STRIP : min - STRIP
   }
   return out
