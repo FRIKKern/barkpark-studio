@@ -617,7 +617,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
     case 'tags':
       return <TagsInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
     case 'color':
-      return <ColorInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
+      return <ColorInput id={path} value={value} onChange={onChange} readOnly={readOnly} colorList={(field.options as {colorList?: unknown} | undefined)?.colorList} />
     case 'source':
       return <SourceView id={path} value={value} />
     case 'json':
