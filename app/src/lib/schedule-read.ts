@@ -56,3 +56,16 @@ export function readPage(body: unknown): {schedules: Schedule[]; next: number | 
   const next = result?.page?.nextOffset
   return {schedules: result?.schedules ?? [], next: typeof next === 'number' && next > 0 ? next : null}
 }
+
+export type RescheduleStep = 'pause' | 'resume'
+
+/**
+ * Sanity's "Edit schedule": the calls that move a schedule to a new time, keeping it
+ * (no delete). A paused one is resumed at the new time; an active one is paused first,
+ * as Barkpark resumes only a paused schedule (barkpark#23198). Finished ones: none (null).
+ */
+export function rescheduleSteps(status: string): RescheduleStep[] | null {
+  if (status === 'paused') return ['resume']
+  if (status === 'scheduled') return ['pause', 'resume']
+  return null
+}
