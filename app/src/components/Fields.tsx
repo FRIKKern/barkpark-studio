@@ -45,6 +45,7 @@ import {BodyToolbar} from './BodyToolbar'
 import {PortableDocView} from './PortableDocView'
 import {keptFor} from '../lib/kept-words'
 import {slugify} from '../lib/slug'
+import {slugSource} from '../lib/slug-shape'
 import {decimalSeparator, formatNumber, parseNumber, typingNumber} from '../lib/number'
 import {modKey, useTip} from './Tip'
 import {intlTag, t as tBrowser, useLocale, useT} from '../lib/i18n'
@@ -796,12 +797,12 @@ function keepPaneStill(e: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElem
   if ((e.key === 'End' && atEnd) || (e.key === 'Home' && atStart)) e.preventDefault()
 }
 
-/** A slug: a text input plus Sanity's Generate, from the field named in options.source. */
+/** A slug: a text input plus Sanity's Generate, from options.source, a dotted path from the document root (`seo.title`). */
 // `maxLength`: Sanity's slug option, cutting a generated slug (its default is 200).
 // `table`: options.slugify, a built-in table's name ("nb", lib/slug.ts); Sanity's is a function.
 function SlugInput({id, value, onChange, source, maxLength = 200, table, readOnly}: {id: string; value: string; onChange: (v: unknown) => void; source?: string; maxLength?: number; table?: unknown; readOnly?: boolean}) {
   const t = useT()
-  const from = useDocSelect((doc) => (source && doc ? doc[source] : undefined))
+  const from = useDocSelect((doc) => slugSource(doc, source))
   const [, force] = useState(0)
   return (
     <div className="slug-row">
