@@ -80,3 +80,25 @@ test('a long thread folds its older replies: the newest five shown, the rest beh
   assert.deepEqual(foldReplies(replies(8), false, 'r2'), {shown: replies(8), hidden: []})
   assert.equal(foldReplies(replies(8), false, 'r7').hidden.length, 3)
 })
+
+test('Mod+Alt+M starts an inline comment: the right keys, inside the text, on a selection that may have one', async () => {
+  const {startsInlineComment} = await import('./comment-threads.ts')
+  const inside = {}
+  const el = {contains: (n: unknown) => n === inside}
+  const key = (extra: Partial<{code: string; altKey: boolean; metaKey: boolean; ctrlKey: boolean; target: unknown}> = {}) => ({code: 'KeyM', altKey: true, metaKey: false, ctrlKey: true, target: inside, ...extra})
+  const offer = {overlap: false}
+  // Ctrl+Alt+M and Cmd+Alt+M; the letter Alt makes on a Mac does not matter, the key does.
+  assert.equal(startsInlineComment(key(), el, offer), true)
+  assert.equal(startsInlineComment(key({ctrlKey: false, metaKey: true}), el, offer), true)
+  // Wrong keys: no Alt, no Ctrl or Cmd, another key.
+  assert.equal(startsInlineComment(key({altKey: false}), el, offer), false)
+  assert.equal(startsInlineComment(key({ctrlKey: false}), el, offer), false)
+  assert.equal(startsInlineComment(key({code: 'KeyN'}), el, offer), false)
+  // Outside the text, or no text on the page.
+  assert.equal(startsInlineComment(key({target: {}}), el, offer), false)
+  assert.equal(startsInlineComment(key({target: null}), el, offer), false)
+  assert.equal(startsInlineComment(key(), null, offer), false)
+  // No selection offered, or one over another comment's span.
+  assert.equal(startsInlineComment(key(), el, null), false)
+  assert.equal(startsInlineComment(key(), el, {overlap: true}), false)
+})
