@@ -1,9 +1,9 @@
-import {createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type RefObject} from 'react'
+import {createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactElement, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type RefObject} from 'react'
 import {MenuPopover} from './FocusScopes'
 import {descId, fieldAria, problemId} from '../lib/field-aria'
 import {booleanBox} from '../lib/boolean-box'
 import {anyDocQuery, refId, refTypesOf, type Doc, type Field} from '../lib/data'
-import {refFilterOf} from '../lib/ref-filter'
+import {configRefFilter, refFilterOf, type GroqRefFilter, type RefFilter} from '../lib/ref-filter'
 import {objectKinds} from '../lib/object-block'
 import {actions} from '../lib/array-options'
 import {maxItems, maxRefusal} from '../lib/array-max'
@@ -411,6 +411,25 @@ function InlineDiff({before, after, multiline, children}: {before: unknown; afte
   )
 }
 
+/**
+ * A reference's search filter: the studio config's for this field (`form.referenceFilters`,
+ * Sanity's filter callback, asked of the document as it is edited), else the schema's
+ * `options.filter`. Read as a string, so the field draws again only when the filter changes.
+ * `parent`: what the callback gets as such (an array of references passes the array).
+ */
+export function useRefFilter(options: unknown, path: string, value: unknown, parent?: unknown): RefFilter | undefined {
+  const type = useContext(DocTypeContext) ?? ''
+  const holder = useContext(ParentContext)
+  const filters = studio.form?.referenceFilters
+  const asked = useDocSelect((doc) => (filters && doc ? JSON.stringify(configRefFilter(filters, type, path, {document: doc, parent: parent ?? holder, value}) ?? null) : 'null'))
+  return useMemo(() => (JSON.parse(asked) as GroqRefFilter | null) ?? refFilterOf(options), [asked, options])
+}
+
+/** A reference field's search, its filter the config's (form.referenceFilters) on the document as it is, else the schema's. */
+function ReferenceInput({field, ...props}: Omit<ComponentProps<typeof RefInput>, 'types' | 'filter'> & {field: Field}) {
+  return <RefInput {...props} types={refTypesOf(field)} filter={useRefFilter(field.options, props.id, props.stored)} />
+}
+
 /** J65: the studio config's input for this field, array items included (it can render the default), else the default. */
 function CustomOrDefault(props: FieldProps) {
   const type = useContext(DocTypeContext)
@@ -625,10 +644,9 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
     }
     case 'reference':
       return (
-        <RefInput
+        <ReferenceInput
           id={path}
-          types={refTypesOf(field)}
-          filter={refFilterOf(field.options)}
+          field={field}
           disableNew={!!(field.options as {disableNew?: boolean} | undefined)?.disableNew}
           // A Sanity-shaped reference ({_ref}, as an import from Sanity holds it) reads as its id;
           // a pick keeps that shape and the field's strength (lib/refs.ts pickedRef).
