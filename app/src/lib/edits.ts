@@ -28,6 +28,7 @@ import {combine, dropPending, judge, keepPlan, keptOnly, ownedElsewhere, pending
 import {WRITE_BURST, WRITE_GAP_MS, writeBudget} from './write-budget'
 import {noteEdit} from './pane-clock'
 import {paceMs, paced} from './write-pace'
+import {canvasSnap, footerSnap, type CanvasSlow} from './canvas-save'
 
 // Local-first editing. A keystroke writes the query cache at once (input, pane
 // title, list row all repaint with no network wait); the write goes to Barkpark
@@ -253,7 +254,7 @@ export async function writeSlot() {
   if (wait) await new Promise((go) => setTimeout(go, wait))
   budget.spend()
 }
-const STALL_MS = 4000
+export const STALL_MS = 4000
 export const OFFLINE_RETRY_MS = 5000
 
 const online = () => typeof navigator === 'undefined' || navigator.onLine
@@ -680,6 +681,7 @@ export function forgetEdits() {
   canvasSnaps.clear()
   canvasProblems.clear()
   canvasOffline.clear()
+  canvasSlow.clear()
   setFooterOffline(false)
   listeners.forEach((l) => l())
 }
@@ -1140,7 +1142,6 @@ export function setCanvasProblem(docId: string, key: string, message: string | n
 
 /** A canvas holding a batch until the network is back: the footer says offline, as for a field. */
 const canvasOffline = new Map<string, Set<string>>()
-const OFFLINE: Snap = {state: 'offline'}
 export function setCanvasOffline(docId: string, key: string, on: boolean) {
   const held = canvasOffline.get(docId) ?? new Set<string>()
   if (on === held.has(key)) return
@@ -1148,6 +1149,21 @@ export function setCanvasOffline(docId: string, key: string, on: boolean) {
   else held.delete(key)
   canvasOffline.set(docId, held)
   setFooterOffline(anyOffline())
+  listeners.forEach((l) => l())
+}
+
+/**
+ * A canvas batch on its way longer than STALL_MS (`stalled`), or the first one sent again
+ * after the network came back (`recovering`): the footer says so, as for a field; null when
+ * the batch is answered.
+ */
+const canvasSlow = new Map<string, Map<string, CanvasSlow>>()
+export function setCanvasStalled(docId: string, key: string, state: CanvasSlow | null) {
+  const held = canvasSlow.get(docId) ?? new Map<string, CanvasSlow>()
+  if ((held.get(key) ?? null) === state) return
+  if (state) held.set(key, state)
+  else held.delete(key)
+  canvasSlow.set(docId, held)
   listeners.forEach((l) => l())
 }
 
@@ -1159,8 +1175,8 @@ export function useSaveState(id: string): Snap {
     (l) => (listeners.add(l), () => listeners.delete(l)),
     () => {
       const own = docs.get(id)?.snap ?? SAVED
-      const canvas = canvasSnaps.get(id) ?? (canvasOffline.get(id)?.size ? OFFLINE : undefined)
-      return canvas && (own.state === 'saved' || own.state === 'saving') ? canvas : own
+      const canvas = canvasSnap(canvasSnaps.get(id), !!canvasOffline.get(id)?.size, canvasSlow.get(id)?.values() ?? [])
+      return footerSnap(own, canvas) as Snap
     },
     () => SAVED,
   )
