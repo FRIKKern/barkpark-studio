@@ -3,7 +3,7 @@ import {BACKEND_POLL, closeAndSettle, signInIfAsked, target} from '../rig/target
 import {schemaHasField} from '../rig/schema'
 
 // J33 array options, as Sanity's, on fieldTypes.steps (fixtures/barkpark-schema/fieldTypes.json):
-// disableActions ['remove', 'duplicate'] leaves the item menu Copy and the two inserts; sortable: false
+// disableActions ['remove', 'duplicate'] leaves the item menu Copy, the two inserts and the two pastes; sortable: false
 // draws no drag handle; modal {type: 'popover'} opens the item in a popover under its row, and Escape
 // closes it with focus back on the row. Looking writes nothing. A dataset whose fieldTypes has no
 // steps yet (the CI pool until reseeded with --schemas) skips: its form has no such field.
@@ -27,7 +27,7 @@ test('J33 array options: disableActions and sortable: false shape the rows; a po
   await expect(rows).toHaveCount(2)
   await expect(rows.locator('.drag-handle')).toHaveCount(0)
   await page.locator('[id=\'steps[_key=="st1"]-menuButton\']').click()
-  await expect(page.getByRole('menuitem')).toHaveText(['Copy', 'Add item before', 'Add item after'])
+  await expect(page.getByRole('menuitem')).toHaveText(['Copy', 'Add item before', 'Add item after', 'Paste item before', 'Paste item after'])
   await page.keyboard.press('Escape')
 
   const row = rows.first().locator('.array-item-preview')
