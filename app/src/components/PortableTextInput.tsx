@@ -46,6 +46,8 @@ import {DocIdContext} from './doc-ids'
 import {onKeyedMiss, whenSaved} from '../lib/edits'
 import {reportSelection, usePresences} from '../lib/presence'
 import {usePersonNamer} from '../lib/person'
+import {blockPeople} from '../lib/presence-people'
+import {AvatarStack} from './Presence'
 import {MenuPopover} from './FocusScopes'
 import {PtCommentValue, PtInlineComments, type PtCommentBridge} from './PtInlineComments'
 import {BlockIcon, TableIcon, BoldIcon, ChevronDown, CodeIcon, EditIcon, Ellipsis, InlineIcon, ItalicIcon, LinkIcon, OlistIcon, StrikeIcon, Trash, UlistIcon, UnderlineIcon} from './icons'
@@ -397,25 +399,33 @@ const spanKeys = (p: RemotePatch) => p.path.flatMap((s) => (typeof s === 'string
  * presence colour with a dot on top (their name on hover), their selection tinted. From their
  * presence in this field, so a caret goes when its editor leaves the field. Drawn on a layer
  * over the text, never in it (task-5318637e9d1cfc7e): as range decorations they split the text
- * a caret sat in, and this editor's own selection there fell to the block's start.
+ * a caret sat in, and this editor's own selection there fell to the block's start. On the same
+ * layer, as Sanity's text block (J07): the people in a block, an avatar stack at its right edge.
  */
 function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
   const docId = useContext(DocIdContext)
   const nameOf = usePersonNamer()
-  const here = usePresences()
-    .filter((p) => p.documentId === docId && p.field === id && p.selection)
-    .map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
+  const present = usePresences().filter((p) => p.documentId === docId && p.field === id && p.selection)
+  const here = present.map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
   const key = JSON.stringify(here.map((p) => [p.sessionId, p.color, p.name, p.selection]))
   // The value only while another editor's caret is here: text moving under a caret moves it.
   const anyone = here.length > 0
   const value = useEditorSelector(useEditor(), (s) => (anyone ? s.context.value : undefined))
   const layer = useRef<HTMLDivElement>(null)
   const [marks, setMarks] = useState<CaretMark[]>([])
+  // Each block's top in the layer, for the people in it (lib/presence-people.ts blockPeople).
+  const [tops, setTops] = useState<Record<string, number>>({})
+  const blocks = blockPeople(value, present)
   useLayoutEffect(() => {
     const box = layer.current?.parentElement
     const text = document.getElementById(id)
-    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m))
+    if (!anyone || !box || !text) {
+      setMarks((m) => (m.length ? [] : m))
+      setTops((t) => (Object.keys(t).length ? {} : t))
+      return
+    }
     const carets = remoteCarets(value, here)
+    const keys = blockPeople(value, here).map((b) => b.blockId)
     let frame = 0
     const draw = () => {
       cancelAnimationFrame(frame)
@@ -426,6 +436,8 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
         Object.assign(layer.current!.style, {left: `${t.left - b.left}px`, top: `${t.top - b.top}px`, width: `${t.width}px`, height: `${t.height}px`})
         const next = caretMarks(text, carets)
         setMarks((m) => (JSON.stringify(m) === JSON.stringify(next) ? m : next))
+        const at = blockTops(text, keys)
+        setTops((was) => (JSON.stringify(was) === JSON.stringify(at) ? was : at))
       })
     }
     draw()
@@ -451,9 +463,30 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
             )}
           </Fragment>
         ))}
+        {blocks.map(({blockId, people}) =>
+          tops[blockId] === undefined ? null : (
+            <span key={blockId} className="pt-block-presence" style={{top: tops[blockId]}} data-testid={`pt-block-presence-${blockId}`}>
+              <AvatarStack people={people} />
+            </span>
+          ),
+        )}
       </div>
     </>
   )
+}
+
+/** Each drawn block's top in the layer's box (the text's, as it is scrolled); a block not drawn has none. */
+function blockTops(text: HTMLElement, keys: string[]): Record<string, number> {
+  const at = text.getBoundingClientRect().top
+  const out: Record<string, number> = {}
+  for (const key of keys) {
+    // The block's own element, or its first span's, up to the block (the editor marks both with their path).
+    const prefix = `[_key=="${key}"]`
+    const el = [...text.querySelectorAll('[data-pt-path]')].find((e) => e.getAttribute('data-pt-path')!.startsWith(prefix))
+    const block = el?.closest('.pt-block') ?? el
+    if (block) out[key] = Math.round(block.getBoundingClientRect().top - at)
+  }
+  return out
 }
 
 type Box = {x: number; y: number; w: number; h: number}

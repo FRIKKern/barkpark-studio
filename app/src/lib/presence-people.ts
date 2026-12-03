@@ -35,3 +35,18 @@ export function stack<T>(items: T[], max: number): {hidden: number; shown: T[]} 
   const hidden = items.length > max ? items.length - (max - 1) : 0
   return hidden > 1 ? {hidden, shown: items.slice(hidden)} : {hidden: 0, shown: items}
 }
+
+/**
+ * J07 in a Portable Text field, as Sanity's text block: the people whose caret (their
+ * selection's head, lib/pt-value.ts caretOf) is in each block, in the value's order, to be
+ * drawn at that block's right edge. No selection, or a block this editor does not have: none.
+ */
+export function blockPeople<P extends {selection?: {head: {blockId: string}} | null}>(value: unknown, sessions: P[]): {blockId: string; people: P[]}[] {
+  const keys = new Set(Array.isArray(value) ? value.flatMap((b) => (typeof b?._key === 'string' ? [b._key as string] : [])) : [])
+  const at = new Map<string, P[]>()
+  for (const s of sessions) {
+    const key = s.selection?.head?.blockId
+    if (key && keys.has(key)) at.set(key, [...(at.get(key) ?? []), s])
+  }
+  return [...keys].flatMap((blockId) => (at.has(blockId) ? [{blockId, people: at.get(blockId)!}] : []))
+}
