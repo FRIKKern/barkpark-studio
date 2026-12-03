@@ -181,3 +181,18 @@ export function readersMayComment(schema: {readerWrites?: unknown; reader_writes
   const rule = (schema?.readerWrites ?? schema?.reader_writes) as {create?: unknown; patchFields?: unknown} | undefined
   return rule?.create === true && Array.isArray(rule.patchFields) && rule.patchFields.includes('state')
 }
+
+/**
+ * Mod+Alt+M, as other editors' "add comment": the offer's button without the mouse. True when
+ * the key press is Ctrl or Cmd with Alt and M (by its place on the keyboard: Alt changes the
+ * letter on a Mac), pressed inside `el`, while an offer is there that may start a comment.
+ * Shared by the canvas body (InlineComments) and Portable Text fields (PtInlineComments).
+ */
+export function startsInlineComment(
+  e: {code: string; altKey: boolean; metaKey: boolean; ctrlKey: boolean; target: unknown},
+  el: {contains(node: never): boolean} | null | undefined,
+  offer: {overlap: boolean} | null | undefined,
+): boolean {
+  if (e.code !== 'KeyM' || !e.altKey || !(e.metaKey || e.ctrlKey)) return false
+  return !!el && e.target != null && el.contains(e.target as never) && !!offer && !offer.overlap
+}

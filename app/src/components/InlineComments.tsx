@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {CommentsContext, Composer, newId} from './Comments'
 import {moveCommentSelections, postComment, readerCommentsQuery} from '../lib/comments'
-import {commentRangesOf, rangeMoves, type CommentSelection, type Point} from '../lib/comment-threads'
+import {commentRangesOf, rangeMoves, startsInlineComment, type CommentSelection, type Point} from '../lib/comment-threads'
 import {useCanWrite} from '../lib/session'
 import {useT} from '../lib/i18n'
 import {AddComment} from './icons'
@@ -132,12 +132,27 @@ export function InlineComments({canvas, field, title}: {canvas: HTMLElement | nu
     return () => removeEventListener('scroll', place, true)
   }, [el, !!offer])
 
-  if (!el || !api || !mayComment) return null
   const start = () => {
     if (!offer || offer.overlap) return
     setDraft({selection: offer.selection, text: getSelection()?.toString() ?? '', box: offer.box})
     setOffer(null)
   }
+  // Mod+Alt+M on a selection in the body starts a comment there, as in a Portable Text field.
+  // In the capture phase: before the canvas takes the key. Only where the offer would show.
+  const keyed = useRef({offer: null as typeof offer, start})
+  keyed.current = {offer: api && mayComment ? offer : null, start}
+  useEffect(() => {
+    if (!el) return
+    const key = (e: KeyboardEvent) => {
+      if (!startsInlineComment(e, el, keyed.current.offer)) return
+      e.preventDefault()
+      keyed.current.start()
+    }
+    document.addEventListener('keydown', key, true)
+    return () => document.removeEventListener('keydown', key, true)
+  }, [el])
+
+  if (!el || !api || !mayComment) return null
   return <CommentOffer field={field} title={title} offer={offer} draft={draft} selection={() => draft?.selection} onStart={start} onDone={() => setDraft(null)} />
 }
 
@@ -175,6 +190,7 @@ export function CommentOffer({field, title, offer, draft, selection, onStart, on
           className="inline-comment-add"
           aria-disabled={offer.overlap || undefined}
           title={offer.overlap ? t('Comments cannot overlap') : undefined}
+          aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
           // Sanity's: 8 px under the selection, 24 px left of its start.
           style={{top: offer.box.bottom + 8, left: Math.max(8, Math.min(offer.box.left - 24, innerWidth - 128))}}
           // Keeps the selection: a press elsewhere would collapse it.
