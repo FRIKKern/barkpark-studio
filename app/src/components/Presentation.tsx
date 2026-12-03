@@ -6,9 +6,9 @@ import {toast} from './Toasts'
 import {intlTag, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {useNow, useZone} from '../lib/now'
 import {linkExpiry} from '../lib/share-expiry'
-import {deskQuery, docQuery, listQuery, previewTitle, schemaOf, schemasQuery} from '../lib/data'
+import {deskQuery, docQuery, mainDocumentQuery, previewTitle, schemaOf, schemasQuery} from '../lib/data'
 import type {Pane} from '../lib/panes'
-import type {MainDocument} from '../lib/plugins'
+import {mainDocumentRead, matchRoute, type MainDocument} from '../lib/presentation-routes'
 import {Close, Desktop, Ellipsis, LaunchIcon, Mobile, RefreshIcon, Search, Share, WarningOutline} from './icons'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {InPresentationContext, PaneHrefContext} from './PaneLink'
@@ -97,15 +97,6 @@ function reduce(s: State, a: Action): State {
 }
 
 type PageDoc = {_id: string; _type: string}
-
-/** J61: the page's main document, from the config's routes (`/posts/:slug` → the post whose slug is that). */
-export function matchRoute(routes: MainDocument[], path: string): {route: MainDocument; value: string} | undefined {
-  for (const route of routes) {
-    const re = new RegExp(`^${route.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z_]+/, '([^/]+)')}/?$`)
-    const m = re.exec(path)
-    if (m) return {route, value: decodeURIComponent(m[1] ?? '')}
-  }
-}
 
 /**
  * The page's state lives in the URL, like Sanity's: `?preview=` is the site's path and
@@ -215,11 +206,14 @@ export function Presentation({previewUrl, preview = '/', panes, at, mainDocument
     keepPane.current = null
     const hit = matchRoute(mainDocuments, path.split('?')[0]!)
     let pane: string | undefined
-    if (hit) {
-      const id = hit.route.field
-        ? (await qc.fetchQuery(listQuery(hit.route.type, 'updated', 1, {[hit.route.field]: {eq: hit.value}})).catch(() => undefined))?.docs[0]?._publishedId
-        : (await qc.fetchQuery(docQuery(hit.route.type, hit.value)).catch(() => undefined))?._publishedId
-      if (id) pane = `${hit.route.type};${id}`
+    // Every route param counts (lib/presentation-routes.ts): a field or slug's `current`, or Sanity's GROQ filter.
+    const read = hit && mainDocumentRead(hit)
+    if (read) {
+      const found =
+        read.kind === 'id'
+          ? await qc.fetchQuery(docQuery(read.type, read.id)).then((d) => d && {type: read.type, id: d._publishedId}, () => undefined)
+          : await qc.fetchQuery(mainDocumentQuery(read.query, read.params)).catch(() => undefined)
+      if (found) pane = `${found.type};${found.id}`
     }
     setMissing(hit && !pane ? path : null)
     // As Sanity's: a page no route claims keeps the panel as it is.

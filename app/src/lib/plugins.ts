@@ -6,6 +6,7 @@ import type {IncomingInput} from './incoming-refs'
 import type {DashboardConfig} from './dashboard'
 import {conditionKey, type FieldConditions} from './conditions.ts'
 import type {LocationsResult} from './location-banner'
+import type {MainDocument} from './presentation-routes'
 
 // J65, the plugin surface, after Sanity's: a studio config names extra tools,
 // custom field inputs, document actions, document badges and a preview URL.
@@ -138,8 +139,8 @@ export type Template = {id: string; title: string; schemaType: string} & (
   | {parameters: string[]; value: (params: Record<string, string>) => Record<string, unknown>}
 )
 
-/** A site route's main document: `/posts/:slug` with `field: 'slug'`, or `/authors/:id` (the id). */
-export type MainDocument = {route: string; type: string; field?: string}
+/** A site route's main document: `/posts/:slug` with `field: 'slug'`, `/authors/:id` (the id), or Sanity's `filter` (lib/presentation-routes.ts). */
+export type {MainDocument}
 
 export const defineStudio = (config: StudioConfig) => config
 

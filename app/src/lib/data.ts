@@ -18,6 +18,8 @@ import {METADATA_TYPE, translatedFields, type TranslationConfig} from './transla
 import {excluded, memberPreviewRefs, parseTextQuery, refBoost, textScore, tieLength} from './text-search'
 import {compareBy, parseOrder, valueCompare} from './search-order'
 import {groqKeepPath, isGroqFilter, referencingPath, refFilterParams, type RefFilter} from './ref-filter'
+import {mainDocumentOf} from './presentation-routes'
+import {groqPath} from './vision-groq'
 import {draftsPaths, parseIncoming, relatedPath, shadowable, unshadowed, type IncomingDecl, type Related} from './incoming-refs'
 
 // Every read the studio does. Server functions: on the server they call Barkpark
@@ -687,6 +689,13 @@ const fetchDocAnyType = createServerFn({method: 'GET'})
   })
 export const anyDocQuery = (id: string) =>
   queryOptions({queryKey: ['doc-any', id], staleTime: 30_000, queryFn: async () => (await fetchDocAnyType({data: {id}})) as unknown as (Doc & {preview?: {description?: string}}) | null})
+
+/** J61: a page's main document by a route's GROQ read (lib/presentation-routes.ts), as the reference filter reads: raw, a draft as its document. */
+const fetchMainDocument = createServerFn({method: 'GET'})
+  .validator((d: {query: string; params: Record<string, unknown>}) => d)
+  .handler(async ({data}) => (mainDocumentOf((await bpJson<{result: unknown}>(groqPath(dataset(), 'v2025-02-19', data.query, data.params, 'raw'))).result) ?? null) as Json)
+export const mainDocumentQuery = (query: string, params: Record<string, unknown>) =>
+  queryOptions({queryKey: ['main-document', query, params], queryFn: async () => (await fetchMainDocument({data: {query, params}})) as {type: string; id: string} | null})
 
 /**
  * A document a preview path crosses, as loaded: a typed read (`docQuery`, kept live)
