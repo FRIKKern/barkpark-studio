@@ -19,6 +19,7 @@ import {DialogBox, MenuPopover} from './FocusScopes'
 import {Add, ChevronDown, ChevronLeft, ChevronRight, Close, Copy, DocumentIcon, Ellipsis, ErrorOutline, HelpCircle, LockIcon, PlayIcon, Search, StopIcon, Trash, UnpublishIcon, Users} from './icons'
 import {toast} from './Toasts'
 import {announce} from '../lib/announce'
+import {onTabListKey} from '../lib/tablist'
 
 // J37, Vision: Sanity's layout (dataset, perspective and the query URL with Copy on top,
 // the query on the left, the result as a folding JSON tree on the right, timings and
@@ -581,9 +582,9 @@ function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'p
         <Search />
         <input className="input" type="search" placeholder={t('Search queries')} aria-label={t('Search queries')} value={search} onChange={(e) => setSearch(e.target.value)} />
       </label>
-      <div className="view-tabs vision-saved-filter" role="tablist" aria-label={t('Saved queries')}>
+      <div className="view-tabs vision-saved-filter" role="tablist" aria-label={t('Saved queries')} onKeyDown={onTabListKey}>
         {(['all', 'personal', 'team'] as const).map((f) => (
-          <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>
+          <button key={f} type="button" role="tab" aria-selected={filter === f} tabIndex={filter === f ? 0 : -1} onClick={() => setFilter(f)}>
             {t(f === 'all' ? 'All' : f === 'personal' ? 'Personal' : 'Shared')}
           </button>
         ))}
