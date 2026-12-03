@@ -11,6 +11,8 @@ import {focusFirstField} from '../lib/focus'
 import {useFocusScope} from '../lib/focus-scope'
 import {ArrowLeft, Clock, Close, Controls, Search as SearchIcon} from './icons'
 import {DocPreview} from './Preview'
+import {useScopedHref} from './PaneLink'
+import {linkPress, structureHref} from '../lib/link-click'
 import {allFields, BUILTINS, filterLabel, isComplete, labelText, toRefFilter, type FilterField, type SearchFilter} from '../lib/search-filters'
 import {loadSearchFilters, SearchFilters, SearchOrdering} from './Panels'
 import {typesLabel, type SearchSort} from './search-labels'
@@ -227,13 +229,16 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
   }
   // Steady for the memoized rows (ResultRow): a keystroke re-renders the rows whose doc changed.
   const hover = useCallback((i: number) => ((byPointer.current = true), setActive(i)), [])
-  const opener = useRef<(d: Doc) => void>(() => {})
-  const open = useCallback((d: Doc) => opener.current(d), [])
-  const openDoc = (d: Doc | undefined) => {
+  const opener = useRef<(d: Doc, here: boolean) => void>(() => {})
+  const open = useCallback((d: Doc, here: boolean) => opener.current(d, here), [])
+  // `here` false: the browser opens the result in a new tab (Mod-click, middle click);
+  // the search is still remembered, and the dialog stays open, as Sanity's.
+  const openDoc = (d: Doc | undefined, here = true) => {
     if (!d || !settled) return
     remember(addRecent(recent, {query, types, filters: strip(filters)}))
+    if (!here) return
     onClose(false)
-    void navigate({href: `/structure/${d._type};${encodeURIComponent(d._publishedId)}`})
+    void navigate({href: structureHref(d)})
     focusFirstField(d._publishedId)
   }
   // A recent search comes back whole (query, types, filters) and moves to the top.
@@ -368,12 +373,30 @@ const ROWS_STEP = 40
 /**
  * One result row, memoized: typing re-rendered every row's preview on each key (up to 200 of
  * them), about half of global search's script time per key at 4x CPU (task-69da2b03bcdba09f).
+ * A link to its document, as Sanity's: a plain press opens it here, Mod-click or the middle
+ * button opens a new tab and the search stays open, and the context menu offers the link.
  */
-const ResultRow = memo(function ResultRow({doc, index, listId, selected, badge, onHover, onOpen}: {doc: Doc; index: number; listId: string; selected: boolean; badge?: string; onHover: (i: number) => void; onOpen: (d: Doc) => void}) {
+const ResultRow = memo(function ResultRow({doc, index, listId, selected, badge, onHover, onOpen}: {doc: Doc; index: number; listId: string; selected: boolean; badge?: string; onHover: (i: number) => void; onOpen: (d: Doc, here: boolean) => void}) {
+  const scoped = useScopedHref()
   return (
-    <div id={`${listId}-${index}`} role="option" aria-selected={selected} onMouseEnter={() => onHover(index)} onMouseDown={(e) => (e.preventDefault(), onOpen(doc))}>
+    <a
+      id={`${listId}-${index}`}
+      role="option"
+      aria-selected={selected}
+      href={scoped(structureHref(doc))}
+      tabIndex={-1}
+      onMouseEnter={() => onHover(index)}
+      // Any button: the caret stays in the input.
+      onMouseDown={(e) => {
+        e.preventDefault()
+        const press = linkPress(e)
+        if (press !== 'none') onOpen(doc, press === 'here')
+      }}
+      // A plain click is ours (opened on the press, or waiting for the results): never a page load.
+      onClick={(e) => linkPress(e) === 'here' && e.preventDefault()}
+    >
       <DocPreview doc={doc} selected={false} badge={badge} />
-    </div>
+    </a>
   )
 }, (a, b) =>
   // Each typed prefix's results are new objects for the same docs: the same revision is the same row.
