@@ -167,7 +167,8 @@ test('J17: a doc that refers only from its body (an internal link) is used in, a
   if (index) {
     const from = await index
     expect(from, `${bpDataset()}'s link index is stale (written before its schema): reset the lane with \`node run.mjs reset\``).toEqual(expect.arrayContaining(['post-11', 'post-13']))
-    referring = new Set(from).size
+    // Documents, not links: a draft and its published version are one (lib/referrers.ts).
+    referring = new Set(from.map((f) => f.replace(/^drafts\./, '')).filter((f) => f !== 'author-ada')).size
   }
   await expect(t.field(page, 'name')).toHaveValue('Ada Lovelace', {timeout: 15_000})
   const menu = t.name === 'sanity' ? page.locator('[data-testid="document-pane"] [data-testid="pane-context-menu-button"]').first() : page.getByRole('button', {name: 'Show document actions'})

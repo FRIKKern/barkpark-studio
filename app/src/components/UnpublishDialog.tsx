@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react'
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query'
 import {backlinksQuery, disconnectReferences, ensureBacklinks, previewTitle, schemaOf, schemasQuery, type Doc} from '../lib/data'
 import {reasonOf} from '../lib/edits'
+import {referrersOf} from '../lib/referrers'
 import {DialogBox} from './FocusScopes'
 import {UsedInList} from './DeleteDialog'
 import {Close} from './icons'
@@ -42,7 +43,7 @@ export function UnpublishDialog({docs, run, onClose}: {docs: Doc[]; run: () => P
   const checking = lookups.some((q) => q.isPending || (q.isFetching && !q.data) || q.fetchStatus === 'paused')
   const offline = lookups.some((q) => q.fetchStatus === 'paused')
   const failed = lookups.some((q) => q.isError && !q.isFetching)
-  const used = docs.map((d, i) => ({doc: d, refs: lookups[i]?.data ?? []})).filter((u) => u.refs.length > 0)
+  const used = docs.map((d, i) => ({doc: d, refs: referrersOf(lookups[i]?.data, d._publishedId)})).filter((u) => u.refs.length > 0)
   const many = docs.length > 1
   const title = (d: Doc) => previewTitle(d, schemaOf(schemas, d._type), t)
   const go = async (disconnect: boolean) => {

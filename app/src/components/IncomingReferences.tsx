@@ -2,6 +2,7 @@ import {useQueries, useQuery} from '@tanstack/react-query'
 import {backlinksQuery, docQuery, publishedQuery, referringTypes, schemasQuery, type Backlink, type Doc} from '../lib/data'
 import {useLive} from '../lib/live'
 import {refersTo} from '../lib/refers-to'
+import {referrersOf} from '../lib/referrers'
 import {useT} from '../lib/i18n'
 import {openAfter, type Pane} from '../lib/panes'
 import {Close as CloseIcon} from './icons'
@@ -24,8 +25,7 @@ export function IncomingReferences({id, panes, index, onClose}: {id: string; pan
   useLive([], here?.kind === 'doc' ? referringTypes(schemas, here.type) : [])
   const {data: links, isPending, error, refetch} = useQuery({...backlinksQuery(id), refetchOnMount: 'always'})
   // One row per referring doc (a draft and its published version are one doc; several fields one row).
-  const seen = new Set<string>()
-  const rows = (links ?? []).map((l) => ({...l, from_doc_id: l.from_doc_id.replace(/^drafts\./, '')})).filter((l) => l.from_doc_id !== id && !seen.has(l.from_doc_id) && seen.add(l.from_doc_id))
+  const rows = referrersOf(links, id)
   const primed = usePrimed(rows.map((r) => ({types: [r.type], id: r.from_doc_id})))
   const docs = useQueries({queries: rows.map((r) => ({...docQuery(r.type, r.from_doc_id), enabled: primed(r.from_doc_id)}))})
   // A draft that points away while its published version still points here still refers
