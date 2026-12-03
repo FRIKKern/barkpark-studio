@@ -3,6 +3,7 @@ import {useEffect, useRef, useState, type KeyboardEvent, type ReactNode} from 'r
 import {DialogBox} from './FocusScopes'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {restoreRevision, timeline, useTimeline, type HistoryEntry} from '../lib/history'
+import {historyView} from '../lib/history-state'
 import {applyServer, reasonOf} from '../lib/edits'
 import type {Doc} from '../lib/data'
 import {Add, ChevronDown, ChevronLeft, Close as CloseIcon, EditIcon, InfoOutline, PublishIcon, RestoreIcon, Trash, Undo, UnpublishIcon} from './icons'
@@ -40,7 +41,7 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
   // read landed (a click opened v3 for v4). List only rows read since the panel opened.
   const [opened] = useState(Date.now)
   const history = useTimeline(type, id, {live: true})
-  const {error, dataUpdatedAt, revisions} = history
+  const {error, dataUpdatedAt, revisions, isPending} = history
   // Sanity's timeline loads older history as you reach its end.
   const end = useRef<HTMLLIElement>(null)
   useEffect(() => {
@@ -49,7 +50,10 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
     seen.observe(end.current)
     return () => seen.disconnect()
   })
-  const entries = revisions && dataUpdatedAt >= opened ? timeline(revisions) : []
+  const fresh = !!revisions && dataUpdatedAt >= opened
+  const entries = fresh && revisions ? timeline(revisions) : []
+  // A spinner row until the rows arrive, an error with Retry when the read fails (F9).
+  const view = historyView({isPending, error, entries: entries.length, fresh})
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   return (
     <aside className="inspector history" aria-label={t('History')}>
@@ -76,10 +80,18 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
       <div role="tabpanel" aria-label={tab === 'review' ? t('Review changes') : t('History')}>
       {tab === 'review' ? review : <>
       {/* Plain words; the server's own (a status) only in development, as the panes do. */}
-      {error && (
+      {view === 'error' && (
         <p role="alert">
           {t('Could not load the history.')}
-          {import.meta.env.DEV && <span className="muted"> {error instanceof Error ? error.message : String(error)}</span>}
+          {import.meta.env.DEV && <span className="muted"> {error instanceof Error ? error.message : String(error)}</span>}{' '}
+          <button type="button" className="btn" disabled={history.isFetching} onClick={history.refetch}>
+            {t('Retry')}
+          </button>
+        </p>
+      )}
+      {view === 'loading' && (
+        <p className="muted" role="status">
+          {t('Loading history…')}
         </p>
       )}
       {/* A list of buttons, the shown revision aria-current: a listbox of options holding
@@ -106,7 +118,7 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
             ...(open ? (e.children ?? []).map((c) => <Row key={c.revision.id} e={c} child selected={c.revision.id === selected} onPick={() => onPick(c)} />) : []),
           ]
         })}
-        {history.hasMore && (
+        {history.hasMore && entries.length > 0 && (
           // A list item still (a role on the li made axe's list rule fail): the status is inside it.
           <li ref={end} className="history-more muted">
             <span role="status">{t('Loading history…')}</span>
