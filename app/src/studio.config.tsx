@@ -50,6 +50,8 @@ export default defineStudio({
       {type: 'tasks'},
       {type: 'scheduled'},
       {type: 'documentList', title: 'Latest posts', types: ['post'], order: '_createdAt desc', limit: 5, createNew: true},
+      // Sanity's list of its own GROQ query, with its $params.
+      {type: 'documentList', title: 'Featured posts', query: '*[_type == "post" && featured == $featured] | order(_updatedAt desc)', params: {featured: true}, limit: 5},
       {type: 'members'},
       {name: 'house-style', title: 'House style', component: HouseStyle, layout: {width: 'small'}},
     ],

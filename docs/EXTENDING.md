@@ -59,7 +59,9 @@ dashboard: {
 
 `documentList` is Sanity's widget: `types` (all the desk's when left out), `order` (GROQ's,
 default `_createdAt desc`), `limit` (default 10, at most 25), `createNew` (a "Create new"
-button when there is one type; off for a read-only seat), `createButtonText`. A custom widget
+button when there is one type; off for a read-only seat), `createButtonText`, and `query`
+with its `params` (`'*[_type == "post" && featured == $featured]'`, `{featured: true}`): the
+rows are what the query reads, in its order, of the desk's document types. A custom widget
 is `{name, component, title?, layout}`: any React component, drawn in a card. Every widget
 takes `title` and `layout: {width: 'small' | 'medium' | 'large' | 'full'}` (1, 2, 3 columns
 or the row; one column on a phone); `{type: 'projectInfo'}` names the workspace, project and
