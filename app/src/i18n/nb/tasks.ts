@@ -23,6 +23,7 @@ export default {
   'Done': 'Ferdig',
   'To Do': 'Å gjøre',
   'No tasks': 'Ingen oppgaver',
+  'Could not load tasks.': 'Kunne ikke laste oppgavene.',
   'Delete task': 'Slett oppgave',
   'Activity': 'Aktivitet',
   'created this task': 'opprettet denne oppgaven',

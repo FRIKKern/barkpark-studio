@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {deleteTask, tasksQuery, updateTask, type Task, type TaskState} from '../lib/tasks'
 import {boxSaves, boxShows, duplicateOf} from '../lib/task-activity'
+import {listState} from '../lib/task-list-state'
 import {showTasks, useActiveDocument, useTasksView, type TasksTab} from '../lib/tasks-ui'
 import {meQuery, useCanWrite} from '../lib/session'
 import {intlTag, useLocale, useT} from '../lib/i18n'
@@ -73,12 +74,15 @@ function TaskList({tab}: {tab: TasksTab}) {
   const me = useQuery(meQuery).data?.email ?? null
   const active = useActiveDocument()
   const {canWrite, createReason} = useCanWrite()
-  const {data: tasks = [], isPending} = useQuery(tasksQuery)
+  const q = useQuery(tasksQuery)
+  const tasks = q.data ?? []
   // A draft is not a task yet: it is under the create form's Draft menu (TaskCreate.tsx).
   const shown = tasks.filter((x) => x.state !== 'draft').filter((x) => (tab === 'assigned' ? !!me && x.assignee === me : tab === 'subscribed' ? !!me && (x.subscribers ?? []).includes(me) : !!active && x.target?._ref === active.id))
   const open = shown.filter((x) => x.state !== 'done')
   const done = shown.filter((x) => x.state === 'done')
   const order = [...open, ...done].map((x) => x._id)
+  // A failed read is an error with Retry, never "no tasks" (F9; lib/task-list-state.ts).
+  const view = listState({isPending: q.isPending, isError: q.isError, shown: shown.length})
   const primed = usePrimed(shown.flatMap((x) => (x.target ? [{types: null, id: x.target._ref}] : [])))
   const [heading, text] = tab === 'document' && !active ? ['Open a document to see its task', 'Tasks on your active document will be shown here.'] : EMPTY[tab]
   return (
@@ -98,9 +102,11 @@ function TaskList({tab}: {tab: TasksTab}) {
         ))}
       </div>
       <div className="tasks-body">
-        {isPending ? (
+        {view === 'error' ? (
+          <TasksError retrying={q.isFetching} onRetry={() => void q.refetch()} />
+        ) : view === 'loading' ? (
           <p className="muted">{t('Loading…')}</p>
-        ) : shown.length === 0 ? (
+        ) : view === 'empty' ? (
           <div className="tasks-empty">
             <h3>{t(heading)}</h3>
             <p>{t(text)}</p>
@@ -138,6 +144,19 @@ function TaskList({tab}: {tab: TasksTab}) {
         )}
       </div>
     </>
+  )
+}
+
+/** The tasks could not be read: say so, with Retry, in place of the list or the empty state. */
+function TasksError({retrying, onRetry}: {retrying: boolean; onRetry: () => void}) {
+  const t = useT()
+  return (
+    <p className="tasks-error" role="alert">
+      {t('Could not load tasks.')}{' '}
+      <button type="button" className="btn" disabled={retrying} onClick={onRetry}>
+        {t('Retry')}
+      </button>
+    </p>
   )
 }
 
@@ -227,8 +246,9 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
   const qc = useQueryClient()
   const ids = useId()
   const {canWrite} = useCanWrite()
-  const {data: tasks, isPending} = useQuery(tasksQuery)
-  const task = tasks?.find((x) => x._id === id)
+  const q = useQuery(tasksQuery)
+  const task = q.data?.find((x) => x._id === id)
+  const view = listState({isPending: q.isPending, isError: q.isError, shown: task ? 1 : 0})
   // Shown and then gone: someone deleted it while it was open here.
   const seen = useRef<string>(undefined)
   if (task) seen.current = id
@@ -360,9 +380,9 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
         </div>
       </Header>
       <div className="tasks-body task-form">
-        {isPending && <p className="muted">{t('Loading…')}</p>}
-        {!isPending &&
-          !task &&
+        {view === 'loading' && <p className="muted">{t('Loading…')}</p>}
+        {view === 'error' && <TasksError retrying={q.isFetching} onRetry={() => void q.refetch()} />}
+        {view === 'empty' &&
           (seen.current === id ? (
             <div className="task-gone" role="status">
               <p>{t('This task has been deleted')}</p>
