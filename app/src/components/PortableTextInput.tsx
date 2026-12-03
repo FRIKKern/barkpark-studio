@@ -10,6 +10,7 @@ import {
   useEditor,
   useEditorSelector,
   type EditorEmittedEvent,
+  type InvalidValueResolution,
   type PortableTextBlock,
   type RegistrableNode,
 } from '@portabletext/editor'
@@ -35,6 +36,8 @@ import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches,
 import {parsePatch} from '@sanity/diff-match-patch'
 import {applyText} from '../lib/merge'
 import {mergeBlock} from '../lib/pt-keep'
+import {applyFix} from '../lib/pt-fix'
+import {PtInvalidCard} from './BrokenValues'
 import {BlockObjectDialog, type BlockObjectRequest} from './BlockObjectDialog'
 import {CodeCard, codeCardLine} from './CodeCard'
 import type {CodeOptions} from '../lib/code-input'
@@ -278,11 +281,15 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
   const tables = useMemo(() => tablesIn(field, stored).on, [field, stored])
   const nodes = useMemo(() => [textBlock, decorators, annotations, ...objectNodes(schema, (kind, name) => objectTitle(field, kind, name, schemas), tables, (name) => codeBlockOptions(field, name))], [schema, field, schemas, tables])
   const [objectEdit, setObjectEdit] = useState<ObjectEdit | null>(null)
-  // A value the editor can't read: it stays read-only and nothing is saved from it.
-  const [invalid, setInvalid] = useState(false)
+  // A value the editor can't read: it stays read-only and nothing is saved from it. With the
+  // editor's resolution, Sanity's card offers its fix (lib/pt-fix.ts) or Ignore; the fixed value
+  // comes back as another value and remounts the editor (PortableTextInput).
+  const [invalid, setInvalid] = useState<{resolution: InvalidValueResolution | null} | null>(null)
+  const [ignored, setIgnored] = useState(false)
+  const fixed = useMemo(() => (invalid?.resolution ? applyFix(stored, invalid.resolution.patches) : null), [invalid, stored])
   // The toolbar waits for the editor to have read the value (its 'ready').
   const [ready, setReady] = useState(false)
-  const locked = readOnly || invalid
+  const locked = readOnly || !!invalid
   // Writes one path of the doc (lib/edits.ts): none in a dialog, where the whole value goes back.
   const editPath = useContext(EditPathContext)
   const openers = useMemo(() => new Map<string, () => void>(), [])
@@ -318,9 +325,11 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
         <NodePlugin nodes={nodes} />
         {tables && <PtTablePlugin />}
         {!locked && <SanityPlugins field={field} stored={stored} />}
-        <Saver id={id} tables={tables} stored={stored} incoming={value} onChange={invalid ? () => {} : onChange} editPath={invalid ? null : editPath} onInvalid={() => setInvalid(true)} onReady={() => setReady(true)} mine={mine} focused={focused} onBlur={onBlur} />
+        <Saver id={id} tables={tables} stored={stored} incoming={value} onChange={invalid ? () => {} : onChange} editPath={invalid ? null : editPath} onInvalid={(resolution) => setInvalid({resolution})} onReady={() => setReady(true)} mine={mine} focused={focused} onBlur={onBlur} />
         <PtCommentValue bridge={comments} ready={ready} />
-        {invalid && (
+        {invalid?.resolution && !ignored ? (
+          <PtInvalidCard resolution={invalid.resolution} onIgnore={() => setIgnored(true)} onFix={fixed === null || readOnly ? null : () => onChange(fixed)} />
+        ) : invalid && (
           <p className="pt-note" role="status">
             {t('This text holds content the editor cannot read. It is shown read-only and kept as it is.')}
           </p>
@@ -493,7 +502,7 @@ const Text = memo(function Text({id, oneLine}: {id: string; oneLine: boolean}) {
 })
 
 /** Saves an edit as the merged value; nothing at all when the merge equals what is stored. */
-function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onReady, mine, focused, onBlur}: Shared & {id: string; tables: boolean; stored: PtBlock[]; incoming: unknown; onChange: (v: unknown) => void; editPath: ((path: string, value: unknown) => void) | null; onInvalid: () => void; onReady: () => void}) {
+function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onReady, mine, focused, onBlur}: Shared & {id: string; tables: boolean; stored: PtBlock[]; incoming: unknown; onChange: (v: unknown) => void; editPath: ((path: string, value: unknown) => void) | null; onInvalid: (resolution: InvalidValueResolution | null) => void; onReady: () => void}) {
   const editor = useEditor()
   const docId = useContext(DocIdContext)
   const qc = useQueryClient()
@@ -542,7 +551,7 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     // D11: this editor's caret goes out with its presence, for the others' text.
     if (event.type === 'selection' && focused.current && docId) reportSelection(docId, caretOf(event.selection))
     if (event.type === 'selection') (window as {__ptCarets?: unknown[]}).__ptCarets?.push(event.selection) // e2e probe: the caret as the editor has it
-    if (event.type === 'invalid value') return onInvalid()
+    if (event.type === 'invalid value') return onInvalid(event.resolution)
     // The editor's own reading of the stored value, before any edit: what an untouched block looks like.
     if (event.type === 'ready') (seen.current = (editor.getSnapshot().context.value ?? []) as PtBlock[]), onReady()
     // Each keystroke as it lands; `mutation` comes batched. A paste or split holds their frames
