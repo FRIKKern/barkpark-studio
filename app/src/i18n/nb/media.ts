@@ -174,6 +174,7 @@ export default {
   'Got it': 'Skjønner',
   'Go to {field} field': 'Gå til {field}-feltet',
   'Could not update the comment': 'Kunne ikke oppdatere kommentaren',
+  'Could not add the reaction': 'Kunne ikke legge til reaksjonen',
   'Reply': 'Svar',
   '1 more reply': '1 svar til',
   '{n} more replies': '{n} svar til',
