@@ -4,7 +4,7 @@ import {docQuery, ensureDocs, type Doc} from '../lib/data'
 import {panesPath} from '../lib/panes'
 import {fetchMoreSchedules, pauseSchedule, schedulesQuery, type Schedule} from '../lib/schedules'
 import {FAILED_FALLBACK, mergeSchedules, scheduleState} from '../lib/schedule-read'
-import {deleteSchedule, publishScheduledNow} from '../lib/schedule-actions'
+import {deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
 import {intlTag, useLocale, useT} from '../lib/i18n'
 import {DocPreview} from './Preview'
 import {ReleasesCalendar, ZonePicker} from './ReleasesCalendar'
@@ -12,6 +12,7 @@ import {dayKey, localZone, storedZone, zoneShort} from '../lib/timezone'
 import {useZone} from '../lib/now'
 import {reasonOf} from '../lib/edits'
 import {ConfirmDialog} from './ConfirmDialog'
+import {ScheduleDialog} from './ScheduleDialog'
 import '../releases-failed.css'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {toast} from './Toasts'
@@ -239,7 +240,7 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
   const qc = useQueryClient()
   const {data: doc} = useQuery({...docQuery(schedule.type, schedule.documentId), enabled: primed})
   const [menu, setMenu] = useState(false)
-  const [asking, setAsking] = useState<'publish' | 'delete' | null>(null)
+  const [asking, setAsking] = useState<'publish' | 'edit' | 'delete' | null>(null)
   // In the picked zone; named when it is not this computer's, as Sanity's "(EDT)".
   const at = new Date(schedule.publishAt)
   const when = at.toLocaleString(intlTag(locale), {month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: zone}) + (zone === localZone() ? '' : ` (${zoneShort(zone, at)})`)
@@ -279,6 +280,12 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
                     <PublishIcon /> {t('Publish now')}
                   </span>
                 </button>
+                {/* Sanity's Edit schedule: the same schedule at a new time, from its own time. */}
+                <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), setAsking('edit'))}>
+                  <span className="menu-icon-text">
+                    <Calendar /> {t('Edit schedule')}
+                  </span>
+                </button>
                 {tab === 'active' && (
                   <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), void pause())}>
                     <span className="menu-icon-text">
@@ -304,6 +311,7 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
             onClose={() => setAsking(null)}
           />
         )}
+        {asking === 'edit' && doc && <ScheduleDialog initial={at} run={(publishAt) => editSchedule(qc, doc as Doc, schedule, publishAt)} onClose={() => setAsking(null)} />}
         {asking === 'delete' && doc && (
           <ConfirmDialog
             title={t('Delete scheduled draft')}

@@ -1,7 +1,7 @@
 // J40: the schedules list as the studio reads it.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {FAILED_FALLBACK, mergeSchedules, readPage, readSchedules, scheduleState} from './schedule-read.ts'
+import {FAILED_FALLBACK, mergeSchedules, readPage, readSchedules, rescheduleSteps, scheduleState} from './schedule-read.ts'
 
 const row = (status: string) => ({_id: `s-${status}`, documentId: 'post-01', type: 'post', publishAt: '2026-10-20T08:00:00Z', status})
 
@@ -46,4 +46,13 @@ test('schedules: a failed publish is critical and says why; others are plain', (
   assert.deepEqual(scheduleState({...row('cancelled'), reason: 'cancelled by an editor'}), {label: 'Deleted', tone: 'default', reason: null})
   assert.deepEqual(scheduleState(row('completed')), {label: 'Published', tone: 'default', reason: null})
   assert.deepEqual(scheduleState(row('missed')), {label: 'missed', tone: 'default', reason: null})
+})
+
+test('schedules: Edit schedule resumes a paused one at the new time, pauses an active one first', () => {
+  assert.deepEqual(rescheduleSteps('paused'), ['resume'])
+  assert.deepEqual(rescheduleSteps('scheduled'), ['pause', 'resume'])
+  // Never a delete: the schedule is kept and only its time moves.
+  for (const status of ['scheduled', 'paused']) assert.ok(!rescheduleSteps(status)!.includes('delete' as never))
+  // Finished, failed or deleted ones have nothing to move.
+  for (const status of ['completed', 'published', 'cancelled', 'failed', 'missed']) assert.equal(rescheduleSteps(status), null)
 })

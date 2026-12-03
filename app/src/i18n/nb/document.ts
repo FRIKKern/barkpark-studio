@@ -373,6 +373,8 @@ export default {
   'Select a date in the future.': 'Velg en dato i fremtiden.',
   'Pause to edit': 'Sett på pause for å redigere',
   'Could not pause the schedule': 'Kunne ikke sette tidsplanen på pause',
+  'Edit schedule': 'Rediger tidsplan',
+  'Could not change the schedule': 'Kunne ikke endre tidsplanen',
   'Could not read the schedules': 'Kunne ikke lese tidsplanene',
   'Schedule paused while editing. Press Schedule to reactivate or pick a new date.': 'Planlegging pauset mens redigering pågår. Trykk på Planlegg for å reaktivere eller velg en ny dato.',
   'Publish now': 'Publiser nå',
