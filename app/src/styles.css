@@ -1562,6 +1562,7 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 .array-row:has(> .input) { padding: 5px; }
 .array-row:has(> .input) + .array-row { margin-top: 4px; }
 .array-row > .input { margin-right: 8px; }
+.array-row > .input[aria-invalid='true'] { background: var(--danger-bg); } /* a list row with its own error (its member's rule), as a field's */
 .ref-row-preview > .preview { margin-bottom: 0; }
 .array-row[data-moving] { box-shadow: 0 0 0 1px var(--selected), 0 6px 16px var(--shadow); position: relative; z-index: 1; }
 /* Arrays up to 150 items: rows off screen skip style, layout and paint, as list rows do (J41).

@@ -718,7 +718,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
  * tick later, and a controlled input re-rendered with that older value drops the
  * keystrokes typed in between. A new value from outside (remote edit) still wins.
  */
-export function TextInput({id, value, onChange, rows, readOnly, label, kind}: {id: string; value: string; onChange: (v: unknown) => void; rows?: number; readOnly?: boolean; label?: string; kind?: 'url' | 'email'}) {
+export function TextInput({id, value, onChange, rows, readOnly, label, kind, invalid}: {id: string; value: string; onChange: (v: unknown) => void; rows?: number; readOnly?: boolean; label?: string; kind?: 'url' | 'email'; /** An error on this input alone (a list's row); a field's own is set by its field (useFieldAria). */ invalid?: boolean}) {
   const [local, setLocal] = useState(value)
   const [seen, setSeen] = useState(value)
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null)
@@ -744,7 +744,7 @@ export function TextInput({id, value, onChange, rows, readOnly, label, kind}: {i
   ) : (
     // A phone's keyboard for the kind, as Sanity's UrlInput / EmailInput: "/" and ".com" for a url,
     // "@" for an email. An email stays type text: type=email has no caret API (the J06 caret above).
-    <input ref={ref} id={id} className="input" type={kind === 'url' ? 'url' : undefined} inputMode={kind} value={local} readOnly={readOnly} aria-label={label} onChange={(e) => change(e.target.value)} onKeyDown={keepPaneStill} />
+    <input ref={ref} id={id} className="input" type={kind === 'url' ? 'url' : undefined} inputMode={kind} value={local} readOnly={readOnly} aria-label={label} aria-invalid={invalid || undefined} onChange={(e) => change(e.target.value)} onKeyDown={keepPaneStill} />
   )
 }
 
@@ -922,7 +922,7 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
 }
 
 /** Keeps what the user typed ("1.", "-") while the stored value stays a number. */
-export function NumberInput({id, value, onChange, integer, label, readOnly}: {id: string; value: number | undefined; onChange: (v: unknown) => void; integer?: boolean; label?: string; readOnly?: boolean}) {
+export function NumberInput({id, value, onChange, integer, label, readOnly, invalid}: {id: string; value: number | undefined; onChange: (v: unknown) => void; integer?: boolean; label?: string; readOnly?: boolean; /** An error on this input alone (a list's row). */ invalid?: boolean}) {
   const [text, setText] = useState<string | null>(null)
   // The studio's language decides the decimal separator (lib/number.ts): "1,5" is 1.5 in nb;
   // in English "1,500" is not a number, so the field is unset and keeps what was typed.
@@ -956,7 +956,7 @@ export function NumberInput({id, value, onChange, integer, label, readOnly}: {id
       value={shown}
       aria-label={label}
       readOnly={readOnly}
-      aria-invalid={notNumber || undefined}
+      aria-invalid={notNumber || invalid || undefined}
       onChange={(e) => {
         // Sanity's <input type="number"> takes no letters: a key that can't be part of a number
         // does nothing. Here it was kept on screen and the stored number went (unset), unsaid.
