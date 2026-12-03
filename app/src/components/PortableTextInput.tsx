@@ -44,8 +44,10 @@ import type {CodeOptions} from '../lib/code-input'
 import {EditPathContext, ExpandButton, useExpandArea, type OpenRef} from './Fields'
 import {DocIdContext} from './doc-ids'
 import {onKeyedMiss, whenSaved} from '../lib/edits'
-import {reportSelection, usePresences} from '../lib/presence'
+import {reportSelection, usePresences, type Presence} from '../lib/presence'
 import {usePersonNamer} from '../lib/person'
+import {byBlock} from '../lib/presence-people'
+import {AvatarStack} from './Presence'
 import {MenuPopover} from './FocusScopes'
 import {PtCommentValue, PtInlineComments, type PtCommentBridge} from './PtInlineComments'
 import {BlockIcon, TableIcon, BoldIcon, ChevronDown, CodeIcon, EditIcon, Ellipsis, InlineIcon, ItalicIcon, LinkIcon, OlistIcon, StrikeIcon, Trash, UlistIcon, UnderlineIcon} from './icons'
@@ -397,25 +399,28 @@ const spanKeys = (p: RemotePatch) => p.path.flatMap((s) => (typeof s === 'string
  * presence colour with a dot on top (their name on hover), their selection tinted. From their
  * presence in this field, so a caret goes when its editor leaves the field. Drawn on a layer
  * over the text, never in it (task-5318637e9d1cfc7e): as range decorations they split the text
- * a caret sat in, and this editor's own selection there fell to the block's start.
+ * a caret sat in, and this editor's own selection there fell to the block's start. Their
+ * avatars on the same layer at the right edge of the block their caret is in (J07, Sanity's).
  */
 function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
   const docId = useContext(DocIdContext)
   const nameOf = usePersonNamer()
-  const here = usePresences()
-    .filter((p) => p.documentId === docId && p.field === id && p.selection)
-    .map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
+  const present = usePresences().filter((p) => p.documentId === docId && p.field === id && p.selection)
+  const here = present.map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
   const key = JSON.stringify(here.map((p) => [p.sessionId, p.color, p.name, p.selection]))
   // The value only while another editor's caret is here: text moving under a caret moves it.
   const anyone = here.length > 0
   const value = useEditorSelector(useEditor(), (s) => (anyone ? s.context.value : undefined))
   const layer = useRef<HTMLDivElement>(null)
   const [marks, setMarks] = useState<CaretMark[]>([])
+  const [stacks, setStacks] = useState<BlockStack[]>([])
   useLayoutEffect(() => {
     const box = layer.current?.parentElement
     const text = document.getElementById(id)
-    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m))
+    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m)), setStacks((s) => (s.length ? [] : s))
     const carets = remoteCarets(value, here)
+    // AvatarStack names them itself: the people as presence has them.
+    const groups = byBlock(value, present)
     let frame = 0
     const draw = () => {
       cancelAnimationFrame(frame)
@@ -426,6 +431,8 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
         Object.assign(layer.current!.style, {left: `${t.left - b.left}px`, top: `${t.top - b.top}px`, width: `${t.width}px`, height: `${t.height}px`})
         const next = caretMarks(text, carets)
         setMarks((m) => (JSON.stringify(m) === JSON.stringify(next) ? m : next))
+        const placed = blockStacks(text, groups)
+        setStacks((s) => (JSON.stringify(s) === JSON.stringify(placed) ? s : placed))
       })
     }
     draw()
@@ -451,6 +458,11 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
             )}
           </Fragment>
         ))}
+        {stacks.map((s) => (
+          <span key={s.key} className="pt-block-presence" style={{top: s.y, right: s.right}} data-testid={`pt-block-presence-${s.key}`}>
+            <AvatarStack people={s.people} max={2} />
+          </span>
+        ))}
       </div>
     </>
   )
@@ -468,6 +480,19 @@ function domPoint(text: HTMLElement, p: CaretPoint): [Node, number] | null {
   const node = el?.querySelector('[data-pt-text]')?.firstChild ?? el?.querySelector('[data-pt-zero-width]')?.firstChild
   if (!node) return null
   return [node, node.nodeType === Node.TEXT_NODE && el!.querySelector('[data-pt-text]') ? Math.min(p.offset, (node as Text).length) : 0]
+}
+
+type BlockStack = {key: string; y: number; right: number; people: Presence[]}
+
+/** Each block's people at that block's right edge, in the layer's box; a block not drawn has none. */
+function blockStacks(text: HTMLElement, groups: {key: string; people: Presence[]}[]): BlockStack[] {
+  const at = text.getBoundingClientRect()
+  // In the text's right gutter (styles.css), clear of its scrollbar.
+  const right = Math.round(at.width - text.clientLeft - text.clientWidth + 4)
+  return groups.flatMap(({key, people}) => {
+    const el = [...text.children].find((e) => e.getAttribute('data-pt-path') === `[_key=="${key}"]`)
+    return el ? [{key, y: Math.round(el.getBoundingClientRect().top - at.top), right, people}] : []
+  })
 }
 
 /** Where the carets and selections fall, in the layer's box (the text's, as it is scrolled). */
