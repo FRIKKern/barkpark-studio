@@ -10,9 +10,9 @@ import {ActorAvatar, WhoIsOnline} from './Presence'
 import {Diagnostics, loadDiagnostics, loadTasksPanel, TasksPanel, usePrefetchPanels} from './Panels'
 import {showTasks, useTasksView} from '../lib/tasks-ui'
 import {DialogBox, MenuPopover} from './FocusScopes'
-import {Calendar, CheckmarkCircle, ChevronDown, Close, Desktop, HelpCircle, MenuIcon, Moon, SignOut, Sun, UserCircle as UserIcon, BugIcon, FeedbackIcon} from './icons'
+import {Calendar, CheckmarkCircle, ChevronDown, Close, Desktop, Ellipsis, HelpCircle, MenuIcon, Moon, SignOut, Sun, UserCircle as UserIcon, BugIcon, FeedbackIcon} from './icons'
 import {setAppearance, useAppearance, type Appearance} from '../lib/theme'
-import {Suspense, useEffect, useState} from 'react'
+import {Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
 import {useHydratedMark} from '../lib/hydrated'
 import {BUILD, buildName, useNewVersion, useSchemaChanged} from '../lib/version'
@@ -24,6 +24,7 @@ import studio from '../studio.config'
 import {studioBrand} from '../lib/plugins'
 import {usePublishedPerspective, withPerspective} from '../lib/perspective'
 import {useRouterState} from '@tanstack/react-router'
+import {fitTools} from '../lib/navbar-fit'
 
 /** Sanity's navbar name and initials, from the studio config's title. */
 const brand = studioBrand(studio.title)
@@ -45,13 +46,7 @@ export function Navbar() {
         <GlobalSearch />
       </div>
       {/* J37: Sanity's tool switcher. The active tool is the highlighted tab. */}
-      <div className="tools">
-        {TOOLS.map(([to, label]) => (
-          <Link key={to} to={to} search={(published ? {perspective: 'published'} : {}) as never} className="tool" activeProps={{className: 'tool tab', 'aria-current': 'page'}}>
-            {t(label)}
-          </Link>
-        ))}
-      </div>
+      <ToolTabs />
       <div className="nav-right">
         <PerspectivePicker />
         {/* Sanity's order: Tasks, presence, help, the user. */}
@@ -62,6 +57,88 @@ export function Navbar() {
       </div>
     </nav>
   )
+}
+
+/**
+ * Sanity's tool tabs: the ones that do not fit between the search and the perspective
+ * picker fold into a More menu (its ellipsis), and the open tool always stays in the bar.
+ * A hidden copy of the tabs gives their widths; the room is what the navbar's equal side
+ * columns leave in the middle.
+ */
+function ToolTabs() {
+  const t = useT()
+  const published = usePublishedPerspective()
+  const path = useRouterState({select: (st) => st.location.pathname})
+  const active = TOOLS.findIndex(([to]) => path === to || path.startsWith(`${to}/`))
+  const measure = useRef<HTMLDivElement>(null)
+  const [folded, setFolded] = useState<number[]>([])
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    const row = measure.current
+    const nav = row?.closest('nav')
+    if (!row || !nav) return
+    const fit = () => {
+      const tabs = [...row.children] as HTMLElement[]
+      const more = tabs.pop()!
+      const gap = 4 // .navbar .tools
+      const style = getComputedStyle(nav)
+      const inner = nav.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      const side = Math.max(...[...nav.children].filter((el) => el.matches('.brand, .nav-right')).map(contentWidth), 0)
+      const room = inner - 2 * (side + 8) // 8 px clear of each side
+      const next = fitTools(tabs.map((el) => el.offsetWidth + gap), room, more.offsetWidth, active).folded
+      setFolded((was) => (was.join() === next.join() ? was : next))
+    }
+    fit()
+    const watch = new ResizeObserver(fit)
+    for (const el of [nav, row, ...nav.querySelectorAll(':scope > .brand > *, :scope > .nav-right')]) watch.observe(el)
+    return () => watch.disconnect()
+  }, [active])
+  const search = (published ? {perspective: 'published'} : {}) as never
+  return (
+    <div className="tools">
+      {TOOLS.map(([to, label], i) =>
+        folded.includes(i) ? null : (
+          <Link key={to} to={to} search={search} className="tool" activeProps={{className: 'tool tab', 'aria-current': 'page'}}>
+            {t(label)}
+          </Link>
+        ),
+      )}
+      {folded.length > 0 && (
+        <div className="menu-wrap tools-more" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
+          <button type="button" className="icon-btn" aria-label={t('More')} data-tip={t('More')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            <Ellipsis />
+          </button>
+          {open && (
+            <MenuPopover className="popover menu tools-menu" onClose={() => setOpen(false)}>
+              {folded.map((i) => (
+                <Link key={TOOLS[i][0]} to={TOOLS[i][0]} search={search} role="menuitem" className="menu-item" onClick={() => setOpen(false)}>
+                  {t(TOOLS[i][1])}
+                </Link>
+              ))}
+            </MenuPopover>
+          )}
+        </div>
+      )}
+      {/* Every tab and the More button at their own widths, unseen, for the measuring above. */}
+      <div ref={measure} className="tools-measure" aria-hidden="true">
+        {TOOLS.map(([to, label]) => (
+          <span key={to} className="tool">
+            {t(label)}
+          </span>
+        ))}
+        <span className="icon-btn">
+          <Ellipsis />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** How wide a navbar side's buttons are, not the grid column it stretches to. */
+function contentWidth(el: Element) {
+  const shown = [...el.children].filter((c) => c.getClientRects().length > 0)
+  if (!shown.length) return 0
+  return shown[shown.length - 1].getBoundingClientRect().right - shown[0].getBoundingClientRect().left
 }
 
 /**

@@ -2330,6 +2330,10 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 
 /* Navbar tools (J37) and Vision */
 .navbar .tools { display: flex; gap: 4px; }
+/* The tabs that do not fit sit in a More menu (fitTools); the hidden copy is only measured. */
+.navbar .tools { position: relative; align-items: center; min-width: 0; }
+.navbar .tools-measure { position: absolute; left: 0; top: 0; display: flex; gap: 4px; visibility: hidden; pointer-events: none; white-space: nowrap; }
+.navbar .tools .tool { white-space: nowrap; }
 
 
 /* Sanity's tool tabs (measured light and dark): #383d51 at rest, the open one #232635 on its fill, #242736 on #f6f6f8 under the pointer. */
