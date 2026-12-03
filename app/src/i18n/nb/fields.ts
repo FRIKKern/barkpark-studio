@@ -95,6 +95,11 @@ export default {
   'Value did not match any allowed values': 'Verdien er ikke blant de tillatte verdiene',
   'Must be a valid ISO-8601 formatted date string': 'Må være en gyldig dato i ISO-8601-format',
   'No color': 'Ingen farge',
+  // The colour field's hex box and preset swatches (Sanity's color input).
+  Hex: 'Hex',
+  'Not a hex colour': 'Ikke en hex-farge',
+  'Preset colours': 'Forhåndsvalgte farger',
+  'Stored with its opacity, read-only here': 'Lagret med gjennomsiktighet, skrivebeskyttet her',
   'No entries.': 'Ingen oppføringer.',
   'No items': 'Ingen elementer',
   'No matches for "{query}".': 'Ingen treff for «{query}».',

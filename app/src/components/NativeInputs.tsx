@@ -1,25 +1,78 @@
-import {useContext, useRef, useState, type KeyboardEvent} from 'react'
+import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {EditPathContext} from './Fields'
 import {useT} from '../lib/i18n'
+import {colorList, isColorObject, normaliseHex, readHex} from '../lib/color'
 
 // Barkpark field types Sanity doesn't have (B04), after Barkpark's LiveView Studio
 // (api components/field_inputs.ex): a colour picker that can be unset, read-only
 // views for JSON and source, and sane fallbacks so no value ever prints as
 // "[object Object]". Codelists and localized text get their full editors in B05/B06.
 
-/** Colour: native picker + hex + Clear; unset shows "No color" and a dimmed swatch (never a phantom #000000). */
-export function ColorInput({id, value, onChange, readOnly}: {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean}) {
+/**
+ * Colour: native picker, an editable hex box (Enter or blur commits; '#FFF', 'ff6347'
+ * and pastes are normalised to '#rrggbb'), the schema's options.colorList as preset
+ * swatches, and Clear. Unset shows "No color" and a dimmed swatch (never a phantom
+ * #000000). Sanity's color-input object ({hex, alpha}, an import) shows its colour but
+ * stays read-only, so its alpha and other parts are never overwritten with a string.
+ */
+export function ColorInput({id, value, onChange, options, readOnly}: {id: string; value: unknown; onChange: (v: unknown) => void; options?: unknown; readOnly?: boolean}) {
   const t = useT()
-  const hex = typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : undefined
+  const hex = readHex(value) ?? undefined
+  const locked = readOnly || isColorObject(value)
+  const stored = hex ?? (typeof value === 'string' ? value : '')
+  const [draft, setDraft] = useState(stored)
+  useEffect(() => setDraft(stored), [stored])
+  const bad = draft.trim() !== '' && !normaliseHex(draft)
+  const commit = () => {
+    // Only a change is written: a stored '#FFF' left as it is stays '#FFF'.
+    if (draft.trim() === '') {
+      if (value != null) onChange(undefined)
+      return
+    }
+    const next = normaliseHex(draft)
+    if (!next) return
+    if (next !== hex) onChange(next)
+    setDraft(next)
+  }
+  const presets = colorList(options)
   return (
     <div className="color-field">
-      <input id={id} type="color" className="swatch" data-unset={!hex || undefined} value={hex ?? '#000000'} disabled={readOnly} onChange={(e) => onChange(e.target.value)} />
-      <span className="mono">{hex ?? t('No color')}</span>
-      {hex && !readOnly && (
+      <input id={id} type="color" className="swatch" data-unset={!hex || undefined} value={hex ?? '#000000'} disabled={locked} onChange={(e) => onChange(e.target.value)} />
+      <input
+        className="input mono hex"
+        aria-label={t('Hex')}
+        placeholder={t('No color')}
+        value={draft}
+        readOnly={locked}
+        aria-invalid={bad || undefined}
+        aria-describedby={bad ? `${id}-hex-error` : undefined}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => !locked && commit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !locked) {
+            e.preventDefault()
+            commit()
+          }
+        }}
+      />
+      {bad && (
+        <span id={`${id}-hex-error`} className="field-error" role="alert">
+          {t('Not a hex colour')}
+        </span>
+      )}
+      {presets.length > 0 && (
+        <div className="color-presets" role="group" aria-label={t('Preset colours')}>
+          {presets.map((p) => (
+            <button key={p} type="button" className="preset" aria-label={p} title={p} aria-pressed={p === hex} disabled={locked} style={{background: p}} onClick={() => onChange(p)} />
+          ))}
+        </div>
+      )}
+      {hex && !locked && (
         <button type="button" className="btn btn-sm" onClick={() => onChange(undefined)}>
           {t('Clear')}
         </button>
       )}
+      {isColorObject(value) && !readOnly && <span className="muted">{t('Stored with its opacity, read-only here')}</span>}
     </div>
   )
 }
