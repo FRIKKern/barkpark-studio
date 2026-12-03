@@ -5,6 +5,7 @@ import type {CustomRule} from './custom-rules'
 import type {IncomingInput} from './incoming-refs'
 import type {DashboardConfig} from './dashboard'
 import {conditionKey, type FieldConditions} from './conditions.ts'
+import type {ReferenceFilter} from './ref-filter.ts'
 import type {LocationsResult} from './location-banner'
 
 // J65, the plugin surface, after Sanity's: a studio config names extra tools,
@@ -103,6 +104,13 @@ export type StudioConfig = {
      * (lib/conditions.ts). Added to the schema's own; a form convenience, not access control.
      */
     conditions?: Record<string, FieldConditions>
+    /**
+     * Sanity's reference `filter` callback, keyed `type.path` as conditions are (`post.author`;
+     * an array of references by the array, `post.authors`): `({document, parent, value, path}) =>
+     * ({filter, params})`, a GROQ filter on the search that follows the open document, or
+     * `undefined` for none. It wins over the schema's `options.filter` (lib/ref-filter.ts).
+     */
+    referenceFilters?: Record<string, ReferenceFilter>
     /**
      * Sanity's defineIncomingReferenceDecoration, keyed by type: lists, in that type's form, of
      * the documents that reference the open one, with "Add item" (lib/incoming-refs.ts). A
