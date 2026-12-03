@@ -6,7 +6,7 @@ import {MenuPopover} from './FocusScopes'
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query'
 import {cachedDoc, deskQuery, restQuery, docQuery, docTitle, isFixed, isSingleton, LIST_MAX, LIST_PAGE, listQuery, listSearchQuery, orderingSort, previewTitle, publishedListQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
 import {historyQuery} from '../lib/history'
-import {defaultSortOf, deskIndex, listChoices, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
+import {defaultSortOf, deskIndex, emptyListText, listChoices, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
 import {newDocHref, usePublishedPerspective} from '../lib/perspective'
 import {announce} from '../lib/announce'
 import {DEFAULT_VIEW, ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
@@ -493,12 +493,23 @@ function PaneTitle({pane, index}: {pane: Pane; index?: number}) {
   return <FoldTitle index={index}>{usePaneTitle(pane)}</FoldTitle>
 }
 
+/** A title cut short by its pane's width shows in full on hover; one that fits gets no tooltip. */
+const fullTitle = (e: {currentTarget: HTMLElement}, title: string) => {
+  const el = e.currentTarget
+  el.title = el.scrollWidth > el.clientWidth ? title : ''
+}
+
 function FoldTitle({index, children}: {index?: number; children: string}) {
   const ctx = useContext(FoldContext)
   const t = useT()
-  if (index === undefined || !ctx || index >= ctx.last) return <span className="title">{children}</span>
+  if (index === undefined || !ctx || index >= ctx.last)
+    return (
+      <span className="title" onPointerEnter={(e) => fullTitle(e, children)}>
+        {children}
+      </span>
+    )
   return (
-    <button type="button" className="title pane-fold" aria-label={t('Collapse {title}', {title: children})} onClick={() => ctx.fold(index)}>
+    <button type="button" className="title pane-fold" aria-label={t('Collapse {title}', {title: children})} onPointerEnter={(e) => fullTitle(e, children)} onClick={() => ctx.fold(index)}>
       {children}
     </button>
   )
@@ -1152,8 +1163,9 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
           ) : (
             <ListSkeleton />
           ))}
-        {/* A tree level with no children says nothing; a list for one parent (Posts by author's author) says, as Sanity's. */}
-        {docs && shown.length === 0 && !notCreated.length && searchComplete && (!(tree && treeParent) || query.trim()) && <p className={`list-empty${query.trim() ? ' list-none' : ''}`}>{query.trim() ? t('No results found') : t('No documents of this type')}</p>}
+        {/* A tree level with no children says nothing; a list for one parent (Posts by author's author) says, as Sanity's.
+            A filtered list says no document matches, as Sanity's when its filter is more than the type: the type has documents, the list's filter leaves none. */}
+        {docs && shown.length === 0 && !notCreated.length && searchComplete && (!(tree && treeParent) || query.trim()) && <p className={`list-empty${query.trim() ? ' list-none' : ''}`}>{t(emptyListText(!!query.trim(), filter))}</p>}
         {/* J47: the rows are a list, so a reader hears "3 of 30" (Sanity: a listbox). display: contents keeps the layout. */}
         {shown.length > 0 && <div role="list" id={listId} aria-label={listTitle} className="rows-list">
         <RefsPrimed.Provider value={refsPrimed}>{rowEls ?? <RowWindow rows={rows} renderRow={renderRow} top={shownQuery} focused={focusedRow} />}</RefsPrimed.Provider>

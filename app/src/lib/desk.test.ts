@@ -1,7 +1,7 @@
 // B12: desk URLs read against a declared desk, Sanity-style, and print back unchanged.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {defaultSortOf, deskFilterParams, deskSort, orGroupRefused, listChoices, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
+import {defaultSortOf, deskFilterParams, emptyListText, deskSort, orGroupRefused, listChoices, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
 import {panesPath} from './panes.ts'
 
 // The shape GET /v1/structure returns for the Agency twin, cut down.
@@ -226,4 +226,15 @@ test('a component item opens its own pane, its URL round-trips, and an unknown i
   // An id the list lacks opens the list only; a first segment no item names reads as a type list.
   assert.equal(panesPath(parseDeskPanes('editorial;no-such-pane', own)), '/structure/editorial')
   assert.deepEqual(parseDeskPanes('house-style', own), [{kind: 'types'}, {kind: 'list', type: 'house-style'}])
+})
+
+test("an empty list says what Sanity's says: a filtered list has no matching documents, not none of its type", async () => {
+  assert.equal(emptyListText(false, undefined), 'No documents of this type')
+  assert.equal(emptyListText(false, {}), 'No documents of this type')
+  assert.equal(emptyListText(false, {active: {eq: false}}), 'No matching documents')
+  assert.equal(emptyListText(false, listFilter({id: 'by', type: 'documentList', child: {field: 'author'}} as unknown as DeskNode, 'a1')), 'No matching documents')
+  assert.equal(emptyListText(true, {active: {eq: false}}), 'No results found')
+  // Said through t(emptyListText(…)), out of the literal scan's sight (nb-complete.test.ts): each has its Norwegian.
+  const nb: Record<string, string> = {...(await import('../i18n/nb/structure.ts')).default, ...(await import('../i18n/nb/presentation.ts')).default}
+  for (const en of ['No documents of this type', 'No matching documents', 'No results found']) assert.ok(nb[en], en)
 })

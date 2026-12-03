@@ -2,10 +2,11 @@ import {useZone} from '../lib/now'
 import {createContext, memo, useContext, useState, type ReactNode} from 'react'
 import {frame, imageRef, imageSrc, sanityImageId, NO_CROP, NO_HOTSPOT, THUMB_PX, type ImageValue} from '../lib/image'
 import {useQueries, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
-import {anyDocQuery, cachedDoc, docQuery, ensureAnyDocs, previewTitle, refId, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
+import {anyDocQuery, cachedDoc, docQuery, ensureAnyDocs, previewTitle, refId, refTypesOf, schemaOf, schemasQuery, type Doc, type Field, type Schema} from '../lib/data'
 import {formatPreview, loadRefs, mediaRefs, previewRefs, readPath, rowMedia, textRefs, type PreviewMediaSpec, type PreviewMedia, type PreviewText} from '../lib/preview'
 import {DocumentIcon, BrokenImageIcon} from './icons'
 import {DeskIcon} from './DeskIcon'
+import {pathOptionIcon} from '../lib/list-options'
 import {PaneLink} from './PaneLink'
 import {ago, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {languageOf, languageTitle} from '../lib/translation-group'
@@ -83,13 +84,14 @@ export async function previewSubtitle(qc: QueryClient, doc: Doc, schema: Schema 
  * paths cross (`heroImage.asset.url`) from `anyDocQuery`'s cache. Each one loaded can
  * name the next, so the hook subscribes to every id the paths have crossed so far.
  */
-function useRowMedia(spec: PreviewMediaSpec | undefined, doc: Doc | null | undefined) {
+function useRowMedia(spec: PreviewMediaSpec | undefined, doc: Doc | null | undefined, fields?: Field[]) {
   const qc = useQueryClient()
   const primed = useContext(RefsPrimed)
   const deref = cachedDoc(qc)
   const ids = spec && doc ? mediaRefs(spec, doc, deref) : []
   useQueries({queries: ids.map((id) => ({...anyDocQuery(id), enabled: primed(id)}))})
-  return spec && doc ? rowMedia(spec, doc, deref) : []
+  // A path to a select draws the chosen entry's icon (list-options.ts pathOptionIcon).
+  return spec && doc ? rowMedia(spec, doc, deref, (path, value) => pathOptionIcon(fields, path, value)) : []
 }
 
 // Like Sanity: the item whose pane is open next is grey; blue only when that pane is the last one.
@@ -110,7 +112,7 @@ export const DocPreview = memo(function DocPreview({doc, href, selected, active,
   const lang = schema?.translations && languageOf(doc, schema.translations)
   // The schema's list_preview.media: an image field or an image URL shows as the row's
   // thumbnail, like Sanity. A list of paths is tried in order (lib/preview.ts rowMedia).
-  const candidates = useRowMedia(schema?.listPreview?.media, doc)
+  const candidates = useRowMedia(schema?.listPreview?.media, doc, schema?.fields)
   const showMedia = !iconless || candidates.length > 0
   const body = (
     <>
@@ -160,7 +162,7 @@ function RowMedia({candidates, iconless, fallback}: {candidates: {value: unknown
   const c = candidates[failed]
   if (!c) return iconless ? null : fallback
   // An icon a stored value picks, in place of the type's icon; a name the studio cannot draw keeps the type's.
-  if (c.media.kind === 'icon') return <DeskIcon name={c.media.name} fallback={fallback} />
+  if (c.media.kind === 'icon') return <DeskIcon name={c.media.name} svg={c.media.svg} fallback={fallback} />
   if (c.media.kind === 'image') return <Thumb value={c.value as ImageValue} fallback={fallback} />
   if (c.media.kind === 'url') return <UrlThumb key={failed} src={c.media.src} onFail={() => setFailed(failed + 1)} />
   if (c.media.kind === 'unsupported')

@@ -20,7 +20,7 @@ const sent: {create?: Record<string, unknown> & {_id: string}; patch?: {id: stri
     return {ok: true, status: 200, json: async () => ({transactionId: `r${sent.length}`, results: [{id, operation: m.create ? 'create' : 'update', document}]})}
   },
 }
-const {hasList, listOptions, listValues, outsideList} = await import('./list-options.ts')
+const {hasList, listOptions, listValues, optionIcon, outsideList, pathOptionIcon} = await import('./list-options.ts')
 const {validate, errorsOf} = await import('./validation.ts')
 const {fieldState} = await import('./conditions.ts')
 const {unknown} = await import('./persons.fixture.ts')
@@ -135,4 +135,22 @@ test('the form, by text: a number with a list draws the list input, and a choice
   const own = /if \(readOnly && !\[([^\]]*)\]\.includes\(field\.type\)\)\n {4}return \(\n {6}<fieldset className="readonly-wrap" disabled>/.exec(fields)
   assert.ok(own, 'the readOnly wrap')
   for (const type of ['select', 'number', 'integer', 'float']) assert.ok(!own[1]!.includes(`'${type}'`), `${type} is shut when readOnly`)
+})
+
+test("an entry's icon (a desk icon name) comes with it, in Barkpark's list and in Sanity's options.list; a row's media finds it by path", () => {
+  const icon = {name: 'icon', type: 'select', options: [{value: 'heart', title: 'Hjerte', icon: 'heart', iconSvg: '<path/>'}, {value: 'graph', title: 'Diagram', icon: 'bar-chart'}, {value: 'plain', title: 'Plain'}]}
+  assert.deepEqual(listOptions(icon), [{value: 'heart', title: 'Hjerte', icon: {name: 'heart', svg: '<path/>'}}, {value: 'graph', title: 'Diagram', icon: {name: 'bar-chart'}}, {value: 'plain', title: 'Plain'}])
+  assert.deepEqual(optionIcon({type: 'select', options: {list: [{value: 'heart', icon: 'heart'}], layout: 'radio'}}, 'heart'), {name: 'heart'})
+  // No icon on the entry, no such entry, nothing stored, or a field with no list: none.
+  assert.equal(optionIcon(icon, 'plain'), undefined)
+  assert.equal(optionIcon(icon, 'gone'), undefined)
+  assert.equal(optionIcon(icon, undefined), undefined)
+  assert.equal(optionIcon({type: 'string', options: [{value: 'heart', icon: 'heart'}]}, 'heart'), undefined)
+  // An integer list's bad entry ("3") never lends its icon.
+  assert.equal(optionIcon({type: 'integer', options: [{value: '3', icon: 'heart'}]}, '3'), undefined)
+  const fields = [icon, {name: 'settings', type: 'composite', fields: [icon]}] as never
+  assert.deepEqual(pathOptionIcon(fields, 'icon', 'graph'), {name: 'bar-chart'})
+  assert.deepEqual(pathOptionIcon(fields, 'settings.icon', 'heart'), {name: 'heart', svg: '<path/>'})
+  assert.equal(pathOptionIcon(fields, 'missing', 'heart'), undefined)
+  assert.equal(pathOptionIcon(undefined, 'icon', 'heart'), undefined)
 })

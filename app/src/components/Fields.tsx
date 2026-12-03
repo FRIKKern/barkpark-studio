@@ -49,7 +49,8 @@ import {slugSource} from '../lib/slug-shape'
 import {decimalSeparator, formatNumber, parseNumber, typingNumber} from '../lib/number'
 import {modKey, useTip} from './Tip'
 import {intlTag, t as tBrowser, useLocale, useT} from '../lib/i18n'
-import {hasList, listOptions} from '../lib/list-options'
+import {hasList, listOptions, type OptionIcon} from '../lib/list-options'
+import {DeskIcon} from './DeskIcon'
 import studio from '../studio.config'
 import {inputFor} from '../lib/plugins'
 
@@ -928,6 +929,7 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
             <div key={String(o.value)} className="radio-row">
               <label className="radio">
                 <input type="radio" name={id} checked={!o.bad && value === o.value} disabled={o.bad} title={o.bad ? badEntry : undefined} onChange={() => onChange(o.value)} />
+                {o.icon && <OptionIconMark icon={o.icon} />}
                 <span>{o.title}</span>
               </label>
               {!horizontal && value === o.value && clear}
@@ -939,8 +941,11 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
     )
   }
   const index = options.findIndex((o) => !o.bad && o.value === value)
+  // A native option draws text only: the chosen entry's icon sits in the box, left of its title.
+  const icon = options[index]?.icon
   return (
-    <span className="select-box">
+    <span className="select-box" data-icon={icon ? '' : undefined}>
+      {icon && <OptionIconMark icon={icon} />}
       <select id={id} className="input" value={index} onChange={(e) => onChange(Number(e.target.value) < 0 ? undefined : options[Number(e.target.value)]!.value)}>
         <option value={-1} />
         {options.map((o, i) => (
@@ -950,6 +955,15 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
         ))}
       </select>
       <ChevronDown />
+    </span>
+  )
+}
+
+/** A list entry's icon (its `icon`, a desk icon name); a name the studio cannot draw shows nothing. */
+function OptionIconMark({icon}: {icon: OptionIcon}) {
+  return (
+    <span className="option-icon">
+      <DeskIcon name={icon.name} svg={icon.svg} />
     </span>
   )
 }

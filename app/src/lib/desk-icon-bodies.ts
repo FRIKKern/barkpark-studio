@@ -17,18 +17,20 @@ export function withIconBodies<T>(node: T, bodies: Record<string, string>): T {
 /**
  * A field tree with each select option's icon as its SVG body, the same way: an array's member
  * types named by a select (decision 0005) show their icons in the insert menu's list and grid.
- * Only an entry of an `options` list ({value, icon}) gets one; such an entry's carried `iconSvg`
- * is dropped. Nothing else changes (an initial value is content and stays as written).
+ * A select field draws them in its dropdown, its radios and a list row's media (lib/list-options.ts).
+ * Only an entry of an `options` list, Barkpark's `options: [...]` or Sanity's `options.list`
+ * ({value, icon}), gets one; such an entry's carried `iconSvg` is dropped. Nothing else
+ * changes (an initial value is content and stays as written).
  */
-export function withOptionIconBodies<T>(node: T, bodies: Record<string, string>, option = false): T {
-  if (Array.isArray(node)) return node.map((n) => withOptionIconBodies(n, bodies, option)) as T
+export function withOptionIconBodies<T>(node: T, bodies: Record<string, string>, option: boolean | 'options' = false): T {
+  if (Array.isArray(node)) return node.map((n) => withOptionIconBodies(n, bodies, option === true)) as T
   if (!node || typeof node !== 'object') return node
   const src = node as Record<string, unknown>
-  if (option && typeof src.value === 'string') {
+  if (option === true && typeof src.value === 'string') {
     const {iconSvg: _carried, ...rest} = src
     return (typeof rest.icon === 'string' ? {...rest, iconSvg: Object.hasOwn(bodies, rest.icon) ? bodies[rest.icon]! : ''} : rest) as T
   }
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(src)) out[k] = k === 'initialValue' || k === 'initialValues' ? v : withOptionIconBodies(v, bodies, k === 'options' && Array.isArray(v))
+  for (const [k, v] of Object.entries(src)) out[k] = k === 'initialValue' || k === 'initialValues' ? v : withOptionIconBodies(v, bodies, k === 'options' ? (Array.isArray(v) || 'options') : option === 'options' && k === 'list')
   return out as T
 }
