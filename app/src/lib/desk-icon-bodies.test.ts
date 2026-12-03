@@ -19,3 +19,8 @@ test("a select option's icon gets its body (an insert menu's types); nothing els
   const fields = [{name: 'kind', type: 'select', icon: 'folder', initialValue: {value: 'v', icon: 'folder'}, options: [{value: 'hero', title: 'Hero', icon: 'folder'}, {value: 'faq', icon: 'nope'}, {value: 'x', iconSvg: '<img onerror=1>'}]}]
   assert.deepEqual(withOptionIconBodies(fields, {folder: 'F'}), [{name: 'kind', type: 'select', icon: 'folder', initialValue: {value: 'v', icon: 'folder'}, options: [{value: 'hero', title: 'Hero', icon: 'folder', iconSvg: 'F'}, {value: 'faq', icon: 'nope', iconSvg: ''}, {value: 'x'}]}])
 })
+
+test("Sanity's options.list carries its entries' icon bodies too; a list elsewhere under options does not", () => {
+  const fields = [{name: 'icon', type: 'select', options: {layout: 'dropdown', list: [{value: 'heart', title: 'Heart', icon: 'folder'}, {value: 'x', icon: 'nope'}], other: {list: [{value: 'y', icon: 'folder'}]}}}]
+  assert.deepEqual(withOptionIconBodies(fields, {folder: 'F'}), [{name: 'icon', type: 'select', options: {layout: 'dropdown', list: [{value: 'heart', title: 'Heart', icon: 'folder', iconSvg: 'F'}, {value: 'x', icon: 'nope', iconSvg: ''}], other: {list: [{value: 'y', icon: 'folder'}]}}}])
+})

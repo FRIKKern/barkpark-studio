@@ -1374,6 +1374,12 @@ fieldset.object-field[data-collapsible][data-open=true]:not(.fieldset-group) { -
 /* Sanity's Select, measured at 1440 (field-types choice, Vision's selects): the chevron 5 px from the right edge, muted. */
 .select-box select { appearance: none; padding-right: 35px; cursor: pointer; }
 .select-box svg { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
+/* A list entry's icon (its schema `icon`): before a radio's title, and in a dropdown left of the chosen title. */
+.option-icon { display: inline-flex; flex: none; color: var(--fg); }
+.option-icon svg { width: 21px; height: 21px; margin: -2px 0; }
+.select-box .option-icon { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.select-box .option-icon svg { position: static; transform: none; color: inherit; margin: 0; }
+.select-box[data-icon] select { padding-left: 37px; }
 
 /* Date-time (J31): the field with a calendar button, and Sanity's picker popover */
 .datetime { position: relative; }

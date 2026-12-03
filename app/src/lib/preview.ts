@@ -245,7 +245,7 @@ export function firstMedia(spec: PreviewMediaSpec | undefined, read: (path: stri
  * task-ec9b4c0c78185fa4), or none. The unsupported one draws a broken-image icon, not
  * an empty box.
  */
-export type PreviewMedia = {kind: 'image'; ref: string} | {kind: 'url'; src: string} | {kind: 'unsupported'; source: string} | {kind: 'icon'; name: string} | {kind: 'none'}
+export type PreviewMedia = {kind: 'image'; ref: string} | {kind: 'url'; src: string} | {kind: 'unsupported'; source: string} | {kind: 'icon'; name: string; svg?: string} | {kind: 'none'}
 
 /** An absolute http(s) URL, trimmed; undefined for anything else (a path, `javascript:`, ''). */
 export function mediaUrl(v: unknown): string | undefined {
@@ -364,10 +364,17 @@ export async function loadRefs(refs: () => string[], loaded: (id: string) => boo
  * Every media a row could show, in the spec's order: a path or a list of paths, each
  * dotted inside the document (`onix.thumbnail`), across references through `deref`
  * (`heroImage.asset.url`), and icons picked by a stored value (`{icon: {path, map}}`). A
- * path that holds nothing (an empty URL), or a pick that picks nothing, is skipped. The
- * row draws the first and moves to the next when an image URL fails to load.
+ * path to a select field whose chosen entry names an icon draws that icon: `optionIcon`
+ * gives it (the schema's list entry, lib/list-options.ts). A path that holds nothing (an
+ * empty URL), or a pick that picks nothing, is skipped. The row draws the first and moves
+ * to the next when an image URL fails to load.
  */
-export function rowMedia(spec: PreviewMediaSpec | undefined, doc: unknown, deref: (id: string) => unknown = () => undefined): {path: string; value: unknown; media: PreviewMedia}[] {
+export function rowMedia(
+  spec: PreviewMediaSpec | undefined,
+  doc: unknown,
+  deref: (id: string) => unknown = () => undefined,
+  optionIcon: (path: string, value: unknown) => {name: string; svg?: string} | undefined = () => undefined,
+): {path: string; value: unknown; media: PreviewMedia}[] {
   return alternatives(spec).flatMap((p): {path: string; value: unknown; media: PreviewMedia}[] => {
     if (typeof p !== 'string') {
       const name = iconPick(p, (path) => readPath(doc, path, deref))
@@ -376,6 +383,8 @@ export function rowMedia(spec: PreviewMediaSpec | undefined, doc: unknown, deref
     const path = pathOf(p)
     const value = readPath(doc, path, deref)
     const media = previewMedia(value)
-    return media.kind === 'none' ? [] : [{path, value, media}]
+    if (media.kind !== 'none') return [{path, value, media}]
+    const icon = optionIcon(path, value)
+    return icon ? [{path, value, media: {kind: 'icon', name: icon.name, ...(icon.svg !== undefined && {svg: icon.svg})}}] : []
   })
 }

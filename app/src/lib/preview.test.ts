@@ -364,3 +364,14 @@ test('a title path reads inside the document and through a reference, else falls
   assert.equal(titleText({author: {_ref: 'a1'}}, 'author.name', () => ({name: ''})), undefined)
   assert.equal(titleText(null, 'title'), undefined)
 })
+
+test("a media path to a select draws the chosen entry's icon; an image at the path still wins, and no icon falls through", () => {
+  const icons: Record<string, {name: string; svg?: string}> = {heart: {name: 'heart', svg: '<path/>'}, graph: {name: 'bar-chart'}}
+  const optionIcon = (path: string, value: unknown) => (path === 'icon' ? icons[value as string] : undefined)
+  assert.deepEqual(rowMedia('icon', {icon: 'heart'}, undefined, optionIcon).map((c) => c.media), [{kind: 'icon', name: 'heart', svg: '<path/>'}])
+  assert.deepEqual(rowMedia(['image', 'icon'], {icon: 'graph'}, undefined, optionIcon).map((c) => c.media), [{kind: 'icon', name: 'bar-chart'}])
+  assert.deepEqual(rowMedia(['image', 'icon'], {image: {asset: {_ref: 'asset-1'}}, icon: 'graph'}, undefined, optionIcon)[0]!.media, {kind: 'image', ref: 'asset-1'})
+  assert.deepEqual(rowMedia('icon', {icon: 'plain'}, undefined, optionIcon), [])
+  // Without the schema's lookup (the default), a plain value is no media, as before.
+  assert.deepEqual(rowMedia('icon', {icon: 'heart'}), [])
+})

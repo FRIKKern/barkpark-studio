@@ -174,6 +174,14 @@ export function listFilter(node: DeskNode | undefined, treeParent?: string): Des
   return node?.filter
 }
 
+/**
+ * What an empty list says, as Sanity's document list pane: a search that found nothing,
+ * a type's own list with no documents, or a filtered list (a desk list's `filter`, a child
+ * list) whose filter leaves none. The type may well have documents then.
+ */
+export const emptyListText = (searching: boolean, filter: DeskFilter | undefined): 'No results found' | 'No documents of this type' | 'No matching documents' =>
+  searching ? 'No results found' : filter && Object.keys(filter).length ? 'No matching documents' : 'No documents of this type'
+
 /** The node's first ordering as a list sort, when the list menu has the same one. */
 export function deskSort(node: DeskNode | undefined): Sort | undefined {
   const o = node?.orderings?.[0]
