@@ -394,6 +394,9 @@ export default {
   'Scheduled to be published on {date}': 'Planlagt publisert {date}',
   'Select when this document should be published.': 'Velg når dette dokumentet skal publiseres.',
   'Yes, delete schedule': 'Ja, slett planlegging',
+  // A schedule whose document is gone (Releases): it can only be deleted.
+  'The schedule has been deleted.': 'Tidsplanen er slettet.',
+  'This document no longer exists, so its schedule cannot publish. Delete the schedule?': 'Dette dokumentet finnes ikke lenger, så tidsplanen kan ikke publisere. Slette tidsplanen?',
   // The freeform chrome under the canvas (task-dd9f680bbc4369a7): Barkpark's own nb_NO words.
   '+ Add block': '+ Legg til blokk',
   Add: 'Legg til',

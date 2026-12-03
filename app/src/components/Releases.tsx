@@ -3,8 +3,8 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {docQuery, ensureDocs, type Doc} from '../lib/data'
 import {panesPath} from '../lib/panes'
 import {fetchMoreSchedules, pauseSchedule, schedulesQuery, type Schedule} from '../lib/schedules'
-import {FAILED_FALLBACK, mergeSchedules, scheduleState} from '../lib/schedule-read'
-import {deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
+import {FAILED_FALLBACK, mergeSchedules, rowActions, scheduleState, type ReleasesTab as Tab} from '../lib/schedule-read'
+import {deleteOrphanSchedule, deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
 import {intlTag, useLocale, useT} from '../lib/i18n'
 import {DocPreview} from './Preview'
 import {ReleasesCalendar, ZonePicker} from './ReleasesCalendar'
@@ -25,7 +25,6 @@ import {ArrowLeft, Calendar, Close, Ellipsis, FilterLines, LockIcon, PublishIcon
 // Ids per preview read: twice as many in the query (each id and its draft), within its limit of 400.
 const PRIME_BATCH = 100
 
-type Tab = 'active' | 'paused' | 'archived'
 const IN: Record<Tab, (status: string) => boolean> = {
   active: (s) => s === 'scheduled',
   paused: (s) => s === 'paused',
@@ -246,6 +245,8 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
   const when = at.toLocaleString(intlTag(locale), {month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: zone}) + (zone === localZone() ? '' : ` (${zoneShort(zone, at)})`)
   const state = scheduleState(schedule, reasonOf)
   const reason = state.reason === FAILED_FALLBACK ? t(FAILED_FALLBACK) : state.reason
+  // A document read that came back empty: its schedule will fail, and can only be deleted.
+  const actions = rowActions(tab, doc === null ? 'missing' : doc ? 'found' : 'loading')
   const href = panesPath([{kind: 'types'}, {kind: 'list', type: schedule.type}, {kind: 'doc', id: schedule.documentId, type: schedule.type}])
   const pause = () =>
     pauseSchedule({data: {scheduleId: schedule._id}})
@@ -253,7 +254,16 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
       .catch((e: Error) => toast({tone: 'critical', title: t('Could not pause the schedule'), description: e.message}))
   return (
     <tr>
-      <td>{doc === null ? <span className="releases-gone">{schedule.documentId}</span> : <DocPreview doc={doc} href={href} selected={false} iconless={false} />}</td>
+      <td>
+        {doc === null ? (
+          <span className="releases-gone">
+            <strong>{t('Document not found')}</strong>
+            {schedule.documentId}
+          </span>
+        ) : (
+          <DocPreview doc={doc} href={href} selected={false} iconless={false} />
+        )}
+      </td>
       <td>
         <span className="releases-when">
           <span className="releases-state" data-tone={state.tone}>
@@ -268,36 +278,42 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
         </span>
       </td>
       <td className="releases-actions">
-        {tab !== 'archived' && doc && (
+        {actions.length > 0 && (
           <div className="menu-wrap">
             <button type="button" className="icon-btn" aria-label={t('Scheduled draft actions')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
               <Ellipsis />
             </button>
             {menu && (
               <MenuPopover className="popover menu releases-menu" onClose={() => setMenu(false)}>
-                <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), setAsking('publish'))}>
-                  <span className="menu-icon-text">
-                    <PublishIcon /> {t('Publish now')}
-                  </span>
-                </button>
+                {actions.includes('publish') && (
+                  <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), setAsking('publish'))}>
+                    <span className="menu-icon-text">
+                      <PublishIcon /> {t('Publish now')}
+                    </span>
+                  </button>
+                )}
                 {/* Sanity's Edit schedule: the same schedule at a new time, from its own time. */}
-                <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), setAsking('edit'))}>
-                  <span className="menu-icon-text">
-                    <Calendar /> {t('Edit schedule')}
-                  </span>
-                </button>
-                {tab === 'active' && (
+                {actions.includes('edit') && (
+                  <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), setAsking('edit'))}>
+                    <span className="menu-icon-text">
+                      <Calendar /> {t('Edit schedule')}
+                    </span>
+                  </button>
+                )}
+                {actions.includes('pause') && (
                   <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), void pause())}>
                     <span className="menu-icon-text">
                       <EditIcon /> {t('Pause to edit')}
                     </span>
                   </button>
                 )}
-                <button type="button" role="menuitem" className="menu-item danger" onClick={() => (setMenu(false), setAsking('delete'))}>
-                  <span className="menu-icon-text">
-                    <Trash /> {t('Delete schedule')}
-                  </span>
-                </button>
+                {actions.includes('delete') && (
+                  <button type="button" role="menuitem" className="menu-item danger" onClick={() => (setMenu(false), setAsking('delete'))}>
+                    <span className="menu-icon-text">
+                      <Trash /> {t('Delete schedule')}
+                    </span>
+                  </button>
+                )}
               </MenuPopover>
             )}
           </div>
@@ -318,6 +334,15 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
             body={t('Delete this scheduled draft? Your draft is already up to date.')}
             action={t('Yes, delete schedule')}
             run={() => deleteSchedule(qc, doc as Doc, schedule)}
+            onClose={() => setAsking(null)}
+          />
+        )}
+        {asking === 'delete' && doc === null && (
+          <ConfirmDialog
+            title={t('Delete schedule')}
+            body={t('This document no longer exists, so its schedule cannot publish. Delete the schedule?')}
+            action={t('Yes, delete schedule')}
+            run={() => deleteOrphanSchedule(qc, schedule)}
             onClose={() => setAsking(null)}
           />
         )}
