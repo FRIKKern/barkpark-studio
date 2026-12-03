@@ -170,6 +170,7 @@ export default {
   'Copy to clipboard': 'Kopier til utklippstavlen',
   'Copy URL': 'Kopier URL',
   'Could not copy the URL': 'Kunne ikke kopiere URL-en',
+  'Parsed URL to query': 'URL-en er lest inn som spørring',
   'Hide saved queries': 'Skjul lagrede spørringer',
   'Show saved queries': 'Vis lagrede spørringer',
   'Save result as': 'Lagre resultatet som',
