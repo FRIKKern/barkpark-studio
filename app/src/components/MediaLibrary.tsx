@@ -1,13 +1,14 @@
-import {useEffect, useId, useRef, useState, type FormEvent} from 'react'
+import {useEffect, useId, useRef, useState, type DragEvent, type FormEvent} from 'react'
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {assetQuery, assetsQuery, collectionsQuery, createFolder, KINDS, kindCountsQuery, REFINE, type Refine, saveAssetMeta, SORTS, type Sort, setCheckout, setMember, type Kind, type LibraryAsset, type Visibility} from '../lib/media-library'
 import {reasonOf, unsavedElsewhere} from '../lib/edits'
-import {Close, DocumentIcon, Search} from './icons'
+import {Close, DocumentIcon, Search, Upload} from './icons'
 import {toast} from './Toasts'
 import {intlTag, useLocale, useT, type T} from '../lib/i18n'
 import {mediaBytes} from '../lib/files'
 import {useCanWrite} from '../lib/session'
 import {uploadFile} from '../lib/upload'
+import {batchToast, uploadBatch} from '../lib/media-drop'
 import {imageSrc, TILE_PX} from '../lib/image'
 import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import {RefPreview} from './Preview'
@@ -99,25 +100,46 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
       fail(t('Could not create collection'))(err)
     }
   }
-  // Upload (LiveView's Upload button): each file in turn, into the library.
+  const folderTitle = folders.data?.find((f) => f.id === folder)?.title
+  // Upload (LiveView's Upload button, or files dropped on the browse area as on Sanity's):
+  // each file in turn, into the library and the collection open now; one toast says how it went.
   const picker = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState<{done: number; of: number} | null>(null)
   const upload = async (files: File[]) => {
-    if (!files.length) return
-    let done = 0
-    setUploading({done, of: files.length})
-    for (const file of files) {
-      try {
-        await uploadFile(file, () => {}, new AbortController().signal)
-      } catch (err) {
-        fail(t('Could not upload {name}', {name: file.name}))(err)
-      }
-      setUploading({done: ++done, of: files.length})
-    }
+    if (!files.length || uploading) return
+    const into = folder ? (folderTitle ?? t('the collection')) : undefined
+    setUploading({done: 0, of: files.length})
+    const result = await uploadBatch(files, {
+      collection: folder,
+      uploadFile: (file) => uploadFile(file, () => {}, new AbortController().signal),
+      setMember,
+      onProgress: (done, of) => setUploading({done, of}),
+      reason: (e) => reasonOf((e as Error).message) ?? (e as Error).message,
+    })
     setUploading(null)
+    toast(batchToast(result, t, into))
     await qc.invalidateQueries({queryKey: ['media', 'assets']})
   }
-  const folderTitle = folders.data?.find((f) => f.id === folder)?.title
+  // The drop area: files dragged over the browse area show the overlay where it is scrolled to
+  // (`over`: its scrollTop); without write access, or mid-upload, a drop is refused, never opened.
+  const [over, setOver] = useState<number | null>(null)
+  const takes = canWrite && !uploading
+  const hasFiles = (e: DragEvent<HTMLElement>) => e.dataTransfer.types.includes('Files')
+  const dropTarget = {
+    onDragEnter: (e: DragEvent<HTMLElement>) => hasFiles(e) && takes && setOver(e.currentTarget.scrollTop),
+    onDragOver: (e: DragEvent<HTMLElement>) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = takes ? 'copy' : 'none'
+    },
+    onDragLeave: (e: DragEvent<HTMLElement>) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null),
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      setOver(null)
+      if (takes) void upload([...e.dataTransfer.files])
+    },
+  }
   const shown = list?.length ?? 0
   const total = pages.data?.pages[0]?.total ?? null
   return (
@@ -171,7 +193,12 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
           </form>
         )}
       </nav>
-      <section className="media-browse" aria-label={folderTitle ?? (kind ? t(KIND_TITLES[kind]) : t('All media'))}>
+      <section className="media-browse" aria-label={folderTitle ?? (kind ? t(KIND_TITLES[kind]) : t('All media'))} {...dropTarget}>
+        {over !== null && takes && (
+          <div className="drop-overlay" aria-live="polite" style={{top: over, bottom: -over}}>
+            <Upload /> {folderTitle ? t('Drop to upload to {collection}', {collection: folderTitle}) : t('Drop to upload')}
+          </div>
+        )}
         <header className="media-bar">
           <div className="search">
             <span className="search-icon"><Search /></span>
