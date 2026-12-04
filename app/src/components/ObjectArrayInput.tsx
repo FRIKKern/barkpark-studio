@@ -22,7 +22,7 @@ import {unknownObjectFields} from '../lib/broken'
 import {UnknownFields} from './BrokenValues'
 import {codeOptions, codePreview, isCodeField} from '../lib/code-input'
 import {isTableField, tablePreview} from '../lib/table-input'
-import {memberChoices, memberFor, memberName, memberPreview, membersOf, newMemberItem, referenceHeads} from '../lib/array-members'
+import {guessedPreview, memberChoices, memberFor, memberName, memberPreview, membersOf, newMemberItem, referenceHeads} from '../lib/array-members'
 import {ArrayTree, isNested, JumpContext, live, newJump, TreeRootContext, useSidebar, useTreeNodes, type Jump, type TreeRoot} from './ArrayTree'
 import type {Titles} from '../lib/array-tree'
 import {actions, modalOf, type Modal} from '../lib/array-options'
@@ -271,7 +271,7 @@ function useTreeTitles(): Titles {
   const zone = useWorkspaceZone()
   return useCallback<Titles>(
     (item, of, named) => {
-      const p = memberPreview(of, schemas) ?? {}
+      const p = memberPreview(of, schemas) ?? guessedPreview(of)
       const read = (path: string) => {
         const [head, ...rest] = path.split('.')
         if (of.fields?.find((f) => f.name === head)?.type !== 'reference') return readPath(item, path, deref)
@@ -293,7 +293,7 @@ function useTreeTitles(): Titles {
  * reference ("linkedDocument.title"); a bare reference field reads as the
  * referenced doc's preview title, as Sanity's does.
  */
-const itemTitleSpec = (of: Field, p: Field['preview']): PreviewText | undefined => p?.title ?? of.fields?.find((f) => f.type === 'string')?.name
+const itemTitleSpec = (of: Field, p: Field['preview']): PreviewText | undefined => p?.title ?? guessedPreview(of).title
 
 /** An item whose _type no member names: its fields stay as they are, untouched. */
 const unknownMember = (it: Item): Field => ({name: typeof it._type === 'string' ? it._type : '', type: 'composite', fields: []})
@@ -305,7 +305,7 @@ const unknownMember = (it: Item): Field => ({name: typeof it._type === 'string' 
  * (task-9eac3198549f501b).
  */
 function itemRefs(item: Item, of: Field, schemas: Schema[]) {
-  const p = memberPreview(of, schemas) ?? {}
+  const p = memberPreview(of, schemas) ?? guessedPreview(of)
   const specs = [itemTitleSpec(of, p), p.subtitle, p.media]
   const fieldOf = (name: string) => of.fields?.find((f) => f.name === name)
   const bare = specs.flatMap((s) => (typeof s === 'string' ? [s] : []))
@@ -314,7 +314,7 @@ function itemRefs(item: Item, of: Field, schemas: Schema[]) {
 
 /** The documents an item's preview reads deeper in (a reference inside an object or a list), read as the lists do. */
 function deepRefs(item: Item, of: Field, schemas: Schema[], deref: (id: string) => unknown): string[] {
-  const p = memberPreview(of, schemas) ?? {}
+  const p = memberPreview(of, schemas) ?? guessedPreview(of)
   const own = new Set(itemRefs(item, of, schemas).flatMap((r) => (r.id ? [r.id] : [])))
   const ids = [...textRefs(itemTitleSpec(of, p), item, deref), ...textRefs(p.subtitle, item, deref), ...mediaRefs(p.media, item, deref)]
   return [...new Set(ids)].filter((id) => !own.has(id))
@@ -328,7 +328,7 @@ export function useItemPreview(item: Item, of: Field, named = false) {
   const locale = useLocale()
   const t = useT()
   const {data: schemas = []} = useQuery(schemasQuery)
-  const p = memberPreview(of, schemas) ?? {}
+  const p = memberPreview(of, schemas) ?? guessedPreview(of)
   const titleSpec = itemTitleSpec(of, p)
   const refs = itemRefs(item, of, schemas)
   const primed = useContext(PrimedContext)
