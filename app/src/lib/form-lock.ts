@@ -5,7 +5,8 @@
 // writes a draft from a read-only view. Publish, Discard and Restore are document actions, not
 // form edits: they don't pass here.
 import type {Field, Schema} from './data'
-import {fieldState, pathReadOnly, type FieldConditions, type Person} from './conditions.ts'
+import {fieldState, pathReadOnly, writeChangesLocked, type FieldConditions, type Person} from './conditions.ts'
+import {getPath} from './paths.ts'
 import type {FieldLock} from './doc-lock.ts'
 
 export type FormState = {published: boolean; revision: boolean; gone: boolean; scheduled: boolean; canWrite: boolean}
@@ -54,9 +55,12 @@ export function freeformCanvas(s: FormState, user: Person, body: CanvasBody): 'h
  * Without the type or the doc nothing can be judged, and the write is refused.
  */
 export const paneFieldLock = (now: () => CanvasBody & {canvas: ReturnType<typeof freeformCanvas>}, user: Person, refused: (path: string) => void): FieldLock => ({
-  readOnly: (path) => {
+  readOnly: (path, next) => {
     const {schema, doc, rules} = now()
-    return !schema || !doc || pathReadOnly(schema.name, schema.fields, doc, user, rules, path)
+    if (!schema || !doc || pathReadOnly(schema.name, schema.fields, doc, user, rules, path)) return true
+    if (!next) return false
+    const value = typeof next.value === 'function' ? (next.value as (v: unknown, d: unknown) => unknown)(getPath(doc, path), doc) : next.value
+    return writeChangesLocked(schema.name, schema.fields, doc, user, rules, path, value)
   },
   get canvas() {
     return now().canvas !== 'editable'

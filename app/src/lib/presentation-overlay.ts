@@ -1,7 +1,7 @@
 import type {QueryClient} from '@tanstack/react-query'
 import type {ChannelInstance} from '@sanity/comlink'
 import type {VisualEditingControllerMsg, VisualEditingNodeMsg} from '@sanity/presentation-comlink'
-import {pathReadOnly} from './conditions'
+import {pathReadOnly, writeChangesLocked} from './conditions'
 import {anyDocQuery, deskQuery, docQuery, previewTitle, schemaOf, schemasQuery, type Doc} from './data'
 import type {DeskNode} from './desk'
 import {edit, saveStateOf} from './edits'
@@ -215,6 +215,8 @@ export function overlayEditing({visual, qc, perspective, pageDocs, read, panelDo
     if (!schema || pathReadOnly(type, schema.fields, doc, person, studio.form?.conditions, path)) return notSaved('the field is read-only for this person'), false
     const result = applyArrayOp(getPath(doc, path), op, field)
     if ('refused' in result) return notSaved(result.refused), false
+    // A remove or a duplicate must not take out or copy a value this person may not change.
+    if (!result.same && writeChangesLocked(type, schema.fields, doc, person, studio.form?.conditions, path, result.next)) return notSaved('the change would alter a field read-only for this person'), false
     if (!result.same && edit(qc, doc, path, result.next) === false) return notSaved('the document is read-only here'), false
     return true
   }

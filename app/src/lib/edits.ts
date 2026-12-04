@@ -442,7 +442,7 @@ export function applyServer(qc: QueryClient, doc: Doc) {
  * `field` is a field name or a dotted path into an object ("seo.metaTitle"): only that path is sent. `value` may be a function of the path's value now.
  * An edit by hand: refused (false, nothing kept or sent) while every pane showing the doc is locked, or the field is read-only for this person (lib/doc-lock.ts).
  */
-export const edit = gated('hand', ([, doc]) => doc._publishedId, write, ([, , field]) => field)
+export const edit = gated('hand', ([, doc]) => doc._publishedId, write, ([, , field]) => field, ([, , , value]) => ({value}))
 /** A document action's set: the action's code decides what it writes, a read-only field too, as Sanity's patch.execute (conditions.ts mayWrite). */
 export const setByAction = gated('action', ([, doc]) => doc._publishedId, write, ([, , field]) => field)
 
@@ -548,7 +548,8 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
   const now = revertSteps(steps, was)
   // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
   if (same(now, was)) return
-  edit(qc, doc, change.field, now, false)
+  // Refused (it would change a value this person may not change now): the step stays where it was.
+  if (edit(qc, doc, change.field, now, false) === false) return void list!.push(change)
   ;(back ? e.redo : e.undo).push({...change, at: 0})
   return change.field
 }
@@ -1087,7 +1088,7 @@ export function settleClash(qc: QueryClient, id: string, field: string, keep: 'm
   else settle(qc, id, field, 'theirs')
 }
 /** Keep mine sends mine over theirs: as gated as an edit by hand (lib/doc-lock.ts); refused, the card stays and the pane says why. */
-const keepMine = gated('keep-mine', ([, id]) => id, (qc: QueryClient, id: string, field: string) => settle(qc, id, field, 'mine'), ([, , field]) => field)
+const keepMine = gated('keep-mine', ([, id]) => id, (qc: QueryClient, id: string, field: string) => settle(qc, id, field, 'mine'), ([, , field]) => field, ([, id, field]) => ({value: docs.get(id)?.dirty.get(field)}))
 function settle(qc: QueryClient, id: string, field: string, keep: 'mine' | 'theirs') {
   const e = docs.get(id)
   const c = e?.clashes?.get(field)
@@ -1273,7 +1274,7 @@ export function restorePending(qc: QueryClient, doc: Doc, {pending, fields, keys
     // Its result already stands there (it landed; they edited on top): done, nothing to write.
     if (same(value, getPath(now, at))) return
     ;(entry(doc._publishedId, doc._type).noDmp ??= new Set()).add(at)
-    edit(qc, now, at, value)
+    return edit(qc, now, at, value)
   })
   const kept = keepRefused(doc._publishedId, keys, pending, [...refused, ...untold])
   const left = untold.length && kept ? {pending, fields: fields.filter(([f]) => untold.includes(f)), gone, keys: [kept], untold, ...(refused.length && {alsoKept: refused})} : null
