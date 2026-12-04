@@ -48,7 +48,7 @@ const cases: [string, Record<string, unknown>, object[], object[]][] = [
   ['a weak member', {svake: [r('a', 'ny'), r('b', 'borte')]}, [], []],
   ['several reference members', {flere: [r('a', 'pub'), r('b', 'ny')]}, [], [err('flere[_key=="b"]', 'Flere', MUST)]],
   ['an empty row under several reference members', {flere: [{_key: 'a'}]}, [], [err('flere[_key=="a"]', 'Flere', 'Must be a reference to a document')]],
-  ['a duplicate under unique', {unike: [r('a', 'pub'), r('b', 'pub')]}, [err('unike', 'Unike', "Can't be a duplicate")], []],
+  ['a duplicate under unique', {unike: [r('a', 'pub'), r('b', 'pub')]}, [err('unike[_key=="a"]', 'Unike', "Can't be a duplicate"), err('unike[_key=="b"]', 'Unike', "Can't be a duplicate")], []],
   ['too many items', {maks: [r('a', 'pub'), r('b', 'pub')]}, [err('maks', 'Maks', 'Must have at most 1 items')], []],
   ['a required array left empty', {paakrevd: []}, [err('paakrevd', 'Påkrevd', 'Required')], []],
   ['object items holding a reference (#1381)', {kort: [{_key: 'a', medlem: {_ref: 'ny'}}]}, [err('kort[_key=="a"].medlem', 'Medlem', MUST, ['Kort'])], []],
