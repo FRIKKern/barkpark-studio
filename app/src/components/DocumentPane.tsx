@@ -2,7 +2,7 @@ import {announce} from '../lib/announce'
 import {foldsOnTheWay} from '../lib/item-fields'
 import {GroupIcon} from './GroupIcon'
 import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
-import {publishes} from '../lib/publish-phase'
+import {canPublishNow, publishes} from '../lib/publish-phase'
 import {NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {AnchoredLayer, DialogBox, MenuPopover} from './FocusScopes'
 import {ConfirmDialog} from './ConfirmDialog'
@@ -295,7 +295,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const fieldLabels = useMemo(() => Object.fromEntries((schema?.fields ?? []).map((f) => [f.name, f.title ?? f.name])), [schema])
   // Decision 0004: a type with a layout also opens in Barkpark's block canvas (FF3,
   // lib/editor-mode.ts, from the schema's layout); an Expectation doc once it carries its block list.
-  const {canWrite, editReason, signedOut} = useCanWrite()
+  const {canWrite, canPublish, editReason, signedOut} = useCanWrite()
   const boundElsewhere = useBoundElsewhere()
   const studioTokenRefused = useStudioTokenRefused()
 
@@ -572,11 +572,12 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // The form's fields with what they read: the pane's form, and (J68) each side of Compare versions.
   // Sanity's document shortcuts (Ctrl+Alt+P publish, I inspect, O preview, D delete).
   const docShortcut = (e: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'code' | 'preventDefault'>) => {
-    // Sanity's publish shortcut, also mid-edit (publish flushes first). Like its
-    // button, a no-op with nothing to publish or while a publish is running.
+    // Sanity's publish shortcut, also mid-edit (publish flushes first). Like its button, a
+    // no-op with nothing to publish, without the right, during a publish or with a paused schedule.
     if (e.ctrlKey && e.altKey && e.code === 'KeyP' && doc && !gone && !errors.length && !custom.validating) {
       e.preventDefault()
-      if (!publishingKey.current && !pristine && (doc._draft || saveState !== 'saved')) {
+      const now = canPublishNow({canPublish, phase: publishes.phase(doc._publishedId), paused: schedule?.status === 'paused'})
+      if (now && !publishingKey.current && !pristine && (doc._draft || saveState !== 'saved')) {
         publishingKey.current = true
         // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
         void publishes
@@ -1418,7 +1419,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
       <button
         type="button"
         className="publish"
-        disabled={!canPublish || !doc._draft || isPristine(doc, state) || (state !== 'saved' && state !== 'saving') || phase !== 'idle' || blocked > 0 || validating}
+        disabled={!canPublishNow({canPublish, phase, paused}) || !doc._draft || isPristine(doc, state) || (state !== 'saved' && state !== 'saving') || blocked > 0 || validating}
         aria-busy={validating || undefined}
         title={publishReason}
         aria-keyshortcuts="Control+Alt+P"
