@@ -129,7 +129,8 @@ Examples: `day`, `at`, `width`, `height`, `zip`, `photo` in `fieldTypes.json`.
 Sanity's `Rule.custom` (a field's or the whole document's, with `context.document` /
 `context.parent`, answering at once or with a Promise) is `document.validation(type)` in
 `app/src/studio.config.tsx`: `[{path?, level?, validate(value, {document, parent, path})}]`.
-A Promise holds Publish ("Validating…", 10 s at most); a throw is an error. These run in the
+`validate` answers `true`, a message, `{message, path}` (`path` added to the rule's own, so a
+document rule can mark one field: `path: ['title']`), or a list of those. A Promise holds Publish ("Validating…", 10 s at most); a throw is an error. These run in the
 studio only, as Sanity's do: an API write or an import is checked by the schema's data rules alone.
 
 A rule that compares fields and needs no code belongs in the schema instead, as data both sides
