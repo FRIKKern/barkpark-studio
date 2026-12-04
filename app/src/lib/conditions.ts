@@ -1,6 +1,7 @@
 import type {Field} from './data'
 import {getPath, segments, setPath} from './paths.ts'
 import {memberFor, membersOf} from './array-members.ts'
+import {dialogFields, usesSchemas, type PtKind, type SchemaLike} from './pt-value.ts'
 
 // The person (task-4ffed14fbf52dc47). What this guards: a change anywhere in the app that would
 // hand the rules a person other than the one made from the session's latest who-am-I answer reads
@@ -361,7 +362,7 @@ const inside = (f: Field): {fields: Field[]; members: Field[]} => {
  * them says so for that name. An item's own `_type` or `_key` may not change while it holds a
  * value this person may not change (re-typed, it would be judged by another member).
  */
-export function pathReadOnly(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string): boolean {
+export function pathReadOnly(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, schemas?: SchemaLike[]): boolean {
   const person = checked(who)
   // `here`: the fields the next name may be; `every`: all of them when the item's member narrowed it (the
   // fallback for a name that member does not declare); `members`: the array's, while the next step is an item.
@@ -372,17 +373,46 @@ export function pathReadOnly(type: string, fields: Field[], doc: Record<string, 
   let at = ''
   // The item the last step reached, while the next is its own `_type` or `_key`.
   let item: {at: string; value: unknown} | undefined
+  // Inside a rich-text value: its field, the field's path and value, and what the next item is (a
+  // block; in a text block's children an inline object, in its markDefs an annotation; `text`: a
+  // text block itself, whose next step names children or markDefs).
+  let pt: {f: Field; at: string; all: unknown; kind: PtKind | 'text'} | undefined
   // Does `v` at `p` hold a value this person may not change, judged under the members the document has now?
   const holdsLocked = (p: string, v: unknown): boolean =>
     Array.isArray(v)
       ? v.some((i) => isObj(i) && typeof i._key === 'string' && holdsLocked(`${p}[_key=="${i._key}"]`, i))
-      : isObj(v) && Object.keys(v).some((k) => !k.startsWith('_') && (pathReadOnly(type, fields, doc, person, rules, `${p}.${k}`) || holdsLocked(`${p}.${k}`, v[k])))
+      : isObj(v) && Object.keys(v).some((k) => !k.startsWith('_') && (pathReadOnly(type, fields, doc, person, rules, `${p}.${k}`, schemas) || holdsLocked(`${p}.${k}`, v[k])))
   for (const s of segments(path)) {
     if ('key' in s) {
       const parent = isObj(value) ? value : {}
       at += `[_key=="${s.key}"]`
       value = Array.isArray(value) ? value.find((i) => isObj(i) && i._key === s.key) : undefined
       item = {at, value}
+      if (pt && pt.kind !== 'text') {
+        // A rich-text object, judged as its dialog shows it (pt-value.ts dialogFields), at the
+        // dialog's path `<field>.<type>`, as paste judges it (paste-locked.ts).
+        const t = isObj(value) ? value._type : undefined
+        if (typeof t !== 'string') return false
+        if (pt.kind === 'block' && t === 'block') {
+          pt = {...pt, kind: 'text'}
+          continue
+        }
+        if (pt.kind === 'inline' && t === 'span') return false
+        // Its fields come from a named type and the schemas are not here: never a guess.
+        if (!schemas && usesSchemas(pt.f, pt.kind, t)) return true
+        const {fields: own, whole} = dialogFields(pt.f, pt.kind, t, pt.all, schemas ?? [])
+        at = `${pt.at}.${t}`
+        pt = undefined
+        if (whole) {
+          // The dialog's one editor holds the whole object (an image or code block): anything in it is that field.
+          const {_key, ...rest} = value as Record<string, unknown>
+          return fieldState(type, own[0]!, doc, person, rules, {path: `${at}.${whole}`, value: rest, parent: {type: t, [whole]: rest}}).readOnly
+        }
+        here = own
+        members = []
+        every = undefined
+        continue
+      }
       if (!members.length) continue
       const member = memberFor(members, value)
       const judged = member ? [member] : members
@@ -398,6 +428,14 @@ export function pathReadOnly(type: string, fields: Field[], doc: Record<string, 
     // Re-typing (or re-keying) an item changes which member judges it: refused while it holds a locked value.
     if (!named.length && item && (s.name === '_type' || s.name === '_key')) return holdsLocked(item.at, item.value)
     item = undefined
+    if (pt?.kind === 'text') {
+      // A text block: its inline objects and annotations are judged as objects; its own style, list and spans by the field.
+      const kind = s.name === 'children' ? 'inline' : s.name === 'markDefs' ? 'annotation' : undefined
+      if (!kind) return false
+      pt = {...pt, kind}
+      value = isObj(value) ? value[s.name] : undefined
+      continue
+    }
     if (!named.length) return false
     const parent = isObj(value) ? value : {}
     at = at ? `${at}.${s.name}` : s.name
@@ -407,6 +445,8 @@ export function pathReadOnly(type: string, fields: Field[], doc: Record<string, 
     here = next.flatMap((n) => n.fields)
     members = next.flatMap((n) => n.members)
     every = undefined
+    const rich = named.find((f) => f.type === 'richText')
+    pt = rich && Array.isArray(value) ? {f: rich, at, all: value, kind: 'block'} : undefined
   }
   return false
 }
@@ -462,9 +502,9 @@ function memberAt(fields: Field[], doc: Record<string, unknown>, path: string): 
  * its count. An item the write adds starts from its member's initialValue, as the form adds
  * one, so a locked field it holds there passes.
  */
-export function writeChangesLocked(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, next: unknown): boolean {
+export function writeChangesLocked(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, next: unknown, schemas?: SchemaLike[]): boolean {
   const person = checked(who)
-  if (pathReadOnly(type, fields, doc, person, rules, path)) return true
+  if (pathReadOnly(type, fields, doc, person, rules, path, schemas)) return true
   // Every object item under the path gets a key of its own, on both sides alike: one without a
   // `_key` by its place, a second with the same `_key` by its count. So each is compared with
   // its own pair and judged as itself (its parent's values too), never hidden behind the first.
@@ -472,7 +512,7 @@ export function writeChangesLocked(type: string, fields: Field[], doc: Record<st
   const after = setPath(doc, path, ownKeys(next))
   // Judged as a write by path would be: on the document as it is, or, inside an item the write
   // adds, on the document as the write leaves it (the item's member by its `_type` there).
-  const locked = (p: string, added: boolean) => pathReadOnly(type, fields, added ? after : before, person, rules, p)
+  const locked = (p: string, added: boolean) => pathReadOnly(type, fields, added ? after : before, person, rules, p, schemas)
   const fresh = (at: string, item: Record<string, unknown>) => {
     const member = memberAt(fields, after, at)
     // As newMemberItem adds one: an image member without its starting values.
