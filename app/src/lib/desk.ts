@@ -40,9 +40,10 @@ export type DeskNode = {
   /**
    * document_type_list (J18, Sanity's `.child((id) => S.documentList()…)`): a row opens the
    * `typeName` docs whose `field` points at it, and that list's "+" starts `template` with
-   * `{[param]: the row's id}`.
+   * `{[param]: the row's id}`. `op: 'has'`: `field` is an array of references (Sanity's
+   * `.filter('$id in categories[]._ref')`), so the list reads `has` instead of `eq`.
    */
-  child?: {typeName: string; title?: string; field: string; template?: {id: string; param: string}}
+  child?: {typeName: string; title?: string; field: string; op?: 'has'; template?: {id: string; param: string}}
   /** A list with a `child`: its own pane's title ("Authors"), when not its row's ("Posts by author"). */
   listTitle?: string
   /**
@@ -190,7 +191,7 @@ export function deskFilterParams(filter?: DeskFilter, prefix = 'filter'): string
 
 /** What a list pane reads: the node's filter, or one tree level's children. */
 export function listFilter(node: DeskNode | undefined, treeParent?: string): DeskFilter | undefined {
-  if (node?.child && treeParent) return {[node.child.field]: {eq: treeParent}}
+  if (node?.child && treeParent) return {[node.child.field]: {[node.child.op ?? 'eq']: treeParent}}
   if (node?.tree && treeParent) return {...node.tree.filter, [node.tree.parent]: {[node.tree.op ?? 'eq']: treeParent}}
   return node?.filter
 }
