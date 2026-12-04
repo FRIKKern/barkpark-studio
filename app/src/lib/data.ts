@@ -233,8 +233,8 @@ export const relatedQuery = (view: Related, id: string, published = false) =>
 const fetchListSearch = createServerFn({method: 'GET'})
   .validator((d: {type: string; q: string; filter?: DeskFilter}) => d)
   .handler(async ({data}) => {
-    const search = (q: string, limit: number) =>
-      bpJson<{documents: Doc[]; count: number}>(`/v1/data/search/${dataset()}?q=${encodeURIComponent(q)}&type=${encodeURIComponent(data.type)}&limit=${limit}&perspective=drafts`)
+    const search = (q: string, limit: number, offset = 0) =>
+      bpJson<{documents: Doc[]; count: number}>(`/v1/data/search/${dataset()}?q=${encodeURIComponent(q)}&type=${encodeURIComponent(data.type)}&limit=${limit}${offset ? `&offset=${offset}` : ''}&perspective=drafts`)
     // A filtered list keeps only the hits its filter holds: one read of those ids under the filter, as global search does.
     const keep = async (docs: Doc[]) => {
       const ids = [...new Set(docs.flatMap((d) => [d._id, d._publishedId]))]
