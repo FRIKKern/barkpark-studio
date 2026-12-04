@@ -7,6 +7,7 @@ import {test} from 'node:test'
 import type {Field} from './data.ts'
 import {pathReadOnly, type FieldConditions} from './conditions.ts'
 import {mint} from './persons.fixture.ts'
+import {keepLocked} from './paste-locked.ts'
 
 const editor = mint({email: 'e@example.com', name: 'E', userId: 'u1', role: 'member', canWrite: true})
 const admin = mint({email: 'a@example.com', name: 'A', userId: 'u2', role: 'admin', canWrite: true})
@@ -81,4 +82,29 @@ test('one member, as a list or not, is the old single-member array', () => {
     assert.equal(ro(`links[_key=="l"].url`, {}, editor, d, links(member)), true)
     assert.equal(ro(`links[_key=="l"].title`, {}, editor, d, links(member)), false)
   }
+})
+
+test("re-typing or re-keying an item is refused while it holds a locked value; an item holding none may be re-typed", () => {
+  assert.equal(ro(`parts[_key=="n"]._type`), true, "note n holds the read-only text")
+  assert.equal(ro(`parts[_key=="n"]._key`), true)
+  assert.equal(ro(`parts[_key=="q"]._type`), false)
+  assert.equal(ro(`parts[_key=="q"]._type`, {'post.parts.by': {readOnly: notAdmin}}), true, "quote q holds the role-locked by")
+  assert.equal(ro(`parts[_key=="q"]._type`, {'post.parts.by': {readOnly: notAdmin}}, admin), false)
+})
+
+test('paste judges an item by the same member pathReadOnly does', () => {
+  const c = (rules: Record<string, FieldConditions> = {}) => ({type: 'post', doc, user: editor, rules})
+  // No _type, or one no member has: every member's locks hold.
+  assert.deepEqual(keepLocked(parts, 'parts', [{_key: 'u', text: 'HACK'}], doc.parts.filter((i) => i._key === 'u'), c()), [{_key: 'u', text: 'U'}])
+  assert.deepEqual(keepLocked(parts, 'parts', [{_key: 'x', _type: 'gone', text: 'HACK', lock: 'L2'}], doc.parts.filter((i) => i._key === 'x'), c({'post.parts.lock': {readOnly: notAdmin}})), [{_key: 'x', _type: 'gone', text: 'X', lock: 'L'}])
+  // A field the item's member does not declare.
+  assert.deepEqual(keepLocked(parts, 'parts', [{_key: 'q', _type: 'quote', lock: 'HACK'}], [{_key: 'q', _type: 'quote'}], c({'post.parts.lock': {readOnly: notAdmin}})), [{_key: 'q', _type: 'quote'}])
+  // A paste that removes an untyped item holding a locked value leaves it.
+  assert.deepEqual(keepLocked(parts, 'parts', [], doc.parts.filter((i) => i._key === 'u'), c()), [{_key: 'u', text: 'U', lock: 'L'}])
+  // A read-only member keeps its item whole.
+  const frozen = {...parts, of: [quote, {...note, readOnly: true}] as unknown as Field} as Field
+  const n = doc.parts.filter((i) => i._key === 'n')
+  assert.deepEqual(keepLocked(frozen, 'parts', [{_key: 'n', _type: 'note', text: 'N', lock: 'HACK'}], n, c()), n)
+  // Nothing locked: the paste is what was copied.
+  assert.deepEqual(keepLocked(parts, 'parts', [{_key: 'q', _type: 'quote', text: 'Q2'}], [{_key: 'q', _type: 'quote', text: 'Q'}], c()), [{_key: 'q', _type: 'quote', text: 'Q2'}])
 })

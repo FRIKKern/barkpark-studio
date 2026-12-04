@@ -358,7 +358,8 @@ const inside = (f: Field): {fields: Field[]; members: Field[]} => {
  * member takes every item), and a member marked read-only keeps all its item holds. An array
  * with several members whose item names none of them (no `_type`, or one no member has), or a
  * field the item's member does not declare, is judged by every member: read-only when any of
- * them says so for that name.
+ * them says so for that name. An item's own `_type` or `_key` may not change while it holds a
+ * value this person may not change (re-typed, it would be judged by another member).
  */
 export function pathReadOnly(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string): boolean {
   const person = checked(who)
@@ -369,11 +370,19 @@ export function pathReadOnly(type: string, fields: Field[], doc: Record<string, 
   let members: Field[] = []
   let value: unknown = doc
   let at = ''
+  // The item the last step reached, while the next is its own `_type` or `_key`.
+  let item: {at: string; value: unknown} | undefined
+  // Does `v` at `p` hold a value this person may not change, judged under the members the document has now?
+  const holdsLocked = (p: string, v: unknown): boolean =>
+    Array.isArray(v)
+      ? v.some((i) => isObj(i) && typeof i._key === 'string' && holdsLocked(`${p}[_key=="${i._key}"]`, i))
+      : isObj(v) && Object.keys(v).some((k) => !k.startsWith('_') && (pathReadOnly(type, fields, doc, person, rules, `${p}.${k}`) || holdsLocked(`${p}.${k}`, v[k])))
   for (const s of segments(path)) {
     if ('key' in s) {
       const parent = isObj(value) ? value : {}
       at += `[_key=="${s.key}"]`
       value = Array.isArray(value) ? value.find((i) => isObj(i) && i._key === s.key) : undefined
+      item = {at, value}
       if (!members.length) continue
       const member = memberFor(members, value)
       const judged = member ? [member] : members
@@ -386,6 +395,9 @@ export function pathReadOnly(type: string, fields: Field[], doc: Record<string, 
     }
     let named = here.filter((x) => x.name === s.name)
     if (!named.length && every) named = every.filter((x) => x.name === s.name)
+    // Re-typing (or re-keying) an item changes which member judges it: refused while it holds a locked value.
+    if (!named.length && item && (s.name === '_type' || s.name === '_key')) return holdsLocked(item.at, item.value)
+    item = undefined
     if (!named.length) return false
     const parent = isObj(value) ? value : {}
     at = at ? `${at}.${s.name}` : s.name
@@ -397,6 +409,23 @@ export function pathReadOnly(type: string, fields: Field[], doc: Record<string, 
     every = undefined
   }
   return false
+}
+
+/**
+ * The member a document item is judged by (paste-locked.ts), as pathReadOnly judges a write into it:
+ * its own (by `_type`) with the fields only other members declare, or every member when it names
+ * none. 'whole' when that member is read-only: the item stays as the document has it.
+ */
+export function itemMember(members: Field[], was: Record<string, unknown>, doc: Record<string, unknown>): Field | 'whole' | undefined {
+  const own = memberFor(members, was)
+  const judged = own ? [own] : members
+  if (judged.some((m) => isReadOnly(m, doc))) return 'whole'
+  if (members.length < 2) return own
+  const fields = judged.flatMap((m) => m.fields ?? [])
+  const names = new Set(fields.map((f) => f.name))
+  const rest = members.flatMap((m) => m.fields ?? []).filter((f) => !names.has(f.name))
+  if (!fields.length && !rest.length) return own
+  return {...(own ?? {name: 'item'}), type: 'composite', fields: [...fields, ...rest]} as Field
 }
 
 const KNOWN_ROLES = Object.keys(ROLE_TITLES)
