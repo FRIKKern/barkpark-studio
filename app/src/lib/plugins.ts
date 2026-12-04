@@ -171,10 +171,12 @@ export type StudioConfig = {
 /**
  * A second way to start `schemaType` (Sanity's template): its title in Create new, its
  * starting values. With `parameters` it is offered only where a structure item passes
- * them (a desk node's `child.template`), and `value` is a function of them.
+ * them (a desk node's `child.template`), and `value` is a function of them. Without, `value`
+ * may be a function too (Sanity's `() => ({publishedAt: new Date().toISOString()})`), run
+ * when Create new lists it.
  */
 export type Template = {id: string; title: string; schemaType: string} & (
-  | {parameters?: undefined; value: Record<string, unknown>}
+  | {parameters?: undefined; value: Record<string, unknown> | ((params: Record<string, string>) => Record<string, unknown>)}
   | {parameters: string[]; value: (params: Record<string, string>) => Record<string, unknown>}
 )
 

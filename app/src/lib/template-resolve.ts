@@ -42,7 +42,10 @@ export function resolveTemplate(templates: Template[], own: (type: string) => {t
   }
   const t = templates.find((x) => x.id === id)
   if (!t || t.schemaType !== type) return undefined
-  if (!t.parameters) return {id, title: t.title, type, value: plain(t.value)}
+  if (!t.parameters) {
+    const value = templateValue(t, {})
+    return value && {id, title: t.title, type, value}
+  }
   const clean: Record<string, string> = {}
   for (const name of t.parameters) {
     const v = params?.[name]
