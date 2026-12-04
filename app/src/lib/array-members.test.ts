@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import type {Field, Schema} from './data.ts'
-import {choiceOptions, isObjectMembers, isReferenceMembers, memberChoices, memberFor, memberName, memberPreview, membersOf, mergedReference, newMemberItem, primitiveEditor, referenceHeads, toggleChoice} from './array-members.ts'
+import {choiceOptions, guessedPreview, isObjectMembers, isReferenceMembers, memberChoices, memberFor, memberName, memberPreview, membersOf, mergedReference, newMemberItem, primitiveEditor, referenceHeads, toggleChoice} from './array-members.ts'
 
 // A made-up page builder: an array whose `of` lists two named object types, as Barkpark
 // serves it (each member expanded, with `namedType`).
@@ -49,6 +49,16 @@ test('page builder: an item reads its member preview, else its named type list p
   assert.equal(memberPreview(banner, schemas), undefined)
   assert.deepEqual(memberPreview(gallery, schemas), {title: 'caption', subtitle: 'columns'})
   assert.deepEqual(memberPreview({...banner, preview: {title: 'headline'}}, schemas), {title: 'headline'})
+})
+
+test('an item with no preview: titled by its title-like string field, its first image as media, as Sanity guesses', () => {
+  const card: Field = {name: 'card', type: 'composite', fields: [{name: 'kicker', type: 'string'}, {name: 'heading', type: 'string'}, {name: 'photo', type: 'image'}]}
+  assert.deepEqual(guessedPreview(card), {title: 'heading', media: 'photo'})
+  assert.deepEqual(guessedPreview({fields: [{name: 'a', type: 'string'}, {name: 'b', type: 'string'}]}), {title: 'a'})
+  assert.deepEqual(guessedPreview({fields: [{name: 'body', type: 'text'}]}), {})
+  // A member with its own preview keeps it; the guess stands in only when there is none.
+  assert.deepEqual(memberPreview({...card, preview: {title: 'kicker'}}, schemas) ?? guessedPreview(card), {title: 'kicker'})
+  assert.equal(memberPreview(card, schemas), undefined)
 })
 
 test('an array of references to several types: one reference member to all of them', () => {
