@@ -6,8 +6,8 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import type {Field} from './data.ts'
 import {pathReadOnly, type FieldConditions} from './conditions.ts'
-import {mint} from './persons.fixture.ts'
-import {keepLocked} from './paste-locked.ts'
+import {known, mint} from './persons.fixture.ts'
+import {keepLocked, type PasteContext} from './paste-locked.ts'
 
 const editor = mint({email: 'e@example.com', name: 'E', userId: 'u1', role: 'member', canWrite: true})
 const admin = mint({email: 'a@example.com', name: 'A', userId: 'u2', role: 'admin', canWrite: true})
@@ -93,7 +93,7 @@ test("re-typing or re-keying an item is refused while it holds a locked value; a
 })
 
 test('paste judges an item by the same member pathReadOnly does', () => {
-  const c = (rules: Record<string, FieldConditions> = {}) => ({type: 'post', doc, user: editor, rules})
+  const c = (rules: Record<string, FieldConditions> = {}): PasteContext => ({type: 'post', doc, user: known('editor'), rules})
   // No _type, or one no member has: every member's locks hold.
   assert.deepEqual(keepLocked(parts, 'parts', [{_key: 'u', text: 'HACK'}], doc.parts.filter((i) => i._key === 'u'), c()), [{_key: 'u', text: 'U'}])
   assert.deepEqual(keepLocked(parts, 'parts', [{_key: 'x', _type: 'gone', text: 'HACK', lock: 'L2'}], doc.parts.filter((i) => i._key === 'x'), c({'post.parts.lock': {readOnly: notAdmin}})), [{_key: 'x', _type: 'gone', text: 'X', lock: 'L'}])
