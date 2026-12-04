@@ -258,6 +258,7 @@ export default {
   'They will no longer be live. Each one stays as a draft you can publish again.': 'De vil ikke lenger være publisert. Hvert av dem blir værende som et utkast du kan publisere igjen.',
   'This document has been deleted.': 'Dette dokumentet har blitt slettet.',
   'This document has not been created yet. Your edits are kept here.': 'Dette dokumentet er ikke opprettet ennå. Endringene dine er tatt vare på her.',
+  'This document is not published': 'Dette dokumentet er ikke publisert',
   'This document is still referenced. Remove those references before deleting it.': 'Dette dokumentet er fortsatt referert til. Fjern referansene før du sletter det.',
   'The {tool} tool crashed': 'Verktøyet {tool} krasjet',
   'This tool hit an error it could not recover from. The other tools keep working.': 'Dette verktøyet fikk en feil det ikke kunne komme seg etter. De andre verktøyene fungerer fortsatt.',
