@@ -23,6 +23,16 @@ function rawList(options: unknown): unknown[] | null {
 /** Whether the field draws a list of choices: a select, or a number field with a list. */
 export const hasList = (f: Pick<Field, 'type' | 'options'>): boolean => f.type === 'select' || (NUMBERS.has(f.type) && !!rawList(f.options)?.length)
 
+/**
+ * How the list draws: radios when the field's `layout` (Barkpark's) or `options.layout` (Sanity's)
+ * is "radio", in a row when `options.direction` is "horizontal"; else a dropdown.
+ */
+export function listLayout(f: Pick<Field, 'type' | 'options' | 'layout'>): {radio: boolean; horizontal: boolean} {
+  const o = f.options && !Array.isArray(f.options) ? (f.options as {layout?: unknown; direction?: unknown}) : {}
+  const radio = f.layout === 'radio' || o.layout === 'radio'
+  return {radio, horizontal: radio && o.direction === 'horizontal'}
+}
+
 /** Whether `value` fits a number field of this type: a finite number, whole for an integer. */
 const fitsNumber = (type: string, value: unknown) => typeof value === 'number' && Number.isFinite(value) && (type !== 'integer' || Number.isInteger(value))
 
