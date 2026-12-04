@@ -759,7 +759,7 @@ export function inferFields(objects: Obj[], schemas: SchemaLike[]): Field[] {
 }
 
 /** The raw entry a field's `blocks` declares for one type, if any. */
-function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): Obj | undefined {
+export function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): Obj | undefined {
   const b = isObj(field.blocks) ? field.blocks : {}
   const entries = b[KIND_KEY[kind]]
   return Array.isArray(entries) ? (entries.find((e) => isObj(e) && named(e)?.name === name) as Obj | undefined) : undefined

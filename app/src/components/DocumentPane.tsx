@@ -399,8 +399,9 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // The same lock where edits are written (lib/doc-lock.ts): edit() and the canvas's batches,
   // field by field as the form judges them (the one rule), on the doc at the write, for this person.
   const lockHolder = useRef({}).current
-  const judged = useRef({schema, doc, rules: studio.form?.conditions, canvas: canvasMode})
-  judged.current = {schema, doc, rules: studio.form?.conditions, canvas: canvasMode}
+  // The schemas too: a rich-text object of a named type is judged by its dialog's fields (none until they load).
+  const judged = useRef({schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined})
+  judged.current = {schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined}
   const fieldLock = useMemo(
     () =>
       paneFieldLock(
