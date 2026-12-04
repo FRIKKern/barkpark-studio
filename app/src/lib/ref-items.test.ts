@@ -105,3 +105,14 @@ test('several reference members: Create goes only when every member says disable
   const merged = mergedReference([{...ref, options: {disableNew: true, filter: 'x'}}, open] as never)
   assert.deepEqual(merged.options, {disableNew: false, filter: 'x'})
 })
+
+// A single reference field holding a stub with no _ref is not blank, so required passes; Sanity's
+// reference check still says it is not a reference, on the field's own path, and Publish holds.
+test('a reference field holding no _ref says it must be a reference to a document', () => {
+  const one = {name: 'bok', title: 'Bok', fields: [{name: 'author', title: 'Author', type: 'reference', to, validation: {required: true}}]} as never
+  const doc = (author: unknown) => ({_id: 'drafts.b', _publishedId: 'b', _type: 'bok', _draft: true, author}) as never
+  assert.deepEqual(JSON.parse(JSON.stringify(validate(doc({_type: 'reference'}), one, target))), [{path: 'author', title: 'Author', message: 'Must be a reference to a document', level: 'error'}])
+  // Left empty it is Required, as before; a reference to a published document passes.
+  assert.deepEqual(JSON.parse(JSON.stringify(validate(doc(undefined), one, target))), [err('author', 'Author', 'Required')])
+  assert.deepEqual(validate(doc({_type: 'reference', _ref: 'pub'}), one, target), [])
+})

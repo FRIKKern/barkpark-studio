@@ -95,6 +95,8 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
   // An image narrower than options.minWidth: a warning only, its own words (lib/image-min-width).
   const narrow = narrowImage(field.type, field.options, value, at.widthOf, t)
   if (narrow) out.push(narrowWarning({path, title, message: narrow, level: 'warning', ...(parents.length ? {parents} : {}), group}))
+  // Sanity: a reference field holding something without a `_ref` (a bare {_type: 'reference'}) is not one.
+  if (field.type === 'reference' && !refId(value)) push({}, t('Must be a reference to a document'))
   // Sanity: a strong reference must point at a published doc (a missing one fails the same
   // way), a bare id or Sanity's object alike. A weak field's may point anywhere (Sanity's).
   const ref = field.type === 'reference' && !field.weak ? refId(value) : undefined
