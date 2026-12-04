@@ -1,5 +1,6 @@
 import type {Field} from './data'
 import {segments} from './paths.ts'
+import {memberFor, membersOf} from './array-members.ts'
 
 // The person (task-4ffed14fbf52dc47). What this guards: a change anywhere in the app that would
 // hand the rules a person other than the one made from the session's latest who-am-I answer reads
@@ -341,32 +342,90 @@ export function fieldState(type: string, f: Field, doc: Record<string, unknown>,
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** What a step into `f` reaches: an object's fields, or an array's members and every field they have. */
+const inside = (f: Field): {fields: Field[]; members: Field[]} => {
+  if (f.fields) return {fields: f.fields, members: []}
+  const members = membersOf(f)
+  return {fields: members.flatMap((m) => m.fields ?? []), members}
+}
+
 /**
  * A write to `path` (a field name, or a path into it as edits take it: "seo.metaTitle",
  * `links[_key=="a"].url`) is one this person may not make: fieldState says read-only at some
  * step on the way (a read-only object keeps all it holds). Steps the schema does not name are
  * judged by the nearest one it does, as the form draws them.
+ * An array item is judged by its own member (array-members.ts memberFor: by `_type`; an only
+ * member takes every item), and a member marked read-only keeps all its item holds. An array
+ * with several members whose item names none of them (no `_type`, or one no member has), or a
+ * field the item's member does not declare, is judged by every member: read-only when any of
+ * them says so for that name. An item's own `_type` or `_key` may not change while it holds a
+ * value this person may not change (re-typed, it would be judged by another member).
  */
 export function pathReadOnly(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string): boolean {
   const person = checked(who)
-  let here: Field[] | undefined = fields
+  // `here`: the fields the next name may be; `every`: all of them when the item's member narrowed it (the
+  // fallback for a name that member does not declare); `members`: the array's, while the next step is an item.
+  let here: Field[] = fields
+  let every: Field[] | undefined
+  let members: Field[] = []
   let value: unknown = doc
   let at = ''
+  // The item the last step reached, while the next is its own `_type` or `_key`.
+  let item: {at: string; value: unknown} | undefined
+  // Does `v` at `p` hold a value this person may not change, judged under the members the document has now?
+  const holdsLocked = (p: string, v: unknown): boolean =>
+    Array.isArray(v)
+      ? v.some((i) => isObj(i) && typeof i._key === 'string' && holdsLocked(`${p}[_key=="${i._key}"]`, i))
+      : isObj(v) && Object.keys(v).some((k) => !k.startsWith('_') && (pathReadOnly(type, fields, doc, person, rules, `${p}.${k}`) || holdsLocked(`${p}.${k}`, v[k])))
   for (const s of segments(path)) {
     if ('key' in s) {
+      const parent = isObj(value) ? value : {}
       at += `[_key=="${s.key}"]`
       value = Array.isArray(value) ? value.find((i) => isObj(i) && i._key === s.key) : undefined
+      item = {at, value}
+      if (!members.length) continue
+      const member = memberFor(members, value)
+      const judged = member ? [member] : members
+      if (judged.some((m) => isReadOnly(m, doc, parent))) return true
+      const next = judged.map(inside)
+      every = member && members.length > 1 ? here : undefined
+      here = next.flatMap((n) => n.fields)
+      members = next.flatMap((n) => n.members)
       continue
     }
-    const f: Field | undefined = here?.find((x) => x.name === s.name)
-    if (!f) return false
+    let named = here.filter((x) => x.name === s.name)
+    if (!named.length && every) named = every.filter((x) => x.name === s.name)
+    // Re-typing (or re-keying) an item changes which member judges it: refused while it holds a locked value.
+    if (!named.length && item && (s.name === '_type' || s.name === '_key')) return holdsLocked(item.at, item.value)
+    item = undefined
+    if (!named.length) return false
     const parent = isObj(value) ? value : {}
     at = at ? `${at}.${s.name}` : s.name
-    if (fieldState(type, f, doc, person, rules, {path: at, value: parent[s.name], parent}).readOnly) return true
+    if (named.some((f) => fieldState(type, f, doc, person, rules, {path: at, value: parent[s.name], parent}).readOnly)) return true
     value = parent[s.name]
-    here = f.fields ?? f.of?.fields
+    const next = named.map(inside)
+    here = next.flatMap((n) => n.fields)
+    members = next.flatMap((n) => n.members)
+    every = undefined
   }
   return false
+}
+
+/**
+ * The member a document item is judged by (paste-locked.ts), as pathReadOnly judges a write into it:
+ * its own (by `_type`) with the fields only other members declare, or every member when it names
+ * none. 'whole' when that member is read-only: the item stays as the document has it.
+ */
+export function itemMember(members: Field[], was: Record<string, unknown>, doc: Record<string, unknown>): Field | 'whole' | undefined {
+  const own = memberFor(members, was)
+  const judged = own ? [own] : members
+  if (judged.some((m) => isReadOnly(m, doc))) return 'whole'
+  if (members.length < 2) return own
+  const fields = judged.flatMap((m) => m.fields ?? [])
+  const names = new Set(fields.map((f) => f.name))
+  const rest = members.flatMap((m) => m.fields ?? []).filter((f) => !names.has(f.name))
+  if (!fields.length && !rest.length) return own
+  return {...(own ?? {name: 'item'}), type: 'composite', fields: [...fields, ...rest]} as Field
 }
 
 const KNOWN_ROLES = Object.keys(ROLE_TITLES)

@@ -373,7 +373,7 @@ test('every surface that shows or edits a field asks the one rule; the writers b
   const src = tree()
   assert.match(src['lib/form-lock.ts']!, /canvasFields\(schema\)\.map\(\(f\) => fieldState\(/)
   assert.match(src['lib/form-lock.ts']!, /pathReadOnly\(schema\.name, schema\.fields, doc, user, rules, path\)/)
-  assert.match(src['lib/conditions.ts']!, /if \(fieldState\(type, f, doc, person, rules, \{path: at/)
+  assert.match(src['lib/conditions.ts']!, /if \(named\.some\(\(f\) => fieldState\(type, f, doc, person, rules, \{path: at/)
   assert.match(src['lib/conditions.ts']!, /const readOnly = fieldState\(type, f, doc, currentUser, rules, at\)\.readOnly/)
 })
 
