@@ -20,3 +20,39 @@ export const keyCaps = (keys: string) =>
     .split('+')
     .map((k) => k.trim())
     .filter(Boolean)
+
+const isApple = (platform: string) => /Mac|iPhone|iPad/.test(platform)
+const MODS = new Map(Object.entries({ctrl: 'ctrl', control: 'ctrl', alt: 'alt', option: 'alt', shift: 'shift', meta: 'meta', cmd: 'meta', command: 'meta', mod: 'mod'} as const))
+
+export type KeyEvent = {ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; metaKey?: boolean; code: string; key?: string}
+
+/**
+ * Sanity's action `shortcut` (`Ctrl+Alt+F`, `mod+shift+k`) against a keydown: the same
+ * modifiers, no more, and the key by `code` (Option changes `key` on a Mac: Option+F is ƒ).
+ */
+export function matchesHotkey(hotkey: string, e: KeyEvent, platform = here()): boolean {
+  const parts = keyCaps(hotkey).map((k) => k.toLowerCase())
+  const want = {ctrl: false, alt: false, shift: false, meta: false}
+  let key = ''
+  for (const p of parts) {
+    const mod = MODS.get(p)
+    if (mod === 'mod') want[isApple(platform) ? 'meta' : 'ctrl'] = true
+    else if (mod) want[mod] = true
+    else key = p === 'esc' ? 'escape' : p
+  }
+  if (!key || want.ctrl !== !!e.ctrlKey || want.alt !== !!e.altKey || want.shift !== !!e.shiftKey || want.meta !== !!e.metaKey) return false
+  if (/^[a-z]$/.test(key)) return e.code === `Key${key.toUpperCase()}`
+  if (/^[0-9]$/.test(key)) return e.code === `Digit${key}`
+  return e.code.toLowerCase() === key || e.key?.toLowerCase() === key
+}
+
+/** A shortcut's key caps as the menu draws them: `mod+alt+f` is Cmd, Option, F on a Mac. */
+export function shortcutCaps(hotkey: string, platform = here()): string[] {
+  return keyCaps(hotkey).map((k) => {
+    const mod = MODS.get(k.toLowerCase())
+    if (mod === 'mod') return modFor(platform)
+    if (mod === 'alt') return isApple(platform) ? 'Option' : 'Alt'
+    if (mod) return {ctrl: 'Ctrl', shift: 'Shift', meta: 'Cmd'}[mod]
+    return k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1)
+  })
+}

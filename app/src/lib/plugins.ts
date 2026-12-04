@@ -9,6 +9,7 @@ import type {ReferenceFilter} from './ref-filter.ts'
 import type {LocationsResult} from './location-banner'
 import type {MainDocument} from './presentation-routes'
 import type {DocumentActionsResolver, DocumentBadgesResolver} from './plugin-resolvers.ts'
+import {shortcutCaps} from './hotkeys.ts'
 
 // J65, the plugin surface, after Sanity's: a studio config names extra tools,
 // custom field inputs, document actions, document badges and a preview URL.
@@ -31,11 +32,13 @@ export type DocumentAction = (ctx: {doc: Doc; set: (field: string, value: unknow
  * Confirm runs `onConfirm` (or `onHandle`), Cancel runs `onCancel`; its buttons read
  * `confirmButtonText` and `cancelButtonText` (default Confirm and Cancel). A `dialog` of type
  * `dialog` (`header`, `content`, `footer`) or `popover` (`content`) opens on click in place of
- * `onHandle`, and closing it runs `onClose`.
+ * `onHandle`, and closing it runs `onClose`. A `shortcut` (`Ctrl+Alt+F`, `mod+shift+k`) shows
+ * as key caps and runs the action as a click does, unless it is disabled.
  */
 export type DocumentActionDescription = {
   label: string
   onHandle: () => void
+  shortcut?: string
   disabled?: boolean
   title?: string
   tone?: 'default' | 'critical'
@@ -59,6 +62,7 @@ export function actionMenuItem(action: DocumentActionDescription, canWrite: bool
     disabled: !canWrite || !!action.disabled,
     title: action.title ?? editReason,
     className: action.tone === 'critical' ? 'menu-item danger' : 'menu-item',
+    keys: action.shortcut ? shortcutCaps(action.shortcut) : undefined,
     confirm: dialog && {
       message: dialog.message,
       /** The buttons' own texts; unset, the pane's Confirm and Cancel. */
