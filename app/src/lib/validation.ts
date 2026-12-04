@@ -4,6 +4,7 @@ import {isCodeField} from './code-input.ts'
 import {isTableField, tableBlank} from './table-input.ts'
 import {patternProblem, sanityRules} from './validation-rules.ts'
 import {crossProblems} from './cross-rules.ts'
+import {slugText} from './slug-shape.ts'
 import {outsideList} from './list-options.ts'
 import {narrowImage, type WidthOf} from './image-min-width.ts'
 import {isReferenceMembers, memberFor, memberName, membersOf, mergedReference} from './array-members.ts'
@@ -50,8 +51,8 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
   const rules = rulesOf(field)
   const required = rules.find((r) => r.required)
   // A code object with no code in it is empty too (its language alone is not a value).
-  // So is a table with no text in any cell.
-  if (required && (blank(value) || (isCodeField(field) && blank((value as {code?: unknown}).code)) || (isTableField(field) && tableBlank(value)))) return push(required, t('Required'))
+  // So is a table with no text in any cell, and a Sanity-shaped slug with no `current` text.
+  if (required && (blank(value) || (isCodeField(field) && blank((value as {code?: unknown}).code)) || (isTableField(field) && tableBlank(value)) || (field.type === 'slug' && !slugText(value)))) return push(required, t('Required'))
   if (blank(value)) return
   const shut = at.shut || at.ask(field, {path, value, parent: at.parent})
   // A slug's text is its `current` when Sanity-shaped.
