@@ -13,6 +13,25 @@ export type Resolved = {id: string; title: string; type: string; value: Record<s
 export const plain = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !k.startsWith('_'))) : {}
 
+/** A fresh item key, as the editor and Sanity make them: 12 hex digits. */
+const freshKey = (): string => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+/**
+ * An initial value with a `_key` on every object in a list, at any depth, as Sanity gives an
+ * initial array's items; a key already there is kept. Without it a new document or item opens
+ * on the missing-keys card instead of the form.
+ */
+export function keyedValue<T>(value: T, newKey: () => string = freshKey): T {
+  const walk = (v: unknown, inList: boolean): unknown => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, true))
+    if (!v || typeof v !== 'object') return v
+    const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, false)]))
+    if (inList && (typeof out._key !== 'string' || !out._key)) out._key = newKey()
+    return out
+  }
+  return walk(value, false) as T
+}
+
 /** A template's value for `params`, without system fields; none when its function throws (a bad config template must not take a pane down). */
 export function templateValue(t: Template, params: Record<string, string>): Record<string, unknown> | undefined {
   try {
