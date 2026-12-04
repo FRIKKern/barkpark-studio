@@ -22,3 +22,16 @@ export function plainReason(code: string | undefined, t: Translate = english, de
   }
   return undefined
 }
+
+type ActionBody = {error?: {code?: string; message?: string} | string; message?: string}
+
+/**
+ * A failed schema action (lib/doc-actions.ts) in words: the plain sentence for a known
+ * code, else Barkpark's own message, else a sentence of ours. Never the status: a
+ * bare "502" tells the editor nothing.
+ */
+export function actionFailure(body: ActionBody, status: number, t: Translate = english): string {
+  const err = typeof body.error === 'object' ? body.error : undefined
+  const message = (typeof body.error === 'string' ? body.error : err?.message) || body.message
+  return plainReason(err?.code, t) ?? (message || t('Barkpark could not run this action.'))
+}

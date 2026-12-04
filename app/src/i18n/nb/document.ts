@@ -344,6 +344,7 @@ export default {
   'Barkpark could not finish this. Try again.': 'Barkpark klarte ikke å fullføre dette. Prøv igjen.',
   'Someone else changed this document at the same time. Try again.': 'Noen andre endret dokumentet samtidig. Prøv igjen.',
   'Barkpark is busy. Try again in a moment.': 'Barkpark er opptatt. Prøv igjen om litt.',
+  'Barkpark could not run this action.': 'Barkpark klarte ikke å kjøre denne handlingen.',
   'This document is one of the fixed documents of {type}, so it cannot be deleted.': 'Dette dokumentet er et av de faste dokumentene i {type}, så det kan ikke slettes.',
   '{type} has a fixed set of documents. A new one cannot be created.': '{type} har et fast sett med dokumenter. Et nytt kan ikke opprettes.',
   'This document is one of a fixed set of documents, so it cannot be deleted.': 'Dette dokumentet er et av et fast sett med dokumenter, så det kan ikke slettes.',
