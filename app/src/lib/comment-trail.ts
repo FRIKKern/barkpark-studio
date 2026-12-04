@@ -5,7 +5,7 @@
 // name step reads as its field's title; each keyed step as the item's title, as its row
 // reads it, else its place (`#2`); never the _key text. A field the schema no longer has
 // keeps its name; an item no longer in the document reads as `…`.
-import {memberFor, memberPreview, membersOf} from './array-members.ts'
+import {guessedPreview, memberFor, memberPreview, membersOf} from './array-members.ts'
 import type {Field, Schema} from './data.ts'
 import {formatPreview, readPath} from './preview.ts'
 
@@ -22,10 +22,10 @@ export function trailSteps(path: string): Step[] {
   return steps
 }
 
-/** An item's title, as its row's preview reads it: the member's preview title, else its first text field. */
+/** An item's title, as its row's preview reads it: the member's preview title, else the guessed one (guessedPreview). */
 function itemTitle(item: Record<string, unknown>, member: Field | undefined, schemas: Pick<Schema, 'name' | 'listPreview'>[]): string | undefined {
   if (!member) return undefined
-  const spec = memberPreview(member, schemas)?.title ?? member.fields?.find((f) => f.type === 'string')?.name
+  const spec = memberPreview(member, schemas)?.title ?? guessedPreview(member).title
   return formatPreview(spec, (p) => readPath(item, p, () => undefined))?.trim() || undefined
 }
 

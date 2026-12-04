@@ -42,12 +42,26 @@ export function newMemberItem(member: Field, key: string): Item {
 
 /**
  * The preview a member's item reads: the member's own, else its named type's list preview
- * (a section schema's), else none (the item's first string field titles it).
+ * (a section schema's), else none (guessedPreview stands in).
  */
 export function memberPreview(member: Field, schemas: Pick<Schema, 'name' | 'listPreview'>[] = []): Field['preview'] {
   if (member.preview && Object.keys(member.preview).length) return member.preview
   const named = member.namedType ? schemas.find((s) => s.name === member.namedType)?.listPreview : undefined
   return named && Object.keys(named).length ? (named as Field['preview']) : undefined
+}
+
+const TITLE_CANDIDATES = ['title', 'name', 'label', 'heading', 'header', 'caption']
+
+/**
+ * The preview Sanity guesses for a member with none: the first string field named title,
+ * name, label, heading, header or caption, else its first string field; its first image
+ * field as media.
+ */
+export function guessedPreview(member: Pick<Field, 'fields'>): NonNullable<Field['preview']> {
+  const strings = (member.fields ?? []).filter((f) => f.type === 'string').map((f) => f.name)
+  const title = TITLE_CANDIDATES.find((n) => strings.includes(n)) ?? strings[0]
+  const media = member.fields?.find((f) => f.type === 'image')?.name
+  return {...(title ? {title} : {}), ...(media ? {media} : {})}
 }
 
 /** Several reference members (Sanity's `of: [{type: 'reference', to: a}, {type: 'reference', to: b}]`). */
