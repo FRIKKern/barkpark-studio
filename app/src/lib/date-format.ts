@@ -46,7 +46,8 @@ export function parseWall(text: string, format: string): Wall | undefined {
     const v = m[i + 1]!
     const n = Number(v)
     if (f === 'YYYY') y = n
-    else if (f === 'YY') y = 2000 + n
+    // moment's two-digit year, as Sanity reads it: 69-99 is the 1900s, 00-68 the 2000s.
+    else if (f === 'YY') y = n > 68 ? 1900 + n : 2000 + n
     else if (f === 'MMM') mo = MONTHS.findIndex((x) => x.toLowerCase() === v.toLowerCase()) + 1
     else if (f === 'MM' || f === 'M') mo = n
     else if (f === 'DD' || f === 'D') d = n
