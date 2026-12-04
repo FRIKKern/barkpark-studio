@@ -76,6 +76,7 @@ import studio from '../studio.config'
 import {actionMenuItem} from '../lib/plugins'
 import {ActionModal} from './ActionModal'
 import {footerActions, type FooterActionId} from '../lib/footer-actions'
+import {resolveDocumentActions, resolveDocumentBadges} from '../lib/plugin-resolvers'
 import {useSchemaActions} from './SchemaActions'
 import {LocationsBanner} from './LocationsBanner'
 import {IncomingReferences} from './IncomingReferences'
@@ -1303,7 +1304,9 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const schedule = scheduleQ.data?.schedule ?? null
   const paused = schedule?.status === 'paused'
   // The menu's built-in actions, in Sanity's order, each disabled with its reason (lib/footer-actions.ts).
-  const items = footerActions(doc, {canWrite, canPublish, canDelete, editReason, publishReason, createReason, unpublishReason, deleteReason}, {unsaved: isPristine(doc, state), single, copyable, deletable, duplicateGroup: !!onDuplicateGroup, schedulable: !!scheduleQ.data?.supported, schedule: schedule ? {paused} : undefined, blocked}, t)
+  // The studio config's resolver may drop built-ins for this type (Sanity's `(prev, context)`).
+  const resolved = resolveDocumentActions(studio.document?.actions, {schemaType: doc._type, documentId: doc._publishedId})
+  const items = footerActions(doc, {canWrite, canPublish, canDelete, editReason, publishReason, createReason, unpublishReason, deleteReason}, {unsaved: isPristine(doc, state), single, copyable, deletable, duplicateGroup: !!onDuplicateGroup, schedulable: !!scheduleQ.data?.supported, schedule: schedule ? {paused} : undefined, blocked}, t).filter((a) => resolved.builtIns.has(a.id))
   const MENU: Record<Exclude<FooterActionId, 'delete'>, {icon: ReactNode; label: string; run: () => void; danger?: boolean}> = {
     schedule: {icon: <Calendar />, label: t('Schedule publish'), run: () => setScheduling(true)},
     duplicate: {icon: <Copy />, label: t('Duplicate'), run: onDuplicate},
@@ -1326,7 +1329,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   ))
   // An action's set is the action's code, not an edit by hand: the document lock only (lib/doc-lock.ts).
   const set = (field: string, value: unknown) => setByAction(qc, doc, field, value) !== false
-  const actions = (studio.document?.actions?.(doc._type) ?? []).flatMap((action) => action({doc, set, onComplete: () => setConfirming(undefined)}) ?? [])
+  const actions = resolved.custom.flatMap((action) => action({doc, set, onComplete: () => setConfirming(undefined)}) ?? [])
   const schemaActions = useSchemaActions(doc, () => setMenu(false), menu)
   const alt = useAltName()
   // J13: blocked by errors, Sanity's tooltip says why (a role's limit stays the button's title,
@@ -1564,7 +1567,7 @@ function useSchedule(id: string, type: string, rev: string | undefined): Schedul
 }
 
 function DocBadges({doc}: {doc: Doc}) {
-  const badges = (studio.document?.badges?.(doc._type) ?? []).flatMap((badge) => badge(doc) ?? [])
+  const badges = resolveDocumentBadges(studio.document?.badges, {schemaType: doc._type, documentId: doc._publishedId}).flatMap((badge) => badge(doc) ?? [])
   if (!badges.length) return null
   return (
     <span className="doc-badges">

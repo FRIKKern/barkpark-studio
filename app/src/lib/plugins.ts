@@ -8,6 +8,7 @@ import {conditionKey, type FieldConditions} from './conditions.ts'
 import type {ReferenceFilter} from './ref-filter.ts'
 import type {LocationsResult} from './location-banner'
 import type {MainDocument} from './presentation-routes'
+import type {DocumentActionsResolver, DocumentBadgesResolver} from './plugin-resolvers.ts'
 
 // J65, the plugin surface, after Sanity's: a studio config names extra tools,
 // custom field inputs, document actions, document badges and a preview URL.
@@ -143,8 +144,15 @@ export type StudioConfig = {
   /** J18: Sanity's custom structure items, after the type list (or the declared desk) and a divider. */
   structure?: {items: DeskNode[]}
   document?: {
-    actions?: (type: string) => DocumentAction[]
-    badges?: (type: string) => DocumentBadge[]
+    /**
+     * Sanity's `(prev, context) => [...]`: `prev` holds the menu's built-ins, tagged `.action`
+     * (`duplicate`, `unpublish`, `discardChanges`, `delete`, …), `context` the `schemaType` and
+     * `documentId`; leave one out to drop it for that type. Name both parameters: a one-parameter
+     * function is the older `(type) => [...]`, custom actions only (lib/plugin-resolvers.ts).
+     */
+    actions?: DocumentActionsResolver
+    /** The same two forms; `prev` is empty, the studio has no built-in badges. */
+    badges?: DocumentBadgesResolver
     /** "Open preview" in the document's "…" menu (Ctrl+Alt+O) when this returns a URL. */
     productionUrl?: (doc: Doc) => string | undefined
     /**
