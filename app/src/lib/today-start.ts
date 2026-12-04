@@ -1,5 +1,6 @@
 import type {QueryClient, QueryKey} from '@tanstack/react-query'
 import {hasToday, resolveToday} from './today.ts'
+import {keyedValue} from './template-resolve.ts'
 
 // G2 (task-a34b8c24295dd488): the one place a new document's values get "$today" resolved.
 // edits.ts's draftNew and createDoc call it, so every way to start a document goes through
@@ -36,11 +37,11 @@ export const zoneWait = {ms: 2000}
 /** The workspace's zone (UTC when it has none), or null when it cannot be known. */
 const zoneOf = (d: LocaleData): string | null => (!d || d.provisional || d.zoneUnknown ? null : (d.timeZone ?? UTC))
 
-/** `start` merged (schema, then local, then asIs) with "$today" resolved in `zone`. */
+/** `start` merged (schema, then local, then asIs) with "$today" resolved in `zone`; a list of objects in schema or local gets a `_key` on each (keyedValue). */
 export function startedWith(start: Start, zone: string | null, now: Date): Record<string, unknown> {
   const {schema = {}, local = {}, asIs = {}} = start
   const own = zone ? resolveToday(schema, now, zone) : Object.fromEntries(Object.entries(schema).filter(([, v]) => !hasToday(v)))
-  return {...own, ...resolveToday(local, now, zone ?? UTC), ...asIs}
+  return {...keyedValue(own), ...keyedValue(resolveToday(local, now, zone ?? UTC)), ...asIs}
 }
 
 /**

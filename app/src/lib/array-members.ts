@@ -3,6 +3,7 @@
 // sections are named object types that Barkpark expands and marks with `namedType`. Sanity
 // draws each item with its own member's preview and icon, and "Add item" offers the members.
 import type {Field, Schema} from './data'
+import {keyedValue} from './template-resolve.ts'
 
 type Item = {_type?: unknown; _key?: string} & Record<string, unknown>
 
@@ -34,10 +35,10 @@ export function memberChoices(members: Field[], schemas: Pick<Schema, 'name' | '
   })
 }
 
-/** A new item of a member, as Sanity adds one: its `_type`, a fresh `_key` and the member's starting values. */
+/** A new item of a member, as Sanity adds one: its `_type`, a fresh `_key` and the member's starting values (a list of objects in them keyed too). */
 export function newMemberItem(member: Field, key: string): Item {
   if (member.type === 'image') return {_type: memberName(member), _key: key}
-  return {...member.initialValue, _type: memberName(member), _key: key}
+  return {...keyedValue(member.initialValue), _type: memberName(member), _key: key}
 }
 
 /**
