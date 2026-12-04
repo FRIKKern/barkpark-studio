@@ -68,7 +68,8 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
     }
     // A number min / max is a length or a number; a string one on a date is a date (lib/validation-rules).
     const [min, max] = [typeof r.min === 'number' ? r.min : undefined, typeof r.max === 'number' ? r.max : undefined]
-    if (field.type === 'number' && typeof value === 'number') {
+    // Sanity applies Rule.min / max to any number: number, integer and float alike.
+    if (['number', 'integer', 'float'].includes(field.type) && typeof value === 'number') {
       if (max !== undefined && value > max) push(r, t('Must be lower than or equal to {max}', {max}))
       if (min !== undefined && value < min) push(r, t('Must be greater than or equal to {min}', {min}))
     } else if (typeof value === 'string') {

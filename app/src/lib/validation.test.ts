@@ -131,3 +131,19 @@ test('problems sort in the form order, nested fields by their own order', () => 
   const paths = ['seo.metaDescription', 'tags', 'seo.metaTitle', '', 'excerpt']
   assert.deepEqual([...paths].sort((a, b) => formOrder(schema, a, b)), ['', 'excerpt', 'tags', 'seo.metaTitle', 'seo.metaDescription'])
 })
+
+// Sanity's Rule.min / max holds on an integer or a float field as on a number one.
+test('number bounds: min and max on integer and float fields', () => {
+  const bounded: Schema = {
+    name: 'item',
+    title: 'Item',
+    fields: [
+      {name: 'stars', type: 'integer', validation: {min: 1, max: 5}},
+      {name: 'ratio', type: 'float', validation: {max: 1.5}},
+    ],
+  }
+  const of = (fields: Record<string, unknown>) => validate(doc(fields), bounded).map((p) => `${p.path} ${p.level}: ${p.message}`)
+  assert.deepEqual(of({stars: 9, ratio: 2}), ['stars error: Must be lower than or equal to 5', 'ratio error: Must be lower than or equal to 1.5'])
+  assert.deepEqual(of({stars: 0}), ['stars error: Must be greater than or equal to 1'])
+  assert.deepEqual(of({stars: 3, ratio: 1.5}), [])
+})
