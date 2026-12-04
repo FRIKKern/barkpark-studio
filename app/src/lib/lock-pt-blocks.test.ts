@@ -110,3 +110,62 @@ test('a new block may not bring a value into a locked field', () => {
   assert.equal(p.set('body', [...doc.body, {_key: 'n', _type: 'callout', tone: 'forged', text: 'New'}]), true)
   p.done()
 })
+
+// Review of #1659: ordinary editing stays open; tables, whole blocks, types and odd keys are judged.
+const locks = {'post.body.mention.who': {readOnly: notAdmin}, 'post.body.link.href': {readOnly: notAdmin}}
+const para = doc.body[2]!
+
+test('typing around locked links and chips: split, merge, delete a link or chip, copy a paragraph, all pass', () => {
+  const p = pane(editor, locks)
+  const split = [doc.body[0], doc.body[1], {...para, children: [span('s1', 'Se', ['m'])]}, {_key: 'b2', _type: 'block', style: 'normal', markDefs: [para.markDefs![0]], children: [span('s1b', 'e ', ['m']), para.children![1], span('s2', '.')]}]
+  assert.equal(p.set('body', split), false, 'Enter inside linked text, before a chip')
+  assert.equal(p.set('body', [doc.body[0], doc.body[1], {...para, children: [...para.children!, span('s3', ' More')]}]), false, 'a merge')
+  assert.equal(p.set('body[_key=="b"]', {...para, markDefs: [], children: [span('s1', 'See '), span('s2', '.')]}), false, 'a link and a chip deleted')
+  assert.equal(p.set('body', [...doc.body, {...structuredClone(para), _key: 'b3'}]), false, 'a paragraph copied')
+  assert.equal(p.set('body', [...doc.body, {...doc.body[0], _key: 'c2'}]), false, 'a callout copied, its read-only tone too')
+  // Still refused: a link or chip whose locked value changes, wherever it went, or a new one carrying a value.
+  assert.equal(p.set('body', [doc.body[0], doc.body[1], {...split[2], markDefs: [{_key: 'm', _type: 'link', href: 'https://evil.example'}]}, split[3]]), true)
+  assert.equal(p.set('body[_key=="b"]', {...para, markDefs: [...para.markDefs!, {_key: 'm9', _type: 'link', href: 'https://new.example'}]}), true)
+  p.done()
+})
+
+const tableDoc = (who: string, href: string) => ({
+  _id: 't',
+  body: [{_key: 't', _type: 'table', rows: [{_key: 'r1', _type: 'row', cells: [{_key: 'c1', _type: 'cell', value: [{_key: 'tb', _type: 'block', style: 'normal', markDefs: [{_key: 'm2', _type: 'link', href}], children: [span('x', 'Hi ', ['m2']), {_key: 'i2', _type: 'mention', who}]}]}]}]}],
+})
+const tablePost = {...post, fields: [{...post.fields[1], blocks: {of: [{name: 'table'}], inline: [{name: 'mention', fields: [{name: 'who', type: 'string'}]}], annotations: [{name: 'link', fields: [{name: 'href', type: 'url'}]}]}}]} as unknown as Schema
+function tablePane() {
+  const id = `t-${Math.random()}`
+  const key = {}
+  showDoc(id, key, false, paneFieldLock(() => ({schema: tablePost, doc: tableDoc('Ann', 'https://a.example'), rules: locks, canvas: 'editable', schemas: []}), editor, () => {}))
+  return {set: (path: string, value: unknown) => fieldLocked(id, path, {value}), done: () => hideDoc(id, key)}
+}
+
+test("a table's cells: their inline objects and annotations are judged as at the top", () => {
+  const p = tablePane()
+  const cell = 'body[_key=="t"].rows[_key=="r1"].cells[_key=="c1"].value[_key=="tb"]'
+  assert.equal(p.set(`${cell}.children[_key=="i2"].who`, 'Evil'), true)
+  assert.equal(p.set(`${cell}.markDefs[_key=="m2"].href`, 'https://evil.example'), true)
+  assert.equal(p.set('body', tableDoc('Ann', 'https://evil.example').body), true)
+  assert.equal(p.set('body', tableDoc('Ann', 'https://a.example').body), false)
+  assert.equal(p.set(`${cell}.children[_key=="x"].text`, 'Hello '), false, 'typing in a cell')
+  p.done()
+})
+
+test("an image's declared field, a type declared read-only, an undeclared field's rule, and a key the path grammar cannot read", () => {
+  const odd = {
+    ...post,
+    fields: [{...post.fields[1], blocks: {of: [{name: 'image', fields: [{name: 'alt', type: 'string', readOnly: true}]}, {name: 'locked', readOnly: true, fields: [{name: 'x', type: 'string'}]}], inline: [{name: 'tag'}]}}],
+  } as unknown as Schema
+  const d = {_id: 'o', body: [{_key: 'img', _type: 'image', alt: 'A'}, {_key: 'L', _type: 'locked', x: 'x'}, {_key: 'b', _type: 'block', markDefs: [], children: [{_key: 'g', _type: 'tag', labels: ['a']}]}, {_key: 'k"', _type: 'locked', x: 'y'}]}
+  const id = `o-${Math.random()}`
+  const key = {}
+  showDoc(id, key, false, paneFieldLock(() => ({schema: odd, doc: d, rules: {'post.body.tag.labels': {readOnly: true}}, canvas: 'editable', schemas: []}), editor, () => {}))
+  const set = (path: string, value: unknown) => fieldLocked(id, path, {value})
+  assert.equal(set('body[_key=="img"].alt', 'B'), true)
+  assert.equal(set('body[_key=="L"].x', 'changed'), true)
+  assert.equal(set('body[_key=="b"].children[_key=="g"].labels', ['evil']), true)
+  assert.equal(set('body', d.body.map((x) => (x._key === 'k"' ? {...x, x: 'z'} : x))), true)
+  assert.equal(set('body[_key=="k""].x', 'z'), true)
+  hideDoc(id, key)
+})
