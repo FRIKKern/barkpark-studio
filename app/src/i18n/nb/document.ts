@@ -259,6 +259,8 @@ export default {
   'This document has been deleted.': 'Dette dokumentet har blitt slettet.',
   'This document has not been created yet. Your edits are kept here.': 'Dette dokumentet er ikke opprettet ennå. Endringene dine er tatt vare på her.',
   'This document is not published': 'Dette dokumentet er ikke publisert',
+  'This document doesn\'t yet exist so there\'s nothing to duplicate': 'Dette dokumentet finnes ikke ennå, så det er ingenting å duplisere',
+  'This document doesn\'t yet exist or is already deleted': 'Dette dokumentet finnes ikke ennå eller er allerede slettet',
   'This document is still referenced. Remove those references before deleting it.': 'Dette dokumentet er fortsatt referert til. Fjern referansene før du sletter det.',
   'The {tool} tool crashed': 'Verktøyet {tool} krasjet',
   'This tool hit an error it could not recover from. The other tools keep working.': 'Dette verktøyet fikk en feil det ikke kunne komme seg etter. De andre verktøyene fungerer fortsatt.',

@@ -1303,7 +1303,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const schedule = scheduleQ.data?.schedule ?? null
   const paused = schedule?.status === 'paused'
   // The menu's built-in actions, in Sanity's order, each disabled with its reason (lib/footer-actions.ts).
-  const items = footerActions(doc, {canWrite, canPublish, canDelete, editReason, publishReason, createReason, unpublishReason, deleteReason}, {single, copyable, deletable, duplicateGroup: !!onDuplicateGroup, schedulable: !!scheduleQ.data?.supported, schedule: schedule ? {paused} : undefined, blocked}, t)
+  const items = footerActions(doc, {canWrite, canPublish, canDelete, editReason, publishReason, createReason, unpublishReason, deleteReason}, {unsaved: isPristine(doc, state), single, copyable, deletable, duplicateGroup: !!onDuplicateGroup, schedulable: !!scheduleQ.data?.supported, schedule: schedule ? {paused} : undefined, blocked}, t)
   const MENU: Record<Exclude<FooterActionId, 'delete'>, {icon: ReactNode; label: string; run: () => void; danger?: boolean}> = {
     schedule: {icon: <Calendar />, label: t('Schedule publish'), run: () => setScheduling(true)},
     duplicate: {icon: <Copy />, label: t('Duplicate'), run: onDuplicate},
@@ -1342,7 +1342,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   )
   // J28: Sanity's Delete shortcut (Ctrl+Alt+D) asks here.
   useEffect(() => {
-    if (askDelete && deletable && canDelete) setDeleting(true)
+    if (askDelete && del && !del.disabled) setDeleting(true)
   }, [askDelete])
   // J04: Sanity says "Saved" for about 3 s after a save, then "Edited N ago" (a
   // draft opened later says "Edited" at once). The clock's 30 s tick keeps "ago" current,
