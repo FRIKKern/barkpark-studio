@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import type {Field} from './data.ts'
-import {fieldsOf, foldsOnTheWay, groupFieldsets, itemFieldGroups, memberTypes, type FieldGroup} from './item-fields.ts'
+import {fieldsOf, foldsOnTheWay, groupFieldsets, itemFieldGroups, memberTypes, objectLayout, type FieldGroup} from './item-fields.ts'
 
 // A made-up link list: each item a link, its address fields in a collapsible "Target" fieldset
 // of two columns, and a kind select that picks which fields an item shows (fieldsByType).
@@ -67,4 +67,12 @@ test("a jump to a field in an item's folded fieldset opens that fold, keyed as t
   const multi: Field[] = [{name: 'links', type: 'arrayOf', of: [{name: 'plain', type: 'composite', fields: []}, link] as unknown as Field['of']}]
   assert.deepEqual(foldsOnTheWay(multi, 'links[_key=="b"].newTab'), ['links', 'links[_key=="b"].target'])
   assert.deepEqual(foldsOnTheWay(undefined, 'links[_key=="a"].url'), ['links'])
+})
+
+test('an object folds and lays out its fields in columns, as a fieldset does', () => {
+  assert.deepEqual(objectLayout({columns: 2, collapsed: true}), {collapsible: true, collapsed: true, columns: 2})
+  assert.deepEqual(objectLayout({collapsible: true}), {collapsible: true, collapsed: false, columns: undefined})
+  for (const columns of [1, '2', [2], 2.5]) assert.equal(objectLayout({columns}).columns, undefined, `columns ${JSON.stringify(columns)}`)
+  assert.deepEqual(objectLayout(undefined), {collapsible: false, collapsed: false, columns: undefined})
+  assert.deepEqual(objectLayout([]), {collapsible: false, collapsed: false, columns: undefined})
 })

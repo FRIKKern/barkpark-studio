@@ -134,6 +134,7 @@ export const ParentContext = createContext<Record<string, unknown> | undefined>(
 import {DocIdContext, DocTypeContext} from './doc-ids'
 import {DeprecatedNote} from './DeprecatedNote'
 import {orUnset, withField} from '../lib/with-field'
+import {objectLayout} from '../lib/item-fields'
 export {DocIdContext, DocTypeContext}
 /** J52: the field path the URL asks for (`path=`), so an array can open the item it sits in. */
 export const UrlPathContext = createContext<string | undefined>(undefined)
@@ -250,10 +251,9 @@ function useSteadyFocus(hidden: boolean) {
 /** An object (or an image): a fieldset, its title the legend. Collapsible ones fold, like Sanity's. */
 function ObjectField(props: FieldProps & {label: string; titleId: string; changed: boolean; review?: () => void}) {
   const {label, titleId, changed, review, ...field} = props
-  const options = (Array.isArray(field.field.options) ? {} : field.field.options ?? {}) as {collapsible?: boolean; collapsed?: boolean}
+  const {collapsible, collapsed} = objectLayout(field.field.options)
   const opened = useContext(OpenObjectsContext)
-  const collapsible = !!options.collapsible || !!options.collapsed
-  const open = !collapsible || (opened ? opened.isOpen(field.path, !options.collapsed) : !options.collapsed)
+  const open = !collapsible || (opened ? opened.isOpen(field.path, !collapsed) : !collapsed)
   return (
     <fieldset className="field object-field" data-collapsible={collapsible || undefined} data-open={collapsible ? open : undefined}>
       <FieldActions {...field} titleId={titleId} />
@@ -722,7 +722,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
         />
       )
       return (
-        <div className="fieldset" id={path}>
+        <div className="fieldset" id={path} style={inColumns(objectLayout(field.options).columns)}>
           <ParentContext.Provider value={(value as Record<string, unknown> | undefined) ?? {}}>
             {inFieldsets(fields, field.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set} fields={g.fields} base={`${path}.`} values={value as Record<string, unknown> | undefined}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
           </ParentContext.Provider>
@@ -831,6 +831,9 @@ const GEOPOINT: Field[] = [
   {name: 'alt', title: 'Altitude', type: 'number'},
 ]
 
+/** A fieldset's or an object's fields in `columns` columns (Sanity's columns option); none below 2. */
+const inColumns = (columns?: number): CSSProperties | undefined => (columns && columns > 1 ? {display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: 20} : undefined)
+
 type FieldsetDef = NonNullable<Field['fieldsets']>[number]
 /** Sanity's fieldsets: fields that name one show together, in the order the first of them comes. */
 export function inFieldsets(fields: Field[], fieldsets: Field['fieldsets'] = []): (Field | {set: FieldsetDef; fields: Field[]})[] {
@@ -875,7 +878,7 @@ export function Fieldset({path, fieldset, fields, base = '', values, children}: 
         )}
       </legend>
       {open && (
-        <div className="fieldset" style={columns && columns > 1 ? {display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: 20} : undefined}>
+        <div className="fieldset" style={inColumns(columns)}>
           {children}
         </div>
       )}

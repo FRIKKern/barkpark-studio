@@ -68,3 +68,13 @@ export function foldsOnTheWay(fields: Field[] | undefined, path: string): string
   })
   return out
 }
+
+/**
+ * An object's own layout (Sanity's object options): it folds when collapsible or collapsed, and
+ * lays its fields out in `columns` columns, as a fieldset does. Columns only as a whole number above 1.
+ */
+export function objectLayout(options: Field['options']): {collapsible: boolean; collapsed: boolean; columns: number | undefined} {
+  const o = (Array.isArray(options) ? {} : options ?? {}) as {collapsible?: unknown; collapsed?: unknown; columns?: unknown}
+  const columns = typeof o.columns === 'number' && Number.isInteger(o.columns) && o.columns > 1 ? o.columns : undefined
+  return {collapsible: !!o.collapsible || !!o.collapsed, collapsed: !!o.collapsed, columns}
+}
