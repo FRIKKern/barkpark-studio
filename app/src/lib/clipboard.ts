@@ -37,6 +37,8 @@ export function signature(f: Field): string {
   }
 }
 
+const NUMBERS = ['number', 'integer', 'float']
+
 /**
  * What a copied `item` pastes as in field `f` (now holding `current`), as Sanity's transferValue,
  * or why it can't, in Sanity's words. A number goes into text as its digits (Count 3 -> Title '3'),
@@ -46,7 +48,12 @@ export function signature(f: Field): string {
 export function transfer(item: ClipField, f: Field, current: unknown, at?: number): {value: unknown} | {why: string} {
   const target = signature(f)
   let {sig, value, append} = item
-  if (['number', 'integer', 'float'].includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
+  if (NUMBERS.includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
+  // Sanity has one number type: number, integer and float paste into each other; an integer takes only a whole one.
+  if (NUMBERS.includes(sig) && NUMBERS.includes(target)) {
+    if (target === 'integer' && !Number.isInteger(value)) return {why: t('Must be an integer')}
+    sig = target
+  }
   if (sig === 'string' && target === 'array:string') (sig = target), (value = [value]), (append = true)
   if (sig !== target) return {why: mismatch(sig, value, target)}
   // A field with a list (a select, or a number's options.list) takes only its values, as they are.
