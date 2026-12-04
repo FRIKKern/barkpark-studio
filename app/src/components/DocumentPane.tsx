@@ -74,6 +74,7 @@ import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncI
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
 import {actionMenuItem} from '../lib/plugins'
+import {footerActions, type FooterActionId} from '../lib/footer-actions'
 import {useSchemaActions} from './SchemaActions'
 import {LocationsBanner} from './LocationsBanner'
 import {IncomingReferences} from './IncomingReferences'
@@ -1273,7 +1274,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const zone = useZone()
   const qc = useQueryClient()
   const {state, error, retry} = useSaveState(doc._publishedId)
-  const {canWrite, canPublish, editReason, publishReason, createReason, deletePublishedReason} = useCanWrite()
+  const {canWrite, canPublish, editReason, publishReason, createReason, unpublishReason, deletePublishedReason} = useCanWrite()
   // A Contributor deletes a draft only: deleting a published document unpublishes it.
   const deleteReason = doc._hasPublished !== false && !canPublish ? deletePublishedReason : editReason
   const canDelete = canWrite && !(doc._hasPublished !== false && !canPublish)
@@ -1292,13 +1293,34 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const [unscheduling, setUnscheduling] = useState(false)
   const [rescheduling, setRescheduling] = useState(false)
   const [publishingNow, setPublishingNow] = useState(false)
+  const [unpublishing, setUnpublishing] = useState(false)
   // J65: a plugin action that asks first (its `dialog`), while it asks.
   const [confirming, setConfirming] = useState<ReturnType<typeof actionMenuItem>>()
   const scheduleQ = useQuery(scheduleQuery(doc._publishedId, doc._type))
   const schedule = scheduleQ.data?.schedule ?? null
   const paused = schedule?.status === 'paused'
-  // Discard needs a draft to drop and a published version to fall back to.
-  const canDiscard = !!doc._draft && doc._hasPublished !== false
+  // The menu's built-in actions, in Sanity's order, each disabled with its reason (lib/footer-actions.ts).
+  const items = footerActions(doc, {canWrite, canPublish, canDelete, editReason, publishReason, createReason, unpublishReason, deleteReason}, {single, copyable, deletable, duplicateGroup: !!onDuplicateGroup, schedulable: !!scheduleQ.data?.supported, schedule: schedule ? {paused} : undefined, blocked}, t)
+  const MENU: Record<Exclude<FooterActionId, 'delete'>, {icon: ReactNode; label: string; run: () => void; danger?: boolean}> = {
+    schedule: {icon: <Calendar />, label: t('Schedule publish'), run: () => setScheduling(true)},
+    duplicate: {icon: <Copy />, label: t('Duplicate'), run: onDuplicate},
+    duplicateGroup: {icon: <Copy />, label: t('Duplicate with translations'), run: () => onDuplicateGroup?.()},
+    // J40: Sanity's "Publish now" on a scheduled draft: published at once, the schedule dropped.
+    publishNow: {icon: <PublishIcon />, label: t('Publish now'), run: () => setPublishingNow(true)},
+    editSchedule: {icon: <Calendar />, label: t('Edit schedule'), run: () => setRescheduling(true)},
+    deleteSchedule: {icon: <Trash />, label: t('Delete schedule'), run: () => setUnscheduling(true), danger: true},
+    unpublish: {icon: <UnpublishIcon />, label: t('Unpublish'), run: () => setUnpublishing(true), danger: true},
+    discardChanges: {icon: <Reset />, label: t('Discard changes'), run: () => setDiscarding(true), danger: true},
+  }
+  const del = items.find((a) => a.id === 'delete')
+  // Duplicate keeps the focus (a singleton's Discard changes). Delete, with its shortcut, is last.
+  const menuItems = items.flatMap((a) => (a.id === 'delete' ? [] : [{...a, id: a.id}])).map((a) => (
+    <button key={a.id} type="button" role="menuitem" className={MENU[a.id].danger ? 'menu-item danger' : 'menu-item'} autoFocus={a.id === 'duplicate' || (single && a.id === 'discardChanges')} disabled={a.disabled} title={a.reason} onClick={() => (setMenu(false), MENU[a.id].run())}>
+      <span className="menu-icon-text">
+        {MENU[a.id].icon} {MENU[a.id].label}
+      </span>
+    </button>
+  ))
   // An action's set is the action's code, not an edit by hand: the document lock only (lib/doc-lock.ts).
   const set = (field: string, value: unknown) => setByAction(qc, doc, field, value) !== false
   const actions = (studio.document?.actions?.(doc._type) ?? []).flatMap((action) => action({doc, set}) ?? [])
@@ -1418,66 +1440,14 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
       </span>
       </>
       )}
-      {(copyable || deletable || (!single && ((!!scheduleQ.data?.supported && !!doc._draft) || !!schedule)) || canDiscard || actions.length > 0) && <div className="menu-wrap">
+      {(items.length > 0 || actions.length > 0) && <div className="menu-wrap">
         <button ref={actionsButton} type="button" className="icon-btn" aria-label={t('Open document actions')} data-tip={t('Document actions')} aria-haspopup="menu" aria-expanded={menu} onPointerEnter={schemaActions.prefetch} onFocus={schemaActions.prefetch} onClick={() => setMenu((m) => !m)}>
           <Ellipsis />
         </button>
         {menu && (
           <AnchoredLayer anchor={actionsButton} className="doc-menu-layer" onClose={closeMenu}>
           <MenuPopover className="popover menu up" onClose={closeMenu}>
-            {/* J40: Sanity's Schedule publish (a draft to publish, a Barkpark that schedules), or Delete schedule once set. Listed first, as Sanity's; Duplicate keeps the focus. */}
-            {!single && scheduleQ.data?.supported && (!schedule || paused) && doc._draft && (
-              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite || !!publishReason || blocked > 0} title={publishReason ?? (blocked > 0 ? t('Cannot Schedule Draft due to validation errors in the current draft.') : undefined)} onClick={() => (setMenu(false), setScheduling(true))}>
-                <span className="menu-icon-text">
-                  <Calendar /> {t('Schedule publish')}
-                </span>
-              </button>
-            )}
-            {copyable && (
-              <button type="button" role="menuitem" className="menu-item" autoFocus disabled={!canWrite} title={createReason} onClick={() => (setMenu(false), onDuplicate())}>
-                <span className="menu-icon-text">
-                  <Copy /> {t('Duplicate')}
-                </span>
-              </button>
-            )}
-            {copyable && onDuplicateGroup && (
-              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} title={createReason} onClick={() => (setMenu(false), onDuplicateGroup())}>
-                <span className="menu-icon-text">
-                  <Copy /> {t('Duplicate with translations')}
-                </span>
-              </button>
-            )}
-            {/* J40: Sanity's "Publish now" on a scheduled draft: published at once, the schedule dropped. */}
-            {schedule && (
-              <button type="button" role="menuitem" className="menu-item" disabled={!canPublish} title={publishReason} onClick={() => (setMenu(false), setPublishingNow(true))}>
-                <span className="menu-icon-text">
-                  <PublishIcon /> {t('Publish now')}
-                </span>
-              </button>
-            )}
-            {/* Sanity's Edit schedule on an active one (a paused one has Schedule publish, from its own time). */}
-            {schedule && !paused && (
-              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} title={editReason} onClick={() => (setMenu(false), setRescheduling(true))}>
-                <span className="menu-icon-text">
-                  <Calendar /> {t('Edit schedule')}
-                </span>
-              </button>
-            )}
-            {schedule && (
-              <button type="button" role="menuitem" className="menu-item danger" disabled={!canWrite} title={editReason} onClick={() => (setMenu(false), setUnscheduling(true))}>
-                <span className="menu-icon-text">
-                  <Trash /> {t('Delete schedule')}
-                </span>
-              </button>
-            )}
-            {/* Sanity offers Discard only when there is a draft to discard. */}
-            {canDiscard && (
-              <button type="button" role="menuitem" className="menu-item danger" autoFocus={single} disabled={!canWrite} title={editReason} onClick={() => (setMenu(false), setDiscarding(true))}>
-                <span className="menu-icon-text">
-                  <Reset /> {t('Discard changes')}
-                </span>
-              </button>
-            )}
+            {menuItems}
             {/* J65: the studio config's actions, after Sanity's built-in ones and before Delete. */}
             {actions.map((action) => {
               const item = actionMenuItem(action, canWrite, editReason)
@@ -1489,8 +1459,8 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
             })}
             {/* B10: the schema's own actions (a plugin's), as LiveView lists them last. */}
             {schemaActions.items}
-            {deletable && (
-              <button type="button" role="menuitem" className="menu-item danger" aria-keyshortcuts="Control+Alt+D" disabled={!canDelete} title={deleteReason} onClick={() => (setMenu(false), setDeleting(true))}>
+            {del && (
+              <button type="button" role="menuitem" className="menu-item danger" aria-keyshortcuts="Control+Alt+D" disabled={del.disabled} title={del.reason} onClick={() => (setMenu(false), setDeleting(true))}>
                 <span className="menu-icon-text">
                   <Trash /> {t('Delete')}
                 </span>
@@ -1502,6 +1472,8 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
         )}
       </div>}
       {deleting && <DeleteDialog doc={doc} closeHref={closeHref} onClose={() => setDeleting(false)} />}
+      {/* B07: who refers to it is listed before it goes, as the Published footer's. */}
+      {unpublishing && <UnpublishDialog docs={[doc]} run={() => unpublish(qc, doc).then(() => toast({tone: 'positive', title: named(qc, doc, tt('was unpublished. A draft has been created from the latest published revision.'))}))} onClose={() => setUnpublishing(false)} />}
       {schemaActions.dialog}
       {scheduling && (
         <ScheduleDialog
