@@ -52,3 +52,21 @@ export function resolveTemplate(templates: Template[], own: (type: string) => {t
   const value = templateValue(t, clean)
   return value && {id, title: t.title, type, value, params: clean}
 }
+
+/** A new key as Sanity makes one: 12 hex digits. */
+const freshKey = (): string => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+/**
+ * An initial value as Sanity starts it: every object in a list, at any depth, has a `_key`
+ * (a fresh one when it has none; one it has is kept), so a new document or item opens on its
+ * form, not on the missing-keys card (lib/broken keyProblem). Anything else is as written.
+ */
+export function keyedValue<T>(value: T, newKey: () => string = freshKey): T {
+  const walk = (v: unknown, inList: boolean): unknown => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, true))
+    if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return v
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, false)]))
+    return inList && (typeof out._key !== 'string' || !out._key) ? {...out, _key: newKey()} : out
+  }
+  return walk(value, false) as T
+}
