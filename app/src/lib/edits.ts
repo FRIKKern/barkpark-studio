@@ -549,7 +549,8 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
   // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
   if (same(now, was)) return
   // Refused (it would change a value this person may not change now): the step stays where it was.
-  if (edit(qc, doc, change.field, now, false) === false) return void list!.push(change)
+  const took = edit(qc, doc, change.field, now, false)
+  if (took === false) return void list!.push(change)
   ;(back ? e.redo : e.undo).push({...change, at: 0})
   return change.field
 }
