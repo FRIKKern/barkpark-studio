@@ -1,7 +1,7 @@
 // Pane URLs in Sanity's format, split siblings included (J26): parse → print is identity.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {closeFrom, closeSplit, openAfter, paneKey, panesPath, parsePanes, parseSingletonPanes, splitRight, withParams, type Pane} from './panes.ts'
+import {closeFrom, closeSplit, openAfter, paneKey, panesPath, parsePanes, parseSingletonPanes, safeDecode, splitRight, withParams, type Pane} from './panes.ts'
 
 const round = (p: string) => panesPath(parsePanes(p.replace('/structure/', '')))
 
@@ -105,4 +105,15 @@ test('a component pane prints as its item id, opens after its list and closes ba
   assert.equal(openAfter(panes.slice(0, 2), 1, {kind: 'component', node: 'house-style'}), '/structure/editorial;house-style')
   assert.equal(closeFrom(panes, 2), '/structure/editorial')
   assert.equal(paneKey(panes[2]!), 'component:house-style')
+})
+
+test('a broken percent escape stays as typed instead of throwing', () => {
+  const panes = parsePanes('post;post%E0,view=a%E0')
+  assert.deepEqual(panes[1], {kind: 'list', type: 'post'})
+  const doc = panes[2] as Extract<Pane, {kind: 'doc'}>
+  assert.equal(doc.id, 'post%E0')
+  assert.equal(doc.view, 'a%E0')
+  assert.doesNotThrow(() => parseSingletonPanes('settings%E0', new Set(['settings'])))
+  assert.equal(safeDecode('post%E0'), 'post%E0')
+  assert.equal(safeDecode('post%2D01'), 'post-01')
 })

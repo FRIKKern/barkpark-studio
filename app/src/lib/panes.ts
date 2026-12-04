@@ -46,6 +46,15 @@ function paramsIn(raw: string): Record<string, string> | undefined {
   }
 }
 
+/** A broken escape (`post%E0`, a pasted or trimmed link) stays as typed instead of throwing out of the route. */
+export function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
 export function parsePanes(splat: string | undefined): Pane[] {
   const panes: Pane[] = [{kind: 'types'}]
   const segs = (splat ?? '').split(';').filter(Boolean)
@@ -65,13 +74,13 @@ export function parseDocSegments(segs: string[], listType: string): Extract<Pane
       const [id, ...params] = part.split(',')
       // Split each param at its first "=" only: the router shows the URL decoded, and a
       // field path inside an array item has its own (path=links[_key=="l1"].title).
-      const p = Object.fromEntries(params.filter(Boolean).map((kv) => [kv.slice(0, kv.indexOf('=') < 0 ? kv.length : kv.indexOf('=')), kv.indexOf('=') < 0 ? '' : kv.slice(kv.indexOf('=') + 1)].map(decodeURIComponent)))
+      const p = Object.fromEntries(params.filter(Boolean).map((kv) => [kv.slice(0, kv.indexOf('=') < 0 ? kv.length : kv.indexOf('=')), kv.indexOf('=') < 0 ? '' : kv.slice(kv.indexOf('=') + 1)].map(safeDecode)))
       // The param after `template=` with no "=" of its own (or base64 padding only) is its parameters.
       const payload = p.template ? params.slice(params.findIndex((kv) => kv.startsWith('template=')) + 1).find((kv) => /^[A-Za-z0-9+/_-]+=*$/.test(kv)) : undefined
-      const templateParams = payload ? paramsIn(decodeURIComponent(payload)) : undefined
+      const templateParams = payload ? paramsIn(safeDecode(payload)) : undefined
       const pane: Extract<Pane, {kind: 'doc'}> = {
         kind: 'doc',
-        id: id ? decodeURIComponent(id) : first?.id ?? '',
+        id: id ? safeDecode(id) : first?.id ?? '',
         type: p.type ?? first?.type ?? listType,
         parentRefPath: p.parentRefPath ?? first?.parentRefPath,
         view: p.view,
@@ -104,7 +113,7 @@ export function parseDocSegments(segs: string[], listType: string): Extract<Pane
  */
 export function parseSingletonPanes(splat: string | undefined, singletons: Set<string>): Pane[] {
   const segs = (splat ?? '').split(';').filter(Boolean)
-  const idOf = (seg = '') => decodeURIComponent(seg.split('|')[0]!.split(',')[0]!)
+  const idOf = (seg = '') => safeDecode(seg.split('|')[0]!.split(',')[0]!)
   const type = idOf(segs[0])
   if (!singletons.has(type)) return parsePanes(splat)
   // A list-style link to it (`type;id`: search, Copy URL, an old link) is the same doc.
