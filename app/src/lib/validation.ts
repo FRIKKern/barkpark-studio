@@ -47,7 +47,7 @@ type Scope = {ask: Shut; parent?: Record<string, unknown>; shut: boolean; widthO
 
 function check(field: Field, value: unknown, path: string, parents: string[], group: string | undefined, out: Problem[], target: RefTarget | undefined, t: T, at: Scope) {
   const title = field.title ?? field.name
-  const push = (rule: Rule, message: string) => out.push({path, title, message: rule.message ?? message, level: levelOf(rule), ...(parents.length ? {parents} : {}), group})
+  const push = (rule: Rule, message: string, where = path) => out.push({path: where, title, message: rule.message ?? message, level: levelOf(rule), ...(parents.length ? {parents} : {}), group})
   const rules = rulesOf(field)
   const required = rules.find((r) => r.required)
   // A code object with no code in it is empty too (its language alone is not a value).
@@ -62,9 +62,12 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
     const mismatch = text !== undefined && text !== '' ? patternProblem(r, text, t) : undefined
     if (mismatch) push(r, mismatch)
     // An arrayOf with no two items alike (Sanity's Rule.unique()): the same reference or value.
+    // As Sanity's, each duplicated item is marked on its own row; the list lights through markedAt.
     if (r.unique && Array.isArray(value)) {
       const seen = value.map((it) => refId(it) ?? keyOrderFree(it && typeof it === 'object' ? {...(it as object), _key: undefined} : it))
-      if (new Set(seen).size !== seen.length) push(r, t("Can't be a duplicate"))
+      const count = new Map<string, number>()
+      for (const s of seen) count.set(s, (count.get(s) ?? 0) + 1)
+      value.forEach((it, i) => (count.get(seen[i]) ?? 0) > 1 && push(r, t("Can't be a duplicate"), itemPath(path, it, i)))
     }
     // A number min / max is a length or a number; a string one on a date is a date (lib/validation-rules).
     const [min, max] = [typeof r.min === 'number' ? r.min : undefined, typeof r.max === 'number' ? r.max : undefined]

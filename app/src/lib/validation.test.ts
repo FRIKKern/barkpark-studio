@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {formOrder, validate} from './validation.ts'
+import {formOrder, markedAt, validate} from './validation.ts'
 import type {Doc, Schema} from './data.ts'
 
 // Sanity's Rule.regex as Barkpark declares it (`validation: {pattern, message}`), single
@@ -32,12 +32,21 @@ test('pattern: its message, or Sanity\'s; on a slug\'s current; a warning level'
 })
 
 test('unique: an arrayOf with the same reference or value twice', () => {
-  assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't1'}]}), ["tags error: Can't be a duplicate"])
+  assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't1'}]}), ['tags[_key=="a"] error: Can\'t be a duplicate', 'tags[_key=="b"] error: Can\'t be a duplicate'])
   assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't2'}]}), [])
 })
 
+test('unique: each duplicated row is marked, the other row is not', () => {
+  const problems = validate(doc({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't1'}, {_key: 'c', _ref: 't2'}]}), schema)
+  assert.deepEqual(problems.map((p) => p.path), ['tags[_key=="a"]', 'tags[_key=="b"]'])
+  assert.ok(problems.every((p) => markedAt(p, 'tags')))
+  assert.ok(!problems.some((p) => markedAt(p, 'tags[_key=="c"]')))
+  // An item without a key is marked by its index.
+  assert.deepEqual(validate(doc({slug: 'a', tags: ['t1', 't2', 't1']}), schema).map((p) => p.path), ['tags[0]', 'tags[2]'])
+})
+
 test('unique: two object items alike but for key order are a duplicate', () => {
-  assert.deepEqual(messages({slug: 'a', pairs: [{_key: 'x', a: '1', b: '2'}, {_key: 'y', b: '2', a: '1'}]}), ["pairs error: Can't be a duplicate"])
+  assert.deepEqual(messages({slug: 'a', pairs: [{_key: 'x', a: '1', b: '2'}, {_key: 'y', b: '2', a: '1'}]}), ['pairs[_key=="x"] error: Can\'t be a duplicate', 'pairs[_key=="y"] error: Can\'t be a duplicate'])
   assert.deepEqual(messages({slug: 'a', pairs: [{_key: 'x', a: '1', b: '2'}, {_key: 'y', b: '1', a: '2'}]}), [])
 })
 
