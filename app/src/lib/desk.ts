@@ -3,7 +3,7 @@
 // Sanity Studio gets them from its structure builder: nested lists, titled
 // dividers, filtered and ordered type lists, pinned singletons and a
 // parent-child tree. Without one, nothing here runs and the type list stays.
-import {parseDocSegments, parsePanes, type Pane} from './panes.ts'
+import {parseDocSegments, parsePanes, safeDecode, type Pane} from './panes.ts'
 import type {Sort, View} from './list-prefs.ts'
 import type {ComponentType} from 'react'
 
@@ -236,6 +236,15 @@ export function defaultViewOf(node: DeskNode | undefined): View {
   return node?.defaultLayout === 'detail' ? 'detailed' : 'compact'
 }
 
+/** A URL segment's node or doc id. A broken escape (`a%E0`) stays as typed, as in parsePanes. */
+const idOf = (seg = '') => safeDecode(seg.split('|')[0]!.split(',')[0]!)
+
+/** Whether a /structure URL starts at one of these items (the studio config's own, J18). */
+export function startsAt(items: DeskNode[], splat: string | undefined): boolean {
+  const first = idOf((splat ?? '').split(';')[0])
+  return items.some((i) => i.id === first && i.type !== 'divider')
+}
+
 /**
  * A /structure URL read against the desk. Segment by segment: a desk list opens
  * a menu, a type list a list, a singleton its doc; in a tree, an id opens that
@@ -248,7 +257,6 @@ export function parseDeskPanes(splat: string | undefined, root: DeskNode): Pane[
   const segs = (splat ?? '').split(';').filter(Boolean)
   const panes: Pane[] = [{kind: 'types'}]
   if (!segs.length) return panes
-  const idOf = (seg: string) => decodeURIComponent(seg.split('|')[0].split(',')[0])
   if (!root.items?.some((i) => i.id === idOf(segs[0]) && i.type !== 'divider')) return parsePanes(splat)
   let menu: DeskNode | undefined = root
   let list: {node?: DeskNode; type: string; treeParent?: string} | undefined
