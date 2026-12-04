@@ -1,6 +1,6 @@
 import type {Field} from './data'
-import {fieldLock, pasteSkips, type FieldConditions, type Person} from './conditions.ts'
-import {memberFor, membersOf} from './array-members.ts'
+import {fieldLock, itemMember, pasteSkips, type FieldConditions, type Person} from './conditions.ts'
+import {membersOf} from './array-members.ts'
 import {dialogFields, usesSchemas, type PtKind, type SchemaLike} from './pt-value.ts'
 
 // Paste document and Paste field write a whole object, array or Portable Text value at once.
@@ -82,8 +82,8 @@ export function holdsLocked(f: Field, path: string, value: unknown, c: PasteCont
   if (f.type === 'arrayOf' && Array.isArray(value)) {
     const members = membersOf(f)
     return value.some((item) => {
-      const member = isObj(item) ? memberFor(members, item) : undefined
-      return !!member && holdsLocked(member, itemPath(path, item._key), item, c)
+      const member = isObj(item) ? itemMember(members, item, c.doc) : undefined
+      return member === 'whole' || (!!member && holdsLocked(member, itemPath(path, item._key), item, c))
     })
   }
   if (isPt(f) && Array.isArray(value)) return value.some((b) => isObjectBlock(b) && ptHoldsLocked(f, 'block', b, path, value, c))
@@ -139,12 +139,12 @@ export function keepLocked(f: Field, path: string, pasted: unknown, target: unkn
       pasted,
       target,
       (item, was) => {
-        const member = memberFor(members, was)
-        return member ? keepLocked(member, at(item), item, was, c) : item
+        const member = itemMember(members, was, c.doc)
+        return member === 'whole' ? was : member ? keepLocked(member, at(item), item, was, c) : item
       },
       (was) => {
-        const member = memberFor(members, was)
-        return !!member && holdsLocked(member, at(was), was, c)
+        const member = itemMember(members, was, c.doc)
+        return member === 'whole' || (!!member && holdsLocked(member, at(was), was, c))
       },
     )
   }
