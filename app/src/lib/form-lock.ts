@@ -7,6 +7,7 @@
 import type {Field, Schema} from './data'
 import {fieldState, pathReadOnly, writeChangesLocked, type FieldConditions, type Person} from './conditions.ts'
 import {getPath} from './paths.ts'
+import type {SchemaLike} from './pt-value.ts'
 import type {FieldLock} from './doc-lock.ts'
 
 export type FormState = {published: boolean; revision: boolean; gone: boolean; scheduled: boolean; canWrite: boolean}
@@ -14,7 +15,8 @@ export type FormState = {published: boolean; revision: boolean; gone: boolean; s
 export const formLocked = (s: FormState) => s.published || s.revision || s.gone || s.scheduled || !s.canWrite
 
 /** What the canvas writes, to judge it by, with the person (lib/conditions.ts Person, handed on its own): the type, the draft, the config's `form.conditions`. */
-export type CanvasBody = {schema: Schema | undefined; doc: Record<string, unknown> | null | undefined; rules: Record<string, FieldConditions> | undefined}
+/** `schemas`: the studio's, for a rich-text object of a named type (conditions.ts pathReadOnly); undefined while not loaded. */
+export type CanvasBody = {schema: Schema | undefined; doc: Record<string, unknown> | null | undefined; rules: Record<string, FieldConditions> | undefined; schemas?: SchemaLike[]}
 
 /**
  * The fields the whole-document canvas shows and writes: its layout's, the body regions and
@@ -56,11 +58,11 @@ export function freeformCanvas(s: FormState, user: Person, body: CanvasBody): 'h
  */
 export const paneFieldLock = (now: () => CanvasBody & {canvas: ReturnType<typeof freeformCanvas>}, user: Person, refused: (path: string) => void): FieldLock => ({
   readOnly: (path, next) => {
-    const {schema, doc, rules} = now()
-    if (!schema || !doc || pathReadOnly(schema.name, schema.fields, doc, user, rules, path)) return true
+    const {schema, doc, rules, schemas} = now()
+    if (!schema || !doc || pathReadOnly(schema.name, schema.fields, doc, user, rules, path, schemas)) return true
     if (!next) return false
     const value = typeof next.value === 'function' ? (next.value as (v: unknown, d: unknown) => unknown)(getPath(doc, path), doc) : next.value
-    return writeChangesLocked(schema.name, schema.fields, doc, user, rules, path, value)
+    return writeChangesLocked(schema.name, schema.fields, doc, user, rules, path, value, schemas)
   },
   get canvas() {
     return now().canvas !== 'editable'
