@@ -17,6 +17,7 @@ import {allFields, BUILTINS, filterLabel, isComplete, labelText, toRefFilter, ty
 import {loadSearchFilters, SearchFilters, SearchOrdering} from './Panels'
 import {typesLabel, type SearchSort} from './search-labels'
 import {compareBy, fitSort, orderExpr, sortKeys, typeOrderings, valueCompare} from '../lib/search-order'
+import {addRecent, fromPref, readRecent, RECENT, RECENT_PREF, type Recent} from '../lib/recent-searches'
 
 /**
  * Global search, Sanity's: Cmd/Ctrl+K or the navbar button opens it, results
@@ -69,36 +70,11 @@ export function GlobalSearch() {
   )
 }
 
-// Recent searches, Sanity's: the last five opened searches (query, types and
-// filters), newest first, kept per editor on Barkpark (lib/prefs) so they follow
-// them to another browser; this browser's copy shows at once and stands in when
-// Barkpark can't keep them.
-type Recent = {query: string; types: string[]; filters: Omit<SearchFilter, 'id'>[]}
-const RECENT = 'bp-recent-searches'
-const RECENT_PREF = 'studio.search.recent'
-const readRecent = (): Recent[] => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RECENT) ?? '[]') as (Recent | string)[]
-    return raw.map((r) => (typeof r === 'string' ? {query: r, types: [], filters: []} : r))
-  } catch {
-    return []
-  }
-}
 const writeRecent = (list: Recent[]) => {
   try {
     localStorage.setItem(RECENT, JSON.stringify(list))
   } catch {}
 }
-// Barkpark keeps a JSON object per key: the list rides as {searches: [...]}.
-const fromPref = (v: unknown): Recent[] | null => {
-  const list = (v as {searches?: unknown} | null)?.searches
-  // Another tab or an older studio may have saved the same search twice: once each (React keys on it).
-  return Array.isArray(list) ? (list as Recent[]).filter((r, i, all) => r && typeof r.query === 'string' && all.findIndex((x) => same(x, r)) === i).slice(0, 5) : null
-}
-function same(a: Recent, b: Recent) {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-const addRecent = (list: Recent[], r: Recent) => [r, ...list.filter((x) => !same(x, r))].slice(0, 5)
 const strip = (filters: SearchFilter[]) => filters.filter(isComplete).map(({id: _, ...f}) => f)
 
 type Kept = {q: string; types: string[]; filters: SearchFilter[]; sort: SearchSort}
