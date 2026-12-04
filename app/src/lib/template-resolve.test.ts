@@ -50,6 +50,16 @@ test("a parameterised template whose value throws gives templateChoice undefined
   assert.deepEqual(templateValue(templates[1]!, {authorId: 'a'}), {author: 'a'})
 })
 
+test('a template without parameters may give its value as a function, run when picked; one that throws gives none', () => {
+  const fn: Template[] = [
+    {id: 't', title: 'T', schemaType: 'post', value: () => ({a: 1, _id: 'x'})},
+    {id: 'bad', title: 'Bad', schemaType: 'post', value: () => { throw new Error('bad') }},
+  ]
+  assert.deepEqual(resolveTemplate(fn, () => undefined, 'post', 't')?.value, {a: 1})
+  assert.equal(resolveTemplate(fn, () => undefined, 'post', 'bad'), undefined)
+  assert.deepEqual(templateValue(fn[0]!, {}), {a: 1})
+})
+
 // B15: Create new document offers each language of a translated type, as the
 // document-internationalization plugin's templates do; picking one starts with that language.
 test('a translated type gives one choice per language, its language set; an untranslated type none', () => {

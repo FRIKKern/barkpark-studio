@@ -3,7 +3,7 @@ import {schemaOf, type Schema} from './data'
 import {createDoc, draftNew} from './edits'
 import {editorMode} from './editor-mode'
 import studio from '../studio.config'
-import {languageChoices, plain, resolveTemplate, templateValue} from './template-resolve'
+import {languageChoices, resolveTemplate, templateValue} from './template-resolve'
 
 // J18, Sanity's initial value templates: each type starts the one way its schema says
 // (its initial values), and the studio config can add more (`templates`). Every Create
@@ -17,8 +17,12 @@ export function choicesFor(schemas: Schema[], type: string): Choice[] {
   const schema = schemaOf(schemas, type)
   const own: Choice = {id: type, title: schema?.title ?? type, type, value: schema?.initialValues ?? {}}
   // A template with parameters waits for a structure item that passes them (templateChoice).
-  // No system field from a config template, as with a template= link (lib/template-resolve).
-  const configured = (studio.templates ?? []).flatMap((t) => (t.schemaType === type && !t.parameters ? [{id: t.id, title: t.title, type, value: plain(t.value)}] : []))
+  // No system field from a config template, as with a template= link (lib/template-resolve);
+  // a function value runs here, as the menu lists it, and one that throws is not offered.
+  const configured = (studio.templates ?? []).flatMap((t) => {
+    const value = t.schemaType === type && !t.parameters ? templateValue(t, {}) : undefined
+    return value ? [{id: t.id, title: t.title, type, value}] : []
+  })
   return [own, ...languageChoices(type, schema), ...configured]
 }
 
