@@ -136,6 +136,27 @@ export function deskIndex(root: DeskNode): Map<string, DeskNode> {
   return out
 }
 
+/**
+ * Where an edit intent opens under a declared desk, as Sanity resolves one to the first node
+ * that can show the doc: its pinned singleton, else the first list of its type, in desk order.
+ * A tree or child list is passed over (an id there opens a level, not the doc). Undefined: none.
+ */
+export function intentPanes(root: DeskNode, type: string, id: string): Pane[] | undefined {
+  const chain = new Map<string, Pane[]>()
+  const walk = (n: DeskNode, menus: Pane[]) => {
+    for (const i of n.items ?? []) {
+      chain.set(i.id, menus)
+      if (i.type === 'list') walk(i, [...menus, {kind: 'menu', node: i.id}])
+    }
+  }
+  walk(root, [{kind: 'types'}])
+  const nodes = [...deskIndex(root).values()].filter((n) => chain.has(n.id) && n.typeName === type)
+  const pinned = nodes.find((n) => n.type === 'document' && (n.docId ?? n.id) === id)
+  if (pinned) return [...chain.get(pinned.id)!, {kind: 'doc', id, type, node: pinned.id}]
+  const list = nodes.find((n) => n.type === 'document_type_list' && !n.tree && !n.child)
+  return list && [...chain.get(list.id)!, {kind: 'list', type, node: list.id}, {kind: 'doc', id, type}]
+}
+
 /** A desk filter's operators the query API does not have (the list can't be read until it does). */
 export function unsupportedOps(filter: DeskFilter | undefined): string[] {
   return Object.entries(filter ?? {}).flatMap(([field, ops]) =>
