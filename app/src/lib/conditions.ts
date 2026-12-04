@@ -1,5 +1,5 @@
 import type {Field} from './data'
-import {segments} from './paths.ts'
+import {getPath, segments, setPath} from './paths.ts'
 import {memberFor, membersOf} from './array-members.ts'
 
 // The person (task-4ffed14fbf52dc47). What this guards: a change anywhere in the app that would
@@ -426,6 +426,97 @@ export function itemMember(members: Field[], was: Record<string, unknown>, doc: 
   const rest = members.flatMap((m) => m.fields ?? []).filter((f) => !names.has(f.name))
   if (!fields.length && !rest.length) return own
   return {...(own ?? {name: 'item'}), type: 'composite', fields: [...fields, ...rest]} as Field
+}
+
+/** The member the item at `path` (ending in an item step) is judged by in `doc`, if one is told. */
+function memberAt(fields: Field[], doc: Record<string, unknown>, path: string): Field | undefined {
+  let here = fields
+  let members: Field[] = []
+  let value: unknown = doc
+  let member: Field | undefined
+  for (const s of segments(path)) {
+    if ('key' in s) {
+      value = Array.isArray(value) ? value.find((i) => isObj(i) && i._key === s.key) : undefined
+      member = memberFor(members, value)
+      ;({fields: here, members} = member ? inside(member) : {fields: [], members: []})
+      continue
+    }
+    const f = here.find((x) => x.name === s.name)
+    if (!f) return undefined
+    value = isObj(value) ? value[s.name] : undefined
+    member = undefined
+    ;({fields: here, members} = inside(f))
+  }
+  return member
+}
+
+/**
+ * A write of `next` to `path` this person may not make (#1650): the path is read-only
+ * (pathReadOnly), or the write changes a value beneath it that is. The form, a replay of kept
+ * edits, undo and the Presentation page write a whole array, item or object at once, so every
+ * value under it is compared with the stored one (`doc`): an unchanged locked value passes, a
+ * changed, added or removed one refuses the write. A value is locked when pathReadOnly says so,
+ * as for a write by path: on the document as it is, or, inside an item the write adds, on the
+ * document as the write leaves it (an item judged by its member, by `_type`, as there). Array
+ * items are matched by `_key`, one to one: an item without one by its place, a repeated key by
+ * its count. An item the write adds starts from its member's initialValue, as the form adds
+ * one, so a locked field it holds there passes.
+ */
+export function writeChangesLocked(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, next: unknown): boolean {
+  const person = checked(who)
+  if (pathReadOnly(type, fields, doc, person, rules, path)) return true
+  // Every object item under the path gets a key of its own, on both sides alike: one without a
+  // `_key` by its place, a second with the same `_key` by its count. So each is compared with
+  // its own pair and judged as itself (its parent's values too), never hidden behind the first.
+  const before = setPath(doc, path, ownKeys(getPath(doc, path)))
+  const after = setPath(doc, path, ownKeys(next))
+  // Judged as a write by path would be: on the document as it is, or, inside an item the write
+  // adds, on the document as the write leaves it (the item's member by its `_type` there).
+  const locked = (p: string, added: boolean) => pathReadOnly(type, fields, added ? after : before, person, rules, p)
+  const fresh = (at: string, item: Record<string, unknown>) => {
+    const member = memberAt(fields, after, at)
+    // As newMemberItem adds one: an image member without its starting values.
+    return {...(member?.type !== 'image' && member?.initialValue), ...('_type' in item && {_type: item._type}), _key: item._key}
+  }
+  const changes = (p: string, a: unknown, b: unknown, added: boolean, top = false): boolean => {
+    if (same(a, b)) return false
+    if (!top && locked(p, added)) return true
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const byKey = (list: unknown) => new Map<string, unknown>(Array.isArray(list) ? list.map((i, n) => [isObj(i) ? String(i._key) : `${OWN}${n}`, i]) : [])
+      const was = byKey(a)
+      const now = byKey(b)
+      return [...new Set([...was.keys(), ...now.keys()])].some((k) => {
+        const at = `${p}[_key=="${k}"]`
+        const ia = was.get(k)
+        const ib = now.get(k)
+        return ia === undefined && isObj(ib) ? changes(at, fresh(at, ib), ib, true) : changes(at, ia, ib, added)
+      })
+    }
+    if (isObj(a) || isObj(b)) {
+      const ao = isObj(a) ? a : {}
+      const bo = isObj(b) ? b : {}
+      return [...new Set([...Object.keys(ao), ...Object.keys(bo)])].some((k) => k !== '_key' && changes(`${p}.${k}`, ao[k], bo[k], added))
+    }
+    return false
+  }
+  return changes(path, getPath(before, path), getPath(after, path), false, true)
+}
+
+/** A key mark no real `_key` holds (Sanity's are letters and digits). */
+const OWN = '\u0001'
+/** `v` with every object item in its arrays keyed uniquely: its `_key`, else its place; a repeat of a `_key`, that key and its count. */
+function ownKeys(v: unknown): unknown {
+  if (Array.isArray(v)) {
+    const seen = new Map<string, number>()
+    return v.map((i, n) => {
+      if (!isObj(i)) return i
+      const k = typeof i._key === 'string' && !i._key.includes(OWN) ? i._key : undefined
+      const count = k === undefined ? 0 : (seen.get(k) ?? 0)
+      if (k !== undefined) seen.set(k, count + 1)
+      return ownKeys({...i, _key: k === undefined ? `${OWN}${n}` : count ? `${k}${OWN}${count}` : k})
+    })
+  }
+  return isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === '_key' ? x : ownKeys(x)])) : v
 }
 
 const KNOWN_ROLES = Object.keys(ROLE_TITLES)
