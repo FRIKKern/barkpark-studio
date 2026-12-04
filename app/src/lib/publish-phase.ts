@@ -8,6 +8,14 @@ export type PublishPhase = 'idle' | 'publishing' | 'published'
 /** How long "Published" stays (Sanity's: a few seconds). */
 export const PUBLISHED_MS = 3000
 
+/**
+ * What the Publish button and Ctrl+Alt+P both need, as Sanity's (a shortcut does nothing while
+ * its action is disabled): the right to publish, no publish running or just done, no paused schedule.
+ */
+export function canPublishNow({canPublish, phase, paused}: {canPublish: boolean; phase: PublishPhase; paused: boolean}) {
+  return canPublish && phase === 'idle' && !paused
+}
+
 export type PhaseClock = {set: (fn: () => void, ms: number) => unknown; clear: (timer: unknown) => void}
 
 const realClock: PhaseClock = {set: (fn, ms) => setTimeout(fn, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>)}

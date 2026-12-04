@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {publishPhases, PUBLISHED_MS, type PhaseClock} from './publish-phase.ts'
+import {canPublishNow, publishPhases, PUBLISHED_MS, type PhaseClock} from './publish-phase.ts'
 
 /** A fake clock: timers run only when the test moves time on. */
 function fakeClock() {
@@ -93,4 +93,13 @@ test('publish phase: track runs the publish, passes its error on and ends idle',
     /refused/,
   )
   assert.equal(p.phase('d3'), 'idle')
+})
+
+test('canPublishNow: the Publish button and Ctrl+Alt+P need the right, an idle phase and no paused schedule', () => {
+  const ready = {canPublish: true, phase: 'idle' as const, paused: false}
+  assert.equal(canPublishNow(ready), true)
+  assert.equal(canPublishNow({...ready, canPublish: false}), false)
+  assert.equal(canPublishNow({...ready, phase: 'publishing'}), false)
+  assert.equal(canPublishNow({...ready, phase: 'published'}), false)
+  assert.equal(canPublishNow({...ready, paused: true}), false)
 })
