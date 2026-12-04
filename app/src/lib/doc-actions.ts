@@ -11,7 +11,9 @@ import {apiBase, bpFetch, dataset} from '../server/barkpark'
 
 export type DocAction = {name: string; label: string; kind: 'link' | 'modal'; href?: string; modal?: {title?: string; body?: string}}
 export type ActionPreview = {kind: 'xml'; xml: string; summary?: Record<string, unknown>} | {kind: 'error'; message: string} | {kind: string; [k: string]: unknown}
-export type ActionOutcome = {preview: ActionPreview} | {result: unknown} | {error: string}
+// A failure carries Barkpark's message ('' when none), code and status; the dialog
+// words it in the studio language (lib/plain-reason.ts actionFailure).
+export type ActionOutcome = {preview: ActionPreview} | {result: unknown} | {error: string; code?: string; status: number}
 
 const path = (type: string, id: string) => `/v1/data/doc/${dataset()}/${encodeURIComponent(type)}/${encodeURIComponent(id)}/actions`
 
@@ -41,9 +43,10 @@ const dispatchDocAction = createServerFn({method: 'POST'})
   .validator((d: {type: string; id: string; name: string; mode: 'dryrun' | 'real'}) => d)
   .handler(async ({data}): Promise<string> => {
     const res = await bpFetch(`${path(data.type, data.id)}/${encodeURIComponent(data.name)}?mode=${data.mode}`, {method: 'POST'})
-    const body = (await res.json().catch(() => ({}))) as {preview?: ActionPreview; result?: unknown; error?: {message?: string} | string; message?: string}
+    const body = (await res.json().catch(() => ({}))) as {preview?: ActionPreview; result?: unknown; error?: {code?: string; message?: string} | string; message?: string}
+    const err = typeof body.error === 'object' ? body.error : undefined
     const out: ActionOutcome = !res.ok
-      ? {error: (typeof body.error === 'object' ? body.error?.message : body.error) ?? body.message ?? `Barkpark answered ${res.status}`}
+      ? {error: (typeof body.error === 'string' ? body.error : err?.message) || body.message || '', code: err?.code, status: res.status}
       : body.preview
         ? {preview: body.preview}
         : {result: body.result ?? null}
