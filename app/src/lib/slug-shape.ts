@@ -37,6 +37,14 @@ export const takenByOther = (docs: {_publishedId?: string; _id: string}[], id: s
 /** A slug's text in either shape ('' for none). */
 export const slugText = (v: unknown) => (typeof v === 'string' ? v : typeof (v as {current?: unknown})?.current === 'string' ? (v as {current: string}).current : '')
 
+/**
+ * What an edit stores: the shape the field already has. A Sanity-shaped slug (imported content)
+ * stays {_type: 'slug', current}; written back as a plain string, a site query on slug.current
+ * lost the document. Empty text unsets the field.
+ */
+export const slugWrite = (stored: unknown, text: string): unknown =>
+  !text ? undefined : stored && typeof stored === 'object' && !Array.isArray(stored) ? {...stored, _type: 'slug', current: text} : text
+
 type Found = {_publishedId?: string; _id: string; [field: string]: unknown}
 const idOf = (d: Found) => d._publishedId ?? d._id.replace(/^drafts\./, '')
 
