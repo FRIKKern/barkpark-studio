@@ -61,7 +61,7 @@ test('@local J65: the studio config adds a tool, an input, an action, a badge an
   await expect(badge).toBeVisible()
   await t.docMenu(page).click()
   await page.getByRole('menuitem', {name: 'Unmark featured'}).click()
-  await confirm.getByRole('button', {name: 'Unmark featured'}).click()
+  await confirm.getByRole('button', {name: 'Confirm'}).click()
   await expect(badge).toBeHidden()
   await t.docMenu(page).click()
   await expect(page.getByRole('menuitem', {name: 'Mark featured'})).toBeVisible()

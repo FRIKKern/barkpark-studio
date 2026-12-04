@@ -21,12 +21,16 @@ export type InputProps = {field: Field; path: string; value: unknown; onChange: 
 
 /** An action in the footer's "…" menu. `set` edits the draft, like typing in a field. */
 /** `set` writes a field, read-only ones too (the action decides, as Sanity's patch.execute); false: the document is locked here, nothing written. */
-export type DocumentAction = (ctx: {doc: Doc; set: (field: string, value: unknown) => boolean}) => DocumentActionDescription | null
+/** `onComplete` closes the action's dialog, as Sanity's: without running its `onClose` or `onCancel`. */
+export type DocumentAction = (ctx: {doc: Doc; set: (field: string, value: unknown) => boolean; onComplete: () => void}) => DocumentActionDescription | null
 
 /**
  * Sanity's DocumentActionDescription: `title` is the item's tooltip (say why it is `disabled`),
  * `tone: 'critical'` draws it red, and a `dialog` of type `confirm` asks first: a click opens it,
- * Confirm runs `onConfirm` (or `onHandle`), Cancel runs `onCancel`.
+ * Confirm runs `onConfirm` (or `onHandle`), Cancel runs `onCancel`; its buttons read
+ * `confirmButtonText` and `cancelButtonText` (default Confirm and Cancel). A `dialog` of type
+ * `dialog` (`header`, `content`, `footer`) or `popover` (`content`) opens on click in place of
+ * `onHandle`, and closing it runs `onClose`.
  */
 export type DocumentActionDescription = {
   label: string
@@ -34,7 +38,11 @@ export type DocumentActionDescription = {
   disabled?: boolean
   title?: string
   tone?: 'default' | 'critical'
-  dialog?: {type: 'confirm'; message: string; onConfirm?: () => void; onCancel?: () => void} | null
+  dialog?:
+    | {type: 'confirm'; message: string; onConfirm?: () => void; onCancel?: () => void; confirmButtonText?: string; cancelButtonText?: string}
+    | {type: 'dialog'; header?: ReactNode; content: ReactNode; footer?: ReactNode; onClose: () => void}
+    | {type: 'popover'; content: ReactNode; onClose: () => void}
+    | null
 }
 
 /**
@@ -43,6 +51,7 @@ export type DocumentActionDescription = {
  */
 export function actionMenuItem(action: DocumentActionDescription, canWrite: boolean, editReason?: string) {
   const dialog = action.dialog?.type === 'confirm' ? action.dialog : undefined
+  const other = action.dialog && action.dialog.type !== 'confirm' ? action.dialog : undefined
   let confirmed = false
   return {
     label: action.label,
@@ -51,6 +60,9 @@ export function actionMenuItem(action: DocumentActionDescription, canWrite: bool
     className: action.tone === 'critical' ? 'menu-item danger' : 'menu-item',
     confirm: dialog && {
       message: dialog.message,
+      /** The buttons' own texts; unset, the pane's Confirm and Cancel. */
+      action: dialog.confirmButtonText,
+      cancel: dialog.cancelButtonText,
       tone: action.tone === 'critical' ? ('danger' as const) : ('primary' as const),
       run: async () => {
         ;(dialog.onConfirm ?? action.onHandle)()
@@ -60,6 +72,13 @@ export function actionMenuItem(action: DocumentActionDescription, canWrite: bool
       close: () => {
         if (!confirmed) dialog.onCancel?.()
       },
+    },
+    modal: other && {
+      header: other.type === 'dialog' ? other.header : undefined,
+      content: other.content,
+      footer: other.type === 'dialog' ? other.footer : undefined,
+      /** The dialog closed by Escape, the backdrop or its close button. */
+      close: () => other.onClose(),
     },
   }
 }

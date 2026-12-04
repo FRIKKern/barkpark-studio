@@ -39,6 +39,25 @@ test('plugin action item: a confirm runs onConfirm (or onHandle) on Confirm, onC
   assert.deepEqual(calls, ['cancel', 'handle', 'confirm'])
 })
 
+test('plugin action item: a confirm names its buttons, a dialog or popover opens as a modal that runs onClose', () => {
+  const onHandle = () => {}
+  const own = actionMenuItem({label: 'A', onHandle, dialog: {type: 'confirm', message: 'Sure?', confirmButtonText: 'Yes', cancelButtonText: 'No'}}, true)
+  assert.deepEqual([own.confirm!.action, own.confirm!.cancel, own.modal], ['Yes', 'No', undefined])
+  // Unset: the pane's Confirm and Cancel.
+  const plain = actionMenuItem({label: 'A', onHandle, dialog: {type: 'confirm', message: 'Sure?'}}, true).confirm!
+  assert.deepEqual([plain.action, plain.cancel], [undefined, undefined])
+  let closed = 0
+  const dialog = actionMenuItem({label: 'A', onHandle, dialog: {type: 'dialog', header: 'H', content: 'Body', footer: 'Foot', onClose: () => closed++}}, true)
+  assert.equal(dialog.confirm, undefined)
+  assert.deepEqual([dialog.modal!.header, dialog.modal!.content, dialog.modal!.footer], ['H', 'Body', 'Foot'])
+  dialog.modal!.close()
+  assert.equal(closed, 1)
+  const popover = actionMenuItem({label: 'A', onHandle, dialog: {type: 'popover', content: 'Pop', onClose: () => closed++}}, true).modal!
+  assert.deepEqual([popover.header, popover.content, popover.footer], [undefined, 'Pop', undefined])
+  popover.close()
+  assert.equal(closed, 2)
+})
+
 test('custom input: a field in an array\'s items resolves to its key without the item, in every item', () => {
   const inputs = {'post.excerpt': 'counted', 'post.links.title': 'linkTitle', 'post.seo.metaTitle': 'meta'}
   assert.equal(inputFor(inputs, 'post', 'excerpt'), 'counted')
