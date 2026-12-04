@@ -20,7 +20,7 @@ const sent: {create?: Record<string, unknown> & {_id: string}; patch?: {id: stri
     return {ok: true, status: 200, json: async () => ({transactionId: `r${sent.length}`, results: [{id, operation: m.create ? 'create' : 'update', document}]})}
   },
 }
-const {hasList, listOptions, listValues, optionIcon, outsideList, pathOptionIcon} = await import('./list-options.ts')
+const {hasList, listLayout, listOptions, listValues, optionIcon, outsideList, pathOptionIcon} = await import('./list-options.ts')
 const {validate, errorsOf} = await import('./validation.ts')
 const {fieldState} = await import('./conditions.ts')
 const {unknown} = await import('./persons.fixture.ts')
@@ -153,4 +153,18 @@ test("an entry's icon (a desk icon name) comes with it, in Barkpark's list and i
   assert.deepEqual(pathOptionIcon(fields, 'settings.icon', 'heart'), {name: 'heart', svg: '<path/>'})
   assert.equal(pathOptionIcon(fields, 'missing', 'heart'), undefined)
   assert.equal(pathOptionIcon(undefined, 'icon', 'heart'), undefined)
+})
+
+test("the list's layout: Sanity's options.layout 'radio' draws radios, as Barkpark's top-level layout does; options.direction 'horizontal' lays them in a row", () => {
+  assert.deepEqual(listLayout({type: 'select', options: {list: ['a'], layout: 'radio', direction: 'horizontal'}}), {radio: true, horizontal: true})
+  assert.deepEqual(listLayout({type: 'select', options: {list: ['a'], layout: 'radio'}}), {radio: true, horizontal: false})
+  assert.deepEqual(listLayout({type: 'integer', options: {list: [1, 2], layout: 'radio'}}), {radio: true, horizontal: false})
+  assert.deepEqual(listLayout({type: 'select', layout: 'radio', options: ['a']}), {radio: true, horizontal: false})
+  assert.deepEqual(listLayout({type: 'select', layout: 'radio', options: {list: ['a'], direction: 'horizontal'}}), {radio: true, horizontal: true})
+  // No radio layout: a dropdown, whatever the direction says.
+  assert.deepEqual(listLayout({type: 'select', options: {list: ['a']}}), {radio: false, horizontal: false})
+  assert.deepEqual(listLayout({type: 'select', options: {list: ['a'], direction: 'horizontal'}}), {radio: false, horizontal: false})
+  assert.deepEqual(listLayout({type: 'select'}), {radio: false, horizontal: false})
+  // The form asks the one reader.
+  assert.match(readFileSync(new URL('../components/Fields.tsx', import.meta.url), 'utf8'), /const \{radio, horizontal\} = listLayout\(field\)\n {2}if \(radio\) \{/)
 })

@@ -49,7 +49,7 @@ import {slugSource} from '../lib/slug-shape'
 import {decimalSeparator, formatNumber, parseNumber, typingNumber} from '../lib/number'
 import {modKey, useTip} from './Tip'
 import {intlTag, t as tBrowser, useLocale, useT} from '../lib/i18n'
-import {hasList, listOptions, type OptionIcon} from '../lib/list-options'
+import {hasList, listLayout, listOptions, type OptionIcon} from '../lib/list-options'
 import {DeskIcon} from './DeskIcon'
 import studio from '../studio.config'
 import {inputFor} from '../lib/plugins'
@@ -912,9 +912,10 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
   const t = useT()
   const options = listOptions(field)
   const badEntry = t("Not a value of this field's type: fix the schema")
-  if (field.layout === 'radio') {
+  // Radios for `layout: "radio"` (Barkpark's) or `options.layout: "radio"` (Sanity's).
+  const {radio, horizontal} = listLayout(field)
+  if (radio) {
     // Sanity stacks the options unless `options.direction` is "horizontal"; its reset button sits on the chosen row.
-    const horizontal = !Array.isArray(field.options) && field.options?.direction === 'horizontal'
     // A value outside the list checks no row, so its Clear sits under the list, where a horizontal one is.
     const known = options.some((o) => !o.bad && o.value === value)
     const clear = value !== undefined && (
