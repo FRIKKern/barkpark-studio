@@ -861,14 +861,14 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   useEffect(() => {
     if (enterWhenDrawn.current && shownQuery === query) (enterWhenDrawn.current = false), openLit()
   })
-  // A list with more on the server is searched there too, so search reaches every doc.
+  // A list with more on the server is searched there too, so search reaches every doc (a filtered list's too: the server keeps the hits its filter holds).
   const [q, setQ] = useState('')
   useEffect(() => {
     const t = setTimeout(() => setQ(query.trim()), 150)
     return () => clearTimeout(t)
   }, [query])
-  const needsRemote = !!query.trim() && !published && !filter && !!page?.hasMore
-  const searchQ = useQuery({...listSearchQuery(type, q), enabled: !!q && needsRemote, placeholderData: keepPreviousData, retry: false})
+  const needsRemote = !!query.trim() && !published && !!page?.hasMore
+  const searchQ = useQuery({...listSearchQuery(type, q, filter), enabled: !!q && needsRemote, placeholderData: keepPreviousData, retry: false})
   const found = searchQ.data
   const searchOffline = needsRemote && searchQ.fetchStatus === 'paused'
   const searchFailed = needsRemote && searchQ.isError && !searchQ.isFetching

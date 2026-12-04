@@ -14,8 +14,15 @@ export type Search<T> = (q: string, limit: number) => Promise<{documents: T[]; c
 /** Searches in flight at once for one list search: a long query costs a token at most this many slots. */
 export const SEARCH_CONCURRENCY = 4
 
-/** The documents the list filters: the rarest word's matches, up to `limit`. */
-export async function listSearch<T>(q: string, limit: number, search: Search<T>): Promise<T[]> {
+/** The documents the list filters: the rarest word's matches, up to `limit`. A filtered list
+ *  (Featured posts, a child list) passes `keep`: it gets those matches once and returns the
+ *  ones the list's filter holds, so the search covers the whole filtered list, as Sanity's. */
+export async function listSearch<T>(q: string, limit: number, search: Search<T>, keep?: (docs: T[]) => Promise<T[]>): Promise<T[]> {
+  const docs = await rarest(q, limit, search)
+  return keep ? keep(docs) : docs
+}
+
+async function rarest<T>(q: string, limit: number, search: Search<T>): Promise<T[]> {
   // Barkpark's search ignores case, so 'Fox fox' is one word: searched once, as first typed.
   const seen = new Set<string>()
   const terms = q.split(/\s+/).filter((w) => {
