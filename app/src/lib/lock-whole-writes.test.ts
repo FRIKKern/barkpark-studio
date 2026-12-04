@@ -124,3 +124,45 @@ test('a replay of kept edits puts back only what changes no locked value', () =>
   assert.deepEqual(putBackKept(p.id, [['title', 'T3']], () => false), ['title'])
   p.done()
 })
+
+// Review of #1656: keys repeated or missing, and a value a rule locks once it is set.
+const links = (rules: Record<string, FieldConditions>, stored: unknown[], who: Person = editor) => {
+  const schema = {name: 'post', title: 'Post', fields: [{name: 'links', type: 'arrayOf', of: {type: 'composite', fields: [{name: 'title', type: 'string'}, {name: 'url', type: 'string'}, {name: 'status', type: 'string'}]}}]} as unknown as Schema
+  const id = `l-${Math.random()}`
+  const key = {}
+  showDoc(id, key, false, paneFieldLock(() => ({schema, doc: {_id: id, links: stored}, rules, canvas: 'editable'}), who, () => {}))
+  return {locked: (value: unknown) => fieldLocked(id, 'links', {value}), done: () => hideDoc(id, key)}
+}
+const a = {_key: 'a', title: 'A', url: 'https://a.example'}
+
+test('a repeated _key hides nothing: each item is compared with its own pair', () => {
+  const l = links({'post.links.url': {readOnly: true}}, [a])
+  assert.equal(l.locked([a, {...a, url: 'https://evil.example'}]), true, 'a second a holding a forged url')
+  assert.equal(l.locked([a, {...a, url: 'https://a.example'}]), true, 'a copy of a locked value is an added one')
+  l.done()
+  const twice = links({'post.links.url': {readOnly: true}}, [a, {...a, url: 'https://b.example'}])
+  assert.equal(twice.locked([a, {...a, url: 'https://evil.example'}]), true, 'the stored second a')
+  assert.equal(twice.locked([a, {...a, url: 'https://b.example', title: 'B'}]), false)
+  twice.done()
+})
+
+test('items without a _key are judged as themselves, their parent values too, and a literal mark key collides with none', () => {
+  const approved = {'post.links.url': {readOnly: ({parent}: {parent?: Record<string, unknown>}) => parent?.status === 'approved'}} as unknown as Record<string, FieldConditions>
+  const l = links(approved, [{status: 'approved', url: 'U'}, {status: 'draft', url: 'D'}])
+  assert.equal(l.locked([{status: 'approved', url: 'HACK'}, {status: 'draft', url: 'D'}]), true)
+  assert.equal(l.locked([{status: 'approved', url: 'U'}, {status: 'draft', url: 'D2'}]), false)
+  l.done()
+  const marked = links({'post.links.url': {readOnly: true}}, [{url: 'U'}, {_key: '#0', url: 'K'}])
+  assert.equal(marked.locked([{url: 'U'}, {_key: '#0', url: 'HACK'}]), true)
+  marked.done()
+})
+
+test('a value a rule locks once it is set may be set, as by path; then not changed', () => {
+  const once = {'post.links.url': {readOnly: ({value}: {value?: unknown}) => !!value}} as unknown as Record<string, FieldConditions>
+  const l = links(once, [{_key: 'a', title: 'A'}])
+  assert.equal(l.locked([{_key: 'a', title: 'A', url: 'https://set.example'}]), false)
+  l.done()
+  const set = links(once, [a])
+  assert.equal(set.locked([{...a, url: 'https://evil.example'}]), true)
+  set.done()
+})
