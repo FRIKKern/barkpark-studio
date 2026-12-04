@@ -1,5 +1,6 @@
 import type {Field} from './data'
 import {segments} from './paths.ts'
+import {memberFor, membersOf} from './array-members.ts'
 
 // The person (task-4ffed14fbf52dc47). What this guards: a change anywhere in the app that would
 // hand the rules a person other than the one made from the session's latest who-am-I answer reads
@@ -341,30 +342,59 @@ export function fieldState(type: string, f: Field, doc: Record<string, unknown>,
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** What a step into `f` reaches: an object's fields, or an array's members and every field they have. */
+const inside = (f: Field): {fields: Field[]; members: Field[]} => {
+  if (f.fields) return {fields: f.fields, members: []}
+  const members = membersOf(f)
+  return {fields: members.flatMap((m) => m.fields ?? []), members}
+}
+
 /**
  * A write to `path` (a field name, or a path into it as edits take it: "seo.metaTitle",
  * `links[_key=="a"].url`) is one this person may not make: fieldState says read-only at some
  * step on the way (a read-only object keeps all it holds). Steps the schema does not name are
  * judged by the nearest one it does, as the form draws them.
+ * An array item is judged by its own member (array-members.ts memberFor: by `_type`; an only
+ * member takes every item), and a member marked read-only keeps all its item holds. An array
+ * with several members whose item names none of them (no `_type`, or one no member has), or a
+ * field the item's member does not declare, is judged by every member: read-only when any of
+ * them says so for that name.
  */
 export function pathReadOnly(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string): boolean {
   const person = checked(who)
-  let here: Field[] | undefined = fields
+  // `here`: the fields the next name may be; `every`: all of them when the item's member narrowed it (the
+  // fallback for a name that member does not declare); `members`: the array's, while the next step is an item.
+  let here: Field[] = fields
+  let every: Field[] | undefined
+  let members: Field[] = []
   let value: unknown = doc
   let at = ''
   for (const s of segments(path)) {
     if ('key' in s) {
+      const parent = isObj(value) ? value : {}
       at += `[_key=="${s.key}"]`
       value = Array.isArray(value) ? value.find((i) => isObj(i) && i._key === s.key) : undefined
+      if (!members.length) continue
+      const member = memberFor(members, value)
+      const judged = member ? [member] : members
+      if (judged.some((m) => isReadOnly(m, doc, parent))) return true
+      const next = judged.map(inside)
+      every = member && members.length > 1 ? here : undefined
+      here = next.flatMap((n) => n.fields)
+      members = next.flatMap((n) => n.members)
       continue
     }
-    const f: Field | undefined = here?.find((x) => x.name === s.name)
-    if (!f) return false
+    let named = here.filter((x) => x.name === s.name)
+    if (!named.length && every) named = every.filter((x) => x.name === s.name)
+    if (!named.length) return false
     const parent = isObj(value) ? value : {}
     at = at ? `${at}.${s.name}` : s.name
-    if (fieldState(type, f, doc, person, rules, {path: at, value: parent[s.name], parent}).readOnly) return true
+    if (named.some((f) => fieldState(type, f, doc, person, rules, {path: at, value: parent[s.name], parent}).readOnly)) return true
     value = parent[s.name]
-    here = f.fields ?? f.of?.fields
+    const next = named.map(inside)
+    here = next.flatMap((n) => n.fields)
+    members = next.flatMap((n) => n.members)
+    every = undefined
   }
   return false
 }
