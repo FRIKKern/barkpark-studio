@@ -45,7 +45,7 @@ import {BodyToolbar} from './BodyToolbar'
 import {PortableDocView} from './PortableDocView'
 import {keptFor} from '../lib/kept-words'
 import {slugify} from '../lib/slug'
-import {slugSource} from '../lib/slug-shape'
+import {slugSource, slugWrite} from '../lib/slug-shape'
 import {decimalSeparator, formatNumber, parseNumber, typingNumber} from '../lib/number'
 import {modKey, useTip} from './Tip'
 import {intlTag, t as tBrowser, useLocale, useT} from '../lib/i18n'
@@ -599,7 +599,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       return <TextInput id={path} value={str} onChange={onChange} readOnly={readOnly} kind={field.type === 'string' ? undefined : field.type} />
     case 'slug':
       // Sanity-shaped data (an import) holds {current}; Barkpark a string.
-      return <SlugInput id={path} value={value && typeof value === 'object' ? String((value as {current?: unknown}).current ?? '') : str} onChange={onChange} source={(field.options as {source?: string})?.source} maxLength={(field.options as {maxLength?: number})?.maxLength} table={(field.options as {slugify?: unknown})?.slugify} readOnly={readOnly} />
+      return <SlugInput id={path} value={value && typeof value === 'object' ? String((value as {current?: unknown}).current ?? '') : str} stored={value} onChange={onChange} source={(field.options as {source?: string})?.source} maxLength={(field.options as {maxLength?: number})?.maxLength} table={(field.options as {slugify?: unknown})?.slugify} readOnly={readOnly} />
     case 'text':
       return <TextInput id={path} value={str} onChange={onChange} rows={field.rows ?? 3} readOnly={readOnly} />
     case 'number':
@@ -801,20 +801,22 @@ function keepPaneStill(e: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElem
 /** A slug: a text input plus Sanity's Generate, from options.source, a dotted path from the document root (`seo.title`). */
 // `maxLength`: Sanity's slug option, cutting a generated slug (its default is 200).
 // `table`: options.slugify, a built-in table's name ("nb", lib/slug.ts); Sanity's is a function.
-function SlugInput({id, value, onChange, source, maxLength = 200, table, readOnly}: {id: string; value: string; onChange: (v: unknown) => void; source?: string; maxLength?: number; table?: unknown; readOnly?: boolean}) {
+function SlugInput({id, value, stored, onChange, source, maxLength = 200, table, readOnly}: {id: string; value: string; stored: unknown; onChange: (v: unknown) => void; source?: string; maxLength?: number; table?: unknown; readOnly?: boolean}) {
   const t = useT()
   const from = useDocSelect((doc) => slugSource(doc, source))
   const [, force] = useState(0)
+  // Typing and Generate keep the stored shape ({_type: 'slug', current} stays one).
+  const write = (text: unknown) => onChange(slugWrite(stored, String(text ?? '')))
   return (
     <div className="slug-row">
-      <TextInput id={id} value={value} onChange={onChange} readOnly={readOnly} />
+      <TextInput id={id} value={value} onChange={write} readOnly={readOnly} />
       {source && (
         <button
           type="button"
           className="btn-create btn-generate"
           // Sanity's stays enabled with an empty source; the click then does nothing.
           disabled={readOnly}
-          onClick={() => typeof from === 'string' && from && void slugify(from, maxLength, table).then((slug) => (onChange(slug), force((n) => n + 1)))}
+          onClick={() => typeof from === 'string' && from && void slugify(from, maxLength, table).then((slug) => (write(slug), force((n) => n + 1)))}
         >
           {t('Generate')}
         </button>
