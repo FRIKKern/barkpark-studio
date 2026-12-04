@@ -4,7 +4,7 @@
 // dividers, filtered and ordered type lists, pinned singletons and a
 // parent-child tree. Without one, nothing here runs and the type list stays.
 import {parseDocSegments, parsePanes, type Pane} from './panes.ts'
-import type {Sort} from './list-prefs.ts'
+import type {Sort, View} from './list-prefs.ts'
 import type {ComponentType} from 'react'
 
 /**
@@ -61,6 +61,8 @@ export type DeskNode = {
    * template's). `[]`: no "+". Absent: every way to start the type.
    */
   templates?: string[]
+  /** document_type_list, a studio config item (Sanity's `.defaultLayout('detail')`): the layout it opens in. */
+  defaultLayout?: 'default' | 'detail'
   items?: DeskNode[]
 }
 
@@ -223,6 +225,14 @@ export function deskSort(node: DeskNode | undefined): Sort | undefined {
  */
 export function defaultSortOf(node: DeskNode | undefined): Sort {
   return deskSort(node) ?? 'updated'
+}
+
+/**
+ * The view a list opens in, and Default view returns to (Sanity's defaultLayout): 'detail'
+ * opens two-line rows, anything else the compact list ('compact', list-prefs' DEFAULT_VIEW).
+ */
+export function defaultViewOf(node: DeskNode | undefined): View {
+  return node?.defaultLayout === 'detail' ? 'detailed' : 'compact'
 }
 
 /**
