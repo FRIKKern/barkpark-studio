@@ -86,6 +86,18 @@ export function actionMenuItem(action: DocumentActionDescription, canWrite: bool
 /** A badge beside the save state, Sanity's colors. */
 export type DocumentBadge = (doc: Doc) => {label: string; color?: 'primary' | 'success' | 'warning' | 'danger'; title?: string} | null
 
+/** What a document resolver is told: the open document's type and id. */
+export type DocumentContext = {schemaType: string; documentId: string}
+/**
+ * Sanity's resolver, `(prev, context) => [...]`: `prev` holds the built-in menu actions, each
+ * tagged `action` (`unpublish`, `discardChanges`, `duplicate`, `delete`); leave one out to hide
+ * it. A function of one argument is the older `(type) => [...]` form, added to every built-in
+ * (lib/plugin-resolvers.ts). Annotate the arguments: TypeScript cannot tell the forms apart.
+ */
+export type ActionsResolver = ((type: string) => DocumentAction[]) | ((prev: DocumentAction[], context: DocumentContext) => DocumentAction[])
+/** The same two forms for badges; there are no built-in badges, so `prev` is empty. */
+export type BadgesResolver = ((type: string) => DocumentBadge[]) | ((prev: DocumentBadge[], context: DocumentContext) => DocumentBadge[])
+
 export type StudioConfig = {
   /** The studio's name in the navbar, Sanity's `title` ("Gyldendal Agency Studio"); its initials are the logo. */
   title?: string
@@ -143,8 +155,8 @@ export type StudioConfig = {
   /** J18: Sanity's custom structure items, after the type list (or the declared desk) and a divider. */
   structure?: {items: DeskNode[]}
   document?: {
-    actions?: (type: string) => DocumentAction[]
-    badges?: (type: string) => DocumentBadge[]
+    actions?: ActionsResolver
+    badges?: BadgesResolver
     /** "Open preview" in the document's "…" menu (Ctrl+Alt+O) when this returns a URL. */
     productionUrl?: (doc: Doc) => string | undefined
     /**
