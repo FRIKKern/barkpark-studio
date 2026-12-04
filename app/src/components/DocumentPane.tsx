@@ -1,7 +1,8 @@
 import {announce} from '../lib/announce'
 import {foldsOnTheWay} from '../lib/item-fields'
 import {GroupIcon} from './GroupIcon'
-import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
+import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject} from 'react'
+import {matchesHotkey, type KeyEvent} from '../lib/hotkeys'
 import {canPublishNow, publishes} from '../lib/publish-phase'
 import {NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {AnchoredLayer, DialogBox, MenuPopover} from './FocusScopes'
@@ -573,7 +574,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   )
   // The form's fields with what they read: the pane's form, and (J68) each side of Compare versions.
   // Sanity's document shortcuts (Ctrl+Alt+P publish, I inspect, O preview, D delete).
-  const docShortcut = (e: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'code' | 'preventDefault'>) => {
+  const docShortcut = (e: KeyEvent & Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'code' | 'defaultPrevented' | 'preventDefault'>) => {
     // Sanity's publish shortcut, also mid-edit (publish flushes first). Like its button, a
     // no-op with nothing to publish, without the right, during a publish or with a paused schedule.
     if (e.ctrlKey && e.altKey && e.code === 'KeyP' && doc && !gone && !errors.length && !custom.validating) {
@@ -594,7 +595,10 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       if (url) (e.preventDefault(), openPreview(url))
     }
     if (e.ctrlKey && e.altKey && e.code === 'KeyD' && doc && !viewingPublished) (e.preventDefault(), setAskDelete((n) => n + 1))
+    // J65: a plugin action's own `shortcut`, after the built-in ones (DocFooter fills this in).
+    if (!e.defaultPrevented) actionKeys.current?.(e)
   }
+  const actionKeys = useRef<ActionKeys | undefined>(undefined)
   // Sanity moves focus into a document as it opens, so its shortcuts work at once. Ours
   // stays where it was (the list row clicked, or the page): the last document pane
   // takes Inspect and Open preview from there too, but never from inside another pane,
@@ -1073,7 +1077,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         ? doc && <PublishedFooter doc={doc} single={single} />
         : gone
         ? <GoneFooter type={pane.type} id={pane.id} />
-        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} onReview={() => void openInspector({inspect: 'review', rev: undefined})} />}
+        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} actionKeys={actionKeys} onReview={() => void openInspector({inspect: 'review', rev: undefined})} />}
       </div>
       {inspecting && !viewingPublished && <ValidationPanel problems={problems} onPick={goTo} onClose={() => void toggleValidation()} />}
       {pane.inspect === INCOMING && <IncomingReferences id={pane.id} panes={panes} index={index} onClose={() => void closeInspector()} />}
@@ -1271,7 +1275,9 @@ function WithCode({text, code}: {text: string; code: string}) {
 }
 
 /** `single` (B13): a singleton keeps Publish, Discard changes and (in History) Restore only. */
-function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, onDuplicateGroup, askDelete, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; onDuplicateGroup?: () => void; askDelete: number; onReview: () => void}) {
+type ActionKeys = (e: KeyEvent & {preventDefault: () => void}) => void
+
+function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, onDuplicateGroup, askDelete, actionKeys, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; onDuplicateGroup?: () => void; askDelete: number; actionKeys: RefObject<ActionKeys | undefined>; onReview: () => void}) {
   const actionsButton = useRef<HTMLButtonElement>(null)
   const t = useT()
   const locale = useLocale()
@@ -1330,6 +1336,20 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   // An action's set is the action's code, not an edit by hand: the document lock only (lib/doc-lock.ts).
   const set = (field: string, value: unknown) => setByAction(qc, doc, field, value) !== false
   const actions = resolved.custom.flatMap((action) => action({doc, set, onComplete: () => setConfirming(undefined)}) ?? [])
+  // An action's `shortcut` does what its menu item's click does. A disabled one takes the key and does nothing, as Sanity's.
+  useEffect(() => {
+    actionKeys.current = (e) => {
+      const action = actions.find((a) => a.shortcut && matchesHotkey(a.shortcut, e))
+      if (!action) return
+      e.preventDefault()
+      const item = actionMenuItem(action, canWrite, editReason)
+      if (item.disabled) return
+      setMenu(false)
+      if (item.confirm || item.modal) setConfirming(item)
+      else action.onHandle()
+    }
+    return () => void (actionKeys.current = undefined)
+  })
   const schemaActions = useSchemaActions(doc, () => setMenu(false), menu)
   const alt = useAltName()
   // J13: blocked by errors, Sanity's tooltip says why (a role's limit stays the button's title,
@@ -1460,6 +1480,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
               return (
                 <button key={item.label} type="button" role="menuitem" className={item.className} disabled={item.disabled} title={item.title} onClick={() => (setMenu(false), item.confirm || item.modal ? setConfirming(item) : action.onHandle())}>
                   {item.label}
+                  {item.keys && <Keys keys={item.keys} />}
                 </button>
               )
             })}
