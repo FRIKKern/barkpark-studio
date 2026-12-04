@@ -74,6 +74,7 @@ import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncI
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
 import {actionMenuItem} from '../lib/plugins'
+import {ActionModal} from './ActionModal'
 import {footerActions, type FooterActionId} from '../lib/footer-actions'
 import {useSchemaActions} from './SchemaActions'
 import {LocationsBanner} from './LocationsBanner'
@@ -1294,7 +1295,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const [rescheduling, setRescheduling] = useState(false)
   const [publishingNow, setPublishingNow] = useState(false)
   const [unpublishing, setUnpublishing] = useState(false)
-  // J65: a plugin action that asks first (its `dialog`), while it asks.
+  // J65: a plugin action that asks first or shows its own dialog (its `dialog`), while open.
   const [confirming, setConfirming] = useState<ReturnType<typeof actionMenuItem>>()
   const scheduleQ = useQuery(scheduleQuery(doc._publishedId, doc._type))
   const schedule = scheduleQ.data?.schedule ?? null
@@ -1323,7 +1324,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   ))
   // An action's set is the action's code, not an edit by hand: the document lock only (lib/doc-lock.ts).
   const set = (field: string, value: unknown) => setByAction(qc, doc, field, value) !== false
-  const actions = (studio.document?.actions?.(doc._type) ?? []).flatMap((action) => action({doc, set}) ?? [])
+  const actions = (studio.document?.actions?.(doc._type) ?? []).flatMap((action) => action({doc, set, onComplete: () => setConfirming(undefined)}) ?? [])
   const schemaActions = useSchemaActions(doc, () => setMenu(false), menu)
   const alt = useAltName()
   // J13: blocked by errors, Sanity's tooltip says why (a role's limit stays the button's title,
@@ -1452,7 +1453,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
             {actions.map((action) => {
               const item = actionMenuItem(action, canWrite, editReason)
               return (
-                <button key={item.label} type="button" role="menuitem" className={item.className} disabled={item.disabled} title={item.title} onClick={() => (setMenu(false), item.confirm ? setConfirming(item) : action.onHandle())}>
+                <button key={item.label} type="button" role="menuitem" className={item.className} disabled={item.disabled} title={item.title} onClick={() => (setMenu(false), item.confirm || item.modal ? setConfirming(item) : action.onHandle())}>
                   {item.label}
                 </button>
               )
@@ -1510,12 +1511,14 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
         <ConfirmDialog
           title={confirming.label}
           body={confirming.confirm.message}
-          action={confirming.label}
+          action={confirming.confirm.action ?? t('Confirm')}
+          cancel={confirming.confirm.cancel}
           tone={confirming.confirm.tone}
           run={confirming.confirm.run}
           onClose={() => (confirming.confirm?.close(), setConfirming(undefined))}
         />
       )}
+      {confirming?.modal && <ActionModal title={confirming.label} header={confirming.modal.header} content={confirming.modal.content} footer={confirming.modal.footer} onClose={() => (confirming.modal?.close(), setConfirming(undefined))} />}
       {discarding && (
         <ConfirmDialog
           title={t('Discard changes?')}
