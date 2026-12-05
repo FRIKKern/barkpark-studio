@@ -35,11 +35,8 @@ export type UrlFields = (type: string) => UrlSpec
 const noUrlFields: UrlFields = () => []
 
 const asFields = (spec: UrlSpec): UrlSchema[] => spec.map((f) => (typeof f === 'string' ? {name: f, type: 'url'} : f))
-/** `href` is an address on every annotation and object, unless its schema says it is something else. */
-const withHref = (spec: UrlSpec): UrlSchema[] => {
-  const fields = asFields(spec)
-  return fields.some((f) => f.name === 'href') ? fields : [{name: 'href', type: 'url'}, ...fields]
-}
+/** `href` is an address on every annotation and object, whatever its schema calls it: a site draws an `href` as a link. */
+const withHref = (spec: UrlSpec): UrlSchema[] => [{name: 'href', type: 'url'}, ...asFields(spec).filter((f) => f.name !== 'href')]
 const membersOf = (f: UrlSchema): UrlSchema[] => (Array.isArray(f.of) ? f.of.filter(isObj) : isObj(f.of) ? [f.of] : []) as UrlSchema[]
 /** A value in an address field the link input would refuse. An empty one is no address. */
 const refused = (v: unknown) => v !== undefined && v !== null && v !== '' && (typeof v !== 'string' || linkHref(v) === null)
@@ -69,24 +66,9 @@ function judge(value: Obj, fields: readonly UrlSchema[]): {value: Obj; refused: 
     }
     const members = membersOf(f)
     if (Array.isArray(v) && members.length) {
-      let changed = false
-      const items: unknown[] = []
-      for (const [i, item] of v.entries()) {
-        if (!isObj(item)) {
-          // An item that is a value, not an object: an address when the array takes urls.
-          if (!members.some((m) => m.type === 'url')) items.push(item)
-          else if (refused(item)) (first ??= `${k}[${i}]`), (changed = true)
-          else if (typeof item === 'string' && item !== '' && linkHref(item) !== item) items.push(linkHref(item)), (changed = true)
-          else items.push(item)
-          continue
-        }
-        const member = members.find((m) => m.name === item._type || m.type === item._type) ?? (members.length === 1 ? members[0] : undefined)
-        const r = member?.fields ? judge(item, member.fields) : {value: item, refused: null}
-        if (r.refused !== null) first ??= `${k}[${i}].${r.refused}`
-        if (r.value !== item) changed = true
-        items.push(r.value)
-      }
-      if (changed) put(k, items)
+      const r = judgeItems(v, members)
+      if (r.refused !== null) first ??= `${k}${r.refused}`
+      if (r.value !== v) put(k, r.value)
       continue
     }
     if (f.fields && isObj(v)) {
@@ -96,6 +78,42 @@ function judge(value: Obj, fields: readonly UrlSchema[]): {value: Obj; refused: 
     }
   }
   return {value: out, refused: first}
+}
+
+/**
+ * An array's items judged by its members: a url, each an address; an object, by its own member
+ * (by `_type`; an only member takes every item), or by every member's fields when it names none;
+ * an array (an array of arrays), by the members that are arrays. `refused`: `[i]…`.
+ */
+function judgeItems(v: unknown[], members: readonly UrlSchema[]): {value: unknown[]; refused: string | null} {
+  let changed = false
+  let first: string | null = null
+  const items: unknown[] = []
+  for (const [i, item] of v.entries()) {
+    if (Array.isArray(item)) {
+      const inner = members.flatMap(membersOf)
+      const r = inner.length ? judgeItems(item, inner) : {value: item, refused: null}
+      if (r.refused !== null) first ??= `[${i}]${r.refused}`
+      if (r.value !== item) changed = true
+      items.push(r.value)
+      continue
+    }
+    if (!isObj(item)) {
+      // An item that is a value, not an object: an address when the array takes urls.
+      if (!members.some((m) => m.type === 'url')) items.push(item)
+      else if (refused(item)) (first ??= `[${i}]`), (changed = true)
+      else if (typeof item === 'string' && item !== '' && linkHref(item) !== item) items.push(linkHref(item)), (changed = true)
+      else items.push(item)
+      continue
+    }
+    const member = members.find((m) => m.name === item._type || m.type === item._type) ?? (members.length === 1 ? members[0] : undefined)
+    const fields = member ? member.fields ?? [] : members.flatMap((m) => m.fields ?? [])
+    const r = judge(item, fields)
+    if (r.refused !== null) first ??= `[${i}].${r.refused}`
+    if (r.value !== item) changed = true
+    items.push(r.value)
+  }
+  return {value: changed ? items : v, refused: first}
 }
 
 /**

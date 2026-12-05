@@ -1033,7 +1033,7 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
     return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
   }, [node, title, kind, fields, image, isCode, retry, t])
   const done = (value: Record<string, unknown> | null) => {
-    const names = image || isCode ? [] : fields
+    const names = image || isCode ? [] : withNamedTypes(fields, schemas)
     const refused = value && !image && !isCode ? refusedUrl(value, names) : null
     if (value && refused !== null) return setRetry({value, field: topField(refused)})
     onClose()
@@ -1062,7 +1062,18 @@ const topField = (path: string) => path.split(/[.[]/)[0]!
 const urlFieldNames = (field: Field, type: string, stored: PtBlock[], schemas: SchemaLike[]) => {
   const byName = new Map<string, Field>()
   for (const kind of ['annotation', 'inline', 'block'] as const) for (const f of objectFields(field, kind, type, stored, schemas)) if (!byName.has(f.name)) byName.set(f.name, f)
-  return [...byName.values()]
+  return withNamedTypes([...byName.values()], schemas)
+}
+/** Fields whose object type is a named schema type (`namedType`, or a member `{type: 'source'}`) with that type's fields filled in, a few levels deep. */
+function withNamedTypes(fields: Field[], schemas: SchemaLike[], depth = 0): Field[] {
+  if (depth > 6) return fields
+  const fill = (f: Field): Field => {
+    const named = !f.fields?.length ? schemas.find((s) => s.kind === 'object' && (s.name === f.namedType || s.name === f.type)) : undefined
+    const own = (named?.fields as Field[] | undefined) ?? f.fields
+    const of = f.of as Field | Field[] | undefined
+    return {...f, ...(own && {fields: withNamedTypes(own, schemas, depth + 1)}), ...(of && {of: (Array.isArray(of) ? withNamedTypes(of, schemas, depth + 1) : withNamedTypes([of], schemas, depth + 1)[0]) as Field})}
+  }
+  return fields.map(fill)
 }
 
 type Selection = NonNullable<ReturnType<ReturnType<typeof useEditor>['getSnapshot']>['context']['selection']>
@@ -1102,7 +1113,7 @@ function AnnotationButton({id, name, field, stored, schemas, openRef}: {id: stri
     if (!e || !value) return editor.send({type: 'focus'})
     // An address the link input would refuse (javascript:, data:), in href or any url field, is never stored:
     // the dialog stays open on what was typed, the field named.
-    const names = e.request.fields
+    const names = withNamedTypes(e.request.fields, schemas)
     const refused = refusedUrl(value, names)
     const checked = refused === null ? annotationHref(value, names) : null
     if (!checked) {

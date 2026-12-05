@@ -91,6 +91,14 @@ test('url fields nested in objects and arrays of urls are addresses too, at any 
   assert.deepEqual(out!.markDefs, [])
   assert.deepEqual(out!.children[0]!.marks, [])
   assert.deepEqual((out!.children[1] as typeof promo).mirrors, ['https://a.example', '/b'])
-  // A type that declares href as something else: not an address.
-  assert.equal(refusedUrl({href: 'not a link'}, [{name: 'href', type: 'string'}]), null)
+  // href is an address whatever the schema calls it: a site draws it as a link.
+  assert.equal(refusedUrl({href: 'javascript:x'}, [{name: 'href', type: 'string'}]), 'href')
+  // An item of an array that names none of its members is judged by all of them.
+  const two = [{name: 'blocks', type: 'arrayOf', of: [{name: 'a', type: 'composite', fields: [{name: 'at', type: 'url'}]}, {name: 'b', type: 'composite', fields: [{name: 'to', type: 'url'}]}]}]
+  assert.equal(refusedUrl({blocks: [{_type: 'zzz', _key: 'z', at: 'javascript:x'}]}, two), 'blocks[0].at')
+  assert.equal(refusedUrl({blocks: [{_key: 'z', to: 'data:x'}]}, two), 'blocks[0].to')
+  // An array of arrays of urls.
+  const grid = [{name: 'grid', type: 'arrayOf', of: {name: 'row', type: 'arrayOf', of: {name: 'u', type: 'url'}}}]
+  assert.equal(refusedUrl({grid: [['https://a.example'], ['/b', 'javascript:x']]}, grid), 'grid[1][1]')
+  assert.deepEqual(annotationHref({grid: [[' https://a.example ']]}, grid), {grid: [['https://a.example']]})
 })
