@@ -8,7 +8,26 @@ import {safeLinks} from './link-href.ts'
 // another editor's copy, from plain text. A link whose href the link input would refuse
 // (lib/link-href.ts: javascript:, data:, a protocol-relative address) is taken off before the
 // blocks go in; its words stay. The annotation dialog checks the same way (PortableTextInput).
+// A block or cell put in by a plugin's own paste (the table plugin distributes a pasted table
+// cell by cell with `insert`, never through deserialization) is cleaned the same way.
+const clean = <T,>(value: T): T => safeLinks([value])[0]!
 const behaviors = [
+  defineBehavior({
+    on: 'insert',
+    guard: ({event}) => {
+      const value = clean(event.value)
+      return value !== event.value && {value}
+    },
+    actions: [({event}, {value}) => [raise({...event, value})]],
+  }),
+  defineBehavior({
+    on: 'insert.block',
+    guard: ({event}) => {
+      const block = clean(event.block)
+      return block !== event.block && {block}
+    },
+    actions: [({event}, {block}) => [raise({...event, block})]],
+  }),
   defineBehavior({
     on: 'deserialization.success',
     guard: ({event}) => {

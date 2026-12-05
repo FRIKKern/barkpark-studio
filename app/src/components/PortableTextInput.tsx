@@ -1087,8 +1087,7 @@ function AnnotationButton({id, name, field, stored, schemas, openRef}: {id: stri
     // An href the link input would refuse (javascript:, data:) is never stored: the dialog stays open on what was typed.
     const checked = annotationHref(value)
     if (!checked) {
-      setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value']}})
-      return void toast({tone: 'critical', title: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')})
+      return setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value'], error: {field: 'href', message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')}}})
     }
     const shaped = storedShape(e.request.fields, checked, e.def ?? {})
     if (e.def && e.blockPath && e.markDefs) {
