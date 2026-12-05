@@ -205,17 +205,18 @@ function ChangeView({change, author, revert}: {change: FieldChange; author?: str
     )
   // Portable Text: each changed block's words, a table cell by cell (lib/pt-diff.ts).
   if (isPortableText(change.before) || isPortableText(change.after)) return <PtChanges before={change.before} after={change.after} author={author} field={change.field} />
-  // An array: each item added, removed or moved, as Sanity's array diff.
+  // An array: each item added, removed, moved or changed, as Sanity's array diff.
   if (Array.isArray(change.before) || Array.isArray(change.after)) {
     const items = arrayDiff((change.before ?? []) as unknown[], (change.after ?? []) as unknown[]).filter((x) => x.kind !== 'kept')
     return (
       <ul className="review-diff review-array" style={userColorVars(author ?? 'unknown')}>
-        {items.map(({item, kind}, i) => {
+        {items.map(({item, kind, changed}, i) => {
           const label = <ItemLabel item={item} field={change.field} />
           return (
             <li key={i} data-kind={kind}>
               {kind === 'added' ? <ins title={by('Added')}>{label}</ins> : kind === 'removed' ? <del title={by('Removed')}>{label}</del> : <span>{label}</span>}
               {kind === 'moved' && <span className="review-moved">{t('Moved')}</span>}
+              {changed && <span className="review-moved">{t('Changed')}</span>}
             </li>
           )
         })}
