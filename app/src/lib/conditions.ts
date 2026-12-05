@@ -141,17 +141,24 @@ export const isReadOnly = (f: Field, doc: Record<string, unknown>, parent?: Reco
   return alwaysReadOnly(f) || (!!when && holds(when, doc, parent))
 }
 
-/** Sanity shows a group's tab only while some field in it shows (`visibleGroups`): one whose fields are all hidden has none. */
-export const groupShows = (fields: Field[], group: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)) => fields.some((f) => f.group === group && !hidden(f))
-/** Sanity drops a fieldset whose members are all hidden: no empty titled box. */
-export const fieldsetShows = (fields: Field[], doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)) => fields.some((f) => !hidden(f))
+/** A group's or fieldset's own declaration: Sanity's `hidden: true` on it hides it whatever its fields. */
+type Declared = {hidden?: boolean}
+/**
+ * Sanity shows a group's tab only while some field in it shows (`visibleGroups`): one whose fields
+ * are all hidden has none, nor one declared `hidden: true` (its fields still under All fields).
+ */
+export const groupShows = (fields: Field[], group: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), declared?: Declared) =>
+  declared?.hidden !== true && fields.some((f) => f.group === group && !hidden(f))
+/** Sanity drops a fieldset whose members are all hidden (no empty titled box), or one declared `hidden: true`. Values kept. */
+export const fieldsetShows = (fields: Field[], doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), declared?: Declared) =>
+  declared?.hidden !== true && fields.some((f) => !hidden(f))
 /**
  * The group the form shows: the one wanted while its tab shows, else the schema's default
  * (Sanity moves a hidden selected group back to it), else All fields (''). An edit that hides
  * the open group's last field so never leaves a blank form with no tab selected.
  */
-export function effectiveGroup(fields: Field[], wanted: string, fallback: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)): string {
-  const shows = (g: string) => !g || groupShows(fields, g, doc, hidden)
+export function effectiveGroup(fields: Field[], wanted: string, fallback: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), groups: (Declared & {name: string})[] = []): string {
+  const shows = (g: string) => !g || groupShows(fields, g, doc, hidden, groups.find((d) => d.name === g))
   return shows(wanted) ? wanted : shows(fallback) ? fallback : ''
 }
 
