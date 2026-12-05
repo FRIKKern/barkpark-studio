@@ -99,7 +99,8 @@ No known width (not read, or none stored) and an SVG give nothing. The width is 
 
 An image's `options.accept` (the `<input accept>` grammar, default `image/*`) is what its
 chooser offers and what a drop or paste may upload: `image/png` refuses a JPEG with "Can't
-upload this file here", also while it is dragged over the field.
+upload this file here", also while it is dragged over the field. Select lists only the images
+it takes, as Sanity's picker does.
 
 A slug's Generate is Sanity's default (speakingurl) unless `options.slugify` names a built-in
 table: `"nb"` is HSO's Norwegian rule (æ → ae, ø → o, å → a, other accents dropped, anything

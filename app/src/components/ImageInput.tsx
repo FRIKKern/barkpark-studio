@@ -153,7 +153,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
           failed: !!failed,
           onRetry: () => failed && void upload(failed),
           act,
-          onWarm: warmMediaList,
+          onWarm: () => warmMediaList(accept),
           menu,
           onMenuBlur: () => setMenu(false),
           menuItems: (
@@ -163,7 +163,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
                 <Upload /> {t('Upload')}
               </button>
               <hr />
-              <button type="button" role="menuitem" className="menu-item" disabled={readOnly} onPointerEnter={warmMediaList} onFocus={warmMediaList} onClick={() => (setMenu(false), setBrowsing(true))}>
+              <button type="button" role="menuitem" className="menu-item" disabled={readOnly} onPointerEnter={() => warmMediaList(accept)} onFocus={() => warmMediaList(accept)} onClick={() => (setMenu(false), setBrowsing(true))}>
                 <SearchIcon /> {t('Select')}
               </button>
               <hr />
@@ -196,7 +196,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
           onClose={() => setEditing(false)}
         />
       )}
-      {browsing && <AssetPicker title={title} path={id} openRef={openRef} onPick={(next) => (setBrowsing(false), use(next))} onClose={() => setBrowsing(false)} />}
+      {browsing && <AssetPicker title={title} path={id} accept={accept} openRef={openRef} onPick={(next) => (setBrowsing(false), use(next))} onClose={() => setBrowsing(false)} />}
     </>
   )
 }
@@ -204,56 +204,59 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
 type Asset = {id: string; name: string}
 type MediaPage = {images: Asset[]; nextOffset: number | null}
 
-const mediaPage = (offset: number) => fetch(`/api/media/?offset=${offset}`).then((r) => (r.ok ? (r.json() as Promise<MediaPage>) : Promise.reject(new Error(`media list → ${r.status}`))))
+// accept: the field's options.accept; the list holds only the images it takes ('image/*' or none: every image).
+const mediaPage = (offset: number, accept = '') => fetch(`/api/media/?offset=${offset}${accept && accept !== 'image/*' ? `&accept=${encodeURIComponent(accept)}` : ''}`).then((r) => (r.ok ? (r.json() as Promise<MediaPage>) : Promise.reject(new Error(`media list → ${r.status}`))))
 
 // The first page takes 0.1-0.45 s, nearly all of it Barkpark's; Select asks for it when
 // the pointer or focus reaches it, so the wait runs under the hover-to-click. A request
 // older than 5 s is dropped and the dialog asks again, so a fresh upload still shows.
-let early: {at: number; page: Promise<MediaPage>} | null = null
-const warmMediaList = () => {
-  if (early && Date.now() - early.at < 5000) return
-  const page = mediaPage(0)
+let early: {at: number; accept: string; page: Promise<MediaPage>} | null = null
+const warmMediaList = (accept = '') => {
+  if (early && early.accept === accept && Date.now() - early.at < 5000) return
+  const page = mediaPage(0, accept)
   page.catch(() => {})
-  early = {at: Date.now(), page}
+  early = {at: Date.now(), accept, page}
 }
-const firstPage = () => {
-  const warm = early && Date.now() - early.at < 5000 ? early.page : null
+const firstPage = (accept = '') => {
+  const warm = early && early.accept === accept && Date.now() - early.at < 5000 ? early.page : null
   early = null
-  return warm ?? mediaPage(0)
+  return warm ?? mediaPage(0, accept)
 }
 
 // Media at scale (task-5374a17d7bec08ab): "Load more" waited for its page's list call
 // (~0.4 s) after the click, 850 ms to drawn against Sanity's 550. The next page is asked
 // for as soon as one is drawn, and the click takes it from here.
-const ahead = new Map<number, {at: number; page: Promise<MediaPage>}>()
-const readAhead = (offset: number) => {
-  if ((ahead.get(offset)?.at ?? 0) > Date.now() - 30_000) return
-  const page = mediaPage(offset)
-  page.catch(() => ahead.delete(offset))
-  ahead.set(offset, {at: Date.now(), page})
+const ahead = new Map<string, {at: number; page: Promise<MediaPage>}>()
+const readAhead = (offset: number, accept = '') => {
+  const key = `${offset} ${accept}`
+  if ((ahead.get(key)?.at ?? 0) > Date.now() - 30_000) return
+  const page = mediaPage(offset, accept)
+  page.catch(() => ahead.delete(key))
+  ahead.set(key, {at: Date.now(), page})
 }
-const nextPage = (offset: number) => {
-  const warm = ahead.get(offset)
-  ahead.delete(offset)
-  return warm && warm.at > Date.now() - 30_000 ? warm.page : mediaPage(offset)
+const nextPage = (offset: number, accept = '') => {
+  const key = `${offset} ${accept}`
+  const warm = ahead.get(key)
+  ahead.delete(key)
+  return warm && warm.at > Date.now() - 30_000 ? warm.page : mediaPage(offset, accept)
 }
 
 /** Sanity's "Select image for <field>": the library as tiles; each tile's "…" shows where it is used. */
-export function AssetPicker({title, path, openRef, onPick, onClose}: {title: string; path: string; openRef: OpenRef; onPick: (ref: string) => void; onClose: () => void}) {
+export function AssetPicker({title, path, accept = '', openRef, onPick, onClose}: {title: string; path: string; accept?: string; openRef: OpenRef; onPick: (ref: string) => void; onClose: () => void}) {
   // A page at a time, newest first; "Load more" reads the next, as Sanity's picker does.
   // Each open starts again at the first page (gcTime 0): a cached list would show first
   // and then refetch every page it had loaded, one after another, with a fresh upload
   // missing and the tiles moving under the pointer for seconds.
   const {data, isPending, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage} = useInfiniteQuery({
-    queryKey: ['media'],
+    queryKey: ['media', 'picker', accept],
     gcTime: 0,
     initialPageParam: 0,
-    queryFn: ({pageParam}) => (pageParam === 0 ? firstPage() : nextPage(pageParam)),
+    queryFn: ({pageParam}) => (pageParam === 0 ? firstPage(accept) : nextPage(pageParam, accept)),
     getNextPageParam: (last) => last.nextOffset ?? undefined,
   })
   const assets = data?.pages.flatMap((p) => p.images)
   const nextOffset = data?.pages.at(-1)?.nextOffset
-  useEffect(() => void (nextOffset != null && readAhead(nextOffset)), [nextOffset])
+  useEffect(() => void (nextOffset != null && readAhead(nextOffset, accept)), [nextOffset, accept])
   // The first tiles load lazily (they come first); once a dozen are drawn the rest of the page
   // loads too, so a scroll finds its thumbnails drawn (390 ms to drawn against Sanity's 150,
   // which loads its whole page at once). Not sooner: a hundred requests at once held the first
@@ -283,7 +286,7 @@ export function AssetPicker({title, path, openRef, onPick, onClose}: {title: str
                 <button type="button" className="btn" onClick={() => void refetch()}>{t('Retry')}</button>
               </div>
             )}
-            {assets?.length === 0 && <p className="muted">{t('No images yet. Upload one first.')}</p>}
+            {assets?.length === 0 && !hasNextPage && <p className="muted">{t('No images yet. Upload one first.')}</p>}
             <div className="asset-grid">
               {assets?.map((a) => (
                 <div key={a.id} className="asset-tile">
