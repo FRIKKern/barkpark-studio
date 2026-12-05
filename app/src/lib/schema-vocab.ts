@@ -42,7 +42,7 @@ export const FIELD_KEYS = {
   visibleWhen: 'Shown only when {field, operator, value, scope?} holds.',
   hidden: 'true keeps the field out of the form whatever visibleWhen says; its value stays (a manual order\'s orderRank).',
   readOnly: 'true, or a condition like visibleWhen.',
-  fieldsets: 'composite: Sanity\'s fieldsets, [{name, title, options: {collapsible, collapsed, columns}}].',
+  fieldsets: 'composite: Sanity\'s fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field\'s) locks every field in it.',
   fieldset: 'The fieldset (of its composite) it shows in.',
   weak: 'reference: Sanity\'s weak reference: a pick stores {_ref, _weak: true}, as Sanity\'s.',
   deprecated: 'Sanity\'s deprecated, {reason}: a "deprecated" badge by the title and the reason under it; the field stays editable. On a richText blocks.of / blocks.inline entry: shown disabled in Insert, the reason its tooltip. An array member keeps it (Sanity\'s array menu offers it as usual).',
