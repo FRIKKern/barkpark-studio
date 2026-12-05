@@ -859,7 +859,7 @@ export function Fieldset({path, fieldset, fields, base = '', values, children}: 
   const type = useContext(DocTypeContext) ?? ''
   const user = useCurrentUser()
   // The rule each FieldView asks (fieldState), so the box goes exactly when its last field does.
-  const shows = useDocSelect((doc) => !doc || fieldsetShows(fields, doc, (f) => fieldState(type, f, doc, user, studio.form?.conditions, {path: `${base}${f.name}`, value: values?.[f.name], parent}).hidden))
+  const shows = useDocSelect((doc) => !doc || fieldsetShows(fields, doc, (f) => fieldState(type, f, doc, user, studio.form?.conditions, {path: `${base}${f.name}`, value: values?.[f.name], parent}).hidden, fieldset))
   const {collapsible = false, collapsed = false, columns} = fieldset.options ?? {}
   const open = !(collapsible || collapsed) || (opened ? opened.isOpen(path, !collapsed) : !collapsed)
   const title = fieldset.title ?? fieldset.name
