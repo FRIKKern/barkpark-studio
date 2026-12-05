@@ -98,6 +98,7 @@ export default {
   'Could not load folders.': 'Kunne ikke laste mappene.',
   'No folders yet.': 'Ingen mapper ennå.',
   'New folder': 'Ny mappe',
+  'Untitled folder': 'Mappe uten tittel',
   'Folder name': 'Mappenavn',
   'Create': 'Opprett',
   'Search media': 'Søk i medier',

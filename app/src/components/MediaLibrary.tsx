@@ -6,6 +6,7 @@ import {Close, DocumentIcon, Search, Upload} from './icons'
 import {toast} from './Toasts'
 import {intlTag, useLocale, useT, type T} from '../lib/i18n'
 import {mediaBytes} from '../lib/files'
+import {folderTitle as titled} from '../lib/media-folder-title'
 import {useCanWrite} from '../lib/session'
 import {uploadFile} from '../lib/upload'
 import {batchToast, uploadBatch} from '../lib/media-drop'
@@ -81,7 +82,8 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const folders = useQuery(collectionsQuery)
+  // A folder with no title is named in the studio's language (the server sends it empty).
+  const folders = useQuery({...collectionsQuery, select: (cs) => cs.map((c) => ({...c, title: titled(c, t)}))})
   const filter = {collection: folder, kind, q: query || undefined, visibility: visibility || undefined, sort, refine}
   const pages = useInfiniteQuery(assetsQuery(filter))
   const list = pages.data?.pages.flatMap((p) => p.assets)
