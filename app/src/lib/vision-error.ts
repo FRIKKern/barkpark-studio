@@ -5,6 +5,7 @@
 // (order), or the field and operator of a filter ("operator \"bogus\" on field \"title\"").
 
 import type {T} from './i18n'
+import {safeDecode} from './panes.ts'
 
 export type QueryError = {message: string; hint?: string; code?: string; details?: Record<string, unknown>; spot?: {line: string; lineNumber: number; column: number; columnEnd: number}; frame?: string}
 
@@ -49,7 +50,9 @@ export function queryError(query: string, body: string): QueryError | null {
       const amp = text.indexOf('&', start)
       const end = amp === -1 ? text.length : amp
       const raw = text.slice(start, end)
-      segments.push({key: decodeURIComponent(raw.split('=')[0] ?? '').trim(), start, end})
+      // A broken escape (filter[ti%E0]) keeps its text as typed; decoding it would throw
+      // out of Vision's render instead of showing Barkpark's error.
+      segments.push({key: safeDecode(raw.split('=')[0] ?? '').trim(), start, end})
       start = end + 1
     }
   const details = error.details && typeof error.details === 'object' ? (error.details as Record<string, unknown>) : {}
