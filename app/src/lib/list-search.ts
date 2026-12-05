@@ -61,3 +61,9 @@ async function rarest<T>(q: string, limit: number, search: Search<T>): Promise<{
   for (let i = 1; i < results.length; i++) if (results[i]!.count < results[best]!.count) best = i
   return {term: terms[best]!, ...results[best]!}
 }
+
+/** One Barkpark list search's path, in the list's perspective: the Published perspective
+ *  searches published documents, as Sanity's list search follows the selected perspective. */
+export function listSearchPath(dataset: string, type: string, q: string, limit: number, perspective: 'drafts' | 'published', offset = 0): string {
+  return `/v1/data/search/${dataset}?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}&limit=${limit}${offset ? `&offset=${offset}` : ''}&perspective=${perspective}`
+}

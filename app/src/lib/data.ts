@@ -10,7 +10,7 @@ import {fixedList, offers} from './fixed-documents'
 import {paneRetry} from './connection'
 import {collate, translate, type T} from './i18n'
 import {deskFilterParams, normalizeDesk, orGroupRefused, type DeskFilter, type DeskNode} from './desk'
-import {listSearch} from './list-search'
+import {listSearch, listSearchPath} from './list-search'
 import type {Sort} from './list-prefs'
 import {pathsOf, type PreviewMediaSpec, type PreviewText} from './preview'
 import {previewTitle} from './doc-preview'
@@ -232,21 +232,23 @@ export const relatedQuery = (view: Related, id: string, published = false) =>
 
 /** List search over the whole type, not just the rows loaded (J41): Barkpark's full-text search. */
 const fetchListSearch = createServerFn({method: 'GET'})
-  .validator((d: {type: string; q: string; filter?: DeskFilter}) => d)
+  .validator((d: {type: string; q: string; filter?: DeskFilter; published?: boolean}) => d)
   .handler(async ({data}) => {
-    const search = (q: string, limit: number, offset = 0) =>
-      bpJson<{documents: Doc[]; count: number}>(`/v1/data/search/${dataset()}?q=${encodeURIComponent(q)}&type=${encodeURIComponent(data.type)}&limit=${limit}${offset ? `&offset=${offset}` : ''}&perspective=drafts`)
+    // The Published perspective searches published documents, as its list shows them.
+    const perspective = data.published ? 'published' : 'drafts'
+    const search = (q: string, limit: number, offset = 0) => bpJson<{documents: Doc[]; count: number}>(listSearchPath(dataset(), data.type, q, limit, perspective, offset))
     // A filtered list keeps only the hits its filter holds: one read of those ids under the filter, as global search does.
     const keep = async (docs: Doc[]) => {
       const ids = [...new Set(docs.flatMap((d) => [d._id, d._publishedId]))]
       if (!ids.length) return docs
       const r = await bpJson<{result: {documents: Doc[]}}>(
-        `/v1/data/query/${dataset()}/${encodeURIComponent(data.type)}?perspective=drafts&limit=${ids.length}&filter[_id][in]=${ids.map(encodeURIComponent).join(',')}${filterParams(data.filter)}`,
+        `/v1/data/query/${dataset()}/${encodeURIComponent(data.type)}?perspective=${perspective}&limit=${ids.length}&filter[_id][in]=${ids.map(encodeURIComponent).join(',')}${filterParams(data.filter)}`,
       )
       const held = new Set(r.result.documents.map((d) => d._publishedId))
       return docs.filter((d) => held.has(d._publishedId))
     }
     const documents = await listSearch(data.q, LIST_PAGE, search, data.filter && Object.keys(data.filter).length ? keep : undefined)
+    if (data.published) return documents.map((d) => ({...d, _hasPublished: true, _publishedAt: d._updatedAt})) as unknown as Json
     return (await withHasPublished(data.type, documents)) as unknown as Json
   })
 
@@ -638,15 +640,17 @@ export const publishedListQuery = (type: string, order: ListOrder = 'updated', l
     },
   })
 
-export const listSearchQuery = (type: string, q: string, filter?: DeskFilter) =>
+export const listSearchQuery = (type: string, q: string, filter?: DeskFilter, published = false) =>
   queryOptions({
-    queryKey: filter ? ['list-search', type, q, filter] : ['list-search', type, q],
+    queryKey: [published ? 'list-search-published' : 'list-search', type, q, ...(filter ? [filter] : [])],
     staleTime: 10_000,
     queryFn: async ({client}) => {
-      const docs = (await fetchListSearch({data: {type, q, filter}})) as unknown as Doc[]
+      const docs = (await fetchListSearch({data: {type, q, filter, published}})) as unknown as Doc[]
       // Results beyond the loaded list also hold complete documents. Opening
       // one should reuse it, without overwriting a newer local cached edit.
-      for (const d of docs) if (!client.getQueryData(['doc', d._publishedId])) client.setQueryData(['doc', d._publishedId], d)
+      // A published result is the published version, as the Published list holds it.
+      if (published) for (const d of docs) client.setQueryData(['doc-published', d._publishedId], d)
+      else for (const d of docs) if (!client.getQueryData(['doc', d._publishedId])) client.setQueryData(['doc', d._publishedId], d)
       return docs
     },
   })
