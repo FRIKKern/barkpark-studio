@@ -2,6 +2,7 @@ import {cleanupSemantic, makeDiff, DIFF_DELETE, DIFF_INSERT} from '@sanity/diff-
 import type {Field, Schema} from './data'
 import type {Revision} from './history'
 import {getPath} from './paths.ts'
+import {equal} from './pt-value.ts'
 
 // Review changes (J15): what the draft changed since it was last published, per
 // field, and who changed it. Barkpark keeps snapshots only, so everything here is
@@ -10,7 +11,8 @@ import {getPath} from './paths.ts'
 
 export type FieldChange = {field: Field; before: unknown; after: unknown; authors: string[]}
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+// Structural, as Sanity's diff: the editor writes keys in its own order, so key order is not a change.
+const same = (a: unknown, b: unknown) => equal(a ?? null, b ?? null)
 
 /** Top-level fields whose draft value differs from the published one, in schema order. */
 export function changedFields(schema: Schema, published: Record<string, unknown> | null | undefined, draft: Record<string, unknown>): FieldChange[] {
