@@ -7,6 +7,7 @@ import {formatPreview, loadRefs, mediaRefs, previewRefs, readPath, rowMedia, tex
 import {DocumentIcon, BrokenImageIcon} from './icons'
 import {DeskIcon} from './DeskIcon'
 import {pathOptionIcon} from '../lib/list-options'
+import {docListPreview} from '../lib/doc-preview'
 import {PaneLink} from './PaneLink'
 import {ago, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {languageOf, languageTitle} from '../lib/translation-group'
@@ -110,9 +111,9 @@ export const DocPreview = memo(function DocPreview({doc, href, selected, active,
   const schema = doc ? schemaOf(schemas, doc._type) : undefined
   const title = doc ? previewTitle(doc, schema, t, titleRefs) : '…'
   const lang = schema?.translations && languageOf(doc, schema.translations)
-  // The schema's list_preview.media: an image field or an image URL shows as the row's
-  // thumbnail, like Sanity. A list of paths is tried in order (lib/preview.ts rowMedia).
-  const candidates = useRowMedia(schema?.listPreview?.media, doc, schema?.fields)
+  // The schema's list_preview.media (else its first image field, as Sanity guesses): an image
+  // field or an image URL shows as the row's thumbnail. A list of paths is tried in order (lib/preview.ts rowMedia).
+  const candidates = useRowMedia(docListPreview(schema)?.media, doc, schema?.fields)
   const showMedia = !iconless || candidates.length > 0
   const body = (
     <>
