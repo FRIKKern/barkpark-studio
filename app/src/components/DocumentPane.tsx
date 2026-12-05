@@ -181,6 +181,8 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // Field groups (Sanity's tabs): the schema's default group first; '' = all fields.
   const defaultGroup = schemaOf(schemas, pane.type)?.groups?.find((g) => g.default)?.name ?? ''
   const [chosenGroup, setGroup] = useState<string | null>(null)
+  // A field's group to jump to: a group declared hidden has no tab, so its fields are under All fields.
+  const tabFor = (g: string | undefined, groups = schemaOf(schemas, pane.type)?.groups) => (g && !groups?.find((d) => d.name === g)?.hidden ? g : '')
   // Sanity's: while History or Review changes is open the form shows all its fields (every
   // change in view) and the tabs wait; closed, the group chosen before is back.
   const reviewing = pane.inspect === 'history' || pane.inspect === 'review'
@@ -189,7 +191,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const group = reviewing
     ? ''
     : doc && schemaForPane
-      ? effectiveGroup(schemaForPane.fields, chosenGroup ?? defaultGroup, defaultGroup, doc, (f) => fieldState(schemaForPane.name, f, doc, user, studio.form?.conditions).hidden)
+      ? effectiveGroup(schemaForPane.fields, chosenGroup ?? defaultGroup, defaultGroup, doc, (f) => fieldState(schemaForPane.name, f, doc, user, studio.form?.conditions).hidden, schemaForPane.groups)
       : (chosenGroup ?? defaultGroup)
   // J13: the schema's rules, checked as you type (the draft only; published is what it is).
   // The docs this one's strong references point at, at any depth (cached already for their
@@ -267,7 +269,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       return void navigate({href: withParams(panes, index, {path: p.path}), replace: true})
     }
     // Sanity's: the field's own group (All fields for one in none).
-    if (group && p.group !== group) setGroup(p.group ?? '')
+    if (group && p.group !== group) setGroup(tabFor(p.group))
     // And a step in history naming the field (path=, as Sanity's): Back undoes only the jump, and
     // a reload or a copied link lands on it. Ours: focused below, not a link to follow.
     if (p.path) {
@@ -331,7 +333,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     if (followed) return
     opened.current = key
     const top = schemaHere.fields.find((f) => f.name === want.split(/[.[]/)[0])
-    if (top && group && top.group !== group) setGroup(top.group ?? '')
+    if (top && group && top.group !== group) setGroup(tabFor(top.group, schemaHere.groups))
     openTheWay(want)
     let frames = 90
     const tryFocus = () => {
@@ -1205,7 +1207,7 @@ function GroupTabs({schema, doc, value, onChange, problems, disabled}: {schema: 
   if (!schema.groups?.length) return null
   // A field hidden by its condition or the studio config's callback (a role) shows no tab (Sanity's visibleGroups).
   const hidden = (f: Field) => fieldState(schema.name, f, doc, user, studio.form?.conditions).hidden
-  const tabs = [{name: '', title: t('All fields')}, ...schema.groups.filter((g) => groupShows(schema.fields, g.name, doc, hidden))]
+  const tabs = [{name: '', title: t('All fields')}, ...schema.groups.filter((g) => groupShows(schema.fields, g.name, doc, hidden, g))]
   return (
     <div className="group-tabs-root">
       <span className="select-box group-select">

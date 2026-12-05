@@ -1,4 +1,4 @@
-import type {Field} from './data'
+import type {Field, Group} from './data'
 import {getPath, segments, setPath} from './paths.ts'
 import {memberFor, membersOf} from './array-members.ts'
 import {declaredEntry, dialogFields, objectFields, usesSchemas, type PtKind, type SchemaLike} from './pt-value.ts'
@@ -141,17 +141,26 @@ export const isReadOnly = (f: Field, doc: Record<string, unknown>, parent?: Reco
   return alwaysReadOnly(f) || (!!when && holds(when, doc, parent))
 }
 
-/** Sanity shows a group's tab only while some field in it shows (`visibleGroups`): one whose fields are all hidden has none. */
-export const groupShows = (fields: Field[], group: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)) => fields.some((f) => f.group === group && !hidden(f))
-/** Sanity drops a fieldset whose members are all hidden: no empty titled box. */
-export const fieldsetShows = (fields: Field[], doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)) => fields.some((f) => !hidden(f))
+/** A fieldset's or group's own declaration: Sanity's `hidden: true` hides it whatever its fields do. */
+type Declared = {hidden?: unknown}
+const declaredHidden = (decl?: Declared) => decl?.hidden === true
+/**
+ * Sanity shows a group's tab only while some field in it shows (`visibleGroups`): one whose fields are all hidden has none.
+ * A group declared `hidden: true` has no tab either; its fields still show under All fields.
+ */
+export const groupShows = (fields: Field[], group: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), decl?: Declared) =>
+  !declaredHidden(decl) && fields.some((f) => f.group === group && !hidden(f))
+/** Sanity drops a fieldset whose members are all hidden: no empty titled box. One declared `hidden: true` is not drawn (values kept). */
+export const fieldsetShows = (fields: Field[], doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), decl?: Declared) =>
+  !declaredHidden(decl) && fields.some((f) => !hidden(f))
 /**
  * The group the form shows: the one wanted while its tab shows, else the schema's default
  * (Sanity moves a hidden selected group back to it), else All fields (''). An edit that hides
- * the open group's last field so never leaves a blank form with no tab selected.
+ * the open group's last field so never leaves a blank form with no tab selected. `groups`, the
+ * schema's declarations, so a group declared hidden is never the one shown.
  */
-export function effectiveGroup(fields: Field[], wanted: string, fallback: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)): string {
-  const shows = (g: string) => !g || groupShows(fields, g, doc, hidden)
+export function effectiveGroup(fields: Field[], wanted: string, fallback: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), groups: Group[] = []): string {
+  const shows = (g: string) => !g || groupShows(fields, g, doc, hidden, groups.find((d) => d.name === g))
   return shows(wanted) ? wanted : shows(fallback) ? fallback : ''
 }
 
