@@ -25,7 +25,11 @@ export function signature(f: Field): string {
     case 'url':
     case 'email':
     case 'select':
+    case 'markdown':
       return 'string'
+    // A tags field stores a list of strings (lib/broken.ts), so it pastes as one.
+    case 'tags':
+      return 'array:string'
     case 'reference':
       return `reference:${f.refType}`
     case 'arrayOf':
