@@ -26,7 +26,7 @@ export async function visionTarget(data: {query: string; perspective: Perspectiv
   const raw = data.query.trim()
   if (!raw) return {error: 'Write a GROQ query, like *[_type == "post"][0...10]'}
   // GROQ, as Sanity's Vision: $name params go to Barkpark as JSON, Barkpark resolves them.
-  if (!isQueryString(raw)) return {kind: 'groq', ds, path: groqPath(ds, data.version ?? '', raw, parsed.params, perspective), types: groqTypes(raw), perspective, sent: raw}
+  if (!isQueryString(raw)) return {kind: 'groq', ds, path: groqPath(ds, data.version ?? '', raw, parsed.params, perspective), types: groqTypes(raw, parsed.params), perspective, sent: raw}
   // Barkpark's query string: each $name in the query becomes its value (lib/vision-params.ts).
   const applied = applyParams(raw, parsed.params)
   if ('error' in applied) return {error: applied.error}
