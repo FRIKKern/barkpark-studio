@@ -31,6 +31,8 @@ import {useFileInfo} from './FileInput'
 import {useT} from '../lib/i18n'
 import {insertItemProps, ptDeprecated} from '../lib/deprecated'
 import {OneLine, oneLineEditable} from '../lib/pt-one-line'
+import {SafeLinks} from '../lib/pt-safe-links'
+import {annotationHref} from '../lib/link-href'
 import {MINE_WAIT_MS, startsHold, waitsForMine as waitsForMineSince} from '../lib/pt-hold'
 import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, selectedInlineObject, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
 import {parsePatch} from '@sanity/diff-match-patch'
@@ -323,6 +325,7 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
       }}
     >
       <EditorProvider initialConfig={{schemaDefinition: schema, initialValue: stored as PortableTextBlock[], readOnly: locked}}>
+        <SafeLinks />
         <OneLine field={field} />
         <NodePlugin nodes={nodes} />
         {tables && <PtTablePlugin />}
@@ -1081,7 +1084,13 @@ function AnnotationButton({id, name, field, stored, schemas, openRef}: {id: stri
     const e = edit
     setEdit(null)
     if (!e || !value) return editor.send({type: 'focus'})
-    const shaped = storedShape(e.request.fields, value, e.def ?? {})
+    // An href the link input would refuse (javascript:, data:) is never stored: the dialog stays open on what was typed.
+    const checked = annotationHref(value)
+    if (!checked) {
+      setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value']}})
+      return void toast({tone: 'critical', title: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')})
+    }
+    const shaped = storedShape(e.request.fields, checked, e.def ?? {})
     if (e.def && e.blockPath && e.markDefs) {
       // This markDef only, whole: a field emptied in the dialog goes from it.
       const markDefs = e.markDefs.map((d) => (d._key === e.def!._key ? {...shaped, _key: d._key, _type: d._type} : d))
