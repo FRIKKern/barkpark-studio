@@ -96,9 +96,9 @@ test('inline objects and annotations in a text block; its spans are the field’
   p.done()
 })
 
-test('removing or re-typing a block that holds a locked value is refused; one holding none may go', () => {
+test('re-typing a block that holds a locked value is refused; removing a whole block passes, as in Sanity', () => {
   const p = pane()
-  assert.equal(p.set('body', body((b) => b.filter((x) => x._key !== 'c'))), true)
+  assert.equal(p.set('body', body((b) => b.filter((x) => x._key !== 'c'))), false)
   assert.equal(p.set('body[_key=="c"]._type', 'quoteRef'), true)
   assert.equal(p.set('body', body((b) => b.filter((x) => x._key !== 'b'))), false)
   p.done()

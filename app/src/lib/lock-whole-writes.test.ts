@@ -92,10 +92,18 @@ test('an added item may hold its member initialValue in a locked field, and noth
   p.done()
 })
 
-test('a write that removes an item holding a locked value is refused; one holding none passes', () => {
-  const p = pane()
-  assert.equal(p.locked('parts', doc.parts.filter((i) => i._key !== 'n')), true)
+test('as in Sanity: removing or duplicating a whole item holding a locked value passes; changing that value in place does not', () => {
+  const rules = {'post.parts.lock': {readOnly: notAdmin}}
+  const p = pane(editor, rules)
+  const n = doc.parts.find((i) => i._key === 'n')!
+  assert.equal(p.locked('parts', doc.parts.filter((i) => i._key !== 'n')), false, 'remove')
   assert.equal(p.locked('parts', doc.parts.filter((i) => i._key !== 'q')), false)
+  assert.equal(p.locked('parts', [...doc.parts, {...n, _key: 'n2'}]), false, 'duplicate')
+  assert.equal(p.locked('card', {...doc.card, links: [...doc.card.links, {...doc.card.links[0]!, _key: 'l2'}]}), false, 'duplicate, nested')
+  assert.equal(p.locked('parts', doc.parts.map((i) => (i._key === 'n' ? {...i, lock: 'L2'} : i))), true, 'role-locked value changed in place')
+  assert.equal(p.locked('parts', doc.parts.map((i) => (i._key === 'n' ? {...i, text: 'HACK'} : i))), true, 'read-only value changed in place')
+  assert.equal(p.locked('parts', [...doc.parts, {...n, _key: 'n2', lock: 'forged'}]), true, 'a duplicate that changes a locked value is a new value')
+  assert.equal(p.locked('parts', [...doc.parts.filter((i) => i._key !== 'n'), {...n, _key: 'n2', text: 'HACK'}]), true, 'removed and re-added with a new value')
   p.done()
 })
 
@@ -138,7 +146,7 @@ const a = {_key: 'a', title: 'A', url: 'https://a.example'}
 test('a repeated _key hides nothing: each item is compared with its own pair', () => {
   const l = links({'post.links.url': {readOnly: true}}, [a])
   assert.equal(l.locked([a, {...a, url: 'https://evil.example'}]), true, 'a second a holding a forged url')
-  assert.equal(l.locked([a, {...a, url: 'https://a.example'}]), true, 'a copy of a locked value is an added one')
+  assert.equal(l.locked([a, {...a, url: 'https://a.example'}]), false, 'a copy, its key repeated: a duplicate')
   l.done()
   const twice = links({'post.links.url': {readOnly: true}}, [a, {...a, url: 'https://b.example'}])
   assert.equal(twice.locked([a, {...a, url: 'https://evil.example'}]), true, 'the stored second a')

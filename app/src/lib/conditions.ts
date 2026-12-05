@@ -526,7 +526,9 @@ function memberAt(fields: Field[], doc: Record<string, unknown>, path: string): 
  * document as the write leaves it (an item judged by its member, by `_type`, as there). Array
  * items are matched by `_key`, one to one: an item without one by its place, a repeated key by
  * its count. An item the write adds starts from its member's initialValue, as the form adds
- * one, so a locked field it holds there passes.
+ * one, so a locked field it holds there passes. As in Sanity, a lock protects a field's value,
+ * not the item holding it: removing a whole item passes, and so does adding one that copies an
+ * item the document holds (a duplicate, a copy and paste; keys aside).
  */
 export function writeChangesLocked(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, next: unknown, schemas?: SchemaLike[]): boolean {
   const person = checked(who)
@@ -551,14 +553,14 @@ export function writeChangesLocked(type: string, fields: Field[], doc: Record<st
       const byKey = (list: unknown) => new Map<string, unknown>(Array.isArray(list) ? list.map((i, n) => [isObj(i) ? String(i._key) : `${OWN}${n}`, i]) : [])
       const was = byKey(a)
       const now = byKey(b)
-      // Rich text: a list holding a text block.
-      const rich = [...was.values(), ...now.values()].some((x) => isObj(x) && x._type === 'block')
       return [...new Set([...was.keys(), ...now.keys()])].some((k) => {
         const at = `${p}[_key=="${k}"]`
         const ia = was.get(k)
         const ib = now.get(k)
-        // A rich-text block the write adds that is a copy of one the document holds (copy and paste, duplicate) brings nothing new.
-        if (ia === undefined && isObj(ib) && rich && [...was.values()].some((x) => isObj(x) && same({...x, _key: ib._key}, ib))) return false
+        // The whole item removed: its values go with it, as in Sanity.
+        if (ia !== undefined && ib === undefined) return false
+        // An item the write adds that copies one the document holds (a duplicate, a copy and paste) brings no new value.
+        if (ia === undefined && isObj(ib) && [...was.values()].some((x) => same(keyless(x), keyless(ib)))) return false
         return ia === undefined && isObj(ib) ? changes(at, fresh(at, ib), ib, true) : changes(at, ia, ib, added)
       })
     }
@@ -602,6 +604,10 @@ function textObjects(v: unknown, p: string, out = new Map<string, {p: string; o:
   }
   return out
 }
+
+/** `v` without its items' keys: a duplicate's keys are new, its values the same. */
+const keyless = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(keyless) : isObj(v) ? Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (k === '_key' ? [] : [[k, keyless(x)]]))) : v
 
 /** A key mark no real `_key` holds (Sanity's are letters and digits). */
 const OWN = '\u0001'
