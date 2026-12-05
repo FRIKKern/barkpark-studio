@@ -63,10 +63,23 @@ export function parseQueryUrl(text: string): QueryUrl | null {
   }
 }
 
-/** The document types a GROQ query names (`_type == "post"`, `_type in ["a", "b"]`): what Listen follows. */
-export function groqTypes(query: string): string[] {
+/**
+ * The document types a GROQ query names (`_type == "post"`, `"post" == _type`, `_type in ["a", "b"]`):
+ * what Listen follows. A `$name` there reads its param, as Sanity's Vision listens with them:
+ * `_type == $t` a string, `_type in $ts` an array of strings; any other param is skipped.
+ */
+export function groqTypes(query: string, params: Params = {}): string[] {
   const types = new Set<string>()
-  for (const m of query.matchAll(/_type\s*==\s*["']([A-Za-z0-9_.-]+)["']/g)) types.add(m[1]!)
-  for (const m of query.matchAll(/_type\s+in\s*\[([^\]]*)\]/g)) for (const t of m[1]!.matchAll(/["']([A-Za-z0-9_.-]+)["']/g)) types.add(t[1]!)
+  const add = (v: unknown) => { if (typeof v === 'string' && v) types.add(v) }
+  const param = (name: string) => (Object.hasOwn(params, name) ? params[name] : undefined)
+  for (const m of query.matchAll(/_type\s*==\s*["']([A-Za-z0-9_.-]+)["']/g)) add(m[1])
+  for (const m of query.matchAll(/["']([A-Za-z0-9_.-]+)["']\s*==\s*_type\b/g)) add(m[1])
+  for (const m of query.matchAll(/_type\s*==\s*\$([A-Za-z_]\w*)/g)) add(param(m[1]!))
+  for (const m of query.matchAll(/\$([A-Za-z_]\w*)\s*==\s*_type\b/g)) add(param(m[1]!))
+  for (const m of query.matchAll(/_type\s+in\s*\[([^\]]*)\]/g)) for (const t of m[1]!.matchAll(/["']([A-Za-z0-9_.-]+)["']/g)) add(t[1])
+  for (const m of query.matchAll(/_type\s+in\s*\$([A-Za-z_]\w*)/g)) {
+    const v = param(m[1]!)
+    if (Array.isArray(v)) v.forEach(add)
+  }
   return [...types]
 }
