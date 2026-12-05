@@ -1,6 +1,7 @@
 // J61: a site page's main document, as Sanity's defineDocuments. A route (or a list of them)
-// names its params with `:name`; the document is found in one of three ways:
+// names its params with `:name`; the document is found in one of four ways:
 //
+//   {route: '/', type: 'home'}                              no params: the type's single document
 //   {route: '/authors/:id', type: 'author'}                 the doc whose id is the param
 //   {route: '/posts/:slug', type: 'post', field: 'slug'}    the doc whose field (or field.current) is it
 //   {route: '/:lang/posts/:slug', filter: '_type == "post" && slug.current == $slug'}
@@ -75,6 +76,8 @@ export function mainDocumentLookup(hit: RouteHit): MainDocumentLookup | undefine
   const {route, params} = hit
   if (typeof route.filter === 'string' && route.filter.trim()) return {groq: {filter: route.filter.trim(), params: {...route.params, ...params}}}
   if (!route.type) return undefined
+  // Sanity's singleton form: a route with no params finds the one document of its type.
+  if (!Object.keys(params).length) return {groq: {filter: '_type == $bpType', params: {bpType: route.type}}}
   const value = valueParam(params, route.field ?? 'id')
   if (value === undefined) return undefined
   if (!route.field) return {type: route.type, id: value}
