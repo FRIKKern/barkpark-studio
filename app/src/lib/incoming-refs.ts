@@ -203,7 +203,7 @@ export function referenceKind(schema: Pick<Schema, 'fields'> | undefined, by: st
 /**
  * What "Add item" puts on the new document, over `initial` (its template's values): the
  * reference to `id` in `by`. A reference field holds the id (whatever the template had
- * there); an array of references keeps the template's items and gets one keyed item more,
+ * there; a weak one the weak reference object); an array of references keeps the template's items and gets one keyed item more,
  * unless one already points here (weak when the array's member is). Returned as whole top-level fields, as a create takes
  * them; null when `by` is no reference field of the type.
  */
@@ -212,7 +212,8 @@ export function referencePreset(schema: Pick<Schema, 'fields'> | undefined, by: 
   if (!kind) return null
   const path = fieldPathOf(by)
   const top = path.split('.')[0]!
-  let value: unknown = id
+  // Sanity's weak field always writes the object (lib/refs.ts pickedRef); a bare id counts as strong.
+  let value: unknown = fieldAt(schema?.fields, path)?.weak ? {_type: 'reference', _ref: id, _weak: true} : id
   if (kind === 'array') {
     const had = getPath(initial, path)
     const items = Array.isArray(had) ? had : []
