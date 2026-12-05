@@ -10,6 +10,7 @@ import {tipKeys} from '../lib/hotkeys'
 import {useQuery} from '@tanstack/react-query'
 import {DocPreview} from './Preview'
 import {schemaOf, schemasQuery, type Doc} from '../lib/data'
+import {titleOf, toolbarVocabulary} from '../lib/body-vocab'
 
 // J10, Sanity's Portable Text toolbar over the rich text field: block style, marks,
 // link, lists and the field's insertable blocks, from the field's vocabulary (its
@@ -29,9 +30,8 @@ type Canvas = HTMLElement & {
   can?: (command: Command, args?: object) => boolean
   state?: () => ToolbarState
 }
-type Vocabulary = {styles?: string[]; lists?: string[]; marks?: string[]; annotations?: {name: string; fields?: {name: string; to?: {type: string}[]}[]}[]; of?: (string | {name: string; title?: string})[]; inline?: (string | {name: string; title?: string})[]}
+type Vocabulary = {annotations?: {name: string; fields?: {name: string; to?: {type: string}[]}[]}[]; of?: (string | {name: string; title?: string})[]; inline?: (string | {name: string; title?: string})[]}
 
-const STYLES = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote']
 const STYLE_LABEL: Record<string, string> = {normal: 'Normal', h1: 'Heading 1', h2: 'Heading 2', h3: 'Heading 3', h4: 'Heading 4', h5: 'Heading 5', h6: 'Heading 6', blockquote: 'Quote'}
 // The canvas's mark names; the schema says strikethrough where the canvas says strike.
 // Each hotkey is the one the canvas binds for that mark (its tooltip names it, J57).
@@ -103,10 +103,13 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
     if (canvas?.run?.(command, args)) setState({...EMPTY, ...canvas.state?.()})
   }
   const keepSelection = (e: React.MouseEvent) => e.preventDefault()
-  const styles = (vocab.styles ?? STYLES).filter((s) => STYLES.includes(s))
-  const marks = MARKS.filter(([, schema]) => !vocab.marks || vocab.marks.includes(schema))
-  const lists = LISTS.filter(([kind]) => !vocab.lists || vocab.lists.includes(kind))
-  const link = !vocab.annotations || vocab.annotations.some((a) => a.name === 'link')
+  // Each entry a bare name or Sanity's {title, value}; a declared title is the tool's label.
+  const declared = toolbarVocabulary(vocabulary)
+  const styles = declared.styles.map((s) => s.name)
+  const styleTitle = (style: string) => titleOf(declared.styles, style) ?? t(STYLE_LABEL[style] ?? 'Normal')
+  const marks = MARKS.filter(([, schema]) => declared.marks.some((m) => m.name === schema))
+  const lists = LISTS.filter(([kind]) => declared.lists.some((l) => l.name === kind))
+  const link = declared.link
   // Sanity's internalLink (a link to a document) is the canvas's document link, wikilink
   // (Barkpark 1.7+), declared under either name. A reference's `to` narrows the search.
   const internal = vocab.annotations?.find((a) => a.name === 'internalLink' || a.name === 'wikilink')
@@ -114,7 +117,7 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
   const inserts = (vocab.of ?? ['image', 'callout']).map((o) => (typeof o === 'string' ? {name: o, title: o === 'image' ? 'Image' : o === 'callout' ? 'Callout' : o} : {name: o.name, title: o.title ?? o.name}))
   // Sanity's inline objects (a chip) after the blocks: "Insert Chip (inline)" (Barkpark 1.6+).
   const inlines = (vocab.inline ?? []).map((o) => (typeof o === 'string' ? {name: o, title: o} : {name: o.name, title: o.title ?? o.name})).map((o) => ({...o, title: o.title.charAt(0).toUpperCase() + o.title.slice(1)}))
-  const styleLabel = state.blockStyle ? t(STYLE_LABEL[state.blockStyle] ?? 'Normal') : t('No style')
+  const styleLabel = state.blockStyle ? styleTitle(state.blockStyle) : t('No style')
 
   // J47: one Tab stop, as a WAI-ARIA toolbar: arrow keys, Home and End move along its
   // buttons (a screen reader announces it as a toolbar, so its users press those).
@@ -169,8 +172,8 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
     <DocLinkInput search={canvas.wikilinkSource} types={internalTypes} onDone={(hit) => (setDocLinking(false), hit && act('toggleMark', {mark: 'wikilink', docId: hit.id, target: hit.title}))} />
   )
   const actions: Tool[] = [
-    ...marks.map(([mark, , label, Icon, hotkey]): Tool => ({key: mark, label: t(label), keys: tipKeys(hotkey), icon: <Icon />, pressed: state.marks.includes(mark), disabled: !can('toggleMark', {mark}), run: () => act('toggleMark', {mark}), node: null})),
-    ...lists.map(([kind, label, Icon], i): Tool => ({key: kind, label: t(label), icon: <Icon />, pressed: state.list === kind, disabled: !can('toggleList', {kind}), run: () => act('toggleList', {kind}), node: null, sep: i === 0 && marks.length > 0})),
+    ...marks.map(([mark, schema, label, Icon, hotkey]): Tool => ({key: mark, label: titleOf(declared.marks, schema) ?? t(label), keys: tipKeys(hotkey), icon: <Icon />, pressed: state.marks.includes(mark), disabled: !can('toggleMark', {mark}), run: () => act('toggleMark', {mark}), node: null})),
+    ...lists.map(([kind, label, Icon], i): Tool => ({key: kind, label: titleOf(declared.lists, kind) ?? t(label), icon: <Icon />, pressed: state.list === kind, disabled: !can('toggleList', {kind}), run: () => act('toggleList', {kind}), node: null, sep: i === 0 && marks.length > 0})),
   ]
   for (const tool of actions) tool.node = <ToolButton label={tool.label} keys={tool.keys} pressed={!!tool.pressed} disabled={tool.disabled} onClick={tool.run}>{tool.icon}</ToolButton>
   if (link) {
@@ -308,7 +311,7 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
             <MenuPopover onClose={() => setStyleMenu(false)}>
               {styles.map((style) => (
                 <button key={style} type="button" role="menuitemradio" aria-checked={state.blockStyle === style} className={`menu-item body-style-${style}`} disabled={state.blockStyle !== style && !can('setBlockStyle', {style})} onClick={() => (setStyleMenu(false), act('setBlockStyle', {style}))}>
-                  {t(STYLE_LABEL[style]!)}
+                  {styleTitle(style)}
                 </button>
               ))}
             </MenuPopover>

@@ -18,7 +18,7 @@ import {hasTextBlocks} from './pt-merge.ts'
 
 type Obj = Record<string, unknown>
 export type PtBlock = Obj & {_type: string; _key?: string}
-type Named = {name: string; title?: string}
+export type Named = {name: string; title?: string}
 /** A field as @portabletext/editor's schema takes it: the editor keeps only the fields it is told. */
 type PtField = {name: string; type: 'string' | 'number' | 'boolean' | 'object'}
 type NamedWithFields = Named & {fields?: (PtField | (typeof TABLE_FIELDS)[number])[]}
@@ -53,13 +53,13 @@ function named(entry: unknown, alias: Record<string, string> = {}): Named | null
   return {name: alias[name] ?? name, ...(typeof entry.title === 'string' && {title: entry.title})}
 }
 
-const list = (v: unknown, fallback: string[], alias?: Record<string, string>): Named[] =>
+export const list = (v: unknown, fallback: string[], alias?: Record<string, string>): Named[] =>
   Array.isArray(v) ? v.map((e) => named(e, alias)).filter((n): n is Named => !!n) : fallback.map((name) => ({name}))
 
 // Barkpark's flat form puts the decorators in `marks` (or `decorators`) and the annotations beside
 // them; Sanity nests both: marks: {decorators, annotations}.
-const declaredDecorators = (b: Obj): unknown => (isObj(b.marks) ? (b.marks.decorators ?? b.decorators) : (b.marks ?? b.decorators))
-const declaredAnnotations = (b: Obj): unknown => (isObj(b.marks) && Array.isArray(b.marks.annotations) ? b.marks.annotations : b.annotations)
+export const declaredDecorators = (b: Obj): unknown => (isObj(b.marks) ? (b.marks.decorators ?? b.decorators) : (b.marks ?? b.decorators))
+export const declaredAnnotations = (b: Obj): unknown => (isObj(b.marks) && Array.isArray(b.marks.annotations) ? b.marks.annotations : b.annotations)
 
 /** The field's declared vocabulary (its `blocks`), Sanity's defaults where it names none. */
 export function declaredVocabulary(field: Pick<Field, 'blocks'>): PtVocabulary {
