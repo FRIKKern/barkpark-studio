@@ -112,11 +112,14 @@ export function primitiveEditor(member: Pick<Field, 'type'> | undefined, options
   return undefined
 }
 
-export type Choice = string | number | {value: string | number; title?: string}
+export type Choice = string | number | {value: string | number; title?: string; label?: string}
 
-/** A list's choices as checkboxes draw them: the value as the list holds it (6, never "6"), and its title. */
+/**
+ * A list's choices as checkboxes draw them: the value as the list holds it (6, never "6"), and
+ * its title, else Sanity's legacy `label` (as a dropdown reads it), else the value.
+ */
 export const choiceOptions = (choices: Choice[]): {value: string | number; title: string}[] =>
-  choices.map((c) => (c && typeof c === 'object' ? {value: c.value, title: c.title ?? String(c.value)} : {value: c, title: String(c)}))
+  choices.map((c) => (c && typeof c === 'object' ? {value: c.value, title: String(c.title ?? c.label ?? c.value)} : {value: c, title: String(c)}))
 
 /** The checked values after `value` is turned on or off: in the list's order, as the list holds them. */
 export function toggleChoice(choices: Choice[], checked: unknown[], value: string | number, on: boolean): (string | number)[] {
