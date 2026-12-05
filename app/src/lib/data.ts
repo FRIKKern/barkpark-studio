@@ -12,7 +12,8 @@ import {collate, translate, type T} from './i18n'
 import {deskFilterParams, normalizeDesk, orGroupRefused, type DeskFilter, type DeskNode} from './desk'
 import {listSearch} from './list-search'
 import type {Sort} from './list-prefs'
-import {pathsOf, titleText, type PreviewMediaSpec, type PreviewText} from './preview'
+import {pathsOf, type PreviewMediaSpec, type PreviewText} from './preview'
+import {previewTitle} from './doc-preview'
 import {readDocOf} from './refs'
 import {METADATA_TYPE, translatedFields, type TranslationConfig} from './translation-group'
 import {excluded, memberPreviewRefs, parseTextQuery, refBoost, textScore, tieLength} from './text-search'
@@ -731,16 +732,7 @@ export function referringTypes(schemas: Schema[], type: string): string[] {
   return schemas.filter((s) => points(s.fields)).map((s) => s.name)
 }
 
-/**
- * Preview title per Sanity's rules: list_preview.title, a path ("slug.current", J56),
- * else title/name. `deref`: the documents a path through a reference reads
- * ("author.name"; cachedDoc, components/Preview.tsx useTitleRefs). Without one, the
- * placeholder: 'Untitled', or with `t` in the editor's language (anything shown or
- * announced passes it; sorting and matching don't).
- */
-export function previewTitle(doc: Doc | null | undefined, schema?: Schema, t?: T, deref?: (id: string) => unknown): string {
-  return titleText(doc, schema?.listPreview?.title, deref) ?? (t ? t('Untitled') : 'Untitled')
-}
+export {previewTitle}
 
 export type {QueryClient}
 
