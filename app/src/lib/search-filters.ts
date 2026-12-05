@@ -238,6 +238,17 @@ function ago(n: number, unit: Unit, now: Date) {
   return d
 }
 
+const LOWER = new Set(['gt', 'gte', 'countGt', 'countGte'])
+const UPPER = new Set(['lt', 'lte', 'countLt', 'countLte'])
+/** Sanity ANDs every filter, so two limits on one field keep the stricter: the larger floor, the smaller ceiling. */
+function stricter(op: string, was: string, value: string, numeric: boolean) {
+  if (!LOWER.has(op) && !UPPER.has(op)) return value
+  const n = (v: string) => (numeric ? Number(v) : Date.parse(v))
+  const a = n(was), b = n(value)
+  const diff = Number.isNaN(a) || Number.isNaN(b) ? (was < value ? -1 : was > value ? 1 : 0) : a - b
+  return (LOWER.has(op) ? diff >= 0 : diff <= 0) ? was : value
+}
+
 // "In the last N days" counts from the current minute, so the query (and its cache key) holds still between renders.
 const thisMinute = () => new Date(Math.floor(Date.now() / 60_000) * 60_000)
 /**
@@ -252,7 +263,10 @@ export function toRefFilter(schema: Schema, filters: SearchFilter[], fields: Map
     if (!field) continue
     if (!field.builtin && !own.has(f.field)) return null
     if (!isComplete(f)) continue
-    const set = (op: string, value: string) => (out[field.path] = {...out[field.path], [op]: value})
+    const set = (op: string, value: string) => {
+      const was = out[field.path]?.[op]
+      out[field.path] = {...out[field.path], [op]: was === undefined ? value : stricter(op, was, value, field.kind === 'number' || isCount(op as OpName))}
+    }
     const date = field.kind === 'date'
     const at = (v: string) => (date ? v : instant(v))
     switch (f.op) {
