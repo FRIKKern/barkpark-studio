@@ -35,10 +35,16 @@ export function memberChoices(members: Field[], schemas: Pick<Schema, 'name' | '
   })
 }
 
-/** A new item of a member, as Sanity adds one: its `_type`, a fresh `_key` and the member's starting values (a list of objects in them keyed too). */
+/**
+ * A new item of a member, as Sanity adds one: its `_type`, a fresh `_key` and the member's
+ * starting values (a list of objects in them keyed too). An image starts with its values
+ * (a caption), never an asset: the editor picks the picture.
+ */
 export function newMemberItem(member: Field, key: string): Item {
-  if (member.type === 'image') return {_type: memberName(member), _key: key}
-  return {...keyedValue(member.initialValue), _type: memberName(member), _key: key}
+  const start = keyedValue(member.initialValue)
+  const values = start && typeof start === 'object' && !Array.isArray(start) ? (start as Record<string, unknown>) : {}
+  const kept = member.type === 'image' ? Object.fromEntries(Object.entries(values).filter(([k]) => k !== 'asset')) : values
+  return {...kept, _type: memberName(member), _key: key}
 }
 
 /**

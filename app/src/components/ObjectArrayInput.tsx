@@ -212,7 +212,7 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
           multi
             ? newMemberItem(members.find((m) => memberName(m) === type) ?? of, newKey())
             : of.type === 'image'
-              ? {_type: 'image', _key: newKey()}
+              ? newMemberItem(of, newKey())
               : {...of.initialValue, ...(typing && type ? {[typing.field]: type} : {}), _key: newKey()}
         }
         types={choices}
