@@ -1,8 +1,12 @@
 // Review changes for an array (J15 widen), as Sanity's array diff: each item marked
 // added, removed or moved; unchanged ones kept. Items are matched by `_key` (objects
-// and references) or by value (strings, numbers). Pure: array-diff.test.ts.
+// and references) or by value (strings, numbers). A matched item whose content differs
+// is `changed` (kind 'changed' in place; a moved one keeps 'moved' and gets `changed`).
+// Pure: array-diff.test.ts, array-item-changed.test.ts.
 
-export type ItemChange<T> = {item: T; kind: 'added' | 'removed' | 'moved' | 'kept'}
+import {equal} from './pt-value.ts'
+
+export type ItemChange<T> = {item: T; kind: 'added' | 'removed' | 'moved' | 'changed' | 'kept'; changed?: true}
 
 const keysOf = <T,>(items: T[]) => {
   const seen = new Map<string, number>()
@@ -32,8 +36,14 @@ export function arrayDiff<T>(before: T[], after: T[]): ItemChange<T>[] {
     if (kb[i] === ka[j]) (stay.add(kb[i]!), i++, j++)
     else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) i++
     else j++
+  const was = new Map(b.map((k, i) => [k, before[i]]))
   return [
-    ...after.map((item, i): ItemChange<T> => ({item, kind: !inB.has(a[i]!) ? 'added' : stay.has(a[i]!) ? 'kept' : 'moved'})),
+    ...after.map((item, i): ItemChange<T> => {
+      if (!inB.has(a[i]!)) return {item, kind: 'added'}
+      const changed = !equal(was.get(a[i]!), item)
+      const kind = stay.has(a[i]!) ? (changed ? 'changed' : 'kept') : 'moved'
+      return changed ? {item, kind, changed} : {item, kind}
+    }),
     ...before.flatMap((item, i): ItemChange<T>[] => (inA.has(b[i]!) ? [] : [{item, kind: 'removed'}])),
   ]
 }
