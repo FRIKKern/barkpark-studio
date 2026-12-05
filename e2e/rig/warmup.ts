@@ -32,7 +32,7 @@ export default async function warmup() {
   // The desk run has no app server of ours to warm: its proxy is up (the config waited for it).
   if (process.env.DESK) return
   // CI warms these same pages in a workflow step before Playwright starts (E2E_WARMED, e2e.yml),
-  // outside the 60 s cap: done here they cost each shard up to 4 s of it (globalSetup is inside
+  // outside the 60 s cap: done here they cost each shard about 1 s of it (globalSetup is inside
   // globalTimeout). Keep the two lists the same.
   if (process.env.E2E_WARMED) return
   const base = `http://localhost:${process.env.E2E_PORT || 3100}`
