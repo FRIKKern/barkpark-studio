@@ -30,19 +30,28 @@ export function actionLabel(r: Revision): string {
   }
 }
 
+/** Sanity's history chunk window: edits further apart than this are separate entries. */
+export const EDIT_WINDOW_MS = 5 * 60 * 1000
+
 export type HistoryEntry = {revision: Revision; label: string; count: number; children?: HistoryEntry[]}
 /**
  * The timeline, newest first, as Sanity's: a run of edits by one author folds into
- * one "Edited" entry; each "Published" holds the draft's edits that it published
+ * one "Edited" entry while each edit is within 5 minutes of the next (Sanity's
+ * chunk window); each "Published" holds the draft's edits that it published
  * (collapsed under it), while edits since the last publish stay on top. Each entry
  * points at its newest revision.
  */
 export function timeline(revisions: Revision[]): HistoryEntry[] {
+  // The oldest revision folded into each entry so far: the next (older) edit joins only if it is close to it.
+  const oldest = new WeakMap<HistoryEntry, Revision>()
+  const close = (newer: Revision, older: Revision) => !(Date.parse(newer.timestamp) - Date.parse(older.timestamp) > EDIT_WINDOW_MS)
   const fold = (list: HistoryEntry[], r: Revision) => {
     const label = actionLabel(r)
     const last = list.at(-1)
-    if (last && label === 'Edited' && last.label === 'Edited' && last.revision.actorId === r.actorId) last.count++
-    else list.push({revision: r, label, count: 1})
+    if (last && label === 'Edited' && last.label === 'Edited' && last.revision.actorId === r.actorId && close(oldest.get(last) ?? last.revision, r)) {
+      last.count++
+      oldest.set(last, r)
+    } else list.push({revision: r, label, count: 1})
   }
   const out: HistoryEntry[] = []
   let publish: HistoryEntry | undefined
