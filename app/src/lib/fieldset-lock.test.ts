@@ -48,3 +48,12 @@ test('a field keeps its own readOnly: either one locks it', () => {
   const plain: Field[] = [{name: 'd', type: 'string', fieldset: 'g'}]
   assert.deepEqual(withFieldsetLocks(plain, [{name: 'g', readOnly: false}]), plain)
 })
+
+test('a rich-text block or annotation type\'s fieldsets lock its fields too', () => {
+  const body = {name: 'body', type: 'richText', blocks: {annotations: [{name: 'link', type: 'object', fieldsets: [{name: 'tech', readOnly: true}], fields: [{name: 'href', type: 'url'}, {name: 'rel', type: 'string', fieldset: 'tech'}]}], options: {note: 'kept'}}} as unknown as Field
+  const [folded] = withFieldsetLocks([body])
+  const link = (folded!.blocks as {annotations: Field[]}).annotations[0]!
+  assert.equal(link.fields!.find((f) => f.name === 'rel')!.readOnly, true)
+  assert.equal(link.fields!.find((f) => f.name === 'href')!.readOnly, undefined)
+  assert.deepEqual((folded!.blocks as {options: unknown}).options, {note: 'kept'})
+})
