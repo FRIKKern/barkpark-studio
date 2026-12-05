@@ -95,14 +95,37 @@ export function boxSaves(typed: string | null, saved: string, required = false):
   return text === saved || (required && !text) ? undefined : text
 }
 
-/** Sanity's Duplicate task: the same task, "(copy)" after its title, to do again. */
-export const duplicateOf = (task: Pick<Task, 'title' | 'description' | 'target' | 'targetType' | 'assignee' | 'dueAt'>): TaskInput => ({
-  title: `${task.title} (copy)`,
+/** Sanity's Duplicate task: the same task, "(copy)" after its title (in the studio's language), to do again. */
+export const duplicateOf = (task: Pick<Task, 'title' | 'description' | 'target' | 'targetType' | 'assignee' | 'dueAt'>, t: (en: string) => string = (en) => en): TaskInput => ({
+  title: `${task.title} ${t('(copy)')}`,
   description: task.description ?? '',
   target: task.target ? {id: task.target._ref, type: task.targetType ?? ''} : null,
   assignee: task.assignee ?? null,
   dueAt: task.dueAt ?? null,
 })
+
+// The English errors lib/tasks.ts throws, each with the words a toast shows in the studio's
+// language; the status code in brackets is dropped (it says nothing to an editor).
+const TASK_ERRORS: [RegExp, string][] = [
+  [/^Could not save the task \(\d+\)$/, 'The task was not saved. Try again.'],
+  [/^Could not load the tasks \(\d+\)$/, 'Could not load tasks.'],
+  [/^Could not load the task \(\d+\)$/, 'Could not load the task.'],
+  [/^Task not found \(\d+\)$/, 'The task was not found. It may have been deleted.'],
+  [/^Could not load the activity \(\d+\)$/, 'Could not load the activity'],
+  [/^Could not load the comments \(\d+\)$/, 'Could not load the comments'],
+  [/^The task kept changing\. Try again\.$/, 'The task kept changing. Try again.'],
+  [/^Title is required$/, 'Title is required'],
+]
+/** A task error's words for an editor, translated; undefined for a message this does not know. */
+export function taskErrorWords(message: string, t: (en: string) => string): string | undefined {
+  const known = TASK_ERRORS.find(([re]) => re.test(message))
+  return known && t(known[1])
+}
+/** What a task toast or form shows for a thrown error: its translated words, else the message as is. */
+export const taskErrorText = (e: unknown, t: (en: string) => string) => {
+  const message = (e as Error)?.message ?? String(e)
+  return taskErrorWords(message, t) ?? message
+}
 
 /** One row of the task's history (Barkpark /v1/data/history). */
 export type TaskRevision = {id: string; action: string; status: 'draft' | 'published'; timestamp: string; rev?: string; actor?: string | null; actorId?: string}

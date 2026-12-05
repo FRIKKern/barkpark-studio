@@ -2,7 +2,7 @@ import {useEffect, useId, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {deleteTask, tasksQuery, updateTask, type Task, type TaskState} from '../lib/tasks'
-import {boxSaves, boxShows, duplicateOf} from '../lib/task-activity'
+import {boxSaves, boxShows, duplicateOf, taskErrorText} from '../lib/task-activity'
 import {listState} from '../lib/task-list-state'
 import {showTasks, useActiveDocument, useTasksView, type TasksTab} from '../lib/tasks-ui'
 import {meQuery, useCanWrite} from '../lib/session'
@@ -175,7 +175,7 @@ function StatusToggle({task, box = false}: {task: Task; box?: boolean}) {
       toast({
         tone: 'critical',
         title: t('Could not save the task'),
-        description: (e as Error).message,
+        description: taskErrorText(e, t),
       })
     }
     void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
@@ -290,7 +290,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
       toast({
         tone: 'critical',
         title: t('Could not save the task'),
-        description: (e as Error).message,
+        description: taskErrorText(e, t),
       })
     }
     void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
@@ -327,7 +327,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
       await deleteTask({data: {id}})
       showTasks({kind: 'list', tab: 'assigned'})
     } catch (e) {
-      toast({tone: 'critical', title: t('Could not save the task'), description: (e as Error).message})
+      toast({tone: 'critical', title: t('Could not save the task'), description: taskErrorText(e, t)})
     }
     void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
   }
@@ -366,7 +366,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
           {menu && task && (
             <MenuPopover className="popover menu" onClose={() => setMenu(false)}>
               {/* The copy opens in the create form, kept as a draft until "Create Task" (TaskCreate.tsx). */}
-              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} onClick={() => (setMenu(false), showTasks({kind: 'create', target: null, from: duplicateOf({...task, title: title.trim() || task.title, description})}))}>
+              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} onClick={() => (setMenu(false), showTasks({kind: 'create', target: null, from: duplicateOf({...task, title: title.trim() || task.title, description}, t)}))}>
                 {t('Duplicate task')}
               </button>
               <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), copyLink())}>

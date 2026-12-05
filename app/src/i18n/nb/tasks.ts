@@ -69,4 +69,11 @@ export default {
   'unassigned this task': 'fjernet tildelingen av oppgaven',
   'updated the task description': 'oppdaterte oppgavebeskrivelsen',
   'updated the task title': 'oppdaterte oppgavetittelen',
+  // A duplicate's title, and the errors a task toast shows (lib/task-activity.ts taskErrorWords).
+  '(copy)': '(kopi)',
+  'The task was not saved. Try again.': 'Oppgaven ble ikke lagret. Prøv igjen.',
+  'Could not load the task.': 'Kunne ikke laste oppgaven.',
+  'The task was not found. It may have been deleted.': 'Fant ikke oppgaven. Den kan være slettet.',
+  'Could not load the comments': 'Kunne ikke laste kommentarene',
+  'The task kept changing. Try again.': 'Oppgaven ble endret underveis. Prøv igjen.',
 } satisfies Record<string, string>
