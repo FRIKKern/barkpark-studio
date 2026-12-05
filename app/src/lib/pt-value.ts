@@ -56,14 +56,19 @@ function named(entry: unknown, alias: Record<string, string> = {}): Named | null
 const list = (v: unknown, fallback: string[], alias?: Record<string, string>): Named[] =>
   Array.isArray(v) ? v.map((e) => named(e, alias)).filter((n): n is Named => !!n) : fallback.map((name) => ({name}))
 
+// Barkpark's flat form puts the decorators in `marks` (or `decorators`) and the annotations beside
+// them; Sanity nests both: marks: {decorators, annotations}.
+const declaredDecorators = (b: Obj): unknown => (isObj(b.marks) ? (b.marks.decorators ?? b.decorators) : (b.marks ?? b.decorators))
+const declaredAnnotations = (b: Obj): unknown => (isObj(b.marks) && Array.isArray(b.marks.annotations) ? b.marks.annotations : b.annotations)
+
 /** The field's declared vocabulary (its `blocks`), Sanity's defaults where it names none. */
 export function declaredVocabulary(field: Pick<Field, 'blocks'>): PtVocabulary {
   const b = isObj(field.blocks) ? field.blocks : {}
   return {
     styles: list(b.styles, DEFAULT_STYLES),
     lists: list(b.lists, DEFAULT_LISTS),
-    decorators: list(b.marks ?? b.decorators, DEFAULT_DECORATORS, MARK_ALIAS),
-    annotations: list(b.annotations, DEFAULT_ANNOTATIONS),
+    decorators: list(declaredDecorators(b), DEFAULT_DECORATORS, MARK_ALIAS),
+    annotations: list(declaredAnnotations(b), DEFAULT_ANNOTATIONS),
     blockObjects: list(b.of, []),
     inlineObjects: list(b.inline, []),
   }
@@ -679,7 +684,8 @@ const KIND_KEY: Record<PtKind, string> = {annotation: 'annotations', block: 'of'
 /** The annotations the toolbar offers: the declared ones; none declared, those the value uses; none used, Sanity's `link`. */
 export function offeredAnnotations(field: Pick<Field, 'blocks'>, value: unknown): Named[] {
   const b = isObj(field.blocks) ? field.blocks : {}
-  if (Array.isArray(b.annotations)) return list(b.annotations, [])
+  const declared = declaredAnnotations(b)
+  if (Array.isArray(declared)) return list(declared, [])
   const used = observedVocabulary(value).annotations
   return used.length ? used : [{name: 'link'}]
 }
@@ -761,7 +767,7 @@ export function inferFields(objects: Obj[], schemas: SchemaLike[]): Field[] {
 /** The raw entry a field's `blocks` declares for one type, if any. */
 export function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): Obj | undefined {
   const b = isObj(field.blocks) ? field.blocks : {}
-  const entries = b[KIND_KEY[kind]]
+  const entries = kind === 'annotation' ? declaredAnnotations(b) : b[KIND_KEY[kind]]
   return Array.isArray(entries) ? (entries.find((e) => isObj(e) && named(e)?.name === name) as Obj | undefined) : undefined
 }
 
