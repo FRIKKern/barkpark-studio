@@ -66,3 +66,39 @@ test('a url field under any name is an address too: in the dialog, on an annotat
   // A block object with a refused url field keeps itself too.
   assert.deepEqual(safeLinks([{_type: 'cta', _key: 'c', label: 'x', link: 'javascript:x'}], urls), [{_type: 'cta', _key: 'c', label: 'x'}])
 })
+
+test('url fields nested in objects and arrays of urls are addresses too, at any depth', () => {
+  const cta = {name: 'cta', type: 'composite', fields: [{name: 'label', type: 'string'}, {name: 'link', type: 'composite', fields: [{name: 'url', type: 'url'}, {name: 'note', type: 'string'}]}]}
+  const urls = {name: 'mirrors', type: 'arrayOf', of: {name: 'u', type: 'url'}}
+  const sources = {name: 'sources', type: 'arrayOf', of: [{name: 'source', type: 'composite', fields: [{name: 'at', type: 'url'}]}]}
+  const spec = [cta, urls, sources]
+  // The dialog: the first refused address, by its path.
+  assert.equal(refusedUrl({cta: {label: 'Go', link: {url: 'javascript:alert(1)'}}}, spec), 'cta.link.url')
+  assert.equal(refusedUrl({mirrors: ['https://a.example', 'data:text/html,x']}, spec), 'mirrors[1]')
+  assert.equal(refusedUrl({sources: [{_type: 'source', _key: 's', at: 'vbscript:x'}]}, spec), 'sources[0].at')
+  assert.equal(refusedUrl({cta: {link: {url: 'https://ok.example', note: 'javascript: is a word'}}, mirrors: ['/a', 'mailto:x@y.example']}, spec), null)
+  assert.equal(annotationHref({cta: {link: {url: 'javascript:x'}}}, spec), null)
+  assert.deepEqual(annotationHref({cta: {link: {url: ' https://ok.example '}}}, spec), {cta: {link: {url: 'https://ok.example'}}})
+  // A paste: an object loses only the refused address (the field, or that item), at any depth.
+  const types = (type: string) => (type === 'promo' ? spec : [])
+  const promo = {_type: 'promo', _key: 'p', cta: {label: 'Go', link: {url: 'javascript:alert(1)', note: 'n'}}, mirrors: ['https://a.example', 'data:text/html,x', '/b'], sources: [{_type: 'source', _key: 's', at: 'javascript:y'}, {_type: 'source', _key: 't', at: 'https://ok.example'}]}
+  assert.deepEqual(safeLinks([promo], types), [{_type: 'promo', _key: 'p', cta: {label: 'Go', link: {note: 'n'}}, mirrors: ['https://a.example', '/b'], sources: [{_type: 'source', _key: 's'}, {_type: 'source', _key: 't', at: 'https://ok.example'}]}])
+  const clean = [{...promo, cta: {label: 'Go'}, mirrors: ['https://a.example'], sources: []}]
+  assert.equal(safeLinks(clean, types), clean)
+  // Inline, in a text block's children; an annotation with a nested refused address comes off.
+  const block = {_type: 'block', _key: 'b', markDefs: [{_type: 'promo', _key: 'm', cta: {link: {url: 'data:x'}}}], children: [{_type: 'span', _key: 's', text: 'w', marks: ['m']}, {...promo, _key: 'i'}]}
+  const [out] = safeLinks([block], types) as (typeof block)[]
+  assert.deepEqual(out!.markDefs, [])
+  assert.deepEqual(out!.children[0]!.marks, [])
+  assert.deepEqual((out!.children[1] as typeof promo).mirrors, ['https://a.example', '/b'])
+  // href is an address whatever the schema calls it: a site draws it as a link.
+  assert.equal(refusedUrl({href: 'javascript:x'}, [{name: 'href', type: 'string'}]), 'href')
+  // An item of an array that names none of its members is judged by all of them.
+  const two = [{name: 'blocks', type: 'arrayOf', of: [{name: 'a', type: 'composite', fields: [{name: 'at', type: 'url'}]}, {name: 'b', type: 'composite', fields: [{name: 'to', type: 'url'}]}]}]
+  assert.equal(refusedUrl({blocks: [{_type: 'zzz', _key: 'z', at: 'javascript:x'}]}, two), 'blocks[0].at')
+  assert.equal(refusedUrl({blocks: [{_key: 'z', to: 'data:x'}]}, two), 'blocks[0].to')
+  // An array of arrays of urls.
+  const grid = [{name: 'grid', type: 'arrayOf', of: {name: 'row', type: 'arrayOf', of: {name: 'u', type: 'url'}}}]
+  assert.equal(refusedUrl({grid: [['https://a.example'], ['/b', 'javascript:x']]}, grid), 'grid[1][1]')
+  assert.deepEqual(annotationHref({grid: [[' https://a.example ']]}, grid), {grid: [['https://a.example']]})
+})
