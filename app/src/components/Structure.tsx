@@ -869,8 +869,8 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
     const t = setTimeout(() => setQ(query.trim()), 150)
     return () => clearTimeout(t)
   }, [query])
-  const needsRemote = !!query.trim() && !published && !!page?.hasMore
-  const searchQ = useQuery({...listSearchQuery(type, q, filter), enabled: !!q && needsRemote, placeholderData: keepPreviousData, retry: false})
+  const needsRemote = !!query.trim() && !!page?.hasMore
+  const searchQ = useQuery({...listSearchQuery(type, q, filter, published), enabled: !!q && needsRemote, placeholderData: keepPreviousData, retry: false})
   const found = searchQ.data
   const searchOffline = needsRemote && searchQ.fetchStatus === 'paused'
   const searchFailed = needsRemote && searchQ.isError && !searchQ.isFetching
