@@ -129,6 +129,19 @@ test('typing around locked links and chips: split, merge, delete a link or chip,
   p.done()
 })
 
+test('two annotations of one key: each is compared with the one where it stands', () => {
+  const twin = (href2: string) => [
+    {_key: 'b1', _type: 'block', markDefs: [{_key: 'm', _type: 'link', href: 'https://official.example'}], children: [span('x1', 'A', ['m'])]},
+    {_key: 'b2', _type: 'block', markDefs: [{_key: 'm', _type: 'link', href: href2}], children: [span('x2', 'B', ['m'])]},
+  ]
+  const id = `w-${Math.random()}`
+  const key = {}
+  showDoc(id, key, false, paneFieldLock(() => ({schema: post, doc: {_id: 'w', body: twin('https://other.example')}, rules: locks, canvas: 'editable', schemas: [quoteRef]}), editor, () => {}))
+  assert.equal(fieldLocked(id, 'body', {value: twin('https://official.example')}), true)
+  assert.equal(fieldLocked(id, 'body', {value: twin('https://other.example')}), false)
+  hideDoc(id, key)
+})
+
 const tableDoc = (who: string, href: string) => ({
   _id: 't',
   body: [{_key: 't', _type: 'table', rows: [{_key: 'r1', _type: 'row', cells: [{_key: 'c1', _type: 'cell', value: [{_key: 'tb', _type: 'block', style: 'normal', markDefs: [{_key: 'm2', _type: 'link', href}], children: [span('x', 'Hi ', ['m2']), {_key: 'i2', _type: 'mention', who}]}]}]}]}],

@@ -557,10 +557,10 @@ export function writeChangesLocked(type: string, fields: Field[], doc: Record<st
         const at = `${p}[_key=="${k}"]`
         const ia = was.get(k)
         const ib = now.get(k)
-        // The whole item removed: its values go with it, as in Sanity.
-        if (ia !== undefined && ib === undefined) return false
+        // The whole item removed: its values go with it, as in Sanity; unless the item itself is locked (a read-only member).
+        if (ia !== undefined && ib === undefined) return locked(at, false)
         // An item the write adds that copies one the document holds (a duplicate, a copy and paste) brings no new value.
-        if (ia === undefined && isObj(ib) && [...was.values()].some((x) => same(keyless(x), keyless(ib)))) return false
+        if (ia === undefined && isObj(ib) && [...was.values()].some((x) => same(keyless(x), keyless(ib)))) return locked(at, true)
         return ia === undefined && isObj(ib) ? changes(at, fresh(at, ib), ib, true) : changes(at, ia, ib, added)
       })
     }
@@ -584,8 +584,9 @@ export function writeChangesLocked(type: string, fields: Field[], doc: Record<st
   const all = [...held.values()].flat()
   const bare = ({_key, ...o}: Record<string, unknown>) => o
   for (const [k, list] of textObjects(now, path)) {
-    const old = held.get(k)?.[0]
     for (const {p, o} of list) {
+      // Two of one key (an import's, a split's): each is compared with the one where it stands, else the first.
+      const old = held.get(k)?.find((x) => x.p === p) ?? held.get(k)?.[0]
       if (old ? changes(old.p, old.o, o, false) : !all.some((x) => same(bare(x.o), bare(o))) && changes(p, {...('_type' in o && {_type: o._type}), _key: o._key}, o, true)) return true
     }
   }

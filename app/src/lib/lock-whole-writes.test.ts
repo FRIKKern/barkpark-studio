@@ -107,6 +107,18 @@ test('as in Sanity: removing or duplicating a whole item holding a locked value 
   p.done()
 })
 
+test('an item whose member is read-only as a whole is neither removed nor duplicated', () => {
+  const frozen = {...post, fields: post.fields.map((f) => (f.name === 'parts' ? {...f, of: [quote, {...note, readOnly: true}]} : f))} as unknown as Schema
+  const id = `f-${Math.random()}`
+  const key = {}
+  showDoc(id, key, false, paneFieldLock(() => ({schema: frozen, doc, rules: {}, canvas: 'editable'}), editor, () => {}))
+  const n = doc.parts.find((i) => i._key === 'n')!
+  assert.equal(fieldLocked(id, 'parts', {value: doc.parts.filter((i) => i._key !== 'n')}), true)
+  assert.equal(fieldLocked(id, 'parts', {value: [...doc.parts, {...n, _key: 'n2'}]}), true)
+  assert.equal(fieldLocked(id, 'parts', {value: doc.parts.filter((i) => i._key !== 'q')}), false)
+  hideDoc(id, key)
+})
+
 test('nested: an object holding an array, written whole', () => {
   const p = pane()
   assert.equal(p.locked('card', {...doc.card, links: [{_key: 'l', url: 'https://evil.example', title: 'A'}]}), true)
