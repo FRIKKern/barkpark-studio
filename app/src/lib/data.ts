@@ -78,8 +78,8 @@ export type Field = {
   /** Barkpark's (and Sanity's) `hidden: true`: never in the form, its value kept (a manual order's orderRank). */
   hidden?: boolean
   readOnly?: boolean | Condition
-  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}}]. */
-  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}}[]
+  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}, readOnly}]. readOnly locks every field in it. */
+  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}; readOnly?: boolean | Condition}[]
   /** The fieldset (of its object) this field shows in. */
   fieldset?: string
   /** reference: Sanity's weak reference: a pick stores `{_ref, _weak: true}` (lib/refs.ts pickedRef). */

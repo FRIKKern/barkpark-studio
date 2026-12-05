@@ -693,3 +693,37 @@ export function pasteSkips(type: string, fields: Field[], doc: Record<string, un
   }
   return {skip, named}
 }
+
+type Lock = Field['readOnly']
+/** Either lock: true wins; two conditions lock while any of them holds. */
+const eitherLock = (a: Lock, b: Lock): Lock => (a === true || b === true ? true : !a || typeof a !== 'object' ? b || a : !b || typeof b !== 'object' ? a : ({any: [a, b]} as unknown as Condition))
+/**
+ * Sanity's fieldset `readOnly`: every field in the fieldset is read-only with it (true, or the
+ * condition shape a field's readOnly takes, read where the fields sit). Folded into each member
+ * field when the schema is read (server/schemas.ts), so everything that asks fieldState or
+ * pathReadOnly (the form, paste, the save) judges such a field as one read-only itself. Walks
+ * composites' own fieldsets and array members, wherever a `fields` list sits.
+ */
+export function withFieldsetLocks(fields: Field[], fieldsets: Field['fieldsets'] = []): Field[] {
+  const sets = Array.isArray(fieldsets) ? fieldsets : []
+  return fields.map((f) => {
+    if (!isObj(f)) return f
+    const set = typeof f.fieldset === 'string' ? sets.find((s) => isObj(s) && s.name === f.fieldset) : undefined
+    const readOnly = set ? eitherLock(f.readOnly, set.readOnly) : f.readOnly
+    const of = f.of as unknown
+    return {
+      ...walkLocks(f),
+      ...(readOnly !== f.readOnly && {readOnly}),
+      ...(Array.isArray(f.fields) && {fields: withFieldsetLocks(f.fields, f.fieldsets)}),
+      ...(Array.isArray(of) ? {of: of.map((m) => withFieldsetLocks([m as Field])[0]) as unknown as Field} : isObj(of) && {of: withFieldsetLocks([of as Field])[0]}),
+    }
+  })
+}
+/** Any other `fields` list a field declares (a rich-text value's block and inline types): folded with its own fieldsets. */
+const walkLocks = (f: Field): Field => {
+  const out: Record<string, unknown> = {...f}
+  for (const [k, v] of Object.entries(f)) if (k !== 'fields' && k !== 'of' && (isObj(v) || Array.isArray(v))) out[k] = walkValue(v)
+  return out as Field
+}
+const walkValue = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(walkValue) : isObj(v) ? (Array.isArray(v.fields) ? withFieldsetLocks([v as Field])[0] : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walkValue(x)]))) : v

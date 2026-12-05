@@ -10,6 +10,8 @@ import {ACCOUNT_SESSION_LOST} from '../lib/content-model-credential'
 import ICONS from '../lib/desk-icons.json'
 import {withIconBodies, withOptionIconBodies} from '../lib/desk-icon-bodies'
 import {deskId, servesDesk, structurePath} from '../lib/desk-id'
+import {withFieldsetLocks} from '../lib/conditions'
+import type {Field} from '../lib/data'
 
 /**
  * This deployment's desk document (STUDIO_DESK_ID, lib/desk-id.ts). Read per call, never at
@@ -46,6 +48,13 @@ export async function readCommentSchema(): Promise<RawSchema | undefined> {
 }
 
 async function readAllSchemas(): Promise<RawSchema[]> {
+  return (await readModel()).map(fieldsetLocks)
+}
+
+/** A fieldset's `readOnly` (Sanity's), folded into the fields it holds (conditions.ts withFieldsetLocks). */
+const fieldsetLocks = (s: RawSchema): RawSchema => (Array.isArray(s.fields) ? {...s, fields: withFieldsetLocks(s.fields as Field[], s.fieldsets as Field['fieldsets'])} : s)
+
+async function readModel(): Promise<RawSchema[]> {
   if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') {
     const dir = resolve(process.cwd(), '../fixtures/barkpark-schema')
     const files = (await readdir(dir)).filter((f) => f.endsWith('.json'))

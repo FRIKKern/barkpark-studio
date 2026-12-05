@@ -462,7 +462,7 @@
           "description": "true, or a condition like visibleWhen."
         },
         "fieldsets": {
-          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}}]."
+          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field's) locks every field in it."
         },
         "fieldset": {
           "description": "The fieldset (of its composite) it shows in."
@@ -659,7 +659,7 @@
           "description": "true, or a condition like visibleWhen."
         },
         "fieldsets": {
-          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}}]."
+          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field's) locks every field in it."
         },
         "fieldset": {
           "description": "The fieldset (of its composite) it shows in."
