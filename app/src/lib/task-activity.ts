@@ -167,7 +167,9 @@ const GROUP_MS = 120_000
  * field that differs from the snapshot before, by whoever wrote it. What happened while the
  * task was still a draft is not activity: the log starts at the snapshot that created it.
  * One person changing one field again within two minutes is one line (the last value), or
- * none when it ends where it started.
+ * none when it ends where it started, even with other fields changed in between: the line
+ * folded into is the field's newest, kept only when it is that person's (Sanity groups per
+ * field and author).
  */
 export function taskChanges(snapshots: TaskSnapshot[]): TaskChange[] {
   const created = snapshots.reduce((at, s, i) => (s.content.state === 'draft' ? i + 1 : at), 0)
@@ -179,11 +181,13 @@ export function taskChanges(snapshots: TaskSnapshot[]): TaskChange[] {
       const from = read(before.content, field)
       const to = read(now.content, field)
       if (from === to) continue
-      const last = out.at(-1)
       const actor = now.actor ?? null
-      if (last && last.field === field && last.actor === actor && Math.abs(Date.parse(now.at) - Date.parse(last.at)) <= GROUP_MS) {
+      let j = out.length - 1
+      while (j >= 0 && out[j]!.field !== field) j--
+      const last = out[j]
+      if (last && last.actor === actor && Math.abs(Date.parse(now.at) - Date.parse(last.at)) <= GROUP_MS) {
         // Set back to where it started (A, B, A): nothing changed, so no line.
-        if (last.from === to) out.pop()
+        if (last.from === to) out.splice(j, 1)
         else (last.to = to), (last.at = now.at)
       } else out.push({field, from, to, at: now.at, actor})
     }
