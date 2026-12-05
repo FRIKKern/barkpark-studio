@@ -97,10 +97,15 @@ jobs:
           # task-5bc1c714ee502b84: two pages the boot warm-up didn't render, first and second.
           curl -s -o /dev/null -w 'author-ada %{http_code} in %{time_total}s\n' --max-time 30 'http://localhost:3100/structure/author;author-ada' || true
           curl -s -o /dev/null -w 'author-alan %{http_code} in %{time_total}s\n' --max-time 30 'http://localhost:3100/structure/author;author-alan' || true
+          # The pages e2e/rig/warmup.ts would warm inside the cap (it skips them with E2E_WARMED):
+          # /structure/post above, and these two.
+          curl -s -o /dev/null -w 'structure %{http_code} in %{time_total}s\n' --max-time 30 http://localhost:3100/structure || true
+          curl -s -o /dev/null -w 'post-01 author pane %{http_code} in %{time_total}s\n' --max-time 30 'http://localhost:3100/structure/post;post-01;author-alan,type=author,parentRefPath=author' || true
           echo "preview.log lines before the specs: $(wc -l < preview.log)"
       - name: Journeys (ours)
         working-directory: e2e
         timeout-minutes: 4
+        env: {E2E_WARMED: '1'} # the step above warmed globalSetup's pages
         run: node --env-file=../.env node_modules/@playwright/test/cli.js test $(node ../scripts/shard-files.mjs ${{ matrix.shard }} ${{ strategy.job-total }}) --project=studio
       - if: always()
         uses: actions/upload-artifact@v4
