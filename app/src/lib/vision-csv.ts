@@ -24,11 +24,11 @@ function flatten(row: Row, prefix = '', out: Map<string, unknown> = new Map()) {
   return out
 }
 
-// A text cell starting with = + - @, a tab or a carriage return runs as a formula when the file
+// A text cell starting with = + - @, a tab or a line break runs as a formula when the file
 // opens in Excel, LibreOffice or Google Sheets (CSV injection): a document's text could fetch a
 // URL or run a command on the reader's machine. OWASP's rule: a ' before it, the cell quoted, so
 // it shows as text. Sanity's export does not do this; a number (-5) is a number, kept as it is.
-const FORMULA = /^[=+\-@\t\r]/
+const FORMULA = /^[=+\-@\t\r\n]/
 const cell = (v: unknown) => {
   const raw = v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
   const s = typeof v !== 'number' && FORMULA.test(raw) ? `'${raw}` : raw
