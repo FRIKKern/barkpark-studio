@@ -543,8 +543,9 @@ export function writeChangesLocked(type: string, fields: Field[], doc: Record<st
   const locked = (p: string, added: boolean) => pathReadOnly(type, fields, added ? after : before, person, rules, p, schemas)
   const fresh = (at: string, item: Record<string, unknown>) => {
     const member = memberAt(fields, after, at)
-    // As newMemberItem adds one: an image member without its starting values.
-    return {...(member?.type !== 'image' && member?.initialValue), ...('_type' in item && {_type: item._type}), _key: item._key}
+    // As newMemberItem adds one: an image member without its starting values; a list of objects in
+    // them keyed afresh (template-resolve.ts keyedValue), so each takes the key the item gave it there.
+    return keyedAs({...(member?.type !== 'image' && member?.initialValue), ...('_type' in item && {_type: item._type}), _key: item._key}, item)
   }
   const changes = (p: string, a: unknown, b: unknown, added: boolean, top = false): boolean => {
     if (same(a, b)) return false
@@ -604,6 +605,17 @@ function textObjects(v: unknown, p: string, out = new Map<string, {p: string; o:
     }
   }
   return out
+}
+
+/** `start` with each list object that has no `_key` given the key of the object in its place in `like`. */
+function keyedAs(start: unknown, like: unknown): unknown {
+  if (Array.isArray(start))
+    return start.map((x, n) => {
+      const l = Array.isArray(like) ? like[n] : undefined
+      const y = keyedAs(x, l)
+      return isObj(y) && typeof y._key !== 'string' && isObj(l) && typeof l._key === 'string' ? {...y, _key: l._key} : y
+    })
+  return isObj(start) ? Object.fromEntries(Object.entries(start).map(([k, x]) => [k, keyedAs(x, isObj(like) ? like[k] : undefined)])) : start
 }
 
 /** `v` without its items' keys: a duplicate's keys are new, its values the same. */
