@@ -96,9 +96,9 @@ test('inline objects and annotations in a text block; its spans are the field’
   p.done()
 })
 
-test('removing or re-typing a block that holds a locked value is refused; one holding none may go', () => {
+test('re-typing a block that holds a locked value is refused; removing a whole block passes, as in Sanity', () => {
   const p = pane()
-  assert.equal(p.set('body', body((b) => b.filter((x) => x._key !== 'c'))), true)
+  assert.equal(p.set('body', body((b) => b.filter((x) => x._key !== 'c'))), false)
   assert.equal(p.set('body[_key=="c"]._type', 'quoteRef'), true)
   assert.equal(p.set('body', body((b) => b.filter((x) => x._key !== 'b'))), false)
   p.done()
@@ -127,6 +127,19 @@ test('typing around locked links and chips: split, merge, delete a link or chip,
   assert.equal(p.set('body', [doc.body[0], doc.body[1], {...split[2], markDefs: [{_key: 'm', _type: 'link', href: 'https://evil.example'}]}, split[3]]), true)
   assert.equal(p.set('body[_key=="b"]', {...para, markDefs: [...para.markDefs!, {_key: 'm9', _type: 'link', href: 'https://new.example'}]}), true)
   p.done()
+})
+
+test('two annotations of one key: each is compared with the one where it stands', () => {
+  const twin = (href2: string) => [
+    {_key: 'b1', _type: 'block', markDefs: [{_key: 'm', _type: 'link', href: 'https://official.example'}], children: [span('x1', 'A', ['m'])]},
+    {_key: 'b2', _type: 'block', markDefs: [{_key: 'm', _type: 'link', href: href2}], children: [span('x2', 'B', ['m'])]},
+  ]
+  const id = `w-${Math.random()}`
+  const key = {}
+  showDoc(id, key, false, paneFieldLock(() => ({schema: post, doc: {_id: 'w', body: twin('https://other.example')}, rules: locks, canvas: 'editable', schemas: [quoteRef]}), editor, () => {}))
+  assert.equal(fieldLocked(id, 'body', {value: twin('https://official.example')}), true)
+  assert.equal(fieldLocked(id, 'body', {value: twin('https://other.example')}), false)
+  hideDoc(id, key)
 })
 
 const tableDoc = (who: string, href: string) => ({

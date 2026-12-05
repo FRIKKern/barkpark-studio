@@ -9,6 +9,8 @@ import type {FieldConditions, Person} from './conditions.ts'
 import {known} from './persons.fixture.ts'
 import {paneFieldLock} from './form-lock.ts'
 import {fieldLocked, hideDoc, putBackKept, showDoc} from './doc-lock.ts'
+import {newMemberItem} from './array-members.ts'
+import {writeChangesLocked} from './conditions.ts'
 
 const editor = known('editor')
 const admin = known('administrator')
@@ -92,11 +94,31 @@ test('an added item may hold its member initialValue in a locked field, and noth
   p.done()
 })
 
-test('a write that removes an item holding a locked value is refused; one holding none passes', () => {
-  const p = pane()
-  assert.equal(p.locked('parts', doc.parts.filter((i) => i._key !== 'n')), true)
+test('as in Sanity: removing or duplicating a whole item holding a locked value passes; changing that value in place does not', () => {
+  const rules = {'post.parts.lock': {readOnly: notAdmin}}
+  const p = pane(editor, rules)
+  const n = doc.parts.find((i) => i._key === 'n')!
+  assert.equal(p.locked('parts', doc.parts.filter((i) => i._key !== 'n')), false, 'remove')
   assert.equal(p.locked('parts', doc.parts.filter((i) => i._key !== 'q')), false)
+  assert.equal(p.locked('parts', [...doc.parts, {...n, _key: 'n2'}]), false, 'duplicate')
+  assert.equal(p.locked('card', {...doc.card, links: [...doc.card.links, {...doc.card.links[0]!, _key: 'l2'}]}), false, 'duplicate, nested')
+  assert.equal(p.locked('parts', doc.parts.map((i) => (i._key === 'n' ? {...i, lock: 'L2'} : i))), true, 'role-locked value changed in place')
+  assert.equal(p.locked('parts', doc.parts.map((i) => (i._key === 'n' ? {...i, text: 'HACK'} : i))), true, 'read-only value changed in place')
+  assert.equal(p.locked('parts', [...doc.parts, {...n, _key: 'n2', lock: 'forged'}]), true, 'a duplicate that changes a locked value is a new value')
+  assert.equal(p.locked('parts', [...doc.parts.filter((i) => i._key !== 'n'), {...n, _key: 'n2', text: 'HACK'}]), true, 'removed and re-added with a new value')
   p.done()
+})
+
+test('an item whose member is read-only as a whole is neither removed nor duplicated', () => {
+  const frozen = {...post, fields: post.fields.map((f) => (f.name === 'parts' ? {...f, of: [quote, {...note, readOnly: true}]} : f))} as unknown as Schema
+  const id = `f-${Math.random()}`
+  const key = {}
+  showDoc(id, key, false, paneFieldLock(() => ({schema: frozen, doc, rules: {}, canvas: 'editable'}), editor, () => {}))
+  const n = doc.parts.find((i) => i._key === 'n')!
+  assert.equal(fieldLocked(id, 'parts', {value: doc.parts.filter((i) => i._key !== 'n')}), true)
+  assert.equal(fieldLocked(id, 'parts', {value: [...doc.parts, {...n, _key: 'n2'}]}), true)
+  assert.equal(fieldLocked(id, 'parts', {value: doc.parts.filter((i) => i._key !== 'q')}), false)
+  hideDoc(id, key)
 })
 
 test('nested: an object holding an array, written whole', () => {
@@ -138,7 +160,7 @@ const a = {_key: 'a', title: 'A', url: 'https://a.example'}
 test('a repeated _key hides nothing: each item is compared with its own pair', () => {
   const l = links({'post.links.url': {readOnly: true}}, [a])
   assert.equal(l.locked([a, {...a, url: 'https://evil.example'}]), true, 'a second a holding a forged url')
-  assert.equal(l.locked([a, {...a, url: 'https://a.example'}]), true, 'a copy of a locked value is an added one')
+  assert.equal(l.locked([a, {...a, url: 'https://a.example'}]), false, 'a copy, its key repeated: a duplicate')
   l.done()
   const twice = links({'post.links.url': {readOnly: true}}, [a, {...a, url: 'https://b.example'}])
   assert.equal(twice.locked([a, {...a, url: 'https://evil.example'}]), true, 'the stored second a')
@@ -165,4 +187,14 @@ test('a value a rule locks once it is set may be set, as by path; then not chang
   const set = links(once, [a])
   assert.equal(set.locked([{...a, url: 'https://evil.example'}]), true)
   set.done()
+})
+
+test('an added item whose start holds a list of objects with a locked field passes, its keys fresh (#1682)', () => {
+  const row = {name: 'row', type: 'object', initialValue: {cells: [{label: 'x'}]}, fields: [{name: 'cells', type: 'array', of: [{type: 'object', fields: [{name: 'label', type: 'string', readOnly: true}]}]}]} as unknown as Field
+  const fields = [{name: 'rows', type: 'array', of: [row]}] as unknown as Field[]
+  const added = newMemberItem(row, 'k1')
+  assert.equal(writeChangesLocked('grid', fields, {}, editor, {}, 'rows', [added]), false)
+  // A start's value changed on the way in is still refused.
+  const forged = {...added, cells: (added.cells as Record<string, unknown>[]).map((c) => ({...c, label: 'y'}))}
+  assert.equal(writeChangesLocked('grid', fields, {}, editor, {}, 'rows', [forged]), true)
 })
