@@ -99,6 +99,17 @@ export function fieldPath(path: string, doc?: unknown): string | undefined {
   return out
 }
 
+/**
+ * The `?pane=` a bridge `edit` message opens ({bp: 'preview', type: 'edit', doc: {type, id}, path}):
+ * checked as a comlink focus is (focusTarget, fieldPath), so no `;`, `,` or `|` rides in; null for anything else.
+ */
+export function editPane(data: unknown): string | null {
+  if (!isObj(data) || !isObj(data.doc) || typeof data.doc.type !== 'string') return null
+  const target = focusTarget({id: data.doc.id, type: data.doc.type, path: data.path})
+  if (!target?.type) return null
+  return focusPane({id: target.id, type: target.type, path: target.path && fieldPath(target.path)})
+}
+
 /** The `?pane=` value that opens the document on the field. Every part was checked above: no `;`, `,` or `|` can ride in. */
 export const focusPane = (target: {id: string; type: string; path?: string}) => `${target.type};${target.id}${target.path ? `,path=${target.path}` : ''}`
 
@@ -110,8 +121,14 @@ export const focusPane = (target: {id: string; type: string; path?: string}) => 
  */
 export const ownPath = (path: unknown): path is string => typeof path === 'string' && path.startsWith('/') && framePath(path, 'http://own.invalid') !== null
 
-/** The frame's address for `?preview=`: that path on the preview site, or the site's root for anything that is not one. */
-export const frameSrc = (preview: unknown, previewUrl: string) => new URL(framePath(ownPath(preview) ? preview : '/', new URL(previewUrl).origin) ?? '/', previewUrl).toString()
+/** Where the frame starts: previewUrl's own path (Sanity's initial path), judged as any other, else the site's root. */
+export const startPath = (previewUrl: string) => framePath(previewUrl, new URL(previewUrl).origin) ?? '/'
+
+/**
+ * The frame's address for `?preview=`: that path on the preview site, or previewUrl's own path
+ * for anything that is not one. Both pass framePath against previewUrl's origin: never another site.
+ */
+export const frameSrc = (preview: unknown, previewUrl: string) => new URL(framePath(ownPath(preview) ? preview : startPath(previewUrl), new URL(previewUrl).origin) ?? '/', previewUrl).toString()
 
 /** Where the frame says it is, as a path on the preview's own origin; null for anywhere else (the studio never follows it). */
 export function framePath(url: unknown, origin: string): string | null {

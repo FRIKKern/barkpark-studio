@@ -19,7 +19,7 @@ import type {DeskNode} from '../lib/desk'
 import {Structure} from './Structure'
 import {LoadedAtContext} from '../lib/pane-clock'
 import {usePresentationComlink} from '../lib/presentation-channels'
-import {frameSrc, ownPath} from '../lib/presentation-comlink'
+import {editPane, frameSrc, ownPath, startPath} from '../lib/presentation-comlink'
 import {NARROW_TABS, narrowTabAfter, type NarrowTab} from '../lib/presentation-narrow'
 
 /**
@@ -104,14 +104,14 @@ type PageDoc = {_id: string; _type: string}
  * `?pane=` the document panel's pane chain (a structure path), so the panel is the
  * same panes as /structure, hosted here (PaneHrefContext maps their hrefs).
  */
-export function Presentation({previewUrl, preview = '/', panes, at, mainDocuments = [], viewport, perspective}: {previewUrl: string; preview?: string; panes: Pane[] | null; at?: number; mainDocuments?: MainDocument[]; viewport?: 'mobile'; perspective?: string}) {
+export function Presentation({previewUrl, preview, panes, at, mainDocuments = [], viewport, perspective}: {previewUrl: string; preview?: string; panes: Pane[] | null; at?: number; mainDocuments?: MainDocument[]; viewport?: 'mobile'; perspective?: string}) {
   const t = useT()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const origin = new URL(previewUrl).origin
   const frame = useRef<HTMLIFrameElement>(null)
-  // `?preview=` is anyone's link: a path on the preview site, or its root (never another site in the frame).
-  if (!ownPath(preview)) preview = '/'
+  // `?preview=` is anyone's link: a path on the preview site, or previewUrl's own path (never another site in the frame).
+  if (!ownPath(preview)) preview = startPath(previewUrl)
   const [src, setSrc] = useState(() => frameSrc(preview, previewUrl))
   const [url, setUrl] = useState(src)
   const [typed, setTyped] = useState<string | null>(null)
@@ -179,8 +179,10 @@ export function Presentation({previewUrl, preview = '/', panes, at, mainDocument
       if (e.data.type === 'location' && ownPath(e.data.url)) onPage(e.data.url)
       // J59: a click on an outlined value opens its field in the panel.
       // At phone width the document tab follows, or the field opens in a hidden panel.
-      if (e.data.type === 'edit' && typeof e.data.doc?.type === 'string' && typeof e.data.doc?.id === 'string' && typeof e.data.path === 'string') {
-        void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane: `${e.data.doc.type};${e.data.doc.id},path=${e.data.path}`})})
+      // Checked as a comlink focus is (editPane): the page never puts another pane or a parameter into ?pane=.
+      const pane = e.data.type === 'edit' ? editPane(e.data) : null
+      if (pane) {
+        void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane})})
         setNarrowTab((tab) => narrowTabAfter(tab, {type: 'open pane'}))
       }
       // Sanity's overlay keys while the page has the focus: Cmd/Ctrl+\ and a held Alt.
