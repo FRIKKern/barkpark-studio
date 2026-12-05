@@ -119,6 +119,9 @@ export function Presentation({previewUrl, preview, panes, at, mainDocuments = []
   // Sanity's "Search list" over the documents on the page: by their preview titles.
   const [docsQuery, setDocsQuery] = useState('')
   const {data: schemas = []} = useQuery(schemasQuery)
+  // The message listener below reads the schema as it is now, not as it was when it was added.
+  const schemasRef = useRef(schemas)
+  schemasRef.current = schemas
   const docData = useQueries({queries: docs.map((d) => docQuery(d._type, d._id))}).map((q) => q.data)
   const docTitles = docData.map((d) => (d ? previewTitle(d, schemaOf(schemas, d._type), t) : ''))
   // Sanity's "…" menu: by appearance on the page (as the site reported them), or last edited first.
@@ -180,7 +183,7 @@ export function Presentation({previewUrl, preview, panes, at, mainDocuments = []
       // J59: a click on an outlined value opens its field in the panel.
       // At phone width the document tab follows, or the field opens in a hidden panel.
       // Checked as a comlink focus is (editPane): the page never puts another pane or a parameter into ?pane=.
-      const pane = e.data.type === 'edit' ? editPane(e.data) : null
+      const pane = e.data.type === 'edit' ? editPane(e.data, (type) => !!schemaOf(schemasRef.current, type)) : null
       if (pane) {
         void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane})})
         setNarrowTab((tab) => narrowTabAfter(tab, {type: 'open pane'}))

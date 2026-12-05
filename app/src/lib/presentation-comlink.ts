@@ -103,10 +103,11 @@ export function fieldPath(path: string, doc?: unknown): string | undefined {
  * The `?pane=` a bridge `edit` message opens ({bp: 'preview', type: 'edit', doc: {type, id}, path}):
  * checked as a comlink focus is (focusTarget, fieldPath), so no `;`, `,` or `|` rides in; null for anything else.
  */
-export function editPane(data: unknown): string | null {
+export function editPane(data: unknown, hasType: (type: string) => boolean): string | null {
   if (!isObj(data) || !isObj(data.doc) || typeof data.doc.type !== 'string') return null
   const target = focusTarget({id: data.doc.id, type: data.doc.type, path: data.path})
-  if (!target?.type) return null
+  // Only a type the schema has opens, as a comlink focus (presentation-channels.ts).
+  if (!target?.type || !hasType(target.type)) return null
   return focusPane({id: target.id, type: target.type, path: target.path && fieldPath(target.path)})
 }
 
@@ -121,8 +122,12 @@ export const focusPane = (target: {id: string; type: string; path?: string}) => 
  */
 export const ownPath = (path: unknown): path is string => typeof path === 'string' && path.startsWith('/') && framePath(path, 'http://own.invalid') !== null
 
-/** Where the frame starts: previewUrl's own path (Sanity's initial path), judged as any other, else the site's root. */
-export const startPath = (previewUrl: string) => framePath(previewUrl, new URL(previewUrl).origin) ?? '/'
+/**
+ * Where the frame starts: previewUrl's own path (Sanity's initial path), judged as any other, else
+ * the site's root. Its path only: a query on previewUrl may hold the site's secret (a protection
+ * bypass), and the start path goes into ?preview=, history and the share link.
+ */
+export const startPath = (previewUrl: string) => (framePath(previewUrl, new URL(previewUrl).origin) ?? '/').split('?')[0]!
 
 /**
  * The frame's address for `?preview=`: that path on the preview site, or previewUrl's own path

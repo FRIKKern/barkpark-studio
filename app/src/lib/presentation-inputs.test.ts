@@ -3,14 +3,15 @@
 // the frame off the preview site, or put another pane into ?pane=.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {editPane, frameSrc, startPath} from './presentation-comlink.ts'
+import {editPane as checkedPane, frameSrc, startPath} from './presentation-comlink.ts'
 
 test('the frame opens at previewUrl\'s own path when ?preview= is missing or not a path on the site', () => {
   const site = 'http://localhost:3537/en/home?x=1'
-  assert.equal(startPath(site), '/en/home?x=1')
+  // Its path only: previewUrl's query may be the site's secret, and the start path goes into ?preview= and share links.
+  assert.equal(startPath(site), '/en/home')
   assert.equal(startPath('http://localhost:3537'), '/')
   for (const preview of [undefined, 7, '//evil.example/x', '/\\evil.example/x', '/\t/evil.example/x', 'https://evil.example/x', 'javascript:alert(1)', 'posts/a'])
-    assert.equal(frameSrc(preview, site), 'http://localhost:3537/en/home?x=1', JSON.stringify(preview))
+    assert.equal(frameSrc(preview, site), 'http://localhost:3537/en/home', JSON.stringify(preview))
   // A path on the site is still that path, on that origin.
   assert.equal(frameSrc('/posts/a', site), 'http://localhost:3537/posts/a')
   // previewUrl's own path can never take the frame off its origin.
@@ -19,6 +20,9 @@ test('the frame opens at previewUrl\'s own path when ?preview= is missing or not
 })
 
 test('a bridge edit message opens one pane on one field, or nothing', () => {
+  const editPane = (data: unknown) => checkedPane(data, (type) => type === 'post')
+  // A type the schema does not have opens nothing.
+  assert.equal(checkedPane({doc: {type: 'author', id: 'a1'}, path: 'name'}, (type) => type === 'post'), null)
   assert.equal(editPane({doc: {type: 'post', id: 'drafts.p1'}, path: 'links[_key=="l1"].title'}), 'post;p1,path=links[_key=="l1"].title')
   assert.equal(editPane({doc: {type: 'post', id: 'p1'}, path: ''}), 'post;p1')
   // Another pane, a parameter or a pane group smuggled into the type, the id or the path: refused.
