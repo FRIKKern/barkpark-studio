@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {createTask, deleteTask, saveTaskDraft, tasksQuery, type Task} from '../lib/tasks'
 import {showTasks, type TaskStart, type TaskTarget} from '../lib/tasks-ui'
+import {taskErrorText} from '../lib/task-activity'
 import {useT} from '../lib/i18n'
 import {toast} from './Toasts'
 import {MenuPopover} from './FocusScopes'
@@ -99,7 +100,7 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
       }
     } catch (e) {
       dirty.current = true
-      setError((e as Error).message)
+      setError(taskErrorText(e, t))
     } finally {
       setBusy(false)
     }
@@ -111,7 +112,7 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
     try {
       if (exists.current) await deleteTask({data: {id}})
     } catch (e) {
-      toast({tone: 'critical', title: t('Could not save the task'), description: (e as Error).message})
+      toast({tone: 'critical', title: t('Could not save the task'), description: taskErrorText(e, t)})
     }
     void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
     showTasks({kind: 'list', tab: 'assigned'})
