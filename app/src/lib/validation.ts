@@ -140,10 +140,18 @@ export const aboutBlocks = (p: Problem) => textWarnings.has(p)
  */
 export const markedAt = (p: Problem, path: string, within?: boolean) => p.path === path || p.path.startsWith(`${path}[`) || (!!within && p.path.startsWith(`${path}.`))
 
-/** A rich-text field's declared block types as members: an object block (its fields) or an image block. */
+/**
+ * A rich-text field's declared block types as members: an object block (its fields) or an image
+ * block. Sanity's usual image member names no name (`{type: 'image', options}`): it is `image`.
+ */
 function blockMembers(field: Field): Field[] {
   const of = (field.blocks as {of?: unknown} | undefined)?.of
-  return (Array.isArray(of) ? of : []).flatMap((d) => (d && typeof d === 'object' && typeof (d as Field).name === 'string' ? (Array.isArray((d as Field).fields) ? [{...(d as Field), type: 'composite'}] : (d as Field).type === 'image' ? [d as Field] : []) : []))
+  return (Array.isArray(of) ? of : []).flatMap((d) => {
+    if (!d || typeof d !== 'object') return []
+    const f = d as Field
+    if (typeof f.name !== 'string') return f.type === 'image' ? [{...f, name: 'image'}] : []
+    return Array.isArray(f.fields) ? [{...f, type: 'composite'}] : f.type === 'image' ? [f] : []
+  })
 }
 
 /**
