@@ -30,8 +30,9 @@ export function signature(f: Field): string {
     // A tags field stores a list of strings (lib/broken.ts), so it pastes as one.
     case 'tags':
       return 'array:string'
+    // Every type its `to` accepts, sorted, so a paste can check each one (transfer, fits).
     case 'reference':
-      return `reference:${f.refType}`
+      return `reference:${f.to?.length ? f.to.map((x) => x.type).sort().join(',') : f.refType}`
     case 'arrayOf':
       return `array:${f.of ? signature(f.of) : '?'}`
     case 'composite':
@@ -59,6 +60,7 @@ export function transfer(item: ClipField, f: Field, current: unknown, at?: numbe
     sig = target
   }
   if (sig === 'string' && target === 'array:string') (sig = target), (value = [value]), (append = true)
+  if (fits(sig, target)) sig = target
   if (sig !== target) return {why: mismatch(sig, value, target)}
   // A field with a list (a select, or a number's options.list) takes only its values, as they are.
   const allowed = hasList(f) ? listValues(f) : []
@@ -71,6 +73,14 @@ export function transfer(item: ClipField, f: Field, current: unknown, at?: numbe
   // Pasted at a row, a whole list copied goes in there too, its items beside the row's.
   if (at !== undefined && Array.isArray(value)) append = true
   return {value: append ? insertItems(current, rekeyed(value as unknown[]), at) : value}
+}
+
+/** A reference (or list of them) lands where the field accepts every type it was copied as: author into person-or-author. */
+function fits(sig: string, target: string): boolean {
+  const prefix = /^(array:)?reference:/.exec(sig)?.[0]
+  if (!prefix || !target.startsWith(prefix)) return false
+  const accepts = target.slice(prefix.length).split(',')
+  return sig.slice(prefix.length).split(',').every((type) => accepts.includes(type))
 }
 
 function mismatch(sig: string, value: unknown, target: string): string {
