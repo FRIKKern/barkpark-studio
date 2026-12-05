@@ -139,13 +139,24 @@ export const fieldTitle = (f: FilterField, t: Translate = english) => (f.builtin
 
 const byTitle = (a: FilterField, b: FilterField) => a.title.localeCompare(b.title) || (a.parent ?? '').localeCompare(b.parent ?? '') || a.path.localeCompare(b.path)
 
+/** One field several types share: their types and ref targets, and a select's options by value (first title wins). */
+function merge(had: FilterField, f: FilterField, type: string): FilterField {
+  const out: FilterField = {...had, types: [...had.types, type], refTypes: [...new Set([...(had.refTypes ?? []), ...(f.refTypes ?? [])])]}
+  if (had.options || f.options) {
+    const byValue = new Map((had.options ?? []).map((o) => [o.value, o]))
+    for (const o of f.options ?? []) if (!byValue.has(o.value)) byValue.set(o.value, o)
+    out.options = [...byValue.values()]
+  }
+  return out
+}
+
 /** Every field of these schemas once, the types that have it merged (the "All fields" list). */
 export function allFields(schemas: Schema[]): FilterField[] {
   const seen = new Map<string, FilterField>()
   for (const s of schemas)
     for (const f of schemaFields(s)) {
       const had = seen.get(f.key)
-      seen.set(f.key, had ? {...had, types: [...had.types, s.name], refTypes: [...new Set([...(had.refTypes ?? []), ...(f.refTypes ?? [])])]} : f)
+      seen.set(f.key, had ? merge(had, f, s.name) : f)
     }
   return [...seen.values()].sort(byTitle)
 }
