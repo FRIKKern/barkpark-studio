@@ -6,8 +6,13 @@
 //   {route: '/posts/:slug', type: 'post', field: 'slug'}    the doc whose field (or field.current) is it
 //   {route: '/:lang/posts/:slug', filter: '_type == "post" && slug.current == $slug'}
 //                                                           Sanity's GROQ filter, every route param a $param
+//   {route: '/:lang/p/:slug', resolve: ({params}) => ({filter: 'slug.current == $s', params: {s: params.slug}})}
+//                                                           Sanity's resolve; filter and params may be functions too
 //
 // Pure, so node's tests load it.
+
+/** Sanity's DocumentResolverContext: what a resolve, filter or params function is called with. */
+export type DocumentResolverContext = {origin: string | undefined | null; params: Record<string, string>; path: string}
 
 export type MainDocument = {
   route: string | string[]
@@ -15,10 +20,12 @@ export type MainDocument = {
   type?: string
   /** The field form: the field holding the param (a string, or a slug's `current`). */
   field?: string
-  /** Sanity's form: a GROQ filter over the route's params. */
-  filter?: string
+  /** Sanity's form: a GROQ filter over the route's params, or a function giving one. */
+  filter?: string | ((ctx: DocumentResolverContext) => string)
   /** Sanity's `params`: more $params for the filter (a route param of the same name wins). */
-  params?: Record<string, unknown>
+  params?: Record<string, unknown> | ((ctx: DocumentResolverContext) => Record<string, unknown>)
+  /** Sanity's resolve: the filter and its params from the context; undefined finds nothing. */
+  resolve?: (ctx: DocumentResolverContext) => {filter: string; params?: Record<string, unknown>} | undefined
 }
 
 export type RouteHit = {route: MainDocument; params: Record<string, string>}
@@ -71,10 +78,32 @@ function valueParam(params: Record<string, string>, name: string | undefined): s
   return values[values.length - 1]
 }
 
-/** How to find a hit's document; undefined when its config can find none (no type, a bad field name). */
-export function mainDocumentLookup(hit: RouteHit): MainDocumentLookup | undefined {
+const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+
+/** Sanity's function forms (resolve, a filter or params function), asked with the context; undefined when
+ *  they give nothing, throw or give an empty filter. */
+function resolved(route: MainDocument, ctx: DocumentResolverContext): MainDocumentLookup | undefined {
+  try {
+    if (route.resolve) {
+      const r = route.resolve(ctx)
+      const filter = typeof r?.filter === 'string' ? r.filter.trim() : ''
+      return filter ? {groq: {filter, params: {...record(r?.params)}}} : undefined
+    }
+    const f = typeof route.filter === 'function' ? route.filter(ctx) : route.filter
+    const filter = typeof f === 'string' ? f.trim() : ''
+    if (!filter) return undefined
+    const more = typeof route.params === 'function' ? route.params(ctx) : route.params
+    return {groq: {filter, params: {...record(more), ...ctx.params}}}
+  } catch {
+    return undefined
+  }
+}
+
+/** How to find a hit's document; undefined when its config can find none (no type, a bad field name).
+ *  `at` is the page Sanity's resolve, filter and params functions are told about. */
+export function mainDocumentLookup(hit: RouteHit, at: {path?: string; origin?: string | null} = {}): MainDocumentLookup | undefined {
   const {route, params} = hit
-  if (typeof route.filter === 'string' && route.filter.trim()) return {groq: {filter: route.filter.trim(), params: {...route.params, ...params}}}
+  if (route.resolve || typeof route.filter === 'function' || route.filter?.trim()) return resolved(route, {origin: at.origin, params, path: at.path ?? ''})
   if (!route.type) return undefined
   // Sanity's singleton form: a route with no params finds the one document of its type.
   if (!Object.keys(params).length) return {groq: {filter: '_type == $bpType', params: {bpType: route.type}}}
