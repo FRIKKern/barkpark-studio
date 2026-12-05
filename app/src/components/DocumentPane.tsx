@@ -189,7 +189,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const group = reviewing
     ? ''
     : doc && schemaForPane
-      ? effectiveGroup(schemaForPane.fields, chosenGroup ?? defaultGroup, defaultGroup, doc, (f) => fieldState(schemaForPane.name, f, doc, user, studio.form?.conditions).hidden)
+      ? effectiveGroup(schemaForPane.fields, chosenGroup ?? defaultGroup, defaultGroup, doc, (f) => fieldState(schemaForPane.name, f, doc, user, studio.form?.conditions).hidden, schemaForPane.groups)
       : (chosenGroup ?? defaultGroup)
   // J13: the schema's rules, checked as you type (the draft only; published is what it is).
   // The docs this one's strong references point at, at any depth (cached already for their
@@ -1205,7 +1205,7 @@ function GroupTabs({schema, doc, value, onChange, problems, disabled}: {schema: 
   if (!schema.groups?.length) return null
   // A field hidden by its condition or the studio config's callback (a role) shows no tab (Sanity's visibleGroups).
   const hidden = (f: Field) => fieldState(schema.name, f, doc, user, studio.form?.conditions).hidden
-  const tabs = [{name: '', title: t('All fields')}, ...schema.groups.filter((g) => groupShows(schema.fields, g.name, doc, hidden))]
+  const tabs = [{name: '', title: t('All fields')}, ...schema.groups.filter((g) => groupShows(schema.fields, g.name, doc, hidden, g))]
   return (
     <div className="group-tabs-root">
       <span className="select-box group-select">
