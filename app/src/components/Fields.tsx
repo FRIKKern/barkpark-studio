@@ -135,6 +135,7 @@ import {DocIdContext, DocTypeContext} from './doc-ids'
 import {DeprecatedNote} from './DeprecatedNote'
 import {orUnset, withField} from '../lib/with-field'
 import {objectLayout} from '../lib/item-fields'
+import {textRows} from '../lib/text-rows'
 export {DocIdContext, DocTypeContext}
 /** J52: the field path the URL asks for (`path=`), so an array can open the item it sits in. */
 export const UrlPathContext = createContext<string | undefined>(undefined)
@@ -601,7 +602,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       // Sanity-shaped data (an import) holds {current}; Barkpark a string.
       return <SlugInput id={path} value={value && typeof value === 'object' ? String((value as {current?: unknown}).current ?? '') : str} stored={value} onChange={onChange} source={(field.options as {source?: string})?.source} maxLength={(field.options as {maxLength?: number})?.maxLength} table={(field.options as {slugify?: unknown})?.slugify} readOnly={readOnly} />
     case 'text':
-      return <TextInput id={path} value={str} onChange={onChange} rows={field.rows ?? 3} readOnly={readOnly} />
+      return <TextInput id={path} value={str} onChange={onChange} rows={textRows(field)} readOnly={readOnly} />
     case 'number':
     case 'float':
     case 'integer':
@@ -610,7 +611,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       return <NumberInput id={path} value={value as number | undefined} onChange={onChange} integer={field.type === 'integer'} />
     // Barkpark-native types (B04), after the LiveView Studio.
     case 'markdown':
-      return <TextInput id={path} value={str} onChange={onChange} rows={field.rows ?? 5} readOnly={readOnly} />
+      return <TextInput id={path} value={str} onChange={onChange} rows={textRows(field)} readOnly={readOnly} />
     case 'date':
       return <DateTimeInput id={path} value={str || undefined} onChange={onChange} readOnly={readOnly} dateOnly options={field.options as DateOptions | undefined} />
     case 'time':
