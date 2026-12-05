@@ -79,8 +79,8 @@ export type Field = {
   /** Barkpark's (and Sanity's) `hidden: true`: never in the form, its value kept (a manual order's orderRank). */
   hidden?: boolean
   readOnly?: boolean | Condition
-  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}, readOnly}]. readOnly locks every field in it. */
-  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}; readOnly?: boolean | Condition}[]
+  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}, readOnly, hidden}]. readOnly locks every field in it; hidden: true draws none of it. */
+  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}; readOnly?: boolean | Condition; hidden?: boolean}[]
   /** The fieldset (of its object) this field shows in. */
   fieldset?: string
   /** reference: Sanity's weak reference: a pick stores `{_ref, _weak: true}` (lib/refs.ts pickedRef). */
@@ -88,7 +88,8 @@ export type Field = {
   /** Sanity's deprecated: {reason}: a badge and the reason by the field; as a member or block type, disabled in insert menus (lib/deprecated.ts). */
   deprecated?: {reason: string}
 }
-export type Group = {name: string; title?: string; default?: boolean}
+/** A field group (a tab); Sanity's `hidden: true` gives it no tab, its fields still under All fields. */
+export type Group = {name: string; title?: string; default?: boolean; hidden?: boolean}
 /** J55: a type's own sort, Sanity's `orderings` (Barkpark: the schema's `desk.orderings`). */
 export type Ordering = {name: string; title: string; by: {field: string; direction: 'asc' | 'desc'}[]}
 /** A row's preview: title and media name fields; the subtitle may be prepared (J56, lib/preview.ts). */
