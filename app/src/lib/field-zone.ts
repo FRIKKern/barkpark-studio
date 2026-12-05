@@ -25,7 +25,7 @@ export function wallIn(at: Date, zone: string): Wall & {second: number} {
   return {year: p.year!, month: p.month!, day: p.day!, hour: p.hour! % 24, minute: p.minute!, second: p.second!}
 }
 
-const asUtc = (w: Wall & {second?: number}) => Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second ?? 0)
+const asUtc = (w: Wall) => Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second ?? 0)
 /** The zone's offset from UTC at an instant, in ms (New York in July: -4 h). */
 const offsetAt = (t: number, zone: string) => asUtc(wallIn(new Date(t), zone)) - Math.floor(t / 1000) * 1000
 
@@ -35,7 +35,7 @@ const offsetAt = (t: number, zone: string) => asUtc(wallIn(new Date(t), zone)) -
  * 2026-11-01) is the first, 01:30 EDT. Both as Sanity's input reads them (its TZDate, @date-fns/tz
  * 1.5, run in every computer zone we tried), and as a native Date reads a local time.
  */
-export function instantIn(w: Wall & {second?: number}, zone: string): Date {
+export function instantIn(w: Wall, zone: string): Date {
   const local = asUtc(w)
   // The offsets a day either side: a zone changes its offset at most once in two days.
   const before = offsetAt(local - 86_400_000, zone)
