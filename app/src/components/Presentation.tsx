@@ -210,9 +210,10 @@ export function Presentation({previewUrl, preview, panes, at, mainDocuments = []
       return void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, preview: path}), replace: true})
     }
     keepPane.current = null
-    const hit = matchRoute(mainDocuments, path.split('?')[0]!)
+    const pathname = path.split('?')[0]!
+    const hit = matchRoute(mainDocuments, pathname)
     let pane: string | undefined
-    const look = hit && mainDocumentLookup(hit)
+    const look = hit && mainDocumentLookup(hit, {path: pathname, origin})
     if (look) {
       // lib/presentation-routes.ts: by id, by a field (a plain value, else a slug's current), or by Sanity's filter.
       const doc =
