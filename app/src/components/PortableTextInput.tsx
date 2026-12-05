@@ -32,7 +32,7 @@ import {useT} from '../lib/i18n'
 import {insertItemProps, ptDeprecated} from '../lib/deprecated'
 import {OneLine, oneLineEditable} from '../lib/pt-one-line'
 import {SafeLinks} from '../lib/pt-safe-links'
-import {annotationHref} from '../lib/link-href'
+import {annotationHref, refusedUrl} from '../lib/link-href'
 import {MINE_WAIT_MS, startsHold, waitsForMine as waitsForMineSince} from '../lib/pt-hold'
 import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, selectedInlineObject, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
 import {parsePatch} from '@sanity/diff-match-patch'
@@ -325,7 +325,7 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
       }}
     >
       <EditorProvider initialConfig={{schemaDefinition: schema, initialValue: stored as PortableTextBlock[], readOnly: locked}}>
-        <SafeLinks />
+        <SafeLinks urlFields={(type) => urlFieldNames(field, type, stored, schemas)} />
         <OneLine field={field} />
         <NodePlugin nodes={nodes} />
         {tables && <PtTablePlugin />}
@@ -1025,14 +1025,20 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
   const isCode = whole === 'code'
   // Steady while the dialog is open: a new request has the dialog focus its first field again,
   // which took the caret out of the code editor mid-word whenever this input re-rendered.
+  // An address the link input would refuse: the dialog asked again on what was typed, the field named.
+  const [retry, setRetry] = useState<{value: Record<string, unknown>; field: string} | null>(null)
   const request = useMemo((): BlockObjectRequest => {
     const {_key: _k, ...own} = node
-    return {type: node._type, title, inline: kind === 'inline', fields, value: (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : node) as unknown as BlockObjectRequest['value'], error: null}
-  }, [node, title, kind, fields, image, isCode])
+    const value = (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : retry ? {...node, ...retry.value} : node) as unknown as BlockObjectRequest['value']
+    return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
+  }, [node, title, kind, fields, image, isCode, retry, t])
   const done = (value: Record<string, unknown> | null) => {
+    const names = image || isCode ? [] : urlNames(fields)
+    const refused = value && !image && !isCode ? refusedUrl(value, names) : null
+    if (value && refused !== null) return setRetry({value, field: refused})
     onClose()
     if (value) {
-      const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : isCode ? {...(value.code as Obj | undefined), _key: node._key, _type: node._type} : storedShape(fields, value, node)
+      const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : isCode ? {...(value.code as Obj | undefined), _key: node._key, _type: node._type} : storedShape(fields, annotationHref(value, names) ?? value, node)
       const {set, unset} = objectChanges(node, next)
       const at = path as never
       if (Object.keys(set).length) editor.send(kind === 'block' ? {type: 'block.set', at, props: set} : {type: 'child.set', at, props: set})
@@ -1046,8 +1052,14 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
     editor.send({type: 'delete.child', at: path as never})
     editor.send({type: 'focus'})
   }
-  return <BlockObjectDialog key={JSON.stringify(path)} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} onRemove={kind === 'inline' ? remove : undefined} removeLabel={t('Remove object')} />
+  return <BlockObjectDialog key={`${JSON.stringify(path)}${retry ? JSON.stringify(retry.value) : ''}`} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} onRemove={kind === 'inline' ? remove : undefined} removeLabel={t('Remove object')} />
 }
+
+/** A dialog's address fields: its url fields (`href` is always one, lib/link-href.ts). */
+const urlNames = (fields: Field[]) => fields.filter((f) => f.type === 'url').map((f) => f.name)
+/** The url fields of the annotation, inline or block object type `type` the field has, whatever their names. */
+const urlFieldNames = (field: Field, type: string, stored: PtBlock[], schemas: SchemaLike[]) =>
+  [...new Set((['annotation', 'inline', 'block'] as const).flatMap((kind) => urlNames(objectFields(field, kind, type, stored, schemas))))]
 
 type Selection = NonNullable<ReturnType<ReturnType<typeof useEditor>['getSnapshot']>['context']['selection']>
 type Markdef = Record<string, unknown> & {_key: string; _type: string}
@@ -1084,10 +1096,13 @@ function AnnotationButton({id, name, field, stored, schemas, openRef}: {id: stri
     const e = edit
     setEdit(null)
     if (!e || !value) return editor.send({type: 'focus'})
-    // An href the link input would refuse (javascript:, data:) is never stored: the dialog stays open on what was typed.
-    const checked = annotationHref(value)
+    // An address the link input would refuse (javascript:, data:), in href or any url field, is never stored:
+    // the dialog stays open on what was typed, the field named.
+    const names = urlNames(e.request.fields)
+    const refused = refusedUrl(value, names)
+    const checked = refused === null ? annotationHref(value, names) : null
     if (!checked) {
-      return setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value'], error: {field: 'href', message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')}}})
+      return setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value'], error: {field: refused, message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')}}})
     }
     const shaped = storedShape(e.request.fields, checked, e.def ?? {})
     if (e.def && e.blockPath && e.markDefs) {
