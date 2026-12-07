@@ -356,9 +356,9 @@ test('both typing in one span, no split: no write but the span patch, one span',
   assert.deepEqual(texts(server.doc.ptBody), ['Above', 'QQQStart textxxx', 'Below'])
   assert.deepEqual(texts(page.held().ptBody), texts(server.doc.ptBody))
   assert.equal((server.doc.ptBody as Block[])[1]!.children.length, 1, 'one span')
-  // The cost: an answer that is not what was sent (their key landed in the span first) is
-  // checked against the field just before the patch, one history read per such save.
-  assert.equal(reads, 3, 'history reads')
+  assert.equal(server.whole.get('ptBody') ?? 0, 0, 'no whole-field write')
+  if (process.env.FLOW_LOG) console.log(`three span saves: ${reads} history reads`)
+  assert.ok(reads <= 1, `at most one history read per three saves, got ${reads}`)
 })
 
 // Two typing in one span, this page's typing going on while its save is out and the other's
