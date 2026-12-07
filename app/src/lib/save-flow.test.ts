@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {test} from 'node:test'
 import {QueryClient} from '@tanstack/react-query'
+import type {Pending} from './pending-edits.ts'
 
 register('./save-flow.hooks.mjs', import.meta.url)
 const {freshItems} = await import('./pt-value.ts')
@@ -690,4 +691,93 @@ test('a cannot-tell card kept with a refused field: Discard drops only what the 
   assert.equal(server.doc.title, 'Save flow', 'nothing written')
   assert.deepEqual(texts(server.doc.ptBody), ['Above', 'A dog', 'Below'])
   server.gone.add('?page=mixDiscard3')
+})
+
+test('Keep mine leaves a newly read-only field clashed and saves it once editable', async () => {
+  const mine = 'My new headline'
+  const theirs = 'An entirely different story'
+  server = new Server({title: 'The original title'})
+  const page = await open('keepMineReadOnly')
+  const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${page.name}`)
+  const holder = {}
+  const refused: string[] = []
+  let readOnly = false
+  DL.showDoc(ID, holder, false, {readOnly: (path) => readOnly && path === 'title', canvas: false, refused: (path) => refused.push(path)})
+  try {
+    server.faults.push('hold')
+    page.E.edit(page.qc, page.held() as never, 'title', mine)
+    await server.held()
+    page.frame(server.theirs('title', () => theirs))
+    server.release()
+    await tick()
+    assert.equal(page.E.saveStateOf(ID), 'refused', 'the concurrent rewrite made a clash')
+
+    readOnly = true
+    page.E.settleClash(page.qc, ID, 'title', 'mine')
+    page.E.flush(page.qc, ID)
+    await tick()
+    assert.equal(server.doc.title, theirs, 'Keep mine sent no write to the read-only field')
+    assert.equal(page.E.saveStateOf(ID), 'refused', 'the clash stayed open')
+    assert.deepEqual(refused, ['title'], 'the pane was told which field was refused')
+
+    readOnly = false
+    page.E.settleClash(page.qc, ID, 'title', 'mine')
+    await page.drain()
+    assert.equal(server.doc.title, mine)
+  } finally {
+    server.release()
+    DL.hideDoc(ID, holder)
+    server.gone.add(`?page=${page.name}`)
+  }
+})
+
+test('recoverPending keeps refused edits before dropping old entries', async (t) => {
+  server = new Server({title: 'Original title', subtitle: 'Original subtitle'})
+  const page = await open('keepFirst')
+  const scope = 'keep-first'
+  page.E.setKeepScope(scope)
+  const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${page.name}`)
+  const {pendingKey} = await import('./pending-edits.ts')
+  const older: Pending = {at: 1, type: 'post', rev: server.doc._rev, fields: [['title', 'My kept title']], base: [['title', server.doc.title]], tab: 'old'}
+  const newer: Pending = {at: 2, type: 'post', rev: server.doc._rev, fields: [['subtitle', 'My kept subtitle']], base: [['subtitle', server.doc.subtitle]], tab: 'new'}
+  const oldKey = pendingKey(`${scope}|${ID}`, older.tab)
+  const keptKey = pendingKey(`${scope}|${ID}`, newer.tab)
+  idb.set(oldKey, older)
+  idb.set(keptKey, newer)
+
+  // Hold the replacement until IndexedDB reports success. The refused title lives only in the old entry until then.
+  const put = store.put
+  let completePut: (() => void) | undefined
+  t.mock.method(store, 'put', (value: unknown, key: string) => {
+    if (key !== keptKey) return put(value, key)
+    const request: ReturnType<typeof put> = {}
+    completePut = () => {
+      idb.set(key, structuredClone(value))
+      request.onsuccess?.()
+    }
+    return request
+  })
+
+  const holder = {}
+  DL.showDoc(ID, holder, false, {readOnly: (path) => path === 'title', canvas: false, refused: () => {}})
+  try {
+    try {
+      assert.deepEqual(await page.E.recoverPending(page.qc, page.held() as never), {replayed: 2, put: 1, refused: ['title']})
+      await tick()
+      assert.ok(completePut, 'the replacement was submitted to IndexedDB')
+      assert.deepEqual(idb.get(oldKey), older, 'the refused edit still has its old entry while the replacement is pending')
+    } finally {
+      completePut?.()
+    }
+
+    await tick() // let IndexedDB report the deletion after the replacement completed
+    await page.drain()
+    assert.equal(idb.has(oldKey), false, 'the old entry was dropped after the replacement succeeded')
+    assert.deepEqual(idb.get(keptKey), {...newer, fields: older.fields, base: older.base})
+    assert.equal(server.doc.title, 'Original title')
+    assert.equal(server.doc.subtitle, 'My kept subtitle')
+  } finally {
+    DL.hideDoc(ID, holder)
+    server.gone.add(`?page=${page.name}`)
+  }
 })
