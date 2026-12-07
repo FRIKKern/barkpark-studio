@@ -3,8 +3,11 @@ import {bpMutate, target} from '../rig/targets'
 
 const ID = 'react-body-adapter-rehearsal'
 
-test.afterAll(async () => {
-  await bpMutate([{delete: {id: ID, type: 'post', force: true}}]).catch(() => {})
+// The desk shares the Studio target, so skip by project before the browser fixtures run.
+test.skip(() => test.info().project.name !== 'studio', 'ours: the React body adapter is Studio-specific')
+
+test.afterAll(async ({}, info) => {
+  if (info.project.name === 'studio') await bpMutate([{delete: {id: ID, type: 'post', force: true}}]).catch(() => {})
 })
 
 test('@local: the React body adapter keeps hostile attributes inert through reload', async ({page}, info) => {

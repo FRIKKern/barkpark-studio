@@ -4,8 +4,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {existsSync} from 'node:fs'
-import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises'
+import {mkdir, readFile, rename, rm, rmdir, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 
@@ -17,7 +16,8 @@ const dataset = required('BARKPARK_DATASET')
 assert.match(dataset, /^e2e-[a-z0-9-]+$/, 'BARKPARK_DATASET must be a disposable e2e-* lane')
 const provenancePath = path.resolve(process.env.STUDIO_REACT_CANDIDATE_PROVENANCE || path.join(path.dirname(tarball), 'provenance.json'))
 const packageDir = path.join(repo, 'app/node_modules/@portable-doc/react')
-const staging = path.join(path.dirname(evidencePath), `.studio-react-replay-${process.pid}`)
+// Keep renames on the package's filesystem and reserve this location for one rehearsal at a time.
+const staging = path.join(path.dirname(packageDir), '.studio-react-replay')
 const backup = path.join(staging, 'previous-package')
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const run = (file, args, env = process.env) => execFileSync(file, args, {cwd: repo, env, stdio: 'inherit'})
@@ -28,14 +28,22 @@ assert.equal(provenance.artifact?.sha256, tarHash, 'tarball differs from hosted 
 if (process.env.STUDIO_REACT_CANDIDATE_COMMIT)
   assert.equal(provenance.source?.commit, process.env.STUDIO_REACT_CANDIDATE_COMMIT, 'hosted source commit differs')
 
-await mkdir(staging, {recursive: true})
-const hadPackage = existsSync(packageDir)
-if (hadPackage) await rename(packageDir, backup)
-await mkdir(packageDir, {recursive: true})
-run('tar', ['-xzf', tarball, '--strip-components=1', '-C', packageDir])
-
+await mkdir(path.dirname(packageDir), {recursive: true})
+await mkdir(staging)
+let hadPackage = false
+let candidateCreated = false
 let failure
 try {
+  try {
+    await rename(packageDir, backup)
+    hadPackage = true
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+
+  await mkdir(packageDir)
+  candidateCreated = true
+  run('tar', ['-xzf', tarball, '--strip-components=1', '-C', packageDir])
   run('corepack', ['pnpm', '--dir', 'app', 'check'])
   run('corepack', ['pnpm', '--dir', 'e2e', 'install', '--frozen-lockfile'])
   run(process.execPath, [
@@ -44,11 +52,12 @@ try {
     'journeys/react-body-adapter.spec.ts', 'journeys/body-wake.spec.ts', 'journeys/freeform-links.spec.ts',
   ], {...process.env, BARKPARK_DATASET: dataset})
 } catch (error) {
+  if (!candidateCreated) throw error
   failure = error
 } finally {
-  await rm(packageDir, {recursive: true, force: true})
+  if (candidateCreated) await rm(packageDir, {recursive: true, force: true})
   if (hadPackage) await rename(backup, packageDir)
-  await rm(staging, {recursive: true, force: true})
+  await rmdir(staging)
 }
 
 await mkdir(path.dirname(evidencePath), {recursive: true})
