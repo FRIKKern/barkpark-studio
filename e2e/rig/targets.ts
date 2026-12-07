@@ -24,7 +24,7 @@ const sameTwice = (init?: RequestInit) => {
 // And a 429 is waited out (Retry-After, about 20 s at most, scripts/lib/retry.mjs waitOut429):
 // the lane's token is shared by every run on its dataset, and a spec's own read that met one
 // read the error body as data ("Cannot read properties of undefined", task-0613adf9fddc38d1).
-// Not for a Request object, whose body can't be sent twice.
+// This wrapper owns the 429 wait for bpSend and bpRead. A Request object's body can't be sent twice.
 const nativeFetch = globalThis.fetch as typeof fetch & {rigRetry?: true}
 if (!nativeFetch.rigRetry) {
   const once = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
@@ -345,30 +345,17 @@ export const bpBase = () => `${need('BARKPARK_URL')}/w/${need('BARKPARK_WORKSPAC
 export const bpDataset = () => process.env.BARKPARK_DATASET || 'production'
 /** Delete a media asset: the one way specs do it, so a seed file's cached id is forgotten (rig/seed-asset-cache.ts). */
 export const deleteAsset = (id: string) => deleteMedia(id, {base: bpBase(), dataset: bpDataset(), token: need('BARKPARK_TOKEN')})
-// A 429 waits out Retry-After, as the studio's own server does: here one token is
-// shared by both browsers, the rig and presence (task-2c31de0cf6597d32).
 // Deletes go in batches under Barkpark's cap (scripts/lib/batches.mjs).
 export const bpMutate = async (mutations: unknown[]): Promise<Response> => ok((await sendBatches(mutations, (part) => bpSend(part)))!)
-const bpSend = async (mutations: unknown[], waits = 3): Promise<Response> => {
-  const res = await fetch(`${bpBase()}/v1/data/mutate/${bpDataset()}`, {
+const bpSend = (mutations: unknown[]): Promise<Response> =>
+  fetch(`${bpBase()}/v1/data/mutate/${bpDataset()}`, {
     method: 'POST',
     headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`, 'content-type': 'application/json'},
     body: JSON.stringify({mutations}),
   })
-  if (res.status === 429 && waits > 0) {
-    const s = Math.min(Number(res.headers.get('retry-after')) || 1, 5)
-    return new Promise((r) => setTimeout(() => r(bpSend(mutations, waits - 1)), s * 1000 + 100))
-  }
-  return res
-}
 
-/** A Barkpark read that waits out a 429 as bpSend does (the lane's token is shared). */
-async function bpRead(url: string, waits = 3): Promise<Response> {
-  const res = await fetch(url, {headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`}})
-  if (res.status !== 429 || waits === 0) return res
-  const s = Math.min(Number(res.headers.get('retry-after')) || 1, 5)
-  await new Promise((r) => setTimeout(r, s * 1000 + 100))
-  return bpRead(url, waits - 1)
+function bpRead(url: string): Promise<Response> {
+  return fetch(url, {headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`}})
 }
 
 /**
