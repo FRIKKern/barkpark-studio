@@ -1,5 +1,5 @@
 import type {Field, Group} from './data'
-import {getPath, segments, setPath} from './paths.ts'
+import {getPath, keyedPath, segments, setPath} from './paths.ts'
 import {memberFor, membersOf} from './array-members.ts'
 import {declaredEntry, dialogFields, objectFields, usesSchemas, type PtKind, type SchemaLike} from './pt-value.ts'
 
@@ -351,13 +351,16 @@ export function fieldState(type: string, f: Field, doc: Record<string, unknown>,
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 /** PortableDoc objects have `type` and keep their fields directly on the object. */
 function canvasObjectEntries(field: Field): Record<string, unknown>[] {
-  return [field.blocks?.of, field.blocks?.inline].flatMap((entries) => Array.isArray(entries) ? entries.filter(isObj) : [])
+  const blocks = field.blocks
+  const marks = blocks?.marks
+  return [blocks?.of, blocks?.inline, blocks?.annotations, isObj(marks) ? marks.annotations : undefined]
+    .flatMap((entries) => Array.isArray(entries) ? entries.filter(isObj) : [])
 }
 
 const canvasRule = (rule: unknown) => rule === true || typeof rule === 'function'
 
 function canvasSchemaRule(f: Record<string, unknown>): boolean {
-  return !!(f.readOnly || f.hidden || f.visibleWhen)
+  return !!(f.readOnly || f.hidden)
     || (Array.isArray(f.fields) && f.fields.some((child) => isObj(child) && canvasSchemaRule(child)))
     || (Array.isArray(f.of) ? f.of.some((child) => isObj(child) && canvasSchemaRule(child)) : isObj(f.of) && canvasSchemaRule(f.of))
 }
@@ -369,15 +372,16 @@ export function hasCanvasObjectRules(type: string, field: Field, rules: Record<s
 }
 
 /**
- * The field canvas cannot protect individual objects. Check each PortableDoc block and inline
- * object at the same `<field>.<type>` path and with the same parent as its BlockObjectDialog.
+ * The field canvas cannot protect individual objects. Check PortableDoc blocks, inline objects and
+ * annotations at `<field>.<type>`, using the same parent as the object dialog.
  */
 export function canvasObjectsReadOnly(type: string, field: Field, doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined): boolean {
   if (!hasCanvasObjectRules(type, field, rules)) return false
   const entries = canvasObjectEntries(field)
   const rulePaths = Object.keys(rules ?? {})
   const locked = (f: Field, path: string, value: unknown, parent: Record<string, unknown>) => {
-    const state = fieldState(type, f, doc, who, rules, {path, value, parent})
+    // Schema visibleWhen controls what the dialog shows. The canvas still checks edit locks.
+    const state = fieldState(type, {...f, visibleWhen: undefined}, doc, who, rules, {path, value, parent})
     return state.readOnly || state.hidden
   }
   const fieldsLocked = (value: Record<string, unknown>, fields: Field[], path: string): boolean => {
@@ -391,11 +395,14 @@ export function canvasObjectsReadOnly(type: string, field: Field, doc: Record<st
       if (isObj(child)) return fieldsLocked(child, f.fields ?? [], at)
       return Array.isArray(child) && child.some((item) => {
         if (!isObj(item)) return false
+        const key = item._key
+        // The path grammar cannot read an item key containing a double quote.
+        if (typeof key === 'string' && key.includes('"')) return true
         const members = membersOf(f)
         const member = memberFor(members, item)
         const judged = member ? [member] : members
-        return judged.some((m) => isReadOnly(m, doc, value) || isHidden(m, doc, value))
-          || fieldsLocked(item, judged.flatMap((m) => m.fields ?? []), at + (typeof item._key === 'string' ? `[_key=="${item._key}"]` : ''))
+        return judged.some((m) => isReadOnly(m, doc, value) || alwaysHidden(m))
+          || fieldsLocked(item, judged.flatMap((m) => m.fields ?? []), typeof key === 'string' ? keyedPath(at, key) : at)
       })
     })
   }
