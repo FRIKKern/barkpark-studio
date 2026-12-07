@@ -7,11 +7,12 @@ import {anyDocQuery, cachedDoc, deskQuery, docQuery, ensureAnyDocs, ensureDocs, 
 import {defaultSortOf, deskIndex, listFilter, parseDeskPanes, rootDesk, unsupportedOps, type DeskNode} from './desk'
 import {parseSingletonPanes, type Pane} from './panes'
 import {startsAtStudioItem, studioDesk} from './structure-config'
-import {loadRefs, mediaRefs, previewRefs, textRefs} from './preview'
+import {MAX_HOPS, mediaRefs, previewRefs, textRefs} from './preview'
 import {chainMayStart, meQuery, provisionalMe} from './session'
 import {withinBudget} from './ssr-budget'
 import {handOff, letsIn, readMeWithHeadStart} from './gate-head-start'
 import {adopt, modelMemory, modelWithReadsAhead, type Ahead} from './early-reads'
+import {followAtOnce, loadRefsBeside} from './ref-reads'
 import {fetchListPrefs, ListPrefsContext, readListPrefsCookie, writeListPrefs, type ListPrefs} from './list-prefs'
 import {useEffect, useState} from 'react'
 import {useLivePausedToast, useReconnectingToast} from './connection'
@@ -192,38 +193,57 @@ async function typeOf(qc: QueryClient, p: Extract<Pane, {kind: 'doc'}>): Promise
   return {...pane, type: doc._type}
 }
 
-/** The docs open docs reference, and what every visible preview needs; a preview that fails shows its own state. */
+/**
+ * The docs open docs reference, and what every visible preview needs; a preview that fails shows its own state.
+ * The rows' preview paths start beside level 1, waiting for it only at a depth that names an id it reads (lib/ref-reads.ts).
+ */
 async function followRefs(queryClient: QueryClient, schemas: Schema[], listed: (Doc[] | undefined)[], open: (Doc | null | undefined)[]) {
   const openDocs = open.filter((d): d is Doc => !!d)
   const rows = listed.flat().filter((d): d is Doc => !!d)
-  // Level 1: what open docs reference, and what every visible preview needs.
-  const l1 = await ensureRefs(queryClient, schemas, [...openDocs.map((d) => [d, true] as const), ...rows.map((d) => [d, false] as const)]).catch(() => [] as Doc[])
-  await Promise.all([
+  const level1 = [...openDocs.map((d) => [d, true] as const), ...rows.map((d) => [d, false] as const)]
+  // A walk that throws (a malformed value) fails level 1, as before: the previews then wait for it, as before.
+  let ids: ReadonlySet<string> | undefined
+  try {
+    ids = new Set([...refsWanted(schemas, level1).values()].flatMap((of) => [...of]))
+  } catch {
+    ids = undefined
+  }
+  await followAtOnce({
+    // Level 1: what open docs reference, and what every visible preview needs.
+    level1: () => ensureRefs(queryClient, schemas, level1),
     // Level 2: the subtitles of those references' own previews.
-    ensureRefs(queryClient, schemas, l1.map((d) => [d, false] as const)).catch(() => {}),
-    // The rest of what the list rows' preview paths cross, past the first reference.
-    ensurePreviewRefs(queryClient, schemas, rows).catch(() => {}),
-  ])
+    level2: (l1) => ensureRefs(queryClient, schemas, l1.map((d) => [d, false] as const)),
+    // What the list rows' preview paths cross, every reference depth.
+    previews: (done) => ensurePreviewRefs(queryClient, schemas, rows, {ids, done}),
+  })
 }
 
 /**
  * The docs list rows' preview paths read through (`heroImage.asset.url`, `parent.parent.title`):
  * one batch per reference depth for all rows, as a row reads them (lib/preview.ts loadRefs).
  */
-async function ensurePreviewRefs(qc: QueryClient, schemas: Schema[], docs: Doc[]) {
+async function ensurePreviewRefs(qc: QueryClient, schemas: Schema[], docs: Doc[], level1: {ids?: ReadonlySet<string>; done: Promise<unknown>}) {
   const deref = cachedDoc(qc)
   const refs = () =>
     docs.flatMap((d) => {
       const lp = schemaOf(schemas, d._type)?.listPreview
       return [...mediaRefs(lp?.media, d, deref), ...textRefs(lp?.subtitle, d, deref)]
     })
-  await loadRefs(refs, (id) => deref(id) !== undefined, async (ids) => {
+  const load = async (ids: string[]) => {
     for (let i = 0; i < ids.length; i += 100) await ensureAnyDocs(qc, ids.slice(i, i + 100))
-  })
+  }
+  await loadRefsBeside(refs, (id) => deref(id) !== undefined, load, level1, MAX_HOPS)
 }
 
 /** For each [doc, allRefs]: the preview subtitle's and title's refs, and (allRefs) every reference field. */
 async function ensureRefs(qc: QueryClient, schemas: Schema[], docs: (readonly [Doc, boolean])[]): Promise<Doc[]> {
+  const byType = refsWanted(schemas, docs)
+  await Promise.all([...byType].map(([type, ids]) => ensureDocs(qc, type.split(','), [...ids])))
+  return [...byType.values()].flatMap((ids) => [...ids].map((id) => qc.getQueryData<Doc | null>(['doc', id])).filter((d): d is Doc => !!d))
+}
+
+/** The ids ensureRefs reads for `docs`, by the field's target types. */
+function refsWanted(schemas: Schema[], docs: (readonly [Doc, boolean])[]) {
   // Keyed by the field's target types ("post,author"): an id is looked up in all of them.
   const byType = new Map<string, Set<string>>()
   const want = (field: Field | undefined, id: unknown) => {
@@ -245,8 +265,7 @@ async function ensureRefs(qc: QueryClient, schemas: Schema[], docs: (readonly [D
         if (f.type === 'arrayOf' && f.of?.type === 'reference') for (const item of (doc[f.name] as unknown[]) ?? []) want(f.of, refId(item))
       }
   }
-  await Promise.all([...byType].map(([type, ids]) => ensureDocs(qc, type.split(','), [...ids])))
-  return [...byType.values()].flatMap((ids) => [...ids].map((id) => qc.getQueryData<Doc | null>(['doc', id])).filter((d): d is Doc => !!d))
+  return byType
 }
 
 /** The structure tool; its shell and its panes are two mounts (the list prefs start again from the chain's). */
