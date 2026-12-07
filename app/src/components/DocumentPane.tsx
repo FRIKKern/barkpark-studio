@@ -107,7 +107,7 @@ const FIRST_FIELDS = 40
 // first thing in it that takes focus (its drop box), as Sanity focuses (J59).
 const TAKES_FOCUS = 'input:not([type=hidden], [hidden]), textarea, select, button, [tabindex], [contenteditable], bp-paper-canvas'
 const fieldEl = (root: HTMLElement | null, path: string) => {
-  const el = root?.querySelector<HTMLElement>(`[id="${CSS.escape(path)}"]`)
+  const el = root?.querySelector<HTMLElement>(`#${CSS.escape(path)}`)
   return el && !el.matches(TAKES_FOCUS) ? (el.querySelector<HTMLElement>(TAKES_FOCUS) ?? el) : el
 }
 
@@ -322,9 +322,15 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // router has the URL a moment-old write named (an item dialog's path): that older path was
   // already followed, so it isn't again. It pulled focus out of a new item's dialog (keyboard).
   const seen = useRef<string | null>(null)
+  const currentPath = useRef(pane.path)
+  currentPath.current = pane.path
   useEffect(() => {
     const want = pane.path
-    if (!want || !doc || !schemaHere) return
+    if (!want) {
+      seen.current = null
+      return
+    }
+    if (!doc || !schemaHere) return
     const key = `${pane.id}|${want}`
     const followed = opened.current === key || seen.current === key
     seen.current = key
@@ -335,6 +341,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     openTheWay(want)
     let frames = 90
     const tryFocus = () => {
+      if (currentPath.current !== want || !paneRoot.current) return
       const el = fieldEl(paneRoot.current, want)
       if (el) (el.focus({preventScroll: true}), el.scrollIntoView({block: 'center'}))
       else if (frames-- > 0) requestAnimationFrame(tryFocus)
@@ -1162,7 +1169,7 @@ function ValidationPanel({problems, onPick, onClose}: {problems: Problem[]; onPi
         <p className="muted">{t('No validation errors')}</p>
       ) : (
         <ul className="problems">
-          {/* One row each: two narrow images in one text field share its path and words. */}
+          {/* One row each, even for problems with the same path and message. */}
           {problems.map((p, i) => (
             <li key={`${p.path} ${p.message} ${i}`}>
               <button type="button" className="problem" data-level={p.level} onClick={() => onPick(p)}>
@@ -1701,16 +1708,18 @@ function useOpenObjects(docId: string) {
   const byDoc = useRef<{id: string; open: Map<string, boolean>}>({id: docId, open: new Map()})
   if (byDoc.current.id !== docId) byDoc.current = {id: docId, open: new Map()}
   const state = byDoc.current.open
+  const toggle = useCallback((path: string, value: boolean) => {
+    if (state.get(path) === value) return
+    state.set(path, value)
+    bump((n) => n + 1)
+  }, [state])
+  // Publish a fresh context value when the map changes so fold readers render again.
   return useMemo(
     () => ({
       isOpen: (path: string, byDefault: boolean) => state.get(path) ?? byDefault,
-      toggle: (path: string, value: boolean) => {
-        if (state.get(path) === value) return
-        state.set(path, value)
-        bump((n) => n + 1)
-      },
+      toggle,
     }),
-    [state, version],
+    [state, toggle, version],
   )
 }
 

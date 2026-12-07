@@ -131,6 +131,8 @@ export function useDocSelect<T>(select: (doc: Doc | null) => T): T {
 }
 /** The object or array item the fields inside it belong to (a condition's `scope: "parent"`). */
 export const ParentContext = createContext<Record<string, unknown> | undefined>(undefined)
+/** Rich-text block conditions and inputs are configured by type; field IDs use the block key. */
+export const FieldConfigPathContext = createContext<(path: string) => string>((path) => path)
 import {DocIdContext, DocTypeContext} from './doc-ids'
 import {DeprecatedNote} from './DeprecatedNote'
 import {orUnset, withField} from '../lib/with-field'
@@ -139,7 +141,9 @@ import {textRows} from '../lib/text-rows'
 export {DocIdContext, DocTypeContext}
 /** J52: the field path the URL asks for (`path=`), so an array can open the item it sits in. */
 export const UrlPathContext = createContext<string | undefined>(undefined)
-/** Puts a path in the pane's URL (replaced): an array item opened or closed by hand, as Sanity's. */
+/** A manually opened dialog's children start fresh instead of following its previous URL. */
+export const OpenedByHandContext = createContext(false)
+/** Puts a path in the pane's URL (replaced): an array item or text block opened or closed by hand. */
 export const WriteUrlPathContext = createContext<((path: string | undefined) => void) | null>(null)
 /** The form is shut (the published version, a revision, a seat that may not write): its fieldset is disabled. */
 export const FormDisabledContext = createContext(false)
@@ -204,18 +208,20 @@ export const FieldView = memo(function FieldView(props: FieldProps) {
   // The studio config's hidden / readOnly callbacks for this field (Sanity's, with currentUser).
   // The one rule (lib/conditions.ts fieldState): what the schema settles up front is drawn here; the rest reads the doc.
   const type = useContext(DocTypeContext)
+  const configPathOf = useContext(FieldConfigPathContext)
   if (alwaysHidden(props.field)) return null
-  return dependsOnDoc(type ?? '', props.field, props.path, studio.form?.conditions) ? <ConditionalField {...props} /> : <FieldBody {...props} />
+  return dependsOnDoc(type ?? '', props.field, configPathOf(props.path), studio.form?.conditions) ? <ConditionalField {...props} /> : <FieldBody {...props} />
 })
 
 function ConditionalField(props: FieldProps) {
   const parent = useContext(ParentContext)
   const type = useContext(DocTypeContext) ?? ''
   const user = useCurrentUser()
+  const configPathOf = useContext(FieldConfigPathContext)
   // Hidden by a condition or a role: not drawn, its value kept as it is (never cleared, never written).
   // One number (hidden 1, read-only 2), so each callback runs once a change and the field re-renders only when it flips.
   const bits = useDocSelect((doc) => {
-    const s = doc && fieldState(type, props.field, doc, user, studio.form?.conditions, {path: props.path, value: props.value, parent})
+    const s = doc && fieldState(type, props.field, doc, user, studio.form?.conditions, {path: configPathOf(props.path), value: props.value, parent})
     return s ? (s.hidden ? 1 : 0) | (s.readOnly ? 2 : 0) : 0
   })
   const hidden = (bits & 1) !== 0
@@ -335,7 +341,7 @@ function FieldBody(props: FieldProps) {
       <label htmlFor={props.path} id={`${props.path}-label`} onClick={(e) => {
         // Split panes repeat field paths. Native label lookup finds the first copy.
         if ((e.target as Element).closest('button, a, [role="button"]')) return
-        const control = e.currentTarget.parentElement?.querySelector<HTMLElement>(`[id="${CSS.escape(props.path)}"]`)
+        const control = e.currentTarget.parentElement?.querySelector<HTMLElement>(`#${CSS.escape(props.path)}`)
         if (control?.matches('input, textarea, select, button') && e.currentTarget.control !== control) {
           e.preventDefault()
           control.focus()
@@ -375,7 +381,7 @@ function useFieldAria(box: RefObject<HTMLElement | null>, path: string, titleId:
     const root = box.current
     if (!root) return
     const apply = () => {
-      const c = root.querySelector<HTMLElement>(`[id="${CSS.escape(path)}"]`)
+      const c = root.querySelector<HTMLElement>(`#${CSS.escape(path)}`)
       // [role=textbox]: a Portable Text editor, described by the field as Sanity's is (task-94186a5d3563bcf0).
       if (!c?.matches('input, textarea, select, [role=combobox], [role=group], [role=radiogroup], [role=textbox]')) return
       if (by) c.setAttribute('aria-describedby', by)
@@ -423,8 +429,9 @@ function InlineDiff({before, after, multiline, children}: {before: unknown; afte
 export function useRefFilter(options: unknown, path: string, value: unknown, parent?: unknown): RefFilter | undefined {
   const type = useContext(DocTypeContext) ?? ''
   const holder = useContext(ParentContext)
+  const configPathOf = useContext(FieldConfigPathContext)
   const filters = studio.form?.referenceFilters
-  const asked = useDocSelect((doc) => (filters && doc ? JSON.stringify(configRefFilter(filters, type, path, {document: doc, parent: parent ?? holder, value}) ?? null) : 'null'))
+  const asked = useDocSelect((doc) => (filters && doc ? JSON.stringify(configRefFilter(filters, type, configPathOf(path), {document: doc, parent: parent ?? holder, value}) ?? null) : 'null'))
   return useMemo(() => (JSON.parse(asked) as GroqRefFilter | null) ?? refFilterOf(options), [asked, options])
 }
 
@@ -436,9 +443,10 @@ function ReferenceInput({field, ...props}: Omit<ComponentProps<typeof RefInput>,
 /** J65: the studio config's input for this field, array items included (it can render the default), else the default. */
 function CustomOrDefault(props: FieldProps) {
   const type = useContext(DocTypeContext)
-  const Custom = type ? inputFor(studio.form?.inputs, type, props.path) : undefined
+  const configPathOf = useContext(FieldConfigPathContext)
+  const Custom = type ? inputFor(studio.form?.inputs, type, configPathOf(props.path)) : undefined
   if (!Custom) return <FieldInput {...props} />
-  return <Custom field={props.field} path={props.path} value={props.value} onChange={props.onChange} readOnly={props.readOnly} renderDefault={() => <FieldInput {...props} />} />
+  return <Custom field={props.field} path={configPathOf(props.path)} value={props.value} onChange={props.onChange} readOnly={props.readOnly} renderDefault={() => <FieldInput {...props} />} />
 }
 
 /** Sanity's change bar (J15): a thin line beside a field the draft changed; it opens Review changes. */
@@ -858,8 +866,9 @@ export function Fieldset({path, fieldset, fields, base = '', values, children}: 
   const parent = useContext(ParentContext)
   const type = useContext(DocTypeContext) ?? ''
   const user = useCurrentUser()
+  const configPathOf = useContext(FieldConfigPathContext)
   // The rule each FieldView asks (fieldState), so the box goes exactly when its last field does.
-  const shows = useDocSelect((doc) => !doc || fieldsetShows(fields, doc, (f) => fieldState(type, f, doc, user, studio.form?.conditions, {path: `${base}${f.name}`, value: values?.[f.name], parent}).hidden, fieldset))
+  const shows = useDocSelect((doc) => !doc || fieldsetShows(fields, doc, (f) => fieldState(type, f, doc, user, studio.form?.conditions, {path: configPathOf(`${base}${f.name}`), value: values?.[f.name], parent}).hidden, fieldset))
   const {collapsible = false, collapsed = false, columns} = fieldset.options ?? {}
   const open = !(collapsible || collapsed) || (opened ? opened.isOpen(path, !collapsed) : !collapsed)
   const title = fieldset.title ?? fieldset.name

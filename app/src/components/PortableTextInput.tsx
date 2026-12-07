@@ -1,4 +1,4 @@
-import {createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {createContext, Fragment, memo, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref} from 'react'
 import {
   defineAnnotation,
   defineBlockObject,
@@ -22,7 +22,7 @@ import {getActiveAnnotations, getActiveStyle, getFocusTextBlock, isActiveAnnotat
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {schemasQuery, type Field} from '../lib/data'
 import {imageRef, imageSrc} from '../lib/image'
-import {getPath, keyedPath} from '../lib/paths'
+import {getPath, keyedPath, segments, within} from '../lib/paths'
 import {tableEdits, tablesIn} from '../lib/pt-table'
 import {insertTable, outerBlock, PtTablePlugin} from './PtTable'
 import {uploadFile, uploadReason} from '../lib/upload'
@@ -43,7 +43,7 @@ import {PtInvalidCard} from './BrokenValues'
 import {BlockObjectDialog, type BlockObjectRequest} from './BlockObjectDialog'
 import {CodeCard, codeCardLine} from './CodeCard'
 import type {CodeOptions} from '../lib/code-input'
-import {EditPathContext, ExpandButton, useExpandArea, type OpenRef} from './Fields'
+import {EditPathContext, ExpandButton, UrlPathContext, WriteUrlPathContext, useExpandArea, type OpenRef} from './Fields'
 import {DocIdContext} from './doc-ids'
 import {onKeyedMiss, whenSaved} from '../lib/edits'
 import {reportSelection, usePresences, type Presence} from '../lib/presence'
@@ -294,6 +294,40 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
   // The toolbar waits for the editor to have read the value (its 'ready').
   const [ready, setReady] = useState(false)
   const locked = readOnly || !!invalid
+  const urlPath = useContext(UrlPathContext)
+  const writePath = useContext(WriteUrlPathContext)
+  const first = urlPath?.startsWith(`${id}[`) ? segments(urlPath.slice(id.length))[0] : undefined
+  const wantedKey = first && 'key' in first && within(urlPath!, keyedPath(id, first.key)) ? first.key : undefined
+  const wanted = !invalid && wantedKey !== undefined
+    ? (value ?? stored).find((block) => block?._key === wantedKey && schema.blockObjects.some((object) => object.name === block._type) && !(tables && block._type === 'table'))
+    : undefined
+  const previousKey = useRef<string | undefined>(undefined)
+  const saveBlock = useRef<(() => boolean) | null>(null)
+  const followBlock = useEffectEvent((key: string | undefined, node: PtBlock | undefined) => {
+    const previous = previousKey.current
+    previousKey.current = key
+    const editing = objectEdit?.kind === 'block' ? objectEdit.node._key : undefined
+    // Within a block, keep the same dialog and its draft as the path moves between fields.
+    if (node && editing === key) return
+    const leaving = editing !== undefined && (node || editing === previous)
+    // A jump away is a close for the block's edits too, with the same URL checks as Close.
+    if (leaving && saveBlock.current?.() === false) {
+      writePath?.(keyedPath(id, editing))
+      return
+    }
+    if (node) setObjectEdit({kind: 'block', node: node as Obj, path: [{_key: key}]})
+    else if (leaving) setObjectEdit(null)
+  })
+  useEffect(() => followBlock(wantedKey, wanted), [wantedKey, wanted])
+  const openObject = useCallback((edit: ObjectEdit) => {
+    setObjectEdit(edit)
+    if (edit.kind === 'block') writePath?.(keyedPath(id, edit.node._key))
+  }, [id, writePath])
+  const blockPath = objectEdit?.kind === 'block' ? keyedPath(id, objectEdit.node._key) : undefined
+  const closeObject = () => {
+    setObjectEdit(null)
+    if (blockPath && urlPath && within(urlPath, blockPath)) writePath?.(id.match(/^(.*\])\.[^\]]*$/)?.[1])
+  }
   // Writes one path of the doc (lib/edits.ts): none in a dialog, where the whole value goes back.
   const editPath = useContext(EditPathContext)
   const openers = useMemo(() => new Map<string, () => void>(), [])
@@ -339,7 +373,7 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
             {t('This text holds content the editor cannot read. It is shown read-only and kept as it is.')}
           </p>
         )}
-        <EditObject.Provider value={locked ? null : setObjectEdit}>
+        <EditObject.Provider value={locked ? null : openObject}>
           <AnnotationOpeners.Provider value={openers}>
             {!locked && <Toolbar id={id} field={field} stored={stored} schemas={schemas} openRef={openRef} ready={ready} tables={tables} />}
             <Editable id={id} oneLine={isOneLine(field)} />
@@ -349,7 +383,7 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
           </AnnotationOpeners.Provider>
         </EditObject.Provider>
         {!locked && <ExpandButton expanded={expanded} aria-pressed={expanded} className="icon-btn body-expand pt-expand" onMouseDown={(e) => e.preventDefault()} onClick={toggle} />}
-        {objectEdit && <ObjectDialog id={id} edit={objectEdit} field={field} stored={stored} schemas={schemas} openRef={openRef} onClose={() => setObjectEdit(null)} />}
+        {objectEdit && <ObjectDialog key={JSON.stringify(objectEdit.path)} id={id} blockPath={blockPath} saveRef={saveBlock} readOnly={locked} edit={objectEdit} field={field} stored={stored} schemas={schemas} openRef={openRef} onClose={closeObject} />}
       </EditorProvider>
     </div>
   )
@@ -1012,7 +1046,7 @@ function InsertMenu({field, schemas, tables}: {field: Field; schemas: SchemaLike
 }
 
 /** A custom block's or inline object's fields: what changed sets on it, an emptied field goes. */
-function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id: string; edit: ObjectEdit; field: Field; stored: PtBlock[]; schemas: SchemaLike[]; openRef: OpenRef; onClose: () => void}) {
+function ObjectDialog({id, blockPath, saveRef, readOnly, edit, field, stored, schemas, openRef, onClose}: {id: string; blockPath?: string; saveRef: Ref<() => boolean>; readOnly?: boolean; edit: ObjectEdit; field: Field; stored: PtBlock[]; schemas: SchemaLike[]; openRef: OpenRef; onClose: () => void}) {
   const t = useT()
   const editor = useEditor()
   const {kind, node, path} = edit
@@ -1032,18 +1066,24 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
     const value = (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : retry ? {...node, ...retry.value} : node) as unknown as BlockObjectRequest['value']
     return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
   }, [node, title, kind, fields, image, isCode, retry, t])
-  const done = (value: Record<string, unknown> | null) => {
+  const save = (value: Record<string, unknown> | null) => {
+    if (!value || readOnly) return true
     const names = image || isCode ? [] : withNamedTypes(fields, schemas)
-    const refused = value && !image && !isCode ? refusedUrl(value, names) : null
-    if (value && refused !== null) return setRetry({value, field: topField(refused)})
-    onClose()
-    if (value) {
-      const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : isCode ? {...(value.code as Obj | undefined), _key: node._key, _type: node._type} : storedShape(fields, annotationHref(value, names) ?? value, node)
-      const {set, unset} = objectChanges(node, next)
-      const at = path as never
-      if (Object.keys(set).length) editor.send(kind === 'block' ? {type: 'block.set', at, props: set} : {type: 'child.set', at, props: set})
-      if (unset.length) editor.send(kind === 'block' ? {type: 'block.unset', at, props: unset} : {type: 'child.unset', at, props: unset})
+    const refused = !image && !isCode ? refusedUrl(value, names) : null
+    if (refused !== null) {
+      setRetry({value, field: topField(refused)})
+      return false
     }
+    const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : isCode ? {...(value.code as Obj | undefined), _key: node._key, _type: node._type} : storedShape(fields, annotationHref(value, names) ?? value, node)
+    const {set, unset} = objectChanges(node, next)
+    const at = path as never
+    if (Object.keys(set).length) editor.send(kind === 'block' ? {type: 'block.set', at, props: set} : {type: 'child.set', at, props: set})
+    if (unset.length) editor.send(kind === 'block' ? {type: 'block.unset', at, props: unset} : {type: 'child.unset', at, props: unset})
+    return true
+  }
+  const done = (value: Record<string, unknown> | null) => {
+    if (!save(value)) return
+    onClose()
     editor.send({type: 'focus'})
   }
   // An inline object's dialog removes it too, as its popover does.
@@ -1052,7 +1092,8 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
     editor.send({type: 'delete.child', at: path as never})
     editor.send({type: 'focus'})
   }
-  return <BlockObjectDialog key={`${JSON.stringify(path)}${retry ? JSON.stringify(retry.value) : ''}`} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} onRemove={kind === 'inline' ? remove : undefined} removeLabel={t('Remove object')} />
+  const configPath = `${id}.${node._type}`
+  return <BlockObjectDialog key={retry ? JSON.stringify(retry.value) : undefined} request={request} path={blockPath ?? configPath} dialogId={blockPath} configPath={configPath} readOnly={readOnly} saveBeforeJump={blockPath ? {ref: saveRef, save} : undefined} openRef={openRef} onDone={done} onRemove={kind === 'inline' && !readOnly ? remove : undefined} removeLabel={t('Remove object')} />
 }
 
 /** A dialog's address fields: its url fields (`href` is always one, lib/link-href.ts). */

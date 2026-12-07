@@ -1,9 +1,11 @@
-import {useCallback, useState} from 'react'
+import {useCallback, useContext, useEffectEvent, useImperativeHandle, useLayoutEffect, useState, type Ref} from 'react'
 import {DialogBox, PaneOverlay} from './FocusScopes'
-import {EditPathContext, FieldView, ParentContext, type OpenRef} from './Fields'
+import {EditPathContext, FieldConfigPathContext, FieldView, OpenedByHandContext, OpenObjectsContext, ParentContext, UrlPathContext, type OpenRef} from './Fields'
 import {Close as CloseIcon} from './icons'
 import {useT} from '../lib/i18n'
 import type {Field} from '../lib/data'
+import {within} from '../lib/paths'
+import {foldsOnTheWay} from '../lib/item-fields'
 
 /** What the canvas asks (editBlockObject, Barkpark EMBED-CONTRACT 1.5). */
 export type BlockObjectRequest = {
@@ -20,32 +22,59 @@ export type BlockObjectRequest = {
 // Edits apply as you make them in Sanity; here they go to the canvas when the dialog
 // closes, as one change. Nothing changed answers null: nothing is inserted or edited.
 // The Portable Text input (S4b) edits a markDef here too, with Remove for its annotation.
-export function BlockObjectDialog({request, path, openRef, onDone, onRemove, removeLabel}: {request: BlockObjectRequest; path: string; openRef: OpenRef; onDone: (value: Record<string, unknown> | null) => void; onRemove?: () => void; removeLabel?: string}) {
+type ObjectValue = Record<string, unknown> | null
+export function BlockObjectDialog({request, path, dialogId, configPath = path, readOnly, openRef, onDone, onRemove, removeLabel, saveBeforeJump}: {
+  request: BlockObjectRequest
+  path: string
+  dialogId?: string
+  configPath?: string
+  readOnly?: boolean
+  openRef: OpenRef
+  onDone: (value: ObjectValue) => void
+  onRemove?: () => void
+  removeLabel?: string
+  saveBeforeJump?: {ref: Ref<() => boolean>; save: (value: ObjectValue) => boolean}
+}) {
   const t = useT()
   const [value, setValue] = useState(request.value)
+  const parentConfigPath = useContext(FieldConfigPathContext)
+  const configPathOf = useCallback((field: string) => parentConfigPath(within(field, path) ? configPath + field.slice(path.length) : field), [parentConfigPath, path, configPath])
+  const urlPath = useContext(UrlPathContext)
+  const fromLink = !!(dialogId && urlPath && urlPath !== dialogId && within(urlPath, dialogId))
+  const openedByHand = useContext(OpenedByHandContext)
+  const opened = useContext(OpenObjectsContext)
+  const openFolds = useEffectEvent((id: string, target: string) => {
+    foldsOnTheWay(request.fields, target.slice(id.length + 1), id).forEach((key) => opened?.toggle(key, true))
+  })
+  useLayoutEffect(() => {
+    if (dialogId && urlPath?.startsWith(`${dialogId}.`)) openFolds(dialogId, urlPath)
+  }, [dialogId, urlPath])
   // Focus on the first field (the one an error names, when asked again), as Sanity's
   // modal does: once the body is in the pane (a portal, a render later), and two
   // frames on, after the dialog's own focus and the canvas taking focus back.
   const body = useCallback(
     (el: HTMLDivElement | null) => {
-      if (!el) return
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
+      if (!el || (fromLink && !request.error)) return
+      let afterFocus = 0
+      const frame = requestAnimationFrame(() => {
+        afterFocus = requestAnimationFrame(() => {
           // A field's input carries its path as id (FieldView).
-          const named = request.error?.field ? document.getElementById(`${path}.${request.error.field}`) : null
+          const named = request.error?.field ? el.querySelector<HTMLElement>(`#${CSS.escape(`${path}.${request.error.field}`)}`) : null
           ;(named ?? el.querySelector<HTMLElement>('input:not([type=hidden]), select, textarea'))?.focus()
-        }),
-      )
+        })
+      })
+      return () => { cancelAnimationFrame(frame); cancelAnimationFrame(afterFocus) }
     },
-    [request, path],
+    [request, path, fromLink],
   )
-  const changed = JSON.stringify(value) !== JSON.stringify(request.value)
-  const close = () => onDone(changed ? value : null)
+  const changes = JSON.stringify(value) !== JSON.stringify(request.value) ? value : null
+  useImperativeHandle(saveBeforeJump?.ref, () => () => saveBeforeJump?.save(changes) ?? true)
+  const close = () => onDone(changes)
   const problem = request.error && (request.fields.find((f) => f.name === request.error!.field)?.title ?? request.error.field)
   return (
     <PaneOverlay>
       <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-        <DialogBox className="dialog item-dialog" aria-modal="true" aria-label={request.title} onClose={close} data-block-object={request.type}>
+        <DialogBox id={dialogId} className="dialog item-dialog" aria-modal="true" aria-label={request.title} onClose={close} data-block-object={request.type}>
           <header>
             <h2>{request.title}</h2>
             <button type="button" className="icon-btn" aria-label={t('Close dialog')} onClick={close}>
@@ -59,14 +88,18 @@ export function BlockObjectDialog({request, path, openRef, onDone, onRemove, rem
                 {request.error.message === 'Required' ? t('Required') : request.error.message}
               </p>
             )}
-            <fieldset className="form-fields">
+            <fieldset className="form-fields" disabled={readOnly}>
               {/* The dialog's value goes back as one change when it closes: no subfield writes its own path to the document. */}
               <EditPathContext.Provider value={null}>
-                <ParentContext.Provider value={value}>
-                  {request.fields.map((f) => (
-                    <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={value[f.name]} openRef={openRef} onChange={(v) => setValue((s) => ({...s, [f.name]: v}))} />
-                  ))}
-                </ParentContext.Provider>
+                <FieldConfigPathContext.Provider value={configPathOf}>
+                  <OpenedByHandContext.Provider value={openedByHand && !fromLink}>
+                    <ParentContext.Provider value={value}>
+                      {request.fields.map((f) => (
+                        <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={value[f.name]} openRef={openRef} readOnly={readOnly} onChange={(v) => setValue((s) => ({...s, [f.name]: v}))} />
+                      ))}
+                    </ParentContext.Provider>
+                  </OpenedByHandContext.Provider>
+                </FieldConfigPathContext.Provider>
               </EditPathContext.Provider>
             </fieldset>
             {!request.fields.length && <p className="muted">{t('This type has no fields to edit.')}</p>}

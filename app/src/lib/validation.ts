@@ -116,22 +116,22 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
   if (Array.isArray(value)) checkItems(membersOf(field), false, value, path, [...parents], title, group, out, target, t, {...at, shut})
   // A rich-text field's blocks are items of its declared block types (blocks.of), walked the same
   // way. Only the image minWidth warning is kept there (HSO's «Bilde» gallery); the other rules
-  // inside rich text stay Barkpark's findings (lib/findings). It sits on the text field, as those
-  // do, its row naming the block and the image: no block opens from a path yet (task-69bfa4a2531a2e47).
+  // inside rich text stay Barkpark's findings (lib/findings). Keep the keyed path so the
+  // inspector can open the block and focus its image, falling back to the field for legacy blocks without keys.
   if (field.type === 'richText' && Array.isArray(value)) {
     const found: Problem[] = []
     // No reference target is asked there: nothing in it is judged by one, so nothing is read for it (refsToRead).
     checkItems(blockMembers(field), true, value, path, [...parents], title, group, found, undefined, t, {...at, shut})
-    for (const p of found) if (narrowWarnings.has(p)) out.push(inText({...p, path}))
+    for (const p of found) if (narrowWarnings.has(p)) out.push(inText(p.path.startsWith(`${path}[_key=="`) ? p : {...p, path}))
   }
 }
 
 /** Problems that are an image's minWidth warning: what a rich-text field keeps of its blocks' walk. */
 const narrowWarnings = new WeakSet<Problem>()
-/** Those, on their text field: about an image in a block, never the text field's own rules. */
+/** Image warnings inside blocks can coexist with a server finding at the same path. */
 const textWarnings = new WeakSet<Problem>()
 const inText = (p: Problem) => (textWarnings.add(p), p)
-/** Whether a problem on a rich-text field is about an image in its blocks (lib/findings: no stand-in for the field's own). */
+/** Whether a problem is an image warning inside rich text. */
 export const aboutBlocks = (p: Problem) => textWarnings.has(p)
 
 /**

@@ -11,7 +11,7 @@ import {toast} from './Toasts'
 import {Thumb, TypeIcon} from './Preview'
 import {copyItem, signature} from '../lib/clipboard'
 import '../array-tools.css'
-import {EditPathContext, Fieldset, FieldView, FormDisabledContext, ProblemMark, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
+import {EditPathContext, Fieldset, FieldView, FormDisabledContext, OpenedByHandContext, ProblemMark, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
 import {SortableRows} from './SortableRows'
 import {Close as CloseIcon, PanelLeftIcon, Upload} from './icons'
 import {translate, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
@@ -42,8 +42,6 @@ type Item = {_key?: string} & Record<string, unknown>
 type Crumb = {label: string; position: number; title: string; close: () => void}
 /** The item dialogs open around this one, outermost first (an array inside an item). */
 const DialogCrumbsContext = createContext<Crumb[]>([])
-/** In an item dialog the author opened (not a link): the URL's path is from before, not to follow. */
-const OpenedByHandContext = createContext(false)
 const newKey = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)
 
 // An array of images takes several files dropped on it at once, as Sanity's: one item per
@@ -98,7 +96,11 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
     setEditing(null)
   }
   useEffect(() => {
-    if (!wantKey || wantKey === openedFor.current || !items.some((it) => it._key === wantKey)) return
+    if (!wantKey) {
+      openedFor.current = undefined
+      return
+    }
+    if (wantKey === openedFor.current || !items.some((it) => it._key === wantKey)) return
     openedFor.current = wantKey
     setEditing(wantKey)
     setByLink(true)
