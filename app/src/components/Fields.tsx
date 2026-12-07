@@ -4,7 +4,6 @@ import {descId, fieldAria, problemId} from '../lib/field-aria'
 import {booleanBox} from '../lib/boolean-box'
 import {anyDocQuery, refId, refTypesOf, type Doc, type Field} from '../lib/data'
 import {configRefFilter, refFilterOf, type GroqRefFilter, type RefFilter} from '../lib/ref-filter'
-import {objectKinds} from '../lib/object-block'
 import {actions} from '../lib/array-options'
 import {maxItems, maxRefusal} from '../lib/array-max'
 import {useQueryClient} from '@tanstack/react-query'
@@ -42,7 +41,8 @@ import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unknownOb
 import {isOneLine, isPortableTextField, type PtBlock} from '../lib/pt-value'
 import {FileInput, ImageInput, PortableDocEditor} from './DocEditors'
 import {BodyToolbar} from './BodyToolbar'
-import {PortableDocView} from './PortableDocView'
+import type {Block as PortableBlock} from '@portable-doc/react'
+import {PortableDocPreview} from './PortableDocPreview'
 import {keptFor} from '../lib/kept-words'
 import {slugify} from '../lib/slug'
 import {slugSource, slugWrite} from '../lib/slug-shape'
@@ -1226,7 +1226,7 @@ function BodyCanvas({field, title, value, vocabulary, readOnly: ownReadOnly, ope
     return () => ((gone = true), clearInterval(timer), removeEventListener('keydown', keep, true))
   }, [active])
   if (!id || !type) return null
-  const blocks = ((value as {blocks?: unknown[]} | undefined)?.blocks ?? []) as Parameters<typeof PortableDocView>[0]['blocks']
+  const blocks = (value as {blocks?: PortableBlock[]} | undefined)?.blocks
   if (!active)
     return (
       <div
@@ -1238,7 +1238,15 @@ function BodyCanvas({field, title, value, vocabulary, readOnly: ownReadOnly, ope
         aria-readonly={readOnly || undefined}
         tabIndex={0}
         onClick={(e) => {
-          if ((e.target as HTMLElement).closest('a')) return
+          const anchor = (e.target as HTMLElement).closest('a')
+          if (anchor) {
+            if (anchor.getAttribute('href') === '#') e.preventDefault()
+            else if (!anchor.target) {
+              anchor.target = '_blank'
+              anchor.rel = 'noopener noreferrer'
+            }
+            return
+          }
           const link = linksOpen ? (e.target as HTMLElement).closest<HTMLElement>('[data-wikilink][data-doc-id]') : null
           if (link) return follow(link.dataset.docId!)
           const spot = clickedAt(e.clientX, e.clientY)
@@ -1264,7 +1272,7 @@ function BodyCanvas({field, title, value, vocabulary, readOnly: ownReadOnly, ope
           {!readOnly && <BodyToolbar host={box} vocabulary={vocabulary} onWake={() => setActive(true)} />}
           {!readOnly && <ExpandButton expanded={false} onClick={(e) => (e.stopPropagation(), setActive(true), setExpanded(true))} />}
         </div>
-        <div className="bp-paper-editor-body" ref={staticBody} onScroll={(e) => (scrolled.current.top = e.currentTarget.scrollTop)}>{blocks.length ? <PortableDocView blocks={blocks} linksOpen={linksOpen} objects={objectKinds(vocabulary)} /> : <p className="muted">{t('Empty')}</p>}</div>
+        <div className="bp-paper-editor-body" ref={staticBody} onScroll={(e) => (scrolled.current.top = e.currentTarget.scrollTop)}>{blocks?.length ? <PortableDocPreview blocks={blocks} linksOpen={linksOpen} vocabulary={vocabulary} /> : <p className="muted">{t('Empty')}</p>}</div>
         {id && <BlockPresence docId={id} field={field} />}
       </div>
     )
