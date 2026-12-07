@@ -1,5 +1,5 @@
 import {useZone} from '../lib/now'
-import {useEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {anyDocQuery, docQuery, previewTitle, schemaOf, searchAllDocs, type Doc, type Schema} from '../lib/data'
 import {canvasAtLeast, loadCanvas} from '../lib/canvas-bundle'
@@ -203,15 +203,15 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   // A batch that failed for want of a network: its words are on screen and nothing is
   // pending in the canvas, so, as for a refused one, the server's blocks wait.
   const offline = useRef(false)
+  const hasUnsavedWords = () => refused.current || offline.current || !!canvas.current?.hasPendingChanges()
   // The document's footer says it too (lib/edits.ts setCanvasProblem).
   useEffect(() => {
     setCanvasProblem(id, field ?? '', problem ? problem.message : null)
     return () => setCanvasProblem(id, field ?? '', null)
   }, [id, field, problem?.message])
   useEffect(() => {
-    const check = () => refused.current || offline.current || !!canvas.current?.hasPendingChanges()
-    unsavedElsewhere.add(check)
-    return () => void unsavedElsewhere.delete(check)
+    unsavedElsewhere.add(hasUnsavedWords)
+    return () => void unsavedElsewhere.delete(hasUnsavedWords)
   }, [])
   const [failed, setFailed] = useState<string>()
   const [mountTry, setMountTry] = useState(0)
@@ -237,7 +237,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   const decorate = useRef((blocks: Block[]) => blocks)
   decorate.current = (blocks) => (labels ? blocks.map((b) => (typeof b.fieldName === 'string' && !b.label && labels[b.fieldName] ? {...b, label: labels[b.fieldName]} : b)) : blocks)
 
-  useEffect(() => {
+  // Own the element through layout cleanup so we can read its live draft before React detaches it.
+  useLayoutEffect(() => {
     let gone = false
     let caret: CaretSelection | null = null
     let unregisterBody: (() => void) | undefined
@@ -594,6 +595,9 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
     }
     return () => {
       gone = true
+      // D21: hiding a layout field unmounts Freeform. Its editor can release the live
+      // draft on disconnect, so snapshot unsaved words while it is still attached.
+      if (hasUnsavedWords()) keepNow()
       clearTimeout(offlineRetry)
       clearTimeout(mountRetry)
       removeEventListener('online', sendAgain)
@@ -603,10 +607,6 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       if (caret) reportSelection(id, null)
       unregisterBody?.()
       if (field) bodyHistory(id, type, field, 'clear')
-      // D21: a canvas taken away with words not yet saved keeps them, as leaving the page
-      // does (the document deleted under it takes the form away: task-89b5c425ca8b4506).
-      // The leave effect below runs after this one, when the canvas is already gone.
-      if (refused.current || offline.current || l.saving || canvas.current?.hasPendingChanges()) keepNow()
       canvas.current?.remove()
       canvas.current = null
       setMounted(null)
@@ -643,7 +643,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
 
   // D21: leaving with a refused or unsent batch keeps the words as they are now.
   useEffect(() => {
-    const leaving = () => void ((refused.current || offline.current || canvas.current?.hasPendingChanges()) && keepNow())
+    const leaving = () => void (hasUnsavedWords() && keepNow())
     addEventListener('pagehide', leaving)
     return () => (removeEventListener('pagehide', leaving), leaving())
   }, [])
@@ -866,7 +866,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       )}
       {offer && !problem && editable && (
         <div className="pd-conflict" role="alert" data-kept-words>
-          <strong>{t('Words were not saved:')}</strong> {t('the last time this document was open, a save did not reach Barkpark. What you had written is kept on this computer from {date}.', {date: new Date(offer.at).toLocaleString(locale)})}
+          <strong>{t('Words were not saved:')}</strong> {t('Your unsaved words from {date} are kept in this browser.', {date: new Date(offer.at).toLocaleString(locale)})}
           <div>
             <button type="button" className="btn-text" onClick={() => void putBack()}>
               {armed ? t('Confirm: replace this text with the kept words') : t('Put the words back')}

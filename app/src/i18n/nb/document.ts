@@ -77,7 +77,7 @@ export default {
   // D21: words a failed save kept (after Barkdown's "Put the words back")
   'Your words are kept on this computer.': 'Ordene dine er tatt vare på på denne maskinen.',
   'Words were not saved:': 'Ordene ble ikke lagret:',
-  'the last time this document was open, a save did not reach Barkpark. What you had written is kept on this computer from {date}.': 'sist dokumentet var åpent, kom ikke en lagring fram til Barkpark. Det du hadde skrevet er tatt vare på på denne maskinen fra {date}.',
+  'Your unsaved words from {date} are kept in this browser.': 'Det du skrev {date}, er tatt vare på i denne nettleseren.',
   'Put the words back': 'Legg ordene tilbake',
   // D20: the conflict card (after Barkdown's)
   'Someone else changed this document': 'Noen andre har endret dokumentet',
