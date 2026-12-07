@@ -53,10 +53,9 @@ export const itemFieldGroups = (of: Field, item: Item): FieldGroup[] => groupFie
  * `fieldset:<name>` on the document, `<object path>.<name>` below it, an array item's path included
  * (`items[_key=="a"].<name>`, its dialog's). Through an array, its members' fields.
  */
-export function foldsOnTheWay(fields: Field[] | undefined, path: string): string[] {
+export function foldsOnTheWay(fields: Field[] | undefined, path: string, at = ''): string[] {
   const steps = path.match(/\[[^\]]*\]|[^.[]+/g) ?? []
   const out: string[] = []
-  let at = ''
   steps.forEach((step, i) => {
     if (step.startsWith('[')) return void (at += step)
     const f = fields?.find((x) => x.name === step)

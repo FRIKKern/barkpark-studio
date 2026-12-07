@@ -130,7 +130,7 @@ export const keyedAt = (findings: Finding[], saved: unknown): Finding[] =>
  * the studio already flags is left to it.
  */
 export function advisoryProblems(findings: Finding[], schema: Schema, known: Problem[], t: Translate): Problem[] {
-  // A minWidth warning on a rich-text field is about an image in a block: the field's own findings still show.
+  // The image-width warning and a server finding can both apply at the same path.
   const flagged = new Set(known.filter((p) => !aboutBlocks(p)).map((p) => p.path))
   const moved = new Set(known.map(movedCrossPath))
   return findings.flatMap((f) => {
@@ -140,8 +140,8 @@ export function advisoryProblems(findings: Finding[], schema: Schema, known: Pro
     let fields: Field[] | undefined = schema.fields
     let field: Field | undefined
     // A field inside a rich-text block (body.1.tone): the block types the field declares
-    // (blocks.of {name, fields}) name it, "Body / Callout / Tone", and it shows on the body.
-    // A keyed step (`kort[_key=="k2"]`, keyedAt) names its field as a bare one does.
+    // (blocks.of {name, fields}) name it, "Body / Callout / Tone". Keep the keyed
+    // path from the save, so the panel can open the block. Index-only findings go to the field.
     let at = path
     const steps = path.split('.')
     const bare = (p: string) => p.replace(/\[[^\]]*\]$/, '')
@@ -157,7 +157,7 @@ export function advisoryProblems(findings: Finding[], schema: Schema, known: Pro
         const inner = block?.fields!.find((x) => x.name === rest[0])
         if (block && inner) {
           parents.push(field.title ?? field.name, block.title ?? block.name)
-          at = [...steps.slice(0, i), name].join('.')
+          if (!step.startsWith(`${name}[_key=="`)) at = [...steps.slice(0, i), name].join('.')
           const level = levelOfField(inner)
           return [{path: at, title: inner.title ?? inner.name, message: findingSentence(f, t), level, parents, group: field.group}]
         }

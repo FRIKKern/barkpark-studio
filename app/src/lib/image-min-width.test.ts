@@ -57,7 +57,7 @@ test("an 800 px image under minWidth 1200 warns, in the field's words; 1200 give
   assert.deepEqual(said({bilde: img('image-wide'), kort: cards}), [`warning kort[_key=="k2"].bilde: ${HSO}`])
 })
 
-// The lead's ruling on #1378 (option a): on the text field, the row naming the block and the image.
+// A rich-text width warning names the block and the image, and jumps to their keyed path.
 const BLURRY = 'The image is under 1200 pixels wide. It may look blurry.'
 const quiet = {bilde: img('image-wide')}
 const gallery = {_type: 'bildeblokk', _key: 'b', bilder: [{_key: 'k1', ...img('image-wide')}, {_key: 'k2', ...img('image-small')}], stort: img('image-small')}
@@ -68,10 +68,10 @@ test('an image in a rich-text block warns the same, at any depth in the block; n
   const text = {_type: 'block', _key: 't', children: [{_type: 'span', text: 'Hei'}]}
   const found = inText([text, gallery, ...deep])
   assert.deepEqual(found.map((p) => [p.level, p.path, p.parents, p.title, p.message]), [
-    ['warning', 'innhold', ['Innhold', 'Bilde'], 'Bilder', HSO],
-    ['warning', 'innhold', ['Innhold', 'Bilde'], 'Stort bilde', BLURRY],
-    ['warning', 'innhold', ['Innhold', 'Kort', 'Kortet'], 'Kortbilde', BLURRY],
-    ['warning', 'innhold', ['Innhold'], 'Bilde i teksten', BLURRY],
+    ['warning', 'innhold[_key=="b"].bilder[_key=="k2"]', ['Innhold', 'Bilde'], 'Bilder', HSO],
+    ['warning', 'innhold[_key=="b"].stort', ['Innhold', 'Bilde'], 'Stort bilde', BLURRY],
+    ['warning', 'innhold[_key=="c"].kort.bilde', ['Innhold', 'Kort', 'Kortet'], 'Kortbilde', BLURRY],
+    ['warning', 'innhold[_key=="i"]', ['Innhold'], 'Bilde i teksten', BLURRY],
   ])
   assert.deepEqual(errorsOf(found), [], 'never blocks Publish')
   assert.deepEqual(said({...quiet, innhold: [{...gallery, bilder: [], stort: img('image-wide')}]}), [])
@@ -88,17 +88,17 @@ test("pin 1: the text field's mark is on for an image in a block, in an object i
   assert.match(readFileSync(new URL('../components/Fields.tsx', import.meta.url), 'utf8'), /const all = useProblems\(\)\.filter\(\(p\) => markedAt\(p, path, within\)\)/, 'ProblemMark reads markedAt')
 })
 
-test('pin 2: each row names the block and the image field, and jumps to the text field', () => {
+test('pin 2: each row names the block and the image field, with an address for the jump', () => {
   const rows = inText([gallery, ...deep])
   assert.deepEqual(rows.map(heldReason), [`Innhold / Bilde / Bilder: ${HSO}`, `Innhold / Bilde / Stort bilde: ${BLURRY}`, `Innhold / Kort / Kortet / Kortbilde: ${BLURRY}`, `Innhold / Bilde i teksten: ${BLURRY}`])
-  // The panel's jump (DocumentPane goTo) is the problem's path: the text field, opened in place.
-  assert.deepEqual([...new Set(rows.map((p) => p.path))], ['innhold'])
+  assert.deepEqual(rows.map((p) => p.path), ['innhold[_key=="b"].bilder[_key=="k2"]', 'innhold[_key=="b"].stort', 'innhold[_key=="c"].kort.bilde', 'innhold[_key=="i"]'])
+  assert.equal(inText([{...gallery, _key: undefined}])[0]?.path, 'innhold', 'legacy keyless block')
 })
 
 test('pin 3: two narrow images in one text field are two rows, not one', () => {
   const two = {...gallery, bilder: [{_key: 'k1', ...img('image-small')}, {_key: 'k2', ...img('image-small')}], stort: undefined}
   assert.deepEqual(inText([two]).map(heldReason), [`Innhold / Bilde / Bilder: ${HSO}`, `Innhold / Bilde / Bilder: ${HSO}`])
-  // Same path and words: the panel keys its rows by place too, so React draws both.
+  // Same words; each row keeps its own image's keyed address.
   assert.match(readFileSync(new URL('../components/DocumentPane.tsx', import.meta.url), 'utf8'), /problems\.map\(\(p, i\) => \(\n\s*<li key=\{`\$\{p\.path\} \$\{p\.message\} \$\{i\}`\}>/)
   // The Barkpark findings on the text field itself still show beside them (one flagged path is not one problem).
   const known = inText([two])
