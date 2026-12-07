@@ -72,7 +72,7 @@ export function MembersWidget({widget}: {widget: Extract<Resolved, {kind: 'membe
             <li key={m.email} className="dash-member" data-online={m.online ? '' : undefined} data-testid="dash-member">
               <span className="dash-avatar">
                 <ActorAvatar actor={m.email} />
-                {m.online && <span className="dash-online" role="img" aria-label={t('Online')} title={t('Online')} />}
+                {m.online && <span className="dash-online" role="img" aria-label={t('member\u0004Online')} title={t('member\u0004Online')} />}
               </span>
               <span className="dash-member-text">
                 <span className="dash-member-name">

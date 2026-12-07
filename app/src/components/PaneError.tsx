@@ -7,6 +7,7 @@ import {AUTO_RETRIES} from '../lib/connection'
 import {toast} from './Toasts'
 import {Copy, Sync} from './icons'
 import {t as tt, useT} from '../lib/i18n'
+import {crashFor, toolCrashHeading, type ToolCrash} from '../lib/tool-crash'
 
 // J50, Sanity's error cards: a read that keeps failing (structure/panes/documentList/
 // DocumentListPaneContent.tsx) and a pane that crashed (core/studio/screens/
@@ -155,6 +156,39 @@ function CrashCard({error, kind, onRetry}: {error: unknown; kind?: string; onRet
         <ErrorActions error={error} onRetry={onRetry} />
       </div>
     </section>
+  )
+}
+
+/** J65: a plugin tool that throws while rendering shows this card under the navbar, not the studio's error screen. */
+// Keyed by the tool's name (lib/tool-crash.ts): another tool in the same page starts clean.
+type ToolBoundaryProps = {children: ReactNode; tool: {name: string; title?: string}}
+export class ToolBoundary extends Component<ToolBoundaryProps, ToolCrash> {
+  state: ToolCrash = {tool: '', crash: null}
+  static getDerivedStateFromProps(props: ToolBoundaryProps, state: ToolCrash) {
+    return crashFor(state, props.tool.name)
+  }
+  static getDerivedStateFromError(error: unknown) {
+    return {crash: {error}}
+  }
+  render() {
+    const {crash} = this.state
+    if (!crash) return this.props.children
+    return <ToolCrashCard error={crash.error} tool={this.props.tool} onRetry={() => this.setState({crash: null})} />
+  }
+}
+
+function ToolCrashCard({error, tool, onRetry}: {error: unknown; tool: {name: string; title?: string}; onRetry: () => void}) {
+  const t = useT()
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    <main className="tool-page" data-tool-crashed={tool.name}>
+      <div className="pane-error" role="alert">
+        <h3>{toolCrashHeading(t, tool)}</h3>
+        <p>{t('This tool hit an error it could not recover from. The other tools keep working.')}</p>
+        {import.meta.env.DEV && <pre className="error-detail">{message}</pre>}
+        <ErrorActions error={error} onRetry={onRetry} />
+      </div>
+    </main>
   )
 }
 

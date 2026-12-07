@@ -2,10 +2,12 @@ import {useZone} from '../lib/now'
 import {createContext, memo, useContext, useState, type ReactNode} from 'react'
 import {frame, imageRef, imageSrc, sanityImageId, NO_CROP, NO_HOTSPOT, THUMB_PX, type ImageValue} from '../lib/image'
 import {useQueries, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
-import {anyDocQuery, cachedDoc, docQuery, ensureAnyDocs, previewTitle, refId, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
+import {anyDocQuery, cachedDoc, docQuery, ensureAnyDocs, previewTitle, refId, refTypesOf, schemaOf, schemasQuery, type Doc, type Field, type Schema} from '../lib/data'
 import {formatPreview, loadRefs, mediaRefs, previewRefs, readPath, rowMedia, textRefs, type PreviewMediaSpec, type PreviewMedia, type PreviewText} from '../lib/preview'
 import {DocumentIcon, BrokenImageIcon} from './icons'
 import {DeskIcon} from './DeskIcon'
+import {pathOptionIcon} from '../lib/list-options'
+import {docListPreview} from '../lib/doc-preview'
 import {PaneLink} from './PaneLink'
 import {ago, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {languageOf, languageTitle} from '../lib/translation-group'
@@ -27,10 +29,30 @@ export const RefsPrimed = createContext<(id: string) => boolean>(() => true)
  */
 function useSubtitle(doc: Doc | null | undefined) {
   const {data: schemas = []} = useQuery(schemasQuery)
+  const spec = doc ? schemaOf(schemas, doc._type)?.listPreview?.subtitle : undefined
+  const deref = usePathRefs(doc, spec)
+  const zone = useWorkspaceZone()
+  if (!spec || !doc) return undefined
+  return subtitleOf(spec, doc, deref, zone)
+}
+
+/**
+ * What a preview title reads through (J56): list_preview.title as a path across
+ * references ("author.name"), read and subscribed as the subtitle's are. Returns the
+ * `deref` previewTitle and docTitle take; a row before its reference is in shows the
+ * document's own title or Untitled.
+ */
+export function useTitleRefs(doc: Doc | null | undefined) {
+  const {data: schemas = []} = useQuery(schemasQuery)
+  return usePathRefs(doc, doc ? schemaOf(schemas, doc._type)?.listPreview?.title : undefined)
+}
+
+/** Subscribes to every document `spec`'s paths have crossed in `doc` so far; the `deref` that reads them. */
+function usePathRefs(doc: Doc | null | undefined, spec: PreviewText | undefined) {
+  const {data: schemas = []} = useQuery(schemasQuery)
   const qc = useQueryClient()
   const primed = useContext(RefsPrimed)
   const schema = doc ? schemaOf(schemas, doc._type) : undefined
-  const spec = schema?.listPreview?.subtitle
   const deref = cachedDoc(qc)
   const typed = new Map(
     previewRefs(spec).flatMap((name) => {
@@ -40,10 +62,8 @@ function useSubtitle(doc: Doc | null | undefined) {
     }),
   )
   const ids = spec && doc ? textRefs(spec, doc, deref) : []
-  const zone = useWorkspaceZone()
   useQueries({queries: ids.map((id) => ({...(typed.has(id) ? docQuery(typed.get(id)!, id) : anyDocQuery(id)), enabled: primed(id)}))})
-  if (!spec || !doc) return undefined
-  return subtitleOf(spec, doc, deref, zone)
+  return deref
 }
 
 /** The subtitle from its spec: a field of the doc, or one a reference chain leads to. `zone`: the workspace's, for `|date`. */
@@ -65,13 +85,14 @@ export async function previewSubtitle(qc: QueryClient, doc: Doc, schema: Schema 
  * paths cross (`heroImage.asset.url`) from `anyDocQuery`'s cache. Each one loaded can
  * name the next, so the hook subscribes to every id the paths have crossed so far.
  */
-function useRowMedia(spec: PreviewMediaSpec | undefined, doc: Doc | null | undefined) {
+function useRowMedia(spec: PreviewMediaSpec | undefined, doc: Doc | null | undefined, fields?: Field[]) {
   const qc = useQueryClient()
   const primed = useContext(RefsPrimed)
   const deref = cachedDoc(qc)
   const ids = spec && doc ? mediaRefs(spec, doc, deref) : []
   useQueries({queries: ids.map((id) => ({...anyDocQuery(id), enabled: primed(id)}))})
-  return spec && doc ? rowMedia(spec, doc, deref) : []
+  // A path to a select draws the chosen entry's icon (list-options.ts pathOptionIcon).
+  return spec && doc ? rowMedia(spec, doc, deref, (path, value) => pathOptionIcon(fields, path, value)) : []
 }
 
 // Like Sanity: the item whose pane is open next is grey; blue only when that pane is the last one.
@@ -85,13 +106,14 @@ type Sel = {selected: boolean; active?: boolean}
 export const DocPreview = memo(function DocPreview({doc, href, selected, active, testId, badge, extra, iconless}: {doc: Doc | null | undefined; href?: string; testId?: string; badge?: string; extra?: ReactNode; iconless?: boolean} & Sel) {
   const {data: schemas = []} = useQuery(schemasQuery)
   const subtitle = useSubtitle(doc)
+  const titleRefs = useTitleRefs(doc)
   const t = useT()
   const schema = doc ? schemaOf(schemas, doc._type) : undefined
-  const title = doc ? previewTitle(doc, schema, t) : '…'
+  const title = doc ? previewTitle(doc, schema, t, titleRefs) : '…'
   const lang = schema?.translations && languageOf(doc, schema.translations)
-  // The schema's list_preview.media: an image field or an image URL shows as the row's
-  // thumbnail, like Sanity. A list of paths is tried in order (lib/preview.ts rowMedia).
-  const candidates = useRowMedia(schema?.listPreview?.media, doc)
+  // The schema's list_preview.media (else its first image field, as Sanity guesses): an image
+  // field or an image URL shows as the row's thumbnail. A list of paths is tried in order (lib/preview.ts rowMedia).
+  const candidates = useRowMedia(docListPreview(schema)?.media, doc, schema?.fields)
   const showMedia = !iconless || candidates.length > 0
   const body = (
     <>
@@ -141,7 +163,7 @@ function RowMedia({candidates, iconless, fallback}: {candidates: {value: unknown
   const c = candidates[failed]
   if (!c) return iconless ? null : fallback
   // An icon a stored value picks, in place of the type's icon; a name the studio cannot draw keeps the type's.
-  if (c.media.kind === 'icon') return <DeskIcon name={c.media.name} fallback={fallback} />
+  if (c.media.kind === 'icon') return <DeskIcon name={c.media.name} svg={c.media.svg} fallback={fallback} />
   if (c.media.kind === 'image') return <Thumb value={c.value as ImageValue} fallback={fallback} />
   if (c.media.kind === 'url') return <UrlThumb key={failed} src={c.media.src} onFail={() => setFailed(failed + 1)} />
   if (c.media.kind === 'unsupported')

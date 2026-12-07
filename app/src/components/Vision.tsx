@@ -1,13 +1,15 @@
-import {lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent} from 'react'
+import {lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {PERSPECTIVES, runVisionQuery, type Perspective, type VisionResult} from '../lib/vision'
 import {resultRows, toCsv} from '../lib/vision-csv'
-import {apiVersions, customApiVersion} from '../lib/vision-groq'
+import {apiVersions, customApiVersion, parseQueryUrl} from '../lib/vision-groq'
 import {useNow} from '../lib/now'
 import {dashLine, localQueryError, queryError} from '../lib/vision-error'
 import {parseParams} from '../lib/vision-params'
+import {clampHeight, clampWidth, fitLayout, LAYOUT_KEY, parseLayout, QUERY_MIN_HEIGHT, QUERY_MIN_WIDTH, type VisionLayout} from '../lib/vision-layout'
+import '../vision-layout.css'
 import {listen, LISTEN_KEEP, type ListenEvent} from '../lib/vision-listen'
-import {addQuery, deleteQuery, findSaved, QUERIES_PREF, readLocalQueries, readQueries, renameQuery, updateQuery, writeLocalQueries, type SavedQuery} from '../lib/vision-queries'
+import {addQuery, deleteQuery, findSaved, QUERIES_PREF, readLocalQueries, readQueries, renameQuery, updateQuery, writeLocalQueries, type QueryState, type SavedQuery} from '../lib/vision-queries'
 import {deleteSharedQuery, listSharedQueries, SHARED_TYPE, shareQuery, updateSharedQuery, type SharedQuery} from '../lib/vision-shared'
 import {ActorAvatar} from './Presence'
 import {deletePref, getPref, prefsOnServer, putPref} from '../lib/prefs'
@@ -19,6 +21,7 @@ import {DialogBox, MenuPopover} from './FocusScopes'
 import {Add, ChevronDown, ChevronLeft, ChevronRight, Close, Copy, DocumentIcon, Ellipsis, ErrorOutline, HelpCircle, LockIcon, PlayIcon, Search, StopIcon, Trash, UnpublishIcon, Users} from './icons'
 import {toast} from './Toasts'
 import {announce} from '../lib/announce'
+import {onTabListKey} from '../lib/tablist'
 
 // J37, Vision: Sanity's layout (dataset, perspective and the query URL with Copy on top,
 // the query on the left, the result as a folding JSON tree on the right, timings and
@@ -58,7 +61,7 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
   // and Fetch and Listen wait until they are.
   const paramsBad = useMemo(() => {
     const p = parseParams(params)
-    return 'error' in p ? (p.detail ? `${t('Parameters are not valid JSON')}: ${p.detail}` : p.error === 'Params are not valid JSON' ? t('Parameters are not valid JSON') : p.error) : null
+    return 'error' in p ? (p.detail ? `${t('Parameters are not valid JSON')}: ${p.detail}` : p.error === 'Params are not valid JSON' ? t('Parameters are not valid JSON') : t(p.error)) : null
   }, [params, t])
   const edits = useRef({query, params})
   edits.current = {query, params}
@@ -90,6 +93,32 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
       } catch {}
       return !open
     })
+  // Sanity's split panes: the query column's width and the query editor's height, set by
+  // dragging their dividers and kept across a reload (lib/vision-layout.ts). Read after
+  // the first render, so the server's page and the browser's first one agree.
+  const [layout, setLayout] = useState<VisionLayout>({})
+  const queryCol = useRef<HTMLElement>(null)
+  const resultCol = useRef<HTMLElement>(null)
+  const queryPane = useRef<HTMLDivElement>(null)
+  const paramsPane = useRef<HTMLDivElement>(null)
+  const room = () => ({
+    width: queryCol.current && resultCol.current ? queryCol.current.offsetWidth + resultCol.current.offsetWidth : undefined,
+    height: queryPane.current && paramsPane.current ? queryPane.current.offsetHeight + paramsPane.current.offsetHeight : undefined,
+  })
+  useEffect(() => {
+    try {
+      setLayout(fitLayout(parseLayout(localStorage.getItem(LAYOUT_KEY)), room()))
+    } catch {}
+  }, [])
+  // Kept once a divider moved, not when a smaller window fits the kept sizes on open.
+  const resized = useRef(false)
+  const resize = (next: VisionLayout) => ((resized.current = true), setLayout((l) => ({...l, ...next})))
+  useEffect(() => {
+    if (!resized.current) return
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout))
+    } catch {}
+  }, [layout])
   // Listen: the open stream (Stop aborts it), its mutations (newest first) and why it ended.
   const [listening, setListening] = useState<{stop: AbortController; open: boolean; events: ListenEvent[]; error?: string}>()
   const bound = useQuery(meQuery).data?.boundDataset ?? null
@@ -214,6 +243,20 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
       .then((url) => navigator.clipboard.writeText(url))
       .then(() => toast({title: t('The URL is copied to the clipboard')}))
       .catch(() => toast({tone: 'critical', title: t('Could not copy the URL')}))
+  // Sanity's: a Query URL pasted into Query is read back into Query, Params, Dataset, API
+  // version and Perspective (lib/vision-groq.ts parseQueryUrl); any other paste is text.
+  const pasteUrl = (text: string) => {
+    const u = parseQueryUrl(text)
+    if (!u) return false
+    editQuery(u.query)
+    editParams(Object.keys(u.params).length ? JSON.stringify(u.params, null, 2) : NO_PARAMS)
+    if (readable(u.dataset)) setDataset(u.dataset)
+    if (versions.includes(u.version)) (setCustom(null), setVersion(u.version))
+    else (setVersion(u.version), setCustom(u.version))
+    if (u.perspective && (PERSPECTIVES as readonly string[]).includes(u.perspective)) setPerspective(u.perspective as Perspective)
+    toast({title: t('Query URL read into Query, Params, Dataset, API version and Perspective')})
+    return true
+  }
   return (
     <main className="vision">
       <h1 className="sr-only">{t('Vision')}</h1>
@@ -298,10 +341,15 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
           </div>
         )}
       </div>
-      <div className="vision-body" data-saved={savedOpen ? undefined : 'off'}>
-        <section className="vision-query">
+      <div className="vision-body" data-saved={savedOpen ? undefined : 'off'} style={layout.width ? ({'--vision-query-w': `${layout.width}px`} as CSSProperties) : undefined}>
+        <section
+          ref={queryCol}
+          className="vision-query"
+          data-sized={layout.height ? '' : undefined}
+          style={layout.height ? ({'--vision-query-h': `${layout.height}px`} as CSSProperties) : undefined}
+        >
           {/* Sanity's: each label sits in its editor's top left, over a gutter that runs the full height. */}
-          <div className="vision-pane">
+          <div ref={queryPane} className="vision-pane">
             <label htmlFor="vision-query" className="menu-label vision-label-help">
               {t('Query')}
               <span className="vision-help" role="img" aria-label={t('About queries')} title={`${t('A GROQ query, like *[_type == "post"][0...10]{title}.')} ${t('$name takes its value from Params.')}`}>
@@ -317,14 +365,22 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
                   spellCheck={false}
                   value={query}
                   onChange={(e) => editQuery(e.target.value)}
+                  onPaste={(e) => pasteUrl(e.clipboardData.getData('text/plain')) && e.preventDefault()}
                   onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && (e.preventDefault(), void fetchIt())}
                 />
               }
             >
-              <VisionEditor id="vision-query" label={t('Query')} language="query" value={query} onChange={editQuery} onRun={(text) => void fetchIt({query: text})} />
+              <VisionEditor id="vision-query" label={t('Query')} language="query" value={query} onChange={editQuery} onRun={(text) => void fetchIt({query: text})} onPaste={pasteUrl} />
             </Suspense>
           </div>
-          <div className="vision-pane vision-params" data-invalid={paramsBad ? '' : undefined}>
+          <VisionResizer
+            axis="y"
+            label={t('Resize query and params')}
+            min={QUERY_MIN_HEIGHT}
+            measure={() => (queryPane.current ? [queryPane.current.offsetHeight, room().height ?? Infinity] : null)}
+            onSize={(h, total) => resize({height: clampHeight(h, total)})}
+          />
+          <div ref={paramsPane} className="vision-pane vision-params" data-invalid={paramsBad ? '' : undefined}>
             <label htmlFor="vision-params" className="menu-label">
               {t('Params')}
             </label>
@@ -356,8 +412,15 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
               {live ? <StopIcon /> : <PlayIcon />} {live ? t('Stop') : t('Listen')}
             </button>
           </div>
+          <VisionResizer
+            axis="x"
+            label={t('Resize query and result')}
+            min={QUERY_MIN_WIDTH}
+            measure={() => (queryCol.current ? [queryCol.current.offsetWidth, room().width ?? Infinity] : null)}
+            onSize={(w, total) => resize({width: clampWidth(w, total)})}
+          />
         </section>
-        <section className="vision-result" aria-label={t('Result')} aria-busy={busy}>
+        <section ref={resultCol} className="vision-result" aria-label={t('Result')} aria-busy={busy}>
           <div className="menu-label">{t('Result')}</div>
           <div className="vision-out-wrap" data-error={failure || result?.error || (result && !result.ok) ? '' : undefined}>
           {listening ? (
@@ -414,15 +477,65 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
           </button>
         </section>
         {savedOpen && <SavedQueries
-          current={{query, perspective, dataset}}
+          current={{query, params, perspective, dataset}}
           onLoad={(q) => {
-            setQuery(q.query)
+            editQuery(q.query)
+            // A personal one brings its params back (an empty '{}' as the empty pane); a shared one keeps none.
+            if (q.params !== undefined) editParams(q.params.trim() === '{}' ? NO_PARAMS : q.params)
             if ((PERSPECTIVES as readonly string[]).includes(q.perspective)) setPerspective(q.perspective as Perspective)
             if (readable(q.dataset)) setDataset(q.dataset)
           }}
         />}
       </div>
     </main>
+  )
+}
+
+/**
+ * Sanity's split-pane divider in Vision: drag it, or use the arrow keys, to size the pane
+ * before it (the query column on x, the query editor on y). `measure` gives that pane's
+ * size and the room it shares; the caller keeps the new size in bounds and remembers it.
+ */
+function VisionResizer({axis, label, min, measure, onSize}: {axis: 'x' | 'y'; label: string; min: number; measure: () => [number, number] | null; onSize: (size: number, total: number) => void}) {
+  const ref = useRef<HTMLDivElement>(null)
+  // A focusable separator says its value (axe: aria-required-attr).
+  useEffect(() => {
+    const m = measure()
+    if (m) ref.current?.setAttribute('aria-valuenow', String(Math.round(m[0])))
+  })
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const m = measure()
+    if (!m || e.button !== 0) return
+    e.preventDefault()
+    const handle = e.currentTarget
+    handle.setPointerCapture(e.pointerId)
+    const [at, [size, total]] = [axis === 'x' ? e.clientX : e.clientY, m]
+    const move = (ev: PointerEvent) => onSize(size + (axis === 'x' ? ev.clientX : ev.clientY) - at, total)
+    const up = () => (handle.removeEventListener('pointermove', move), handle.removeEventListener('pointerup', up), handle.removeEventListener('pointercancel', up))
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', up)
+  }
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    const steps: Record<string, number> = axis === 'x' ? {ArrowLeft: -16, ArrowRight: 16} : {ArrowUp: -16, ArrowDown: 16}
+    const step = steps[e.key]
+    const m = measure()
+    if (!step || !m) return
+    e.preventDefault()
+    onSize(m[0] + step, m[1])
+  }
+  return (
+    <div
+      ref={ref}
+      className="vision-resizer"
+      role="separator"
+      aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
+      aria-label={label}
+      aria-valuemin={min}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+    />
   )
 }
 
@@ -461,7 +574,7 @@ function QueryErrorCard({status, error}: {status: number; error: ReturnType<type
  * documents in the dataset (lib/vision-shared.ts); only the author changes a shared one.
  */
 type Item = (SavedQuery & {shared: false; mine: true}) | (SharedQuery & {shared: true})
-function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'perspective' | 'dataset'>; onLoad: (q: SavedQuery) => void}) {
+function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'params' | 'perspective' | 'dataset'>; onLoad: (q: QueryState) => void}) {
   const t = useT()
   const locale = useLocale()
   const [list, setList] = useState<SavedQuery[]>([])
@@ -509,7 +622,7 @@ function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'p
   const warnSaved = (dup: Pick<SavedQuery, 'title' | 'savedAt'>) =>
     toast({title: t('Query already saved'), description: `${dup.title} - ${new Date(dup.savedAt).toLocaleString(intlTag(locale))}`, tone: 'caution'})
   // Sanity's: a personal save (or unshare) is refused when a personal one is the same query.
-  const already = (q: Pick<SavedQuery, 'query' | 'perspective' | 'dataset'> = current) => {
+  const already = (q: QueryState = current) => {
     const dup = findSaved(list, q)
     if (dup) warnSaved(dup)
     return !!dup
@@ -532,14 +645,14 @@ function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'p
   }
   const unshare = async (q: SharedQuery) => {
     if (already(q)) return
-    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
+    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, params: '{}', perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
     if (!(await store((l) => addQuery(l, mine)))) return
     if (!(await deleteSharedQuery({data: q.key}).catch(() => null))) return fail()
     await reloadShared()
     toast({title: t('Query moved to personal'), tone: 'positive'})
   }
   const copy = (q: SharedQuery) => {
-    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
+    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, params: '{}', perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
     void store((l) => addQuery(l, mine), t('Personal copy saved'))
   }
   const remove = async (item: Item) => {
@@ -581,9 +694,9 @@ function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'p
         <Search />
         <input className="input" type="search" placeholder={t('Search queries')} aria-label={t('Search queries')} value={search} onChange={(e) => setSearch(e.target.value)} />
       </label>
-      <div className="view-tabs vision-saved-filter" role="tablist" aria-label={t('Saved queries')}>
+      <div className="view-tabs vision-saved-filter" role="tablist" aria-label={t('Saved queries')} onKeyDown={onTabListKey}>
         {(['all', 'personal', 'team'] as const).map((f) => (
-          <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>
+          <button key={f} type="button" role="tab" aria-selected={filter === f} tabIndex={filter === f ? 0 : -1} onClick={() => setFilter(f)}>
             {t(f === 'all' ? 'All' : f === 'personal' ? 'Personal' : 'Shared')}
           </button>
         ))}

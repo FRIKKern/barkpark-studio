@@ -1,17 +1,20 @@
-import {useEffect, useId, useRef, useState, type FormEvent} from 'react'
+import {useEffect, useId, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent} from 'react'
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {assetQuery, assetsQuery, collectionsQuery, createFolder, KINDS, kindCountsQuery, REFINE, type Refine, saveAssetMeta, SORTS, type Sort, setCheckout, setMember, type Kind, type LibraryAsset, type Visibility} from '../lib/media-library'
 import {reasonOf, unsavedElsewhere} from '../lib/edits'
-import {Close, DocumentIcon, Search} from './icons'
+import {Close, DocumentIcon, Search, Upload} from './icons'
 import {toast} from './Toasts'
 import {intlTag, useLocale, useT, type T} from '../lib/i18n'
 import {mediaBytes} from '../lib/files'
+import {folderTitle as titled} from '../lib/media-folder-title'
 import {useCanWrite} from '../lib/session'
 import {uploadFile} from '../lib/upload'
+import {batchToast, uploadBatch} from '../lib/media-drop'
 import {imageSrc, TILE_PX} from '../lib/image'
 import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import {RefPreview} from './Preview'
 import {usePrimed} from '../lib/prime'
+import {gridStop, onGridKey} from '../lib/grid-step'
 
 // B08: the Media tool, after Barkpark's LiveView media library: folders, a visibility
 // filter, and the checkout lock on an asset's edits. Laid out like Sanity's media
@@ -79,7 +82,8 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const folders = useQuery(collectionsQuery)
+  // A folder with no title is named in the studio's language (the server sends it empty).
+  const folders = useQuery({...collectionsQuery, select: (cs) => cs.map((c) => ({...c, title: titled(c, t)}))})
   const filter = {collection: folder, kind, q: query || undefined, visibility: visibility || undefined, sort, refine}
   const pages = useInfiniteQuery(assetsQuery(filter))
   const list = pages.data?.pages.flatMap((p) => p.assets)
@@ -99,26 +103,61 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
       fail(t('Could not create collection'))(err)
     }
   }
-  // Upload (LiveView's Upload button): each file in turn, into the library.
+  const folderTitle = folders.data?.find((f) => f.id === folder)?.title
+  // Upload (LiveView's Upload button, or files dropped on the browse area as on Sanity's):
+  // each file in turn, into the library and the collection open now; one toast says how it went.
   const picker = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState<{done: number; of: number} | null>(null)
   const upload = async (files: File[]) => {
-    if (!files.length) return
-    let done = 0
-    setUploading({done, of: files.length})
-    for (const file of files) {
-      try {
-        await uploadFile(file, () => {}, new AbortController().signal)
-      } catch (err) {
-        fail(t('Could not upload {name}', {name: file.name}))(err)
-      }
-      setUploading({done: ++done, of: files.length})
-    }
+    if (!files.length || uploading) return
+    const into = folder ? (folderTitle ?? t('the collection')) : undefined
+    setUploading({done: 0, of: files.length})
+    const result = await uploadBatch(files, {
+      collection: folder,
+      uploadFile: (file) => uploadFile(file, () => {}, new AbortController().signal),
+      setMember,
+      onProgress: (done, of) => setUploading({done, of}),
+      reason: (e) => reasonOf((e as Error).message) ?? (e as Error).message,
+    })
     setUploading(null)
+    toast(batchToast(result, t, into))
     await qc.invalidateQueries({queryKey: ['media', 'assets']})
   }
-  const folderTitle = folders.data?.find((f) => f.id === folder)?.title
+  // The drop area: files dragged over the browse area show the overlay where it is scrolled to
+  // (`over`: its scrollTop); without write access, or mid-upload, a drop is refused, never opened.
+  const [over, setOver] = useState<number | null>(null)
+  const takes = canWrite && !uploading
+  const hasFiles = (e: DragEvent<HTMLElement>) => e.dataTransfer.types.includes('Files')
+  const dropTarget = {
+    onDragEnter: (e: DragEvent<HTMLElement>) => hasFiles(e) && takes && setOver(e.currentTarget.scrollTop),
+    onDragOver: (e: DragEvent<HTMLElement>) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = takes ? 'copy' : 'none'
+    },
+    onDragLeave: (e: DragEvent<HTMLElement>) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null),
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      setOver(null)
+      if (takes) void upload([...e.dataTransfer.files])
+    },
+  }
   const shown = list?.length ?? 0
+  // Keyboard (QUALITY F5, F13): the grid is one Tab stop (the tile last focused), arrows move
+  // between tiles; a picked asset's panel takes focus, and Close or Escape hand it back to the
+  // tile, or after a delete to the tile that took its place.
+  const [at, setAt] = useState(0)
+  const browse = useRef<HTMLElement>(null)
+  const focusAsset = (id: string | undefined) => id && browse.current?.querySelector<HTMLElement>(`[data-asset="${CSS.escape(id)}"]`)?.focus()
+  const close = () => (setPicked(undefined), focusAsset(picked))
+  const deleted = () => {
+    const i = list?.findIndex((a) => a.id === picked) ?? -1
+    const next = i < 0 ? undefined : (list![i + 1] ?? list![i - 1])
+    setPicked(undefined)
+    if (next) focusAsset(next.id)
+    else search.current?.focus()
+  }
   const total = pages.data?.pages[0]?.total ?? null
   return (
     <main className="media-tool">
@@ -171,7 +210,12 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
           </form>
         )}
       </nav>
-      <section className="media-browse" aria-label={folderTitle ?? (kind ? t(KIND_TITLES[kind]) : t('All media'))}>
+      <section ref={browse} className="media-browse" aria-label={folderTitle ?? (kind ? t(KIND_TITLES[kind]) : t('All media'))} {...dropTarget}>
+        {over !== null && takes && (
+          <div className="drop-overlay" aria-live="polite" style={{top: over, bottom: -over}}>
+            <Upload /> {folderTitle ? t('Drop to upload to {collection}', {collection: folderTitle}) : t('Drop to upload')}
+          </div>
+        )}
         <header className="media-bar">
           <div className="search">
             <span className="search-icon"><Search /></span>
@@ -216,10 +260,10 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
         )}
         {list?.length === 0 && <p className="list-empty" role="status">{query || visibility || kind || Object.values(refine).some(Boolean) ? t('No matching media') : folder ? t('This collection is empty') : t('No media yet')}</p>}
         {view === 'grid' ? (
-          <ul className="media-grid" style={{gridTemplateColumns: `repeat(auto-fill, minmax(${tile}px, 1fr))`}}>
-            {list?.map((a) => (
+          <ul className="media-grid" style={{gridTemplateColumns: `repeat(auto-fill, minmax(${tile}px, 1fr))`}} onKeyDown={(e) => onGridKey(e)}>
+            {list?.map((a, i) => (
               <li key={a.id}>
-                <Tile asset={a} picked={picked === a.id} onPick={() => setPicked(a.id)} />
+                <Tile asset={a} picked={picked === a.id} tabIndex={gridStop(i, at, shown)} onFocus={() => setAt(i)} onPick={() => setPicked(a.id)} />
               </li>
             ))}
           </ul>
@@ -239,7 +283,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
                 {list.map((a) => (
                   <tr key={a.id} aria-selected={picked === a.id}>
                     <td>
-                      <button type="button" className="media-row" aria-pressed={picked === a.id} onClick={() => setPicked(a.id)}>
+                      <button type="button" className="media-row" data-asset={a.id} aria-pressed={picked === a.id} onClick={() => setPicked(a.id)}>
                         <Thumb asset={a} />
                         <span className="media-name">{a.name}</span>
                       </button>
@@ -261,7 +305,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
           </p>
         )}
       </section>
-      {picked && <Inspector id={picked} folder={folder} folders={folders.data ?? []} onClose={() => setPicked(undefined)} />}
+      {picked && <Inspector id={picked} folder={folder} folders={folders.data ?? []} onClose={close} onDeleted={deleted} />}
     </main>
   )
 }
@@ -281,11 +325,11 @@ function Thumb({asset}: {asset: LibraryAsset}) {
   )
 }
 
-function Tile({asset, picked, onPick}: {asset: LibraryAsset; picked: boolean; onPick: () => void}) {
+function Tile({asset, picked, tabIndex, onFocus, onPick}: {asset: LibraryAsset; picked: boolean; tabIndex: number; onFocus: () => void; onPick: () => void}) {
   const t = useT()
   const locale = useLocale()
   return (
-    <button type="button" className="media-tile" aria-pressed={picked} onClick={onPick} title={asset.name}>
+    <button type="button" className="media-tile" data-asset={asset.id} aria-pressed={picked} tabIndex={tabIndex} onFocus={onFocus} onClick={onPick} title={asset.name}>
       <Thumb asset={asset} />
       <span className="media-name">{asset.name}</span>
       <span className="media-size muted">{mediaBytes(asset.size, locale)}</span>
@@ -297,7 +341,7 @@ function Tile({asset, picked, onPick}: {asset: LibraryAsset; picked: boolean; on
   )
 }
 
-function Inspector({id, folder, folders, onClose}: {id: string; folder?: string; folders: {id: string; title: string}[]; onClose: () => void}) {
+function Inspector({id, folder, folders, onClose, onDeleted}: {id: string; folder?: string; folders: {id: string; title: string}[]; onClose: () => void; onDeleted: () => void}) {
   const t = useT()
   const locale = useLocale()
   const qc = useQueryClient()
@@ -309,6 +353,22 @@ function Inspector({id, folder, folders, onClose}: {id: string; folder?: string;
   // One read per using document was an N+1 (task-3cd385d88d90944e): read in batches.
   const primedUse = usePrimed((uses ?? []).map((u) => ({types: [u._type], id: u._id})))
   const [deleting, setDeleting] = useState(false)
+  // A picked asset's panel takes focus once it shows, unless focus has moved on elsewhere
+  // (the search typed into meanwhile); once per asset, never on a refresh.
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focusedFor = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!a || focusedFor.current === a.id) return
+    focusedFor.current = a.id
+    const active = document.activeElement
+    if (!active || active === document.body || active.closest('[data-asset], .media-inspector')) heading.current?.focus()
+  }, [a])
+  // Escape closes the panel (a native select's own Escape, and the delete dialog's, stay theirs).
+  const onEscape = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || deleting || (e.target as Element).closest('select')) return
+    e.preventDefault()
+    onClose()
+  }
   useEffect(() => setMeta({title: a?.title ?? '', altText: a?.altText ?? ''}), [a?.id, a?.title, a?.altText])
   // Details typed and not saved yet (they wait for Save): leaving the page asks first (B11's
   // prompt); they were lost, unasked.
@@ -346,9 +406,9 @@ function Inspector({id, folder, folders, onClose}: {id: string; folder?: string;
   const editReason = !a.canEdit ? t('You may not edit this asset') : heldByOther ? checkedOutBy(t, a.checkoutLabel!) : undefined
   const dirty = meta.title !== (a.title ?? '') || meta.altText !== (a.altText ?? '')
   return (
-    <aside className="inspector media-inspector" aria-label={t('Asset')}>
+    <aside className="inspector media-inspector" aria-label={t('Asset')} onKeyDown={onEscape}>
       <header>
-        <h2>{a.name}</h2>
+        <h2 ref={heading} tabIndex={-1}>{a.name}</h2>
         <button type="button" className="icon-btn" aria-label={t('Close asset')} onClick={onClose}>
           <Close />
         </button>
@@ -470,7 +530,7 @@ function Inspector({id, folder, folders, onClose}: {id: string; folder?: string;
             openRef={(type, doc) => ({href: `/structure/${type};${doc}`, selected: false, active: false})}
             onClose={() => setDeleting(false)}
             onOpen={() => setDeleting(false)}
-            onDeleted={onClose}
+            onDeleted={onDeleted}
           />
         </div>
       )}

@@ -43,10 +43,22 @@ export const REACTIONS: {shortName: string; title: string; emoji: string}[] = [
   {shortName: ':eyes:', title: 'Eyes', emoji: '👀'},
 ]
 
-/** A reaction added by `user`, or taken back when they already gave it (Sanity's toggle). */
+/** A reaction added by `user`, or taken back when they already gave it (Sanity's toggle). A shortName outside REACTIONS changes nothing. */
 export function toggleReaction(reactions: Reaction[] = [], shortName: string, user: string | null, now = new Date().toISOString()): Reaction[] {
+  if (!REACTIONS.some((r) => r.shortName === shortName)) return reactions
   const mine = reactions.find((r) => r.shortName === shortName && r.userId === user)
   return mine ? reactions.filter((r) => r !== mine) : [...reactions, {_key: `${shortName}-${now}`.replace(/[^\w-]/g, ''), shortName, userId: user, addedAt: now}]
+}
+
+/**
+ * A cached comment list with one comment's reaction toggled for `user`, as the server
+ * will toggle it: a click shows at once (Sanity applies a reaction locally first). The
+ * list is left as it was, so a refused write can put it back. A list without that
+ * comment (or no list yet) comes back unchanged.
+ */
+export function withReaction<C extends Pick<Comment, '_id' | 'reactions'>>(comments: C[] | undefined, id: string, shortName: string, user: string | null, now?: string): C[] | undefined {
+  if (!Array.isArray(comments) || !comments.some((c) => c._id === id)) return comments
+  return comments.map((c) => (c._id === id ? {...c, reactions: toggleReaction(c.reactions, shortName, user, now)} : c))
 }
 
 /** Reactions grouped as Sanity shows them: in REACTIONS order, each with who gave it. */
@@ -76,6 +88,20 @@ export function threadsOf(comments: Comment[]): Thread[] {
   const replies = new Map<string, Comment[]>()
   for (const c of comments) if (c.parentCommentId) replies.set(c.parentCommentId, [...(replies.get(c.parentCommentId) ?? []), c])
   return comments.filter((c) => !c.parentCommentId).map((root) => ({root, replies: replies.get(root._id) ?? [], status: root.state ?? 'open'}))
+}
+
+/** Replies a folded thread still shows: the newest few, as Sanity's comments list does. */
+export const SHOWN_REPLIES = 5
+
+/**
+ * A long thread's replies, folded: the newest SHOWN_REPLIES shown, the older ones behind
+ * an "N more replies" button. `expanded` shows them all, and so does `keep`, a reply that
+ * must be drawn (the one a #comment- link points at), when it is among the older ones.
+ */
+export function foldReplies<C extends Pick<Comment, '_id'>>(replies: C[], expanded: boolean, keep?: string | null): {shown: C[]; hidden: C[]} {
+  const cut = replies.length - SHOWN_REPLIES
+  if (expanded || cut <= 0 || (keep && replies.slice(0, cut).some((r) => r._id === keep))) return {shown: replies, hidden: []}
+  return {shown: replies.slice(cut), hidden: replies.slice(0, cut)}
 }
 
 /** Painted in the body: an open thread on a span of text that is still there. */
@@ -154,4 +180,19 @@ export function insertMention(text: string, start: number, caret: number, email:
 export function readersMayComment(schema: {readerWrites?: unknown; reader_writes?: unknown} | undefined): boolean {
   const rule = (schema?.readerWrites ?? schema?.reader_writes) as {create?: unknown; patchFields?: unknown} | undefined
   return rule?.create === true && Array.isArray(rule.patchFields) && rule.patchFields.includes('state')
+}
+
+/**
+ * Mod+Alt+M, as other editors' "add comment": the offer's button without the mouse. True when
+ * the key press is Ctrl or Cmd with Alt and M (by its place on the keyboard: Alt changes the
+ * letter on a Mac), pressed inside `el`, while an offer is there that may start a comment.
+ * Shared by the canvas body (InlineComments) and Portable Text fields (PtInlineComments).
+ */
+export function startsInlineComment(
+  e: {code: string; altKey: boolean; metaKey: boolean; ctrlKey: boolean; target: unknown},
+  el: {contains(node: never): boolean} | null | undefined,
+  offer: {overlap: boolean} | null | undefined,
+): boolean {
+  if (e.code !== 'KeyM' || !e.altKey || !(e.metaKey || e.ctrlKey)) return false
+  return !!el && e.target != null && el.contains(e.target as never) && !!offer && !offer.overlap
 }

@@ -4,6 +4,7 @@ import {hasList, listValues} from './list-options'
 import {toast} from '../components/Toasts'
 import {t} from './i18n'
 import {fromBase64, toBase64} from './clipboard-base64'
+import {insertItems} from './array-paste'
 
 // Sanity's copy/paste (J29): "Copy field" / "Paste field" on a field's "…" menu,
 // "Copy document" / "Paste document" on the document's, through the system clipboard
@@ -24,9 +25,14 @@ export function signature(f: Field): string {
     case 'url':
     case 'email':
     case 'select':
+    case 'markdown':
       return 'string'
+    // A tags field stores a list of strings (lib/broken.ts), so it pastes as one.
+    case 'tags':
+      return 'array:string'
+    // Every type its `to` accepts, sorted, so a paste can check each one (transfer, fits).
     case 'reference':
-      return `reference:${f.refType}`
+      return `reference:${f.to?.length ? f.to.map((x) => x.type).sort().join(',') : f.refType}`
     case 'arrayOf':
       return `array:${f.of ? signature(f.of) : '?'}`
     case 'composite':
@@ -36,16 +42,25 @@ export function signature(f: Field): string {
   }
 }
 
+const NUMBERS = ['number', 'integer', 'float']
+
 /**
  * What a copied `item` pastes as in field `f` (now holding `current`), as Sanity's transferValue,
  * or why it can't, in Sanity's words. A number goes into text as its digits (Count 3 -> Title '3'),
  * and a number or text into a list of strings as one more item; a field with a list takes only its values.
+ * `at`: a row's Paste item before/after (lib/array-paste.ts): the copied items go in at that index.
  */
-export function transfer(item: ClipField, f: Field, current: unknown): {value: unknown} | {why: string} {
+export function transfer(item: ClipField, f: Field, current: unknown, at?: number): {value: unknown} | {why: string} {
   const target = signature(f)
   let {sig, value, append} = item
-  if (['number', 'integer', 'float'].includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
+  if (NUMBERS.includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
+  // Sanity has one number type: number, integer and float paste into each other; an integer takes only a whole one.
+  if (NUMBERS.includes(sig) && NUMBERS.includes(target)) {
+    if (target === 'integer' && !Number.isInteger(value)) return {why: t('Must be an integer')}
+    sig = target
+  }
   if (sig === 'string' && target === 'array:string') (sig = target), (value = [value]), (append = true)
+  if (fits(sig, target)) sig = target
   if (sig !== target) return {why: mismatch(sig, value, target)}
   // A field with a list (a select, or a number's options.list) takes only its values, as they are.
   const allowed = hasList(f) ? listValues(f) : []
@@ -55,7 +70,17 @@ export function transfer(item: ClipField, f: Field, current: unknown): {value: u
   // A bare id made an object in a list gets a key, as every list item has one.
   if (f.type === 'arrayOf' && f.of?.type === 'reference' && Array.isArray(value))
     value = value.map((v) => (typeof v === 'string' && f.of!.weak ? {_key: crypto.randomUUID().replace(/-/g, '').slice(0, 12), ...(pastedRef(v, true) as object)} : pastedRef(v, f.of!.weak)))
-  return {value: append ? [...(Array.isArray(current) ? current : []), ...rekeyed(value as unknown[])] : value}
+  // Pasted at a row, a whole list copied goes in there too, its items beside the row's.
+  if (at !== undefined && Array.isArray(value)) append = true
+  return {value: append ? insertItems(current, rekeyed(value as unknown[]), at) : value}
+}
+
+/** A reference (or list of them) lands where the field accepts every type it was copied as: author into person-or-author. */
+function fits(sig: string, target: string): boolean {
+  const prefix = /^(array:)?reference:/.exec(sig)?.[0]
+  if (!prefix || !target.startsWith(prefix)) return false
+  const accepts = target.slice(prefix.length).split(',')
+  return sig.slice(prefix.length).split(',').every((type) => accepts.includes(type))
 }
 
 function mismatch(sig: string, value: unknown, target: string): string {

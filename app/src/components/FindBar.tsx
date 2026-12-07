@@ -73,7 +73,7 @@ export function FindBar({canvas, opened, onClose, editable}: {canvas: () => Find
       <span className="pd-find-count" aria-live="polite" data-empty={query && !state.count ? '' : undefined}>
         {state.count ? t('{n} of {count}', {n: state.index + 1, count: state.count}) : query ? t('No matches') : ''}
       </span>
-      <button type="button" className="icon-btn" aria-label={t('Previous match')} data-tip={t('Previous match')} data-tip-keys="Shift Enter" disabled={!state.count} onClick={() => sync(canvas()?.findPrev())}>
+      <button type="button" className="icon-btn" aria-label={t('Previous match')} data-tip={t('Previous match')} data-tip-keys="Shift+Enter" disabled={!state.count} onClick={() => sync(canvas()?.findPrev())}>
         <ChevronUp />
       </button>
       <button type="button" className="icon-btn" aria-label={t('Next match')} data-tip={t('Next match')} data-tip-keys="Enter" disabled={!state.count} onClick={() => sync(canvas()?.findNext())}>

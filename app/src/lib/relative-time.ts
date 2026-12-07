@@ -35,7 +35,8 @@ function monthsBetween(then: Date, now: Date, timeZone: string) {
 export function relativeTime(iso: string, tag: string, now = Date.now(), zone = 'UTC', minimal = true): string | null {
   const then = new Date(iso)
   const s = Math.max(0, (now - then.getTime()) / 1000)
-  if (s <= 10) return null
+  // NaN (an empty or unreadable date) fails `s > 10` too: no phrase, never Intl on an Invalid Date.
+  if (!(s > 10)) return null
   if (monthsBetween(then, new Date(now), zone) > 0) return minimal ? dtf(tag, wall(then, zone)[0] !== wall(new Date(now), zone)[0], zone).format(then) : dateTime(tag, zone, {month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: 'numeric'}).format(then)
   const unit = (count: number, u: Intl.RelativeTimeFormatUnit, longAtOne = false) => rtf(tag, !minimal || (longAtOne && count === 1) ? 'long' : 'short').format(-count, u)
   const days = Math.floor(s / 86_400)

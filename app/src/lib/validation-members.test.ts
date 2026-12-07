@@ -114,3 +114,25 @@ test('one member: every array case answers as on main (fields by kind, nested im
 test('a held reason with no field to name (a document-level rule) is its message alone', () => {
   assert.equal(heldReason({path: '', title: '', message: 'A featured post needs an excerpt', level: 'error'}), 'A featured post needs an excerpt')
 })
+
+test("a plain list's items are checked by their member's own rules, each at its row (Sanity's): max, min, pattern, required", () => {
+  const plain = {
+    name: 'side',
+    title: 'Side',
+    fields: [
+      {name: 'tags', title: 'Tags', type: 'arrayOf', of: {type: 'string', validation: {max: 3}}},
+      {name: 'koder', title: 'Koder', type: 'arrayOf', of: {name: 'kode', type: 'string', validation: [{required: true}, {pattern: '^[A-Z]+$', message: 'Store bokstaver'}]}},
+      {name: 'tall', title: 'Tall', type: 'arrayOf', of: {type: 'number', validation: {min: 1, level: 'warning'}}},
+      {name: 'lenker', title: 'Lenker', type: 'arrayOf', of: {type: 'url', validation: {max: 12}}},
+    ],
+  } as never
+  const got = validate({...(doc([]) as object), tags: ['abc', 'abcd'], koder: ['AB', 'ab', ''], tall: [0, 2], lenker: ['https://a.no', 'mailto:lang@x.no']} as never, plain)
+  assert.deepEqual(got.map((p) => [p.level, p.path, p.parents, p.title, p.message]), [
+    ['error', 'tags[1]', undefined, 'Tags', 'Must be at most 3 characters long'],
+    ['error', 'koder[1]', undefined, 'Koder', 'Store bokstaver'],
+    ['error', 'koder[2]', undefined, 'Koder', 'Required'],
+    ['warning', 'tall[0]', undefined, 'Tall', 'Must be greater than or equal to 1'],
+    ['error', 'lenker[1]', undefined, 'Lenker', 'Must be at most 12 characters long'],
+    ['error', 'lenker[1]', undefined, 'Lenker', 'Does not match allowed protocols/schemes'],
+  ])
+})

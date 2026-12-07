@@ -28,6 +28,7 @@ import {combine, dropPending, judge, keepPlan, keptOnly, ownedElsewhere, pending
 import {WRITE_BURST, WRITE_GAP_MS, writeBudget} from './write-budget'
 import {noteEdit} from './pane-clock'
 import {paceMs, paced} from './write-pace'
+import {canvasSnap, footerSnap, type CanvasSlow} from './canvas-save'
 
 // Local-first editing. A keystroke writes the query cache at once (input, pane
 // title, list row all repaint with no network wait); the write goes to Barkpark
@@ -253,7 +254,7 @@ export async function writeSlot() {
   if (wait) await new Promise((go) => setTimeout(go, wait))
   budget.spend()
 }
-const STALL_MS = 4000
+export const STALL_MS = 4000
 export const OFFLINE_RETRY_MS = 5000
 
 const online = () => typeof navigator === 'undefined' || navigator.onLine
@@ -441,7 +442,7 @@ export function applyServer(qc: QueryClient, doc: Doc) {
  * `field` is a field name or a dotted path into an object ("seo.metaTitle"): only that path is sent. `value` may be a function of the path's value now.
  * An edit by hand: refused (false, nothing kept or sent) while every pane showing the doc is locked, or the field is read-only for this person (lib/doc-lock.ts).
  */
-export const edit = gated('hand', ([, doc]) => doc._publishedId, write, ([, , field]) => field)
+export const edit = gated('hand', ([, doc]) => doc._publishedId, write, ([, , field]) => field, ([, , , value]) => ({value}))
 /** A document action's set: the action's code decides what it writes, a read-only field too, as Sanity's patch.execute (conditions.ts mayWrite). */
 export const setByAction = gated('action', ([, doc]) => doc._publishedId, write, ([, , field]) => field)
 
@@ -547,7 +548,9 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
   const now = revertSteps(steps, was)
   // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
   if (same(now, was)) return
-  edit(qc, doc, change.field, now, false)
+  // Refused (it would change a value this person may not change now): the step stays where it was.
+  const took = edit(qc, doc, change.field, now, false)
+  if (took === false) return void list!.push(change)
   ;(back ? e.redo : e.undo).push({...change, at: 0})
   return change.field
 }
@@ -680,6 +683,7 @@ export function forgetEdits() {
   canvasSnaps.clear()
   canvasProblems.clear()
   canvasOffline.clear()
+  canvasSlow.clear()
   setFooterOffline(false)
   listeners.forEach((l) => l())
 }
@@ -1085,7 +1089,7 @@ export function settleClash(qc: QueryClient, id: string, field: string, keep: 'm
   else settle(qc, id, field, 'theirs')
 }
 /** Keep mine sends mine over theirs: as gated as an edit by hand (lib/doc-lock.ts); refused, the card stays and the pane says why. */
-const keepMine = gated('keep-mine', ([, id]) => id, (qc: QueryClient, id: string, field: string) => settle(qc, id, field, 'mine'), ([, , field]) => field)
+const keepMine = gated('keep-mine', ([, id]) => id, (qc: QueryClient, id: string, field: string) => settle(qc, id, field, 'mine'), ([, , field]) => field, ([, id, field]) => ({value: docs.get(id)?.dirty.get(field)}))
 function settle(qc: QueryClient, id: string, field: string, keep: 'mine' | 'theirs') {
   const e = docs.get(id)
   const c = e?.clashes?.get(field)
@@ -1140,7 +1144,6 @@ export function setCanvasProblem(docId: string, key: string, message: string | n
 
 /** A canvas holding a batch until the network is back: the footer says offline, as for a field. */
 const canvasOffline = new Map<string, Set<string>>()
-const OFFLINE: Snap = {state: 'offline'}
 export function setCanvasOffline(docId: string, key: string, on: boolean) {
   const held = canvasOffline.get(docId) ?? new Set<string>()
   if (on === held.has(key)) return
@@ -1148,6 +1151,21 @@ export function setCanvasOffline(docId: string, key: string, on: boolean) {
   else held.delete(key)
   canvasOffline.set(docId, held)
   setFooterOffline(anyOffline())
+  listeners.forEach((l) => l())
+}
+
+/**
+ * A canvas batch on its way longer than STALL_MS (`stalled`), or the first one sent again
+ * after the network came back (`recovering`): the footer says so, as for a field; null when
+ * the batch is answered.
+ */
+const canvasSlow = new Map<string, Map<string, CanvasSlow>>()
+export function setCanvasStalled(docId: string, key: string, state: CanvasSlow | null) {
+  const held = canvasSlow.get(docId) ?? new Map<string, CanvasSlow>()
+  if ((held.get(key) ?? null) === state) return
+  if (state) held.set(key, state)
+  else held.delete(key)
+  canvasSlow.set(docId, held)
   listeners.forEach((l) => l())
 }
 
@@ -1159,8 +1177,8 @@ export function useSaveState(id: string): Snap {
     (l) => (listeners.add(l), () => listeners.delete(l)),
     () => {
       const own = docs.get(id)?.snap ?? SAVED
-      const canvas = canvasSnaps.get(id) ?? (canvasOffline.get(id)?.size ? OFFLINE : undefined)
-      return canvas && (own.state === 'saved' || own.state === 'saving') ? canvas : own
+      const canvas = canvasSnap(canvasSnaps.get(id), !!canvasOffline.get(id)?.size, canvasSlow.get(id)?.values() ?? [])
+      return footerSnap(own, canvas) as Snap
     },
     () => SAVED,
   )
@@ -1257,7 +1275,7 @@ export function restorePending(qc: QueryClient, doc: Doc, {pending, fields, keys
     // Its result already stands there (it landed; they edited on top): done, nothing to write.
     if (same(value, getPath(now, at))) return
     ;(entry(doc._publishedId, doc._type).noDmp ??= new Set()).add(at)
-    edit(qc, now, at, value)
+    return edit(qc, now, at, value)
   })
   const kept = keepRefused(doc._publishedId, keys, pending, [...refused, ...untold])
   const left = untold.length && kept ? {pending, fields: fields.filter(([f]) => untold.includes(f)), gone, keys: [kept], untold, ...(refused.length && {alsoKept: refused})} : null

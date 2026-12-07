@@ -2,10 +2,12 @@ import {useEffect, useId, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {deleteTask, tasksQuery, updateTask, type Task, type TaskState} from '../lib/tasks'
-import {boxSaves, boxShows, duplicateOf} from '../lib/task-activity'
+import {boxSaves, boxShows, duplicateOf, taskErrorText} from '../lib/task-activity'
+import {listState} from '../lib/task-list-state'
 import {showTasks, useActiveDocument, useTasksView, type TasksTab} from '../lib/tasks-ui'
 import {meQuery, useCanWrite} from '../lib/session'
-import {useLocale, useT} from '../lib/i18n'
+import {intlTag, useLocale, useT} from '../lib/i18n'
+import {dueFlag, localDay} from '../lib/dashboard'
 import {useLive} from '../lib/live'
 import {toast} from './Toasts'
 import {unsavedElsewhere} from '../lib/edits'
@@ -13,9 +15,10 @@ import {DialogBox, MenuPopover} from './FocusScopes'
 import {DateTimeInput} from './DateTimeInput'
 import {Add, CheckmarkCircle, ChevronDown, ChevronLeft, ChevronRight, Close, DocumentIcon, Ellipsis, UserIcon} from './icons'
 import {usePrimed} from '../lib/prime'
-import {AssigneeField, DATE_HINT, Header, TargetField, TargetTitle} from './TaskFields'
+import {AssigneeField, DATE_HINT, DescriptionBox, Header, TargetField, TargetTitle} from './TaskFields'
 import {CreateTask} from './TaskCreate'
 import {TaskActivity} from './TaskActivity'
+import {onTabListKey, tabStop} from '../lib/tablist'
 
 /**
  * J66, Sanity's Tasks sidebar: the navbar's Tasks button opens it on the Assigned /
@@ -71,12 +74,15 @@ function TaskList({tab}: {tab: TasksTab}) {
   const me = useQuery(meQuery).data?.email ?? null
   const active = useActiveDocument()
   const {canWrite, createReason} = useCanWrite()
-  const {data: tasks = [], isPending} = useQuery(tasksQuery)
+  const q = useQuery(tasksQuery)
+  const tasks = q.data ?? []
   // A draft is not a task yet: it is under the create form's Draft menu (TaskCreate.tsx).
   const shown = tasks.filter((x) => x.state !== 'draft').filter((x) => (tab === 'assigned' ? !!me && x.assignee === me : tab === 'subscribed' ? !!me && (x.subscribers ?? []).includes(me) : !!active && x.target?._ref === active.id))
   const open = shown.filter((x) => x.state !== 'done')
   const done = shown.filter((x) => x.state === 'done')
   const order = [...open, ...done].map((x) => x._id)
+  // A failed read is an error with Retry, never "no tasks" (F9; lib/task-list-state.ts).
+  const view = listState({isPending: q.isPending, isError: q.isError, shown: shown.length})
   const primed = usePrimed(shown.flatMap((x) => (x.target ? [{types: null, id: x.target._ref}] : [])))
   const [heading, text] = tab === 'document' && !active ? ['Open a document to see its task', 'Tasks on your active document will be shown here.'] : EMPTY[tab]
   return (
@@ -88,17 +94,19 @@ function TaskList({tab}: {tab: TasksTab}) {
           <Add /> {t('New task')}
         </button>
       </Header>
-      <div className="tasks-tabs" role="tablist" aria-label={t('Tasks')}>
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => showTasks({kind: 'list', tab: id})}>
+      <div className="tasks-tabs" role="tablist" aria-label={t('Tasks')} onKeyDown={onTabListKey}>
+        {TABS.map(([id, label], i) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tabStop(i, TABS.findIndex(([x]) => x === tab))} onClick={() => showTasks({kind: 'list', tab: id})}>
             {t(label)}
           </button>
         ))}
       </div>
       <div className="tasks-body">
-        {isPending ? (
+        {view === 'error' ? (
+          <TasksError retrying={q.isFetching} onRetry={() => void q.refetch()} />
+        ) : view === 'loading' ? (
           <p className="muted">{t('Loading…')}</p>
-        ) : shown.length === 0 ? (
+        ) : view === 'empty' ? (
           <div className="tasks-empty">
             <h3>{t(heading)}</h3>
             <p>{t(text)}</p>
@@ -139,6 +147,19 @@ function TaskList({tab}: {tab: TasksTab}) {
   )
 }
 
+/** The tasks could not be read: say so, with Retry, in place of the list or the empty state. */
+function TasksError({retrying, onRetry}: {retrying: boolean; onRetry: () => void}) {
+  const t = useT()
+  return (
+    <p className="tasks-error" role="alert">
+      {t('Could not load tasks.')}{' '}
+      <button type="button" className="btn" disabled={retrying} onClick={onRetry}>
+        {t('Retry')}
+      </button>
+    </p>
+  )
+}
+
 /** Sanity's status toggle: an empty circle while open, a check when done; in a list row, its checkbox. */
 function StatusToggle({task, box = false}: {task: Task; box?: boolean}) {
   const t = useT()
@@ -154,7 +175,7 @@ function StatusToggle({task, box = false}: {task: Task; box?: boolean}) {
       toast({
         tone: 'critical',
         title: t('Could not save the task'),
-        description: (e as Error).message,
+        description: taskErrorText(e, t),
       })
     }
     void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
@@ -180,6 +201,11 @@ function StatusToggle({task, box = false}: {task: Task; box?: boolean}) {
 function TaskRow({task, list, primed}: {task: Task; list: string[]; primed: (id: string) => boolean}) {
   const t = useT()
   const locale = useLocale()
+  // The deadline as Sanity's due badge: overdue or due today in the critical tone (never once
+  // done), the full date in its tooltip.
+  const due = task.dueAt ? new Date(`${task.dueAt}T00:00:00`) : null
+  const flag = dueFlag(task, localDay())
+  const long = due ? due.toLocaleDateString(intlTag(locale), {dateStyle: 'full'}) : ''
   return (
     <li className="task-row" data-done={task.state === 'done' || undefined}>
       <StatusToggle task={task} box />
@@ -194,7 +220,11 @@ function TaskRow({task, list, primed}: {task: Task; list: string[]; primed: (id:
               <TargetTitle id={task.target._ref} primed={primed(task.target._ref)} />
             </span>
           )}
-          {task.dueAt && <span>{new Date(`${task.dueAt}T00:00:00`).toLocaleDateString(locale === 'nb-NO' ? 'nb-NO' : 'en-US', {month: 'short', day: 'numeric'})}</span>}
+          {due && (
+            <span className="task-due" data-due={flag} data-tip={flag === 'overdue' ? t('Overdue: {date}', {date: long}) : t('Due {date}', {date: long})}>
+              {due.toLocaleDateString(intlTag(locale), {month: 'short', day: 'numeric'})}
+            </span>
+          )}
         </span>
       </div>
       {task.assignee ? (
@@ -216,8 +246,9 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
   const qc = useQueryClient()
   const ids = useId()
   const {canWrite} = useCanWrite()
-  const {data: tasks, isPending} = useQuery(tasksQuery)
-  const task = tasks?.find((x) => x._id === id)
+  const q = useQuery(tasksQuery)
+  const task = q.data?.find((x) => x._id === id)
+  const view = listState({isPending: q.isPending, isError: q.isError, shown: task ? 1 : 0})
   // Shown and then gone: someone deleted it while it was open here.
   const seen = useRef<string>(undefined)
   if (task) seen.current = id
@@ -259,7 +290,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
       toast({
         tone: 'critical',
         title: t('Could not save the task'),
-        description: (e as Error).message,
+        description: taskErrorText(e, t),
       })
     }
     void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
@@ -296,7 +327,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
       await deleteTask({data: {id}})
       showTasks({kind: 'list', tab: 'assigned'})
     } catch (e) {
-      toast({tone: 'critical', title: t('Could not save the task'), description: (e as Error).message})
+      toast({tone: 'critical', title: t('Could not save the task'), description: taskErrorText(e, t)})
     }
     void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
   }
@@ -335,7 +366,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
           {menu && task && (
             <MenuPopover className="popover menu" onClose={() => setMenu(false)}>
               {/* The copy opens in the create form, kept as a draft until "Create Task" (TaskCreate.tsx). */}
-              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} onClick={() => (setMenu(false), showTasks({kind: 'create', target: null, from: duplicateOf({...task, title: title.trim() || task.title, description})}))}>
+              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite} onClick={() => (setMenu(false), showTasks({kind: 'create', target: null, from: duplicateOf({...task, title: title.trim() || task.title, description}, t)}))}>
                 {t('Duplicate task')}
               </button>
               <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), copyLink())}>
@@ -349,9 +380,9 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
         </div>
       </Header>
       <div className="tasks-body task-form">
-        {isPending && <p className="muted">{t('Loading…')}</p>}
-        {!isPending &&
-          !task &&
+        {view === 'loading' && <p className="muted">{t('Loading…')}</p>}
+        {view === 'error' && <TasksError retrying={q.isFetching} onRetry={() => void q.refetch()} />}
+        {view === 'empty' &&
           (seen.current === id ? (
             <div className="task-gone" role="status">
               <p>{t('This task has been deleted')}</p>
@@ -377,15 +408,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
                   onBlur={() => void saveBoxes()}
                 />
               </div>
-              <textarea
-                className="input task-description"
-                rows={6}
-                placeholder={t('Add description')}
-                aria-label={t('Add description')}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                onBlur={() => void saveBoxes()}
-              />
+              <DescriptionBox rows={6} value={description} onChange={setDescription} onBlur={() => void saveBoxes()} />
               <label className="task-label">{t('Target')}</label>
               <TargetField target={task.target ? {id: task.target._ref, type: task.targetType ?? ''} : null} onChange={(next) => void save({target: next})} open />
               <label className="task-label" htmlFor={`${ids}-assignee`}>

@@ -73,9 +73,16 @@ export const placesQuery = queryOptions({queryKey: ['scope-places'], queryFn: as
 // as many of them, from the left, as the target has too: each list's type in its schema,
 // each document there (draft or published). The rest close; none kept, the root.
 const SLUG = /^[a-z0-9][a-z0-9_-]*$/
+// Each doc pane costs one Barkpark read, one after another, on this editor's token: the
+// check reads at most this many (more than the desk ever opens). The rest close.
+const MAX_PANES = 12
 const fetchKept = createServerFn({method: 'GET'})
   .validator((d: {at: Scope; panes: {type: string; id?: string}[]}) => {
-    if (![d.at.workspace, d.at.project, d.at.dataset].every((x) => SLUG.test(x))) throw new Error('not a scope')
+    if (![d?.at?.workspace, d?.at?.project, d?.at?.dataset].every((x) => typeof x === 'string' && SLUG.test(x))) throw new Error('not a scope')
+    if (!Array.isArray(d.panes) || d.panes.length > MAX_PANES) throw new Error('not a pane list')
+    for (const p of d.panes) {
+      if (typeof p?.type !== 'string' || (p.id !== undefined && typeof p.id !== 'string')) throw new Error('not a pane list')
+    }
     return d
   })
   .handler(async ({data: {at, panes}}) => {
@@ -114,7 +121,7 @@ export async function switchedPath(to: Scope, here: {pathname: string; search: s
   const panes = parsePanes(decoded)
   // A desk menu has no type to look for: the panes stop before it.
   const asked: {type: string; id?: string}[] = []
-  for (const p of panes.slice(1)) {
+  for (const p of panes.slice(1, 1 + MAX_PANES)) {
     if (p.kind === 'list') asked.push({type: p.type})
     else if (p.kind === 'doc') asked.push({type: p.type, id: p.id})
     else break

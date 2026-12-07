@@ -50,11 +50,18 @@ test('@local J65: the studio config adds a tool, an input, an action, a badge an
   await excerpt.pressSequentially('!')
   await expect(page.getByText(`${length + 1} characters`)).toBeVisible()
 
-  // The action edits the draft like a field would; the badge follows it.
+  // The action edits the draft like a field would; the badge follows it. Unmarking asks first.
   const badge = page.locator('.doc-footer').getByText('Featured', {exact: true})
+  const confirm = page.getByRole('dialog', {name: 'Unmark featured'})
   await expect(badge).toBeVisible()
   await t.docMenu(page).click()
   await page.getByRole('menuitem', {name: 'Unmark featured'}).click()
+  await confirm.getByRole('button', {name: 'Cancel'}).click()
+  await expect(confirm).toBeHidden()
+  await expect(badge).toBeVisible()
+  await t.docMenu(page).click()
+  await page.getByRole('menuitem', {name: 'Unmark featured'}).click()
+  await confirm.getByRole('button', {name: 'Confirm'}).click()
   await expect(badge).toBeHidden()
   await t.docMenu(page).click()
   await expect(page.getByRole('menuitem', {name: 'Mark featured'})).toBeVisible()
@@ -78,4 +85,17 @@ test('@local J65: the studio config adds a tool, an input, an action, a badge an
   await expect(tool).toHaveAttribute('aria-current', 'page')
   // Two counts per type on a busy shared token: give the table time to come.
   await expect(page.getByRole('row', {name: /^post \d+ \d+$/})).toBeVisible({timeout: 15_000})
+
+  // A tool that throws keeps to its own card: the navbar stays, and Retry brings the tool back.
+  const structure = page.getByRole('navigation').getByRole('link', {name: 'Structure', exact: true})
+  await page.evaluate(() => ((window as {__crashTool?: string}).__crashTool = 'stats'))
+  await structure.click()
+  await tool.click()
+  const card = page.locator('[data-tool-crashed="stats"]')
+  await expect(card.getByRole('heading', {name: 'The Stats tool crashed'})).toBeVisible()
+  await expect(tool).toHaveAttribute('aria-current', 'page')
+  await expect(structure).toBeVisible()
+  await page.evaluate(() => delete (window as {__crashTool?: string}).__crashTool)
+  await card.getByRole('button', {name: 'Retry'}).click()
+  await expect(page.getByRole('heading', {name: 'Stats', exact: true})).toBeVisible()
 })

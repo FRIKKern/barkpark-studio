@@ -119,3 +119,8 @@ test('a date-time "is not" is "not on that day" (barkpark nbetween)', () => {
   assert.equal(new Date(to!).getTime() - new Date(from!).getTime(), 24 * 3600_000 - 1)
   assert.equal(new Date(from!).getTime(), new Date('2026-10-01T00:00').getTime())
 })
+
+test('a select filter titles its options as the form does', () => {
+  const s: Schema = {name: 'doc', title: 'Doc', fields: [{name: 'state', title: 'State', type: 'select', options: ['draft', {value: 'x', label: 'Ex'}]}]}
+  assert.deepEqual(allFields([s]).find((x) => x.path === 'state')?.options, [{value: 'draft', title: 'Draft'}, {value: 'x', title: 'Ex'}])
+})

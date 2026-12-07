@@ -10,12 +10,14 @@ import {fixedList, offers} from './fixed-documents'
 import {paneRetry} from './connection'
 import {collate, translate, type T} from './i18n'
 import {deskFilterParams, normalizeDesk, orGroupRefused, type DeskFilter, type DeskNode} from './desk'
-import {listSearch} from './list-search'
+import {listSearch, listSearchPath} from './list-search'
 import type {Sort} from './list-prefs'
 import {pathsOf, type PreviewMediaSpec, type PreviewText} from './preview'
+import {previewTitle} from './doc-preview'
 import {readDocOf} from './refs'
 import {METADATA_TYPE, translatedFields, type TranslationConfig} from './translation-group'
 import {excluded, memberPreviewRefs, parseTextQuery, refBoost, textScore, tieLength} from './text-search'
+import {compareBy, parseOrder, valueCompare} from './search-order'
 import {groqKeepPath, isGroqFilter, referencingPath, refFilterParams, type RefFilter} from './ref-filter'
 import {draftsPaths, parseIncoming, relatedPath, shadowable, unshadowed, type IncomingDecl, type Related} from './incoming-refs'
 
@@ -77,8 +79,8 @@ export type Field = {
   /** Barkpark's (and Sanity's) `hidden: true`: never in the form, its value kept (a manual order's orderRank). */
   hidden?: boolean
   readOnly?: boolean | Condition
-  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}}]. */
-  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}}[]
+  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}, readOnly, hidden}]. readOnly locks every field in it; hidden: true draws none of it. */
+  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}; readOnly?: boolean | Condition; hidden?: boolean}[]
   /** The fieldset (of its object) this field shows in. */
   fieldset?: string
   /** reference: Sanity's weak reference: a pick stores `{_ref, _weak: true}` (lib/refs.ts pickedRef). */
@@ -86,7 +88,8 @@ export type Field = {
   /** Sanity's deprecated: {reason}: a badge and the reason by the field; as a member or block type, disabled in insert menus (lib/deprecated.ts). */
   deprecated?: {reason: string}
 }
-export type Group = {name: string; title?: string; default?: boolean}
+/** Sanity's field group; `hidden: true`: no tab, its fields only under All fields. */
+export type Group = {name: string; title?: string; default?: boolean; hidden?: boolean}
 /** J55: a type's own sort, Sanity's `orderings` (Barkpark: the schema's `desk.orderings`). */
 export type Ordering = {name: string; title: string; by: {field: string; direction: 'asc' | 'desc'}[]}
 /** A row's preview: title and media name fields; the subtitle may be prepared (J56, lib/preview.ts). */
@@ -230,11 +233,23 @@ export const relatedQuery = (view: Related, id: string, published = false) =>
 
 /** List search over the whole type, not just the rows loaded (J41): Barkpark's full-text search. */
 const fetchListSearch = createServerFn({method: 'GET'})
-  .validator((d: {type: string; q: string}) => d)
+  .validator((d: {type: string; q: string; filter?: DeskFilter; published?: boolean}) => d)
   .handler(async ({data}) => {
-    const search = (q: string, limit: number) =>
-      bpJson<{documents: Doc[]; count: number}>(`/v1/data/search/${dataset()}?q=${encodeURIComponent(q)}&type=${encodeURIComponent(data.type)}&limit=${limit}&perspective=drafts`)
-    const documents = await listSearch(data.q, LIST_PAGE, search)
+    // The Published perspective searches published documents, as its list shows them.
+    const perspective = data.published ? 'published' : 'drafts'
+    const search = (q: string, limit: number, offset = 0) => bpJson<{documents: Doc[]; count: number}>(listSearchPath(dataset(), data.type, q, limit, perspective, offset))
+    // A filtered list keeps only the hits its filter holds: one read of those ids under the filter, as global search does.
+    const keep = async (docs: Doc[]) => {
+      const ids = [...new Set(docs.flatMap((d) => [d._id, d._publishedId]))]
+      if (!ids.length) return docs
+      const r = await bpJson<{result: {documents: Doc[]}}>(
+        `/v1/data/query/${dataset()}/${encodeURIComponent(data.type)}?perspective=${perspective}&limit=${ids.length}&filter[_id][in]=${ids.map(encodeURIComponent).join(',')}${filterParams(data.filter)}`,
+      )
+      const held = new Set(r.result.documents.map((d) => d._publishedId))
+      return docs.filter((d) => held.has(d._publishedId))
+    }
+    const documents = await listSearch(data.q, LIST_PAGE, search, data.filter && Object.keys(data.filter).length ? keep : undefined)
+    if (data.published) return documents.map((d) => ({...d, _hasPublished: true, _publishedAt: d._updatedAt})) as unknown as Json
     return (await withHasPublished(data.type, documents)) as unknown as Json
   })
 
@@ -424,13 +439,15 @@ const fetchTextSearch = createServerFn({method: 'GET'})
     const extra = viaRefs.filter((d) => !kept.flat().includes(d._id))
     if (extra.length) kept.push(extra.flatMap((d) => [d._id, d._publishedId]))
     const keep = new Set(kept.flat())
-    const [key, dir] = data.order.split(':') as [string, string]
-    const lengths = new Map(hits.map((d) => [d._id, key === '_score' ? tieLength(d, q, schemaOf(d)) : 0]))
+    // A type's own ordering may hold several keys ('a:asc,b:desc', lib/search-order).
+    const keys = parseOrder(data.order)
+    const byOrder = compareBy(keys, cmp)
+    const lengths = new Map(hits.map((d) => [d._id, keys[0]?.field === '_score' ? tieLength(d, q, schemaOf(d)) : 0]))
     hits = hits
       .filter((d) => keep.has(d._id))
       // Equal scores: the shorter doc first (Sanity's BM25, lib/text-search), then the dataset's
       // order, oldest first.
-      .sort((a, b) => (dir === 'desc' ? -1 : 1) * cmp(a[key], b[key]) || lengths.get(a._id)! - lengths.get(b._id)! || cmp(a._createdAt, b._createdAt) || cmp(a._id, b._id))
+      .sort((a, b) => byOrder(a, b) || lengths.get(a._id)! - lengths.get(b._id)! || cmp(a._createdAt, b._createdAt) || cmp(a._id, b._id))
     return hits.slice(0, data.limit) as unknown as Json
   })
 /**
@@ -486,7 +503,7 @@ async function previewRefHits(raw: string, q: ReturnType<typeof parseTextQuery>,
   return {docs: hits.flat(), refIds}
 }
 const REF_IDS_MAX = 50
-const cmp = (a: unknown, b: unknown) => (typeof a === 'number' && typeof b === 'number' ? a - b : collate(String(a ?? ''), String(b ?? '')))
+const cmp = valueCompare(collate)
 
 export const textSearchQuery = (q: string, asked: {type: string; filter: RefFilter}[], order: string, limit: number) =>
   queryOptions({
@@ -624,15 +641,17 @@ export const publishedListQuery = (type: string, order: ListOrder = 'updated', l
     },
   })
 
-export const listSearchQuery = (type: string, q: string) =>
+export const listSearchQuery = (type: string, q: string, filter?: DeskFilter, published = false) =>
   queryOptions({
-    queryKey: ['list-search', type, q],
+    queryKey: [published ? 'list-search-published' : 'list-search', type, q, ...(filter ? [filter] : [])],
     staleTime: 10_000,
     queryFn: async ({client}) => {
-      const docs = (await fetchListSearch({data: {type, q}})) as unknown as Doc[]
+      const docs = (await fetchListSearch({data: {type, q, filter, published}})) as unknown as Doc[]
       // Results beyond the loaded list also hold complete documents. Opening
       // one should reuse it, without overwriting a newer local cached edit.
-      for (const d of docs) if (!client.getQueryData(['doc', d._publishedId])) client.setQueryData(['doc', d._publishedId], d)
+      // A published result is the published version, as the Published list holds it.
+      if (published) for (const d of docs) client.setQueryData(['doc-published', d._publishedId], d)
+      else for (const d of docs) if (!client.getQueryData(['doc', d._publishedId])) client.setQueryData(['doc', d._publishedId], d)
       return docs
     },
   })
@@ -718,18 +737,7 @@ export function referringTypes(schemas: Schema[], type: string): string[] {
   return schemas.filter((s) => points(s.fields)).map((s) => s.name)
 }
 
-/**
- * Preview title per Sanity's rules: list_preview.title, else title/name. Without one,
- * the placeholder: 'Untitled', or with `t` in the editor's language (anything shown
- * or announced passes it; sorting and matching don't).
- */
-export function previewTitle(doc: Doc | null | undefined, schema?: Schema, t?: T): string {
-  const none = t ? t('Untitled') : 'Untitled'
-  if (!doc) return none
-  const key = schema?.listPreview?.title
-  const v = (key && doc[key]) ?? doc.title ?? doc.name
-  return typeof v === 'string' && v ? v : none
-}
+export {previewTitle}
 
 export type {QueryClient}
 
@@ -738,8 +746,8 @@ export type {QueryClient}
  * edit saves a draft); anything else untitled, a draft too, is "Untitled". `t`: the
  * render's translate (English when not given).
  */
-export const docTitle = (doc: Doc, schema: Schema, t: T = (en, vars) => translate('en', en, vars)) => {
-  const title = previewTitle(doc, schema)
+export const docTitle = (doc: Doc, schema: Schema, t: T = (en, vars) => translate('en', en, vars), deref?: (id: string) => unknown) => {
+  const title = previewTitle(doc, schema, undefined, deref)
   if (title !== 'Untitled') return title
   // A singleton without a title field is named by its type, as Sanity's fixed
   // preview titles do ("Forside", "Nettstedsinnstillinger").

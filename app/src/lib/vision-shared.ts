@@ -62,7 +62,13 @@ export const updateSharedQuery = createServerFn({method: 'POST'})
   .validator((d: {key: string; set: Change}) => d)
   .handler(async ({data}) => {
     await own(data.key)
-    const set = Object.fromEntries(CHANGEABLE.filter((k) => typeof data.set[k] === 'string').map((k) => [k, k === 'title' ? data.set[k]!.trim() : data.set[k]]))
+    // A title that trims to nothing keeps the old one, as renameQuery does for personal ones.
+    const set = Object.fromEntries(
+      CHANGEABLE.filter((k) => typeof data.set[k] === 'string')
+        .map((k) => [k, k === 'title' ? data.set[k]!.trim() : data.set[k]] as const)
+        .filter(([k, v]) => k !== 'title' || v !== ''),
+    )
+    if (Object.keys(set).length === 0) return {ok: true}
     await write([{patch: {id: data.key, type: SHARED_TYPE, set}}, {publish: {id: data.key, type: SHARED_TYPE}}])
     return {ok: true}
   })

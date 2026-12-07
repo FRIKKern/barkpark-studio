@@ -3,7 +3,7 @@ import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
 import {readSchemas} from '../server/schemas'
 import type {Doc} from './data'
-import {docRows, draftsToCheck, LIMIT_MAX, orderExpr, upcoming, type PublishedTimes, type RawDoc, type RowsKind} from './dashboard'
+import {docRows, draftsToCheck, LIMIT_MAX, orderExpr, queryDocs, upcoming, type PublishedTimes, type RawDoc, type RowsKind} from './dashboard'
 import {readPage, type Schedule} from './schedule-read'
 import {tasksQuery} from './tasks'
 import {groqPath} from './vision-groq'
@@ -41,13 +41,19 @@ async function publishedTimes(ids: string[]): Promise<PublishedTimes> {
 }
 
 const fetchRows = createServerFn({method: 'GET'})
-  .validator((d: {only: 'drafts' | 'all'; types: string[] | null; order: string; limit: number}) => d)
+  .validator((d: RowsKind) => d)
   .handler(async ({data}) => {
     // The desk's own document types only: never the studio's records (tasks, comments), whatever the page asks.
     const known = (await readSchemas()).filter((s) => s.kind !== 'object').map((s) => s.name)
     const types = data.types ? data.types.filter((t) => known.includes(t)) : known
     if (!types.length) return [] as Json
     const limit = Math.max(1, Math.min(LIMIT_MAX, Math.floor(data.limit) || 1))
+    if (typeof data.query === 'string' && data.query.trim()) {
+      // A list of its own GROQ query: its rows in its order, drafts merged as every list's.
+      const params = data.params && typeof data.params === 'object' && !Array.isArray(data.params) ? data.params : {}
+      const raw = queryDocs(await groq<unknown>(data.query, params), types)
+      return docRows(raw, await publishedTimes(draftsToCheck(raw)), limit) as unknown as Json
+    }
     const order = orderExpr(data.order)
     // Both versions of a document may be in the window: twice the rows, as Sanity's widget asks.
     // Last created, three times: a draft sorts by when its editing began (lib/dashboard.ts
@@ -62,7 +68,7 @@ const fetchRows = createServerFn({method: 'GET'})
 /** A widget's document rows. The key starts ['dashboard', 'rows']: the page's frame listener finds every one. */
 export const rowsQuery = (kind: RowsKind) =>
   queryOptions({
-    queryKey: ['dashboard', 'rows', kind.only, kind.types, kind.order, kind.limit],
+    queryKey: ['dashboard', 'rows', kind.only, kind.types, kind.order, kind.limit, kind.query ?? null, kind.params ?? null],
     staleTime: 30_000,
     refetchOnWindowFocus: true,
     retry: false,

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unknownFields, unsupportedAsset} from './broken.ts'
+import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unknownFields, unknownObjectFields, unsupportedAsset} from './broken.ts'
 import type {Field, Schema} from './data.ts'
 
 const f = (type: string): Field => ({name: 'x', type})
@@ -42,6 +42,19 @@ test('rich text blocks', () => {
 test('unknown fields skip system and server keys', () => {
   const s = {name: 'post', title: 'Post', fields: [{name: 'title', type: 'string'}]} as Schema
   assert.deepEqual(unknownFields(s, {_id: 'p', title: 't', oldField: 1, blocks: [], gone: null}), ['oldField'])
+})
+
+test('unknown keys inside an object: Sanity export keys its schema lacks', () => {
+  const seo: Field[] = [{name: 'metaTitle', type: 'string'}, {name: 'metaDescription', type: 'text'}]
+  assert.deepEqual(unknownObjectFields(seo, {_type: 'seo', metaTitle: 'T', ogImage: {asset: {}}, keywords: ['a']}), ['ogImage', 'keywords'])
+  // System keys, cleared values and known fields are no finding.
+  assert.deepEqual(unknownObjectFields(seo, {_key: 'k1', _type: 'seo', metaTitle: 'T', gone: null, unset: undefined}), [])
+  // Not an object: nothing to show.
+  for (const v of [undefined, null, 'text', 3, ['a']]) assert.deepEqual(unknownObjectFields(seo, v), [])
+  // An object declaring no fields (an item of a type no member names) keeps its keys as they are.
+  assert.deepEqual(unknownObjectFields([], {legacy: 1}), [])
+  // Removing one leaves the rest: the list follows the value.
+  assert.deepEqual(unknownObjectFields(seo, {metaTitle: 'T', keywords: ['a']}), ['keywords'])
 })
 
 test('an asset this studio cannot show: Sanity export form, a foreign ref', () => {

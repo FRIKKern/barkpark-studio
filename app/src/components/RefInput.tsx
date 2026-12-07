@@ -41,6 +41,8 @@ type Props = {
   autoFocus?: boolean
   /** Sanity's `options.disableNew`: no Create beside the search. */
   disableNew?: boolean
+  /** A read-only field (its condition, a role): the search, Show all and Create are shut. */
+  readOnly?: boolean
 }
 
 /**
@@ -48,7 +50,7 @@ type Props = {
  * "…" menu (Clear / Replace / Open in new tab); empty or replacing, a combobox
  * that searches the referenced type. Keyboard: arrows move, Enter picks, Esc cancels.
  */
-export function RefInput({id, referencePath = id, types, filter, value: outer, stored, weak, invalid, onChange, linkFor, autoFocus, disableNew}: Props) {
+export function RefInput({id, referencePath = id, types, filter, value: outer, stored, weak, invalid, onChange, linkFor, autoFocus, disableNew, readOnly}: Props) {
   const parentId = useContext(DocIdContext)
   const creationKey = JSON.stringify([parentId, referencePath])
   // Show a pick at once; the cache (and so `outer`) catches up a tick later.
@@ -110,6 +112,7 @@ export function RefInput({id, referencePath = id, types, filter, value: outer, s
       types={types}
       filter={filter}
       disableNew={disableNew}
+      readOnly={readOnly}
       current={value}
       autoFocus={autoFocus || focusSearch.current}
       invalid={invalid}
@@ -194,6 +197,8 @@ type SearchProps = {
   onCancel?: () => void
   onCreate: (q: string, choice: Choice) => void
   disableNew?: boolean
+  /** Read-only: the search, Show all and Create are disabled, and nothing is offered. */
+  readOnly?: boolean
   /** The search filter's: its placeholder and name, and every result's type badge (Sanity's there, one type or many). */
   placeholder?: string
   label?: string
@@ -203,7 +208,7 @@ type SearchProps = {
 /** A typed search reads more than the 20 of the empty list, as Sanity's (it showed 35). */
 const REF_SEARCH_LIMIT = 50
 
-export function RefSearch({id, types, filter, current, autoFocus, invalid, onPick, onCancel, onCreate, disableNew, placeholder, label, typeBadge}: SearchProps) {
+export function RefSearch({id, types, filter, current, autoFocus, invalid, onPick, onCancel, onCreate, disableNew, readOnly, placeholder, label, typeBadge}: SearchProps) {
   const t = useT()
   const {data: schemas = []} = useQuery(schemasQuery)
   const {data: currentDoc} = useQuery({...docQuery(types, current ?? ''), enabled: !!current})
@@ -226,7 +231,7 @@ export function RefSearch({id, types, filter, current, autoFocus, invalid, onPic
   const found = useQuery({...textSearchQuery(query, types.map((type) => ({type, filter: filter ?? {}})), '_score:desc', REF_SEARCH_LIMIT), enabled: open && !!query, placeholderData: keepPreviousData})
   const search = query ? found : recent
   // J18: each type's ways to start it (its templates too).
-  const creatable = disableNew ? [] : types.filter((t) => !isSingleton(schemas, t) && !isFixed(schemas, t)).flatMap((t) => choicesFor(schemas, t))
+  const creatable = disableNew || readOnly ? [] : types.filter((t) => !isSingleton(schemas, t) && !isFixed(schemas, t)).flatMap((t) => choicesFor(schemas, t))
   const waiting = q.trim() !== query || search.isPending || search.isPlaceholderData
   // Never let Enter select a result belonging to the previous search text.
   const results = useMemo(() => (waiting || search.isError ? [] : rankRefs(search.data ?? [], query, (d) => previewTitle(d, schemaOf(schemas, d._type)))), [waiting, search.isError, search.data, query, schemas])
@@ -260,8 +265,9 @@ export function RefSearch({id, types, filter, current, autoFocus, invalid, onPic
       <div className="combo">
         <input
           ref={inputRef}
-          autoFocus={autoFocus}
+          autoFocus={autoFocus && !readOnly}
           id={id}
+          disabled={readOnly}
           className="input"
           data-invalid={invalid || undefined}
           aria-invalid={invalid || undefined}
@@ -299,7 +305,7 @@ export function RefSearch({id, types, filter, current, autoFocus, invalid, onPic
         className="btn-square"
         aria-label={t('Show all')}
         tabIndex={-1}
-        disabled={open && results.length > 0} // Sanity's: off while its results show
+        disabled={readOnly || (open && results.length > 0)} // Sanity's: off while its results show, and read-only
         onClick={() => {
           setQ('')
           setActive(-1)

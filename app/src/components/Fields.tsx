@@ -1,20 +1,21 @@
-import {createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type RefObject} from 'react'
+import {createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactElement, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type RefObject} from 'react'
 import {MenuPopover} from './FocusScopes'
 import {descId, fieldAria, problemId} from '../lib/field-aria'
+import {booleanBox} from '../lib/boolean-box'
 import {anyDocQuery, refId, refTypesOf, type Doc, type Field} from '../lib/data'
-import {refFilterOf} from '../lib/ref-filter'
+import {configRefFilter, refFilterOf, type GroqRefFilter, type RefFilter} from '../lib/ref-filter'
 import {objectKinds} from '../lib/object-block'
 import {actions} from '../lib/array-options'
 import {maxItems, maxRefusal} from '../lib/array-max'
 import {useQueryClient} from '@tanstack/react-query'
 import {usePaneNavigate} from './PaneLink'
-import {alwaysHidden, alwaysReadOnly, dependsOnDoc, fieldState} from '../lib/conditions'
+import {alwaysHidden, alwaysReadOnly, dependsOnDoc, fieldState, fieldsetShows} from '../lib/conditions'
 import {SCHEMAS_NOT_LOADED} from '../lib/paste-locked'
 import {pasteFieldWith} from '../lib/paste-reads'
 import {setPath} from '../lib/paths'
 import {useCurrentUser} from '../lib/person-source'
 import {mapCaret} from '../lib/merge'
-import {textDiff} from '../lib/changes'
+import {inlineDiffAt, textDiff} from '../lib/changes'
 import {FieldClashCard} from './FieldClash'
 import {markedAt, worst, type Level, type Problem} from '../lib/validation'
 import {RefInput} from './RefInput'
@@ -24,9 +25,9 @@ import {toast} from './Toasts'
 import {BlockPresence, FieldPresence} from './Presence'
 import {FieldZone} from './FieldZone'
 import {DateTimeInput, type DateOptions} from './DateTimeInput'
-import {StringArrayInput, TagsInput} from './ArrayInputs'
+import {PrimitiveArrayInput, StringArrayInput, TagsInput} from './ArrayInputs'
 import {ObjectArrayInput} from './ObjectArrayInput'
-import {isObjectMembers, isReferenceMembers, membersOf, mergedReference} from '../lib/array-members'
+import {choiceOptions, isObjectMembers, isReferenceMembers, membersOf, mergedReference, primitiveEditor, toggleChoice, type Choice} from '../lib/array-members'
 import {RefArrayInput} from './RefArrayInput'
 import {ColorInput, LocalizedTextInput, ReadOnlyJson, SourceView} from './NativeInputs'
 import {CodelistInput} from './CodelistInput'
@@ -36,19 +37,22 @@ import {TableInput} from './TableInput'
 import {isTableField} from '../lib/table-input'
 import {FieldComments} from './Comments'
 import {useStaticCommentHighlights} from './InlineComments'
-import {InvalidValueCard, KeysAlert, RichTextCard, UnsupportedAssetCard} from './BrokenValues'
-import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unsupportedAsset} from '../lib/broken'
+import {InvalidValueCard, KeysAlert, RichTextCard, UnknownFields, UnsupportedAssetCard} from './BrokenValues'
+import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unknownObjectFields, unsupportedAsset} from '../lib/broken'
 import {isOneLine, isPortableTextField, type PtBlock} from '../lib/pt-value'
 import {FileInput, ImageInput, PortableDocEditor} from './DocEditors'
 import {BodyToolbar} from './BodyToolbar'
 import {PortableDocView} from './PortableDocView'
 import {keptFor} from '../lib/kept-words'
 import {slugify} from '../lib/slug'
+import {slugSource, slugWrite} from '../lib/slug-shape'
 import {decimalSeparator, formatNumber, parseNumber, typingNumber} from '../lib/number'
 import {modKey, useTip} from './Tip'
 import {intlTag, t as tBrowser, useLocale, useT} from '../lib/i18n'
-import {hasList, listOptions} from '../lib/list-options'
+import {hasList, listLayout, listOptions, type OptionIcon} from '../lib/list-options'
+import {DeskIcon} from './DeskIcon'
 import studio from '../studio.config'
+import {inputFor} from '../lib/plugins'
 
 // Field rendering for the document form: one component per Barkpark field type.
 // S4a: the editor's bundle loads with the first Portable Text field.
@@ -130,6 +134,8 @@ export const ParentContext = createContext<Record<string, unknown> | undefined>(
 import {DocIdContext, DocTypeContext} from './doc-ids'
 import {DeprecatedNote} from './DeprecatedNote'
 import {orUnset, withField} from '../lib/with-field'
+import {objectLayout} from '../lib/item-fields'
+import {textRows} from '../lib/text-rows'
 export {DocIdContext, DocTypeContext}
 /** J52: the field path the URL asks for (`path=`), so an array can open the item it sits in. */
 export const UrlPathContext = createContext<string | undefined>(undefined)
@@ -246,10 +252,9 @@ function useSteadyFocus(hidden: boolean) {
 /** An object (or an image): a fieldset, its title the legend. Collapsible ones fold, like Sanity's. */
 function ObjectField(props: FieldProps & {label: string; titleId: string; changed: boolean; review?: () => void}) {
   const {label, titleId, changed, review, ...field} = props
-  const options = (Array.isArray(field.field.options) ? {} : field.field.options ?? {}) as {collapsible?: boolean; collapsed?: boolean}
+  const {collapsible, collapsed} = objectLayout(field.field.options)
   const opened = useContext(OpenObjectsContext)
-  const collapsible = !!options.collapsible || !!options.collapsed
-  const open = !collapsible || (opened ? opened.isOpen(field.path, !options.collapsed) : !options.collapsed)
+  const open = !collapsible || (opened ? opened.isOpen(field.path, !collapsed) : !collapsed)
   return (
     <fieldset className="field object-field" data-collapsible={collapsible || undefined} data-open={collapsible ? open : undefined}>
       <FieldActions {...field} titleId={titleId} />
@@ -271,7 +276,8 @@ function ObjectField(props: FieldProps & {label: string; titleId: string; change
         <FieldPresenceHere path={field.path} />
       </legend>
       {field.field.description && <p className="field-desc">{field.field.description}</p>}
-      {open && <FieldInput {...field} />}
+      {/* J65: a config input for the object (post.seo) replaces its subfields; renderDefault draws them. */}
+      {open && <CustomOrDefault {...field} />}
     </fieldset>
   )
 }
@@ -279,31 +285,48 @@ function ObjectField(props: FieldProps & {label: string; titleId: string; change
 function FieldBody(props: FieldProps) {
   if (alwaysReadOnly(props.field)) props = {...props, readOnly: true}
   const changes = useContext(ChangesContext)
+  // A block's dialog writes no paths of its own (null here): its paths are not the document's.
+  const inForm = useContext(EditPathContext) !== null
   const label = props.field.title ?? props.field.name
   // The field's visible title: it describes the field's action and comment buttons (one per field, same names).
   const titleId = useId()
   const invalid = useProblems().some((p) => p.path === props.path && p.level === 'error') || undefined
   const box = useRef<HTMLDivElement>(null)
   useFieldAria(box, props.path, titleId, fieldAria(props.path, props.field, !!invalid))
-  // Sanity: a boolean is a switch with its label beside it, in a box.
-  if (props.field.type === 'boolean' && !invalidValue(props.field, props.value))
+  // Sanity's BooleanInput: a switch with its title and description beside it, in a box, the
+  // validation mark and presence on its right (lib/boolean-box.ts). A config input replaces the switch.
+  if (props.field.type === 'boolean' && !invalidValue(props.field, props.value)) {
+    const {description} = booleanBox(props.field, props.value)
     return (
-      <div className="field">
+      <div ref={box} className="field" data-invalid={invalid} data-readonly={props.readOnly || undefined}>
         <FieldActions {...props} titleId={titleId} />
         <FieldComments path={props.path} title={label} titleId={titleId} />
         {changes?.changed.has(props.path) && <ChangeBar onClick={changes.review} />}
         <label className="bool-box">
-          <FieldInput {...props} />
+          <CustomOrDefault {...props} />
           <span id={titleId}>{label}</span>
           <DeprecatedNote field={props.field} path={props.path} />
+          {description && <span className="bool-desc" id={descId(props.path)}>{description}</span>}
+          {/* A click on the mark or an avatar does not flip the switch. */}
+          <span className="bool-status" onClick={(e) => e.preventDefault()}>
+            <ProblemMark path={props.path} id={problemId(props.path)} />
+            <FieldPresenceHere path={props.path} />
+          </span>
         </label>
+        <FieldClashCard path={props.path} readOnly={!!props.readOnly} />
       </div>
     )
+  }
   // An object (or an image, with its own fields below it): a fieldset with its title as the legend.
   if (props.field.type === 'composite' || props.field.type === 'image' || props.field.type === 'geopoint')
     return (
       <ObjectField {...props} label={label} titleId={titleId} changed={!!changes?.changed.has(props.path)} review={changes?.review} />
     )
+  // J68: a text field at any depth (seo.metaTitle) shows its diff in place, while its top-level field is changed.
+  const diff =
+    changes?.inline && inForm && INLINE_DIFF_TYPES.has(props.field.type) && changes.changed.has(props.path.split(/[.[]/)[0]!)
+      ? inlineDiffAt(changes.published, props.path, props.value)
+      : null
   return (
     <div ref={box} className="field" data-invalid={invalid} data-readonly={props.readOnly || undefined}>
       <FieldActions {...props} titleId={titleId} />
@@ -326,8 +349,8 @@ function FieldBody(props: FieldProps) {
       <FieldZone field={props.field} path={props.path} value={props.value} />
       {props.field.description && <p className="field-desc" id={descId(props.path)}>{props.field.description}</p>}
       <FieldClashCard path={props.path} readOnly={!!props.readOnly} />
-      {changes?.inline && changes.changed.has(props.path) && INLINE_DIFF_TYPES.has(props.field.type) ? (
-        <InlineDiff before={changes.published?.[props.path]} after={props.value} multiline={props.field.type === 'text' || props.field.type === 'markdown'}>
+      {diff?.changed ? (
+        <InlineDiff before={diff.before} after={props.value} multiline={props.field.type === 'text' || props.field.type === 'markdown'}>
           <CustomOrDefault {...props} />
         </InlineDiff>
       ) : (
@@ -391,10 +414,29 @@ function InlineDiff({before, after, multiline, children}: {before: unknown; afte
   )
 }
 
-/** J65: the studio config's input for this `type.path` (it can render the default), else the default. */
+/**
+ * A reference's search filter: the studio config's for this field (`form.referenceFilters`,
+ * Sanity's filter callback, asked of the document as it is edited), else the schema's
+ * `options.filter`. Read as a string, so the field draws again only when the filter changes.
+ * `parent`: what the callback gets as such (an array of references passes the array).
+ */
+export function useRefFilter(options: unknown, path: string, value: unknown, parent?: unknown): RefFilter | undefined {
+  const type = useContext(DocTypeContext) ?? ''
+  const holder = useContext(ParentContext)
+  const filters = studio.form?.referenceFilters
+  const asked = useDocSelect((doc) => (filters && doc ? JSON.stringify(configRefFilter(filters, type, path, {document: doc, parent: parent ?? holder, value}) ?? null) : 'null'))
+  return useMemo(() => (JSON.parse(asked) as GroqRefFilter | null) ?? refFilterOf(options), [asked, options])
+}
+
+/** A reference field's search, its filter the config's (form.referenceFilters) on the document as it is, else the schema's. */
+function ReferenceInput({field, ...props}: Omit<ComponentProps<typeof RefInput>, 'types' | 'filter'> & {field: Field}) {
+  return <RefInput {...props} types={refTypesOf(field)} filter={useRefFilter(field.options, props.id, props.stored)} />
+}
+
+/** J65: the studio config's input for this field, array items included (it can render the default), else the default. */
 function CustomOrDefault(props: FieldProps) {
   const type = useContext(DocTypeContext)
-  const Custom = type ? studio.form?.inputs?.[`${type}.${props.path}`] : undefined
+  const Custom = type ? inputFor(studio.form?.inputs, type, props.path) : undefined
   if (!Custom) return <FieldInput {...props} />
   return <Custom field={props.field} path={props.path} value={props.value} onChange={props.onChange} readOnly={props.readOnly} renderDefault={() => <FieldInput {...props} />} />
 }
@@ -414,9 +456,10 @@ function ChangeBar({onClick}: {onClick: () => void}) {
  * J29: Cmd/Ctrl+C and V on a focused field that isn't text (an object, an image, a
  * switch, an array row) copy and paste it, as Sanity's form does. Each field (and
  * array row) registers its copy/paste on its element; the pane's keydown finds the
- * nearest one (see DocumentPane).
+ * nearest one (see DocumentPane). `path`: an array field's, so its rows find it; a row's
+ * paste passes `at`, where the copied items go in (lib/array-paste.ts).
  */
-export const fieldClipboard = new WeakMap<Element, {copy: () => void; paste?: () => void}>()
+export const fieldClipboard = new WeakMap<Element, {copy: () => void; paste?: (at?: number) => void; path?: string}>()
 
 function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldProps & {titleId: string}) {
   const t = useT()
@@ -428,12 +471,12 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
   const doc = {id: useContext(DocIdContext) ?? undefined, type: useContext(DocTypeContext) ?? undefined}
   const doCopy = () => void copy({kind: 'field', field: {name: field.name, sig: signature(field), value}}, doc)
   // What the system clipboard holds now: anything but a copied field is nothing to paste (Sanity's info toast).
-  const doPaste = async () => {
+  const doPaste = async (at?: number) => {
     const clip = await read()
     const item = clip?.kind === 'field' ? clip.field : undefined
     // Nothing copied, something else copied since, or an empty copy (kept by an older studio): nothing to paste.
     if (!item || isEmpty(item.value)) return toast({title: tBrowser('Nothing to paste')})
-    const pasted = transfer(item, field, value)
+    const pasted = transfer(item, field, value, at)
     if ('why' in pasted) return toast({tone: 'critical', title: tBrowser('Invalid clipboard item'), description: pasted.why})
     // Inside this object or its items, a field read-only, or hidden from this person but shown to another role, keeps its value (lib/paste-locked.ts).
     // A rich-text object is walked as its dialog shows it, with the dialog's schemas: waited for, never guessed.
@@ -456,7 +499,7 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
     wrap.current = el
     const host = el?.parentElement
     // Registered even with both taken away: Cmd/Ctrl+C or V then stops here, not at the field around it.
-    if (host) fieldClipboard.set(host, {copy: () => latest.current.allow.copy && latest.current.doCopy(), paste: () => latest.current.allow.paste && !latest.current.readOnly && latest.current.doPaste()})
+    if (host) fieldClipboard.set(host, {path, copy: () => latest.current.allow.copy && latest.current.doCopy(), paste: (at) => latest.current.allow.paste && !latest.current.readOnly && latest.current.doPaste(at)})
   }
   // Sanity's opens to the right of the button; with no room before the pane's edge (ours clips), above it.
   useLayoutEffect(() => {
@@ -557,9 +600,9 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       return <TextInput id={path} value={str} onChange={onChange} readOnly={readOnly} kind={field.type === 'string' ? undefined : field.type} />
     case 'slug':
       // Sanity-shaped data (an import) holds {current}; Barkpark a string.
-      return <SlugInput id={path} value={value && typeof value === 'object' ? String((value as {current?: unknown}).current ?? '') : str} onChange={onChange} source={(field.options as {source?: string})?.source} maxLength={(field.options as {maxLength?: number})?.maxLength} table={(field.options as {slugify?: unknown})?.slugify} readOnly={readOnly} />
+      return <SlugInput id={path} value={value && typeof value === 'object' ? String((value as {current?: unknown}).current ?? '') : str} stored={value} onChange={onChange} source={(field.options as {source?: string})?.source} maxLength={(field.options as {maxLength?: number})?.maxLength} table={(field.options as {slugify?: unknown})?.slugify} readOnly={readOnly} />
     case 'text':
-      return <TextInput id={path} value={str} onChange={onChange} rows={field.rows ?? 3} readOnly={readOnly} />
+      return <TextInput id={path} value={str} onChange={onChange} rows={textRows(field)} readOnly={readOnly} />
     case 'number':
     case 'float':
     case 'integer':
@@ -568,7 +611,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       return <NumberInput id={path} value={value as number | undefined} onChange={onChange} integer={field.type === 'integer'} />
     // Barkpark-native types (B04), after the LiveView Studio.
     case 'markdown':
-      return <TextInput id={path} value={str} onChange={onChange} rows={field.rows ?? 5} readOnly={readOnly} />
+      return <TextInput id={path} value={str} onChange={onChange} rows={textRows(field)} readOnly={readOnly} />
     case 'date':
       return <DateTimeInput id={path} value={str || undefined} onChange={onChange} readOnly={readOnly} dateOnly options={field.options as DateOptions | undefined} />
     case 'time':
@@ -576,7 +619,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
     case 'tags':
       return <TagsInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
     case 'color':
-      return <ColorInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
+      return <ColorInput id={path} value={value} onChange={onChange} readOnly={readOnly} colorList={(field.options as {colorList?: unknown} | undefined)?.colorList} />
     case 'source':
       return <SourceView id={path} value={value} />
     case 'json':
@@ -589,23 +632,24 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       return <DateTimeInput id={path} value={value as string | undefined} onChange={onChange} readOnly={readOnly} options={field.options as DateOptions | undefined} />
     case 'select':
       return <SelectInput id={path} field={field} value={value} onChange={onChange} />
-    case 'boolean':
+    case 'boolean': {
       // Sanity's `options.layout: 'checkbox'`: a checkbox instead of the switch.
-      // Not set yet: Sanity draws the checkbox indeterminate (a dash), not unchecked.
-      if ((field.options as {layout?: string} | undefined)?.layout === 'checkbox')
-        return <input id={path} type="checkbox" className="checkbox" checked={!!value} ref={(el) => void (el && (el.indeterminate = value === undefined || value === null))} onChange={(e) => onChange(e.target.checked)} />
+      // Not set yet: Sanity draws either indeterminate (a dash, the switch's thumb midway), not off.
+      const bool = booleanBox(field, value)
+      if (bool.layout === 'checkbox')
+        return <input id={path} type="checkbox" className="checkbox" checked={bool.checked} ref={(el) => void (el && (el.indeterminate = bool.indeterminate))} onChange={(e) => onChange(e.target.checked)} />
       return (
-        <span className="switch">
-          <input id={path} type="checkbox" role="switch" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+        <span className="switch" data-indeterminate={bool.indeterminate || undefined}>
+          <input id={path} type="checkbox" role="switch" checked={bool.checked} onChange={(e) => onChange(e.target.checked)} />
           <span />
         </span>
       )
+    }
     case 'reference':
       return (
-        <RefInput
+        <ReferenceInput
           id={path}
-          types={refTypesOf(field)}
-          filter={refFilterOf(field.options)}
+          field={field}
           disableNew={!!(field.options as {disableNew?: boolean} | undefined)?.disableNew}
           // A Sanity-shaped reference ({_ref}, as an import from Sanity holds it) reads as its id;
           // a pick keeps that shape and the field's strength (lib/refs.ts pickedRef).
@@ -630,15 +674,14 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       // Several reference members: one reference to all their types, drawn by RefArrayInput (task-3324220d080ea394).
       if (isReferenceMembers(members)) field = {...field, of: mergedReference(members)}
       if (field.of?.type === 'reference') return <RefArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} openRef={openRef} />
-      // Sanity: an array of strings with `options.list` is a set of checkboxes (a grid with layout 'grid').
-      const choices = !Array.isArray(field.options) && Array.isArray(field.options?.list) ? (field.options.list as (string | {value: string; title?: string})[]) : undefined
-      if (field.of?.type === 'string' && choices) return <CheckboxList id={path} choices={choices} grid={(!Array.isArray(field.options) && field.options?.layout === 'grid') || field.layout === 'grid'} value={items} onChange={onChange} readOnly={readOnly} />
-      if (field.of?.type === 'string' || field.of?.type === 'text')
-        return (field.options as {layout?: string} | undefined)?.layout === 'tags' ? (
-          <TagsInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
-        ) : (
-          <StringArrayInput id={path} value={value} onChange={onChange} readOnly={readOnly} options={field.options} max={maxItems(field.validation)} />
-        )
+      // Sanity's array of primitives (lib/array-members.ts primitiveEditor): a string or number list
+      // with `options.list` is a set of checkboxes (a grid with layout 'grid'); strings with layout
+      // 'tags' are chips; otherwise sortable rows, each the member type's own input.
+      const editor = primitiveEditor(field.of, field.options)
+      if (editor === 'checkboxes') return <CheckboxList id={path} choices={(field.options as {list: Choice[]}).list} grid={(field.options as {layout?: string}).layout === 'grid' || field.layout === 'grid'} value={items} onChange={onChange} readOnly={readOnly} />
+      if (editor === 'tags') return <TagsInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
+      if (editor === 'text') return <StringArrayInput id={path} value={value} onChange={onChange} readOnly={readOnly} options={field.options} max={maxItems(field.validation)} />
+      if (editor) return <PrimitiveArrayInput id={path} value={value} onChange={onChange} readOnly={readOnly} options={field.options} max={maxItems(field.validation)} input={editor} sig={signature(field)} />
       if (field.of?.type === 'composite' || field.of?.type === 'image') return <ObjectArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} openRef={openRef} />
       return (
         <div className="tags" id={path}>
@@ -658,6 +701,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       if (isTableField(field)) return <TableInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} />
       // Sanity's geopoint is an object of three numbers (no map without its plugin).
       const fields = field.type === 'geopoint' ? GEOPOINT.map((f) => ({...f, title: t(f.title!)})) : (field.fields ?? [])
+      const unknown = unknownObjectFields(fields, value)
       const sub = (f: Field) => (
         <FieldView
           key={f.name}
@@ -679,10 +723,12 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
         />
       )
       return (
-        <div className="fieldset" id={path}>
+        <div className="fieldset" id={path} style={inColumns(objectLayout(field.options).columns)}>
           <ParentContext.Provider value={(value as Record<string, unknown> | undefined) ?? {}}>
-            {inFieldsets(fields, field.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
+            {inFieldsets(fields, field.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set} fields={g.fields} base={`${path}.`} values={value as Record<string, unknown> | undefined}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
           </ParentContext.Provider>
+          {/* B14: keys the object holds that its schema lacks, each with Remove field (Sanity's card, at every depth). */}
+          {unknown.length > 0 && shut(<UnknownFields doc={value as Record<string, unknown>} names={unknown} onRemove={(name) => (editPath ? editPath(`${path}.${name}`, undefined) : onChange(orUnset(withField(value as Record<string, unknown>, name, undefined))))} />)}
         </div>
       )
     }
@@ -707,7 +753,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
  * tick later, and a controlled input re-rendered with that older value drops the
  * keystrokes typed in between. A new value from outside (remote edit) still wins.
  */
-export function TextInput({id, value, onChange, rows, readOnly, label, kind}: {id: string; value: string; onChange: (v: unknown) => void; rows?: number; readOnly?: boolean; label?: string; kind?: 'url' | 'email'}) {
+export function TextInput({id, value, onChange, rows, readOnly, label, kind, invalid}: {id: string; value: string; onChange: (v: unknown) => void; rows?: number; readOnly?: boolean; label?: string; kind?: 'url' | 'email'; /** An error on this input alone (a list's row); a field's own is set by its field (useFieldAria). */ invalid?: boolean}) {
   const [local, setLocal] = useState(value)
   const [seen, setSeen] = useState(value)
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null)
@@ -733,7 +779,7 @@ export function TextInput({id, value, onChange, rows, readOnly, label, kind}: {i
   ) : (
     // A phone's keyboard for the kind, as Sanity's UrlInput / EmailInput: "/" and ".com" for a url,
     // "@" for an email. An email stays type text: type=email has no caret API (the J06 caret above).
-    <input ref={ref} id={id} className="input" type={kind === 'url' ? 'url' : undefined} inputMode={kind} value={local} readOnly={readOnly} aria-label={label} onChange={(e) => change(e.target.value)} onKeyDown={keepPaneStill} />
+    <input ref={ref} id={id} className="input" type={kind === 'url' ? 'url' : undefined} inputMode={kind} value={local} readOnly={readOnly} aria-label={label} aria-invalid={invalid || undefined} onChange={(e) => change(e.target.value)} onKeyDown={keepPaneStill} />
   )
 }
 
@@ -753,23 +799,25 @@ function keepPaneStill(e: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElem
   if ((e.key === 'End' && atEnd) || (e.key === 'Home' && atStart)) e.preventDefault()
 }
 
-/** A slug: a text input plus Sanity's Generate, from the field named in options.source. */
+/** A slug: a text input plus Sanity's Generate, from options.source, a dotted path from the document root (`seo.title`). */
 // `maxLength`: Sanity's slug option, cutting a generated slug (its default is 200).
 // `table`: options.slugify, a built-in table's name ("nb", lib/slug.ts); Sanity's is a function.
-function SlugInput({id, value, onChange, source, maxLength = 200, table, readOnly}: {id: string; value: string; onChange: (v: unknown) => void; source?: string; maxLength?: number; table?: unknown; readOnly?: boolean}) {
+function SlugInput({id, value, stored, onChange, source, maxLength = 200, table, readOnly}: {id: string; value: string; stored: unknown; onChange: (v: unknown) => void; source?: string; maxLength?: number; table?: unknown; readOnly?: boolean}) {
   const t = useT()
-  const from = useDocSelect((doc) => (source && doc ? doc[source] : undefined))
+  const from = useDocSelect((doc) => slugSource(doc, source))
   const [, force] = useState(0)
+  // Typing and Generate keep the stored shape ({_type: 'slug', current} stays one).
+  const write = (text: unknown) => onChange(slugWrite(stored, String(text ?? '')))
   return (
     <div className="slug-row">
-      <TextInput id={id} value={value} onChange={onChange} readOnly={readOnly} />
+      <TextInput id={id} value={value} onChange={write} readOnly={readOnly} />
       {source && (
         <button
           type="button"
           className="btn-create btn-generate"
           // Sanity's stays enabled with an empty source; the click then does nothing.
           disabled={readOnly}
-          onClick={() => typeof from === 'string' && from && void slugify(from, maxLength, table).then((slug) => (onChange(slug), force((n) => n + 1)))}
+          onClick={() => typeof from === 'string' && from && void slugify(from, maxLength, table).then((slug) => (write(slug), force((n) => n + 1)))}
         >
           {t('Generate')}
         </button>
@@ -783,6 +831,9 @@ const GEOPOINT: Field[] = [
   {name: 'lng', title: 'Longitude', type: 'number'},
   {name: 'alt', title: 'Altitude', type: 'number'},
 ]
+
+/** A fieldset's or an object's fields in `columns` columns (Sanity's columns option); none below 2. */
+const inColumns = (columns?: number): CSSProperties | undefined => (columns && columns > 1 ? {display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: 20} : undefined)
 
 type FieldsetDef = NonNullable<Field['fieldsets']>[number]
 /** Sanity's fieldsets: fields that name one show together, in the order the first of them comes. */
@@ -798,12 +849,21 @@ export function inFieldsets(fields: Field[], fieldsets: Field['fieldsets'] = [])
   return out
 }
 
-/** One fieldset: its title (a fold when collapsible) and its fields, in `columns` columns. */
-export function Fieldset({path, fieldset, children}: {path: string; fieldset: FieldsetDef; children: ReactNode}) {
+/**
+ * One fieldset: its title (a fold when collapsible) and its fields, in `columns` columns.
+ * Gone while each of its fields is hidden (Sanity's): `base` + a field's name is its path, `values` the object it sits in.
+ */
+export function Fieldset({path, fieldset, fields, base = '', values, children}: {path: string; fieldset: FieldsetDef; fields: Field[]; base?: string; values?: Record<string, unknown>; children: ReactNode}) {
   const opened = useContext(OpenObjectsContext)
+  const parent = useContext(ParentContext)
+  const type = useContext(DocTypeContext) ?? ''
+  const user = useCurrentUser()
+  // The rule each FieldView asks (fieldState), so the box goes exactly when its last field does.
+  const shows = useDocSelect((doc) => !doc || fieldsetShows(fields, doc, (f) => fieldState(type, f, doc, user, studio.form?.conditions, {path: `${base}${f.name}`, value: values?.[f.name], parent}).hidden, fieldset))
   const {collapsible = false, collapsed = false, columns} = fieldset.options ?? {}
   const open = !(collapsible || collapsed) || (opened ? opened.isOpen(path, !collapsed) : !collapsed)
   const title = fieldset.title ?? fieldset.name
+  if (!shows) return null
   return (
     <fieldset className="field object-field fieldset-group" data-collapsible={collapsible || collapsed || undefined} data-open={collapsible || collapsed ? open : undefined}>
       <legend>
@@ -819,7 +879,7 @@ export function Fieldset({path, fieldset, children}: {path: string; fieldset: Fi
         )}
       </legend>
       {open && (
-        <div className="fieldset" style={columns && columns > 1 ? {display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: 20} : undefined}>
+        <div className="fieldset" style={inColumns(columns)}>
           {children}
         </div>
       )}
@@ -827,19 +887,20 @@ export function Fieldset({path, fieldset, children}: {path: string; fieldset: Fi
   )
 }
 
-/** An array of strings picked from a list: one checkbox each (Sanity's), in a row of three with layout 'grid'. */
-function CheckboxList({id, choices, grid, value, onChange, readOnly}: {id: string; choices: (string | {value: string; title?: string})[]; grid: boolean; value: unknown[]; onChange: (v: unknown) => void; readOnly?: boolean}) {
-  const opts = choices.map((c) => (typeof c === 'string' ? {value: c, title: c} : {value: c.value, title: c.title ?? c.value}))
+/** An array of strings or numbers picked from a list: one checkbox each (Sanity's), in a row of three with layout 'grid'. */
+function CheckboxList({id, choices, grid, value, onChange, readOnly}: {id: string; choices: Choice[]; grid: boolean; value: unknown[]; onChange: (v: unknown) => void; readOnly?: boolean}) {
+  const opts = choiceOptions(choices)
   const set = new Set(value.map(String))
-  const toggle = (v: string, on: boolean) => {
-    const next = opts.map((o) => o.value).filter((o) => (o === v ? on : set.has(o)))
+  // Values go out as the list holds them: a number list stores numbers (lib/array-members.ts).
+  const toggle = (v: string | number, on: boolean) => {
+    const next = toggleChoice(choices, value, v, on)
     onChange(next.length ? next : undefined)
   }
   return (
     <div className="checkbox-list" id={id} role="group" data-grid={grid || undefined}>
       {opts.map((o) => (
-        <label key={o.value} className="checkbox-item">
-          <input type="checkbox" className="checkbox" checked={set.has(o.value)} disabled={readOnly} onChange={(e) => toggle(o.value, e.target.checked)} />
+        <label key={String(o.value)} className="checkbox-item">
+          <input type="checkbox" className="checkbox" checked={set.has(String(o.value))} disabled={readOnly} onChange={(e) => toggle(o.value, e.target.checked)} />
           <span>{o.title}</span>
         </label>
       ))}
@@ -857,9 +918,10 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
   const t = useT()
   const options = listOptions(field)
   const badEntry = t("Not a value of this field's type: fix the schema")
-  if (field.layout === 'radio') {
+  // Radios for `layout: "radio"` (Barkpark's) or `options.layout: "radio"` (Sanity's).
+  const {radio, horizontal} = listLayout(field)
+  if (radio) {
     // Sanity stacks the options unless `options.direction` is "horizontal"; its reset button sits on the chosen row.
-    const horizontal = !Array.isArray(field.options) && field.options?.direction === 'horizontal'
     // A value outside the list checks no row, so its Clear sits under the list, where a horizontal one is.
     const known = options.some((o) => !o.bad && o.value === value)
     const clear = value !== undefined && (
@@ -874,6 +936,7 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
             <div key={String(o.value)} className="radio-row">
               <label className="radio">
                 <input type="radio" name={id} checked={!o.bad && value === o.value} disabled={o.bad} title={o.bad ? badEntry : undefined} onChange={() => onChange(o.value)} />
+                {o.icon && <OptionIconMark icon={o.icon} />}
                 <span>{o.title}</span>
               </label>
               {!horizontal && value === o.value && clear}
@@ -885,8 +948,11 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
     )
   }
   const index = options.findIndex((o) => !o.bad && o.value === value)
+  // A native option draws text only: the chosen entry's icon sits in the box, left of its title.
+  const icon = options[index]?.icon
   return (
-    <span className="select-box">
+    <span className="select-box" data-icon={icon ? '' : undefined}>
+      {icon && <OptionIconMark icon={icon} />}
       <select id={id} className="input" value={index} onChange={(e) => onChange(Number(e.target.value) < 0 ? undefined : options[Number(e.target.value)]!.value)}>
         <option value={-1} />
         {options.map((o, i) => (
@@ -900,8 +966,17 @@ function SelectInput({id, field, value, onChange}: {id: string; field: Field; va
   )
 }
 
+/** A list entry's icon (its `icon`, a desk icon name); a name the studio cannot draw shows nothing. */
+function OptionIconMark({icon}: {icon: OptionIcon}) {
+  return (
+    <span className="option-icon">
+      <DeskIcon name={icon.name} svg={icon.svg} />
+    </span>
+  )
+}
+
 /** Keeps what the user typed ("1.", "-") while the stored value stays a number. */
-function NumberInput({id, value, onChange, integer}: {id: string; value: number | undefined; onChange: (v: unknown) => void; integer?: boolean}) {
+export function NumberInput({id, value, onChange, integer, label, readOnly, invalid}: {id: string; value: number | undefined; onChange: (v: unknown) => void; integer?: boolean; label?: string; readOnly?: boolean; /** An error on this input alone (a list's row). */ invalid?: boolean}) {
   const [text, setText] = useState<string | null>(null)
   // The studio's language decides the decimal separator (lib/number.ts): "1,5" is 1.5 in nb;
   // in English "1,500" is not a number, so the field is unset and keeps what was typed.
@@ -933,7 +1008,9 @@ function NumberInput({id, value, onChange, integer}: {id: string; value: number 
       // The phone's number pad: digits only for integers.
       inputMode={integer ? 'numeric' : 'decimal'}
       value={shown}
-      aria-invalid={notNumber || undefined}
+      aria-label={label}
+      readOnly={readOnly}
+      aria-invalid={notNumber || invalid || undefined}
       onChange={(e) => {
         // Sanity's <input type="number"> takes no letters: a key that can't be part of a number
         // does nothing. Here it was kept on screen and the stored number went (unset), unsaid.
@@ -952,7 +1029,7 @@ function NumberInput({id, value, onChange, integer}: {id: string; value: number 
       // Sanity's is an <input type="number">: Up and Down step it by 1 (from 0 when empty),
       // keeping its decimals ("1.5" Up is 2.5, not 2.5000000000000004).
       onKeyDown={(e) => {
-        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        if (readOnly || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
         e.preventDefault()
         const now = text !== null && Number.isFinite(parse(text)) ? parse(text) : (value ?? 0)
         const places = (String(now).split('.')[1] ?? '').length

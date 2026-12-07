@@ -1,25 +1,61 @@
 import {useContext, useRef, useState, type KeyboardEvent} from 'react'
 import {EditPathContext} from './Fields'
 import {useT} from '../lib/i18n'
+import {normaliseHex, readHex, swatchesOf} from '../lib/color'
 
 // Barkpark field types Sanity doesn't have (B04), after Barkpark's LiveView Studio
 // (api components/field_inputs.ex): a colour picker that can be unset, read-only
 // views for JSON and source, and sane fallbacks so no value ever prints as
 // "[object Object]". Codelists and localized text get their full editors in B05/B06.
 
-/** Colour: native picker + hex + Clear; unset shows "No color" and a dimmed swatch (never a phantom #000000). */
-export function ColorInput({id, value, onChange, readOnly}: {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean}) {
+/**
+ * Colour: native picker + an editable hex box + Clear, and the schema's options.colorList as
+ * swatches (as Sanity's color input). The box commits on Enter or blur ('FF6347', '#fff'
+ * become '#rrggbb'); unreadable text stays, marked 'Not a hex colour'. Unset shows "No color"
+ * and a dimmed swatch (never a phantom #000000). Sanity's {hex, alpha} object (an import) is
+ * shown, read-only, rather than overwritten by a plain string.
+ */
+export function ColorInput({id, value, onChange, readOnly, colorList}: {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; colorList?: unknown}) {
   const t = useT()
-  const hex = typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : undefined
+  const hex = readHex(value)
+  const locked = readOnly || (!!value && typeof value === 'object')
+  const [text, setText] = useState<string | null>(null)
+  const [bad, setBad] = useState(false)
+  const set = (v: string | undefined) => v !== value && onChange(v)
+  const commit = () => {
+    if (text === null) return
+    const next = text.trim() ? normaliseHex(text) : undefined
+    if (next === null) return setBad(true)
+    set(next)
+    setText(null)
+    setBad(false)
+  }
+  const swatches = locked ? [] : swatchesOf(colorList)
   return (
     <div className="color-field">
-      <input id={id} type="color" className="swatch" data-unset={!hex || undefined} value={hex ?? '#000000'} disabled={readOnly} onChange={(e) => onChange(e.target.value)} />
-      <span className="mono">{hex ?? t('No color')}</span>
-      {hex && !readOnly && (
-        <button type="button" className="btn btn-sm" onClick={() => onChange(undefined)}>
+      <input id={id} type="color" className="swatch" data-unset={!hex || undefined} value={hex ?? '#000000'} disabled={locked} onChange={(e) => set(e.target.value)} />
+      <input
+        className="input mono"
+        style={{width: '11ch'}}
+        aria-label={t('Hex colour')}
+        placeholder={t('No color')}
+        spellCheck={false}
+        value={text ?? hex ?? ''}
+        readOnly={locked}
+        aria-invalid={bad || undefined}
+        onChange={(e) => (setText(e.target.value), setBad(false))}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), commit())}
+      />
+      {swatches.map((s) => (
+        <button key={s} type="button" className="swatch" aria-label={s} title={s} aria-pressed={s === hex} style={{width: 24, height: 24, background: s, outline: s === hex ? '2px solid currentColor' : undefined}} onClick={() => (set(s), setText(null), setBad(false))} />
+      ))}
+      {hex && !locked && (
+        <button type="button" className="btn btn-sm" onClick={() => (set(undefined), setText(null), setBad(false))}>
           {t('Clear')}
         </button>
       )}
+      {bad && <p className="field-error" role="alert">{t('Not a hex colour')}</p>}
     </div>
   )
 }

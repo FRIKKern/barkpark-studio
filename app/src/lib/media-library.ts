@@ -73,7 +73,7 @@ async function send(path: string, init: RequestInit) {
 
 const fetchCollections = createServerFn({method: 'GET'}).handler(async () => {
   const r = await read<{collections: {_id?: string; id?: string; title?: string; kind?: string}[]}>(`${base()}/collections?limit=100`)
-  return r.collections.map((c) => ({id: String(c.id ?? c._id), title: c.title || 'Untitled folder', kind: c.kind ?? 'folder'})) as unknown as Json
+  return r.collections.map((c) => ({id: String(c.id ?? c._id), title: c.title ?? '', kind: c.kind ?? 'folder'})) as unknown as Json
 })
 export const collectionsQuery = queryOptions({queryKey: ['media', 'collections'], queryFn: async () => (await fetchCollections()) as unknown as Collection[]})
 

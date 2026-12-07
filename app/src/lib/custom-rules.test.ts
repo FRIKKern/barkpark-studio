@@ -81,3 +81,16 @@ test('custom rules: the last async answers stay until the next run answers', () 
   assert.deepEqual(visibleProblems(startRun(answered, 'b', 'k3', [], true), 'b'), [])
   assert.deepEqual(visibleProblems(answered, 'b'), [])
 })
+
+// As Sanity's Rule.custom, a rule may answer {message, path} (path added to the rule's own, so a
+// document rule marks one field) or a list of messages; each one is a problem, none is dropped.
+test('custom rules: {message, path} and a list of answers are each a problem', async () => {
+  const rules: CustomRule[] = [
+    {validate: () => ({message: 'Need a title', path: ['title']})},
+    {path: 'x', validate: () => ['a', {message: 'b'}]},
+    {path: 'seo', validate: async () => [{message: 'Too long', path: ['metaTitle']}]},
+  ]
+  const {now, later} = runCustomRules(rules, doc, title)
+  assert.deepEqual(now.map((p) => [p.path, p.message]), [['title', 'Need a title'], ['x', 'a'], ['x', 'b']])
+  assert.deepEqual((await later)!.map((p) => [p.path, p.message]), [['seo.metaTitle', 'Too long']])
+})

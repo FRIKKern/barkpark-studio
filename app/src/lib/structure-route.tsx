@@ -4,7 +4,7 @@ import {Navbar} from '../components/Navbar'
 import {Structure} from '../components/Structure'
 import {LoadedAtContext} from './pane-clock'
 import {anyDocQuery, cachedDoc, deskQuery, docQuery, ensureAnyDocs, ensureDocs, refId, fetchModelScope, fetchResumeMark, fetchViewportHint, listQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Field, type Schema} from './data'
-import {deskIndex, deskSort, listFilter, parseDeskPanes, rootDesk, unsupportedOps, type DeskNode} from './desk'
+import {defaultSortOf, deskIndex, listFilter, parseDeskPanes, rootDesk, unsupportedOps, type DeskNode} from './desk'
 import {parseSingletonPanes, type Pane} from './panes'
 import {startsAtStudioItem, studioDesk} from './structure-config'
 import {MAX_HOPS, mediaRefs, previewRefs, textRefs} from './preview'
@@ -13,7 +13,7 @@ import {withinBudget} from './ssr-budget'
 import {handOff, letsIn, readMeWithHeadStart} from './gate-head-start'
 import {adopt, modelMemory, modelWithReadsAhead, type Ahead} from './early-reads'
 import {followAtOnce, loadRefsBeside} from './ref-reads'
-import {DEFAULT_SORT, fetchListPrefs, ListPrefsContext, readListPrefsCookie, writeListPrefs, type ListPrefs} from './list-prefs'
+import {fetchListPrefs, ListPrefsContext, readListPrefsCookie, writeListPrefs, type ListPrefs} from './list-prefs'
 import {useEffect, useState} from 'react'
 import {useLivePausedToast, useReconnectingToast} from './connection'
 import {resumeLive} from './live'
@@ -165,7 +165,7 @@ function paneReads(queryClient: QueryClient, panes: Pane[], nodes: ReturnType<ty
         const node = p.node ? nodes?.get(p.node) : undefined
         const filter = listFilter(node, p.treeParent)
         if (unsupportedOps(filter).length) return []
-        return [settle(queryClient.ensureQueryData(listQuery(p.type, listPrefs[p.type]?.sort ?? deskSort(node) ?? DEFAULT_SORT, undefined, filter)).then((l) => l.docs))]
+        return [settle(queryClient.ensureQueryData(listQuery(p.type, listPrefs[p.type]?.sort ?? defaultSortOf(node), undefined, filter)).then((l) => l.docs))]
       }),
     ),
     // A tree level shows its parent category on top (B12): that doc too.
@@ -235,7 +235,7 @@ async function ensurePreviewRefs(qc: QueryClient, schemas: Schema[], docs: Doc[]
   await loadRefsBeside(refs, (id) => deref(id) !== undefined, load, level1, MAX_HOPS)
 }
 
-/** For each [doc, allRefs]: the preview-subtitle ref, and (allRefs) every reference field. */
+/** For each [doc, allRefs]: the preview subtitle's and title's refs, and (allRefs) every reference field. */
 async function ensureRefs(qc: QueryClient, schemas: Schema[], docs: (readonly [Doc, boolean])[]): Promise<Doc[]> {
   const byType = refsWanted(schemas, docs)
   await Promise.all([...byType].map(([type, ids]) => ensureDocs(qc, type.split(','), [...ids])))
@@ -255,7 +255,7 @@ function refsWanted(schemas: Schema[], docs: (readonly [Doc, boolean])[]) {
   for (const [doc, allRefs] of docs) {
     const schema = schemaOf(schemas, doc._type)
     if (!schema) continue
-    for (const name of previewRefs(schema.listPreview?.subtitle)) {
+    for (const name of previewRefs(schema.listPreview?.subtitle, schema.listPreview?.title)) {
       const f = schema.fields.find((x) => x.name === name)
       want(f, refId(doc[name]))
     }

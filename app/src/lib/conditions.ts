@@ -1,5 +1,7 @@
-import type {Field} from './data'
-import {segments} from './paths.ts'
+import type {Field, Group} from './data'
+import {getPath, segments, setPath} from './paths.ts'
+import {memberFor, membersOf} from './array-members.ts'
+import {declaredEntry, dialogFields, objectFields, usesSchemas, type PtKind, type SchemaLike} from './pt-value.ts'
 
 // The person (task-4ffed14fbf52dc47). What this guards: a change anywhere in the app that would
 // hand the rules a person other than the one made from the session's latest who-am-I answer reads
@@ -139,8 +141,25 @@ export const isReadOnly = (f: Field, doc: Record<string, unknown>, parent?: Reco
   return alwaysReadOnly(f) || (!!when && holds(when, doc, parent))
 }
 
-/** Sanity shows a group's tab only while some field in it shows (`visibleGroups`): one whose fields are all hidden has none. */
-export const groupShows = (fields: Field[], group: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc)) => fields.some((f) => f.group === group && !hidden(f))
+/**
+ * Sanity shows a group's tab only while some field in it shows (`visibleGroups`): one whose fields are all hidden has none.
+ * A group declared `hidden: true` (`decl`) has no tab either; its fields still show under All fields.
+ */
+export const groupShows = (fields: Field[], group: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), decl?: Group) =>
+  decl?.hidden !== true && fields.some((f) => f.group === group && !hidden(f))
+/** Sanity drops a fieldset whose members are all hidden: no empty titled box. One declared `hidden: true` (`decl`) is not drawn; its values kept. */
+export const fieldsetShows = (fields: Field[], doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), decl?: NonNullable<Field['fieldsets']>[number]) =>
+  decl?.hidden !== true && fields.some((f) => !hidden(f))
+/**
+ * The group the form shows: the one wanted while its tab shows, else the schema's default
+ * (Sanity moves a hidden selected group back to it), else All fields (''). An edit that hides
+ * the open group's last field so never leaves a blank form with no tab selected. `groups`: the
+ * schema's declarations, so a group declared hidden is never the one shown.
+ */
+export function effectiveGroup(fields: Field[], wanted: string, fallback: string, doc: Record<string, unknown>, hidden = (f: Field) => isHidden(f, doc), groups: Group[] = []): string {
+  const shows = (g: string) => !g || groupShows(fields, g, doc, hidden, groups.find((d) => d.name === g))
+  return shows(wanted) ? wanted : shows(fallback) ? fallback : ''
+}
 
 // Sanity's hidden and readOnly callbacks: `({currentUser, document, parent, value, path}) => boolean`.
 // Barkpark's schemas are JSON, so the callbacks live in the studio config, `form.conditions`
@@ -330,32 +349,300 @@ export function fieldState(type: string, f: Field, doc: Record<string, unknown>,
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** What a step into `f` reaches: an object's fields, or an array's members and every field they have. */
+const inside = (f: Field): {fields: Field[]; members: Field[]} => {
+  if (f.fields) return {fields: f.fields, members: []}
+  const members = membersOf(f)
+  return {fields: members.flatMap((m) => m.fields ?? []), members}
+}
+
 /**
  * A write to `path` (a field name, or a path into it as edits take it: "seo.metaTitle",
  * `links[_key=="a"].url`) is one this person may not make: fieldState says read-only at some
  * step on the way (a read-only object keeps all it holds). Steps the schema does not name are
  * judged by the nearest one it does, as the form draws them.
+ * An array item is judged by its own member (array-members.ts memberFor: by `_type`; an only
+ * member takes every item), and a member marked read-only keeps all its item holds. An array
+ * with several members whose item names none of them (no `_type`, or one no member has), or a
+ * field the item's member does not declare, is judged by every member: read-only when any of
+ * them says so for that name. An item's own `_type` or `_key` may not change while it holds a
+ * value this person may not change (re-typed, it would be judged by another member).
  */
-export function pathReadOnly(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string): boolean {
+export function pathReadOnly(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, schemas?: SchemaLike[]): boolean {
   const person = checked(who)
-  let here: Field[] | undefined = fields
+  const steps = segments(path)
+  // A path the grammar cannot read (an item key holding a quote) is no path to judge: refused.
+  if ((path.match(/\[/g) ?? []).length !== steps.filter((x) => 'key' in x).length) return true
+  // `here`: the fields the next name may be; `every`: all of them when the item's member narrowed it (the
+  // fallback for a name that member does not declare); `members`: the array's, while the next step is an item.
+  let here: Field[] = fields
+  let every: Field[] | undefined
+  let members: Field[] = []
   let value: unknown = doc
   let at = ''
-  for (const s of segments(path)) {
+  // The item the last step reached, while the next is its own `_type` or `_key`.
+  let item: {at: string; value: unknown} | undefined
+  // Inside a rich-text value: its field, the field's path and value, and what the next item is: a
+  // block; in a text block's children an inline object, in its markDefs an annotation; `text`: a
+  // text block itself, whose next step names children or markDefs; `any`: inside an object's
+  // value the field does not declare (a table's rows and cells), walked for the objects in it.
+  let pt: {f: Field; at: string; all: unknown; kind: PtKind | 'text' | 'any'} | undefined
+  // Does `v` at `p` hold a value this person may not change, judged under the members the document has now?
+  const holdsLocked = (p: string, v: unknown): boolean =>
+    Array.isArray(v)
+      ? v.some((i) => isObj(i) && typeof i._key === 'string' && holdsLocked(`${p}[_key=="${i._key}"]`, i))
+      : isObj(v) && Object.keys(v).some((k) => !k.startsWith('_') && (pathReadOnly(type, fields, doc, person, rules, `${p}.${k}`, schemas) || holdsLocked(`${p}.${k}`, v[k])))
+  for (const s of steps) {
     if ('key' in s) {
+      const parent = isObj(value) ? value : {}
       at += `[_key=="${s.key}"]`
       value = Array.isArray(value) ? value.find((i) => isObj(i) && i._key === s.key) : undefined
+      item = {at, value}
+      if (pt && pt.kind !== 'text') {
+        // A rich-text object, judged as its dialog shows it (pt-value.ts dialogFields), at the
+        // dialog's path `<field>.<type>`, as paste judges it (paste-locked.ts).
+        const t = isObj(value) ? value._type : undefined
+        if (typeof t !== 'string') return false
+        if (t === 'block') {
+          pt = {...pt, kind: 'text'}
+          continue
+        }
+        if (t === 'span') return false
+        const kind: PtKind = pt.kind === 'any' ? 'block' : pt.kind
+        // Inside an undeclared value, an object no declaration or schema names is walked, not judged.
+        if (pt.kind === 'any' && !declaredEntry(pt.f, kind, t) && !schemas?.some((x) => x.name === t && x.kind === 'object')) continue
+        // Its fields come from a named type and the schemas are not here: never a guess.
+        if (!schemas && usesSchemas(pt.f, kind, t)) return true
+        at = `${pt.at}.${t}`
+        // The type itself: its declaration's `readOnly`, a rule at `<field>.<type>`.
+        const entry = declaredEntry(pt.f, kind, t)
+        const typeField = {name: t, type: 'composite', ...(entry && 'readOnly' in entry && {readOnly: entry.readOnly})} as Field
+        if (fieldState(type, typeField, doc, person, rules, {path: at, value, parent}).readOnly) return true
+        const {fields: own, whole} = dialogFields(pt.f, kind, t, pt.all, schemas ?? [])
+        if (whole) {
+          // The dialog's one editor holds the whole object (an image or code block): anything in it is that field,
+          // and the fields its declaration names (an image's alt) are fields of that.
+          const {_key, ...rest} = value as Record<string, unknown>
+          if (fieldState(type, own[0]!, doc, person, rules, {path: `${at}.${whole}`, value: rest, parent: {type: t, [whole]: rest}}).readOnly) return true
+          at = `${at}.${whole}`
+          here = objectFields(pt.f, kind, t, pt.all, schemas ?? [])
+        } else here = own
+        members = []
+        every = undefined
+        pt = {...pt, kind: 'any'}
+        continue
+      }
+      if (!members.length) continue
+      const member = memberFor(members, value)
+      const judged = member ? [member] : members
+      if (judged.some((m) => isReadOnly(m, doc, parent))) return true
+      const next = judged.map(inside)
+      every = member && members.length > 1 ? here : undefined
+      here = next.flatMap((n) => n.fields)
+      members = next.flatMap((n) => n.members)
       continue
     }
-    const f: Field | undefined = here?.find((x) => x.name === s.name)
-    if (!f) return false
+    let named = here.filter((x) => x.name === s.name)
+    if (!named.length && every) named = every.filter((x) => x.name === s.name)
+    // Re-typing (or re-keying) an item changes which member judges it: refused while it holds a locked value.
+    if (!named.length && item && (s.name === '_type' || s.name === '_key')) return holdsLocked(item.at, item.value)
+    item = undefined
+    if (pt?.kind === 'text') {
+      // A text block: its inline objects and annotations are judged as objects; its own style, list and spans by the field.
+      const kind = s.name === 'children' ? 'inline' : s.name === 'markDefs' ? 'annotation' : undefined
+      if (!kind) return false
+      pt = {...pt, kind}
+      value = isObj(value) ? value[s.name] : undefined
+      continue
+    }
+    if (!named.length && pt) {
+      // A name a rich-text object does not declare (its dialog infers no field from an array: a
+      // table's rows): a rule keyed on it still holds; past it, the objects in it are judged.
+      const parent = isObj(value) ? value : {}
+      at = `${at}.${s.name}`
+      if (rules?.[conditionKey(type, at)] && fieldState(type, {name: s.name, type: 'unknown'} as Field, doc, person, rules, {path: at, value: parent[s.name], parent}).readOnly) return true
+      value = parent[s.name]
+      here = []
+      members = []
+      every = undefined
+      pt = {...pt, kind: 'any'}
+      continue
+    }
+    if (!named.length) return false
     const parent = isObj(value) ? value : {}
     at = at ? `${at}.${s.name}` : s.name
-    if (fieldState(type, f, doc, person, rules, {path: at, value: parent[s.name], parent}).readOnly) return true
+    if (named.some((f) => fieldState(type, f, doc, person, rules, {path: at, value: parent[s.name], parent}).readOnly)) return true
     value = parent[s.name]
-    here = f.fields ?? f.of?.fields
+    const next = named.map(inside)
+    here = next.flatMap((n) => n.fields)
+    members = next.flatMap((n) => n.members)
+    every = undefined
+    const rich = named.find((f) => f.type === 'richText')
+    pt = rich && Array.isArray(value) ? {f: rich, at, all: value, kind: 'block'} : undefined
   }
   return false
+}
+
+/**
+ * The member a document item is judged by (paste-locked.ts), as pathReadOnly judges a write into it:
+ * its own (by `_type`) with the fields only other members declare, or every member when it names
+ * none. 'whole' when that member is read-only: the item stays as the document has it.
+ */
+export function itemMember(members: Field[], was: Record<string, unknown>, doc: Record<string, unknown>): Field | 'whole' | undefined {
+  const own = memberFor(members, was)
+  const judged = own ? [own] : members
+  if (judged.some((m) => isReadOnly(m, doc))) return 'whole'
+  if (members.length < 2) return own
+  const fields = judged.flatMap((m) => m.fields ?? [])
+  const names = new Set(fields.map((f) => f.name))
+  const rest = members.flatMap((m) => m.fields ?? []).filter((f) => !names.has(f.name))
+  if (!fields.length && !rest.length) return own
+  return {...(own ?? {name: 'item'}), type: 'composite', fields: [...fields, ...rest]} as Field
+}
+
+/** The member the item at `path` (ending in an item step) is judged by in `doc`, if one is told. */
+function memberAt(fields: Field[], doc: Record<string, unknown>, path: string): Field | undefined {
+  let here = fields
+  let members: Field[] = []
+  let value: unknown = doc
+  let member: Field | undefined
+  for (const s of segments(path)) {
+    if ('key' in s) {
+      value = Array.isArray(value) ? value.find((i) => isObj(i) && i._key === s.key) : undefined
+      member = memberFor(members, value)
+      ;({fields: here, members} = member ? inside(member) : {fields: [], members: []})
+      continue
+    }
+    const f = here.find((x) => x.name === s.name)
+    if (!f) return undefined
+    value = isObj(value) ? value[s.name] : undefined
+    member = undefined
+    ;({fields: here, members} = inside(f))
+  }
+  return member
+}
+
+/**
+ * A write of `next` to `path` this person may not make (#1650): the path is read-only
+ * (pathReadOnly), or the write changes a value beneath it that is. The form, a replay of kept
+ * edits, undo and the Presentation page write a whole array, item or object at once, so every
+ * value under it is compared with the stored one (`doc`): an unchanged locked value passes, a
+ * changed, added or removed one refuses the write. A value is locked when pathReadOnly says so,
+ * as for a write by path: on the document as it is, or, inside an item the write adds, on the
+ * document as the write leaves it (an item judged by its member, by `_type`, as there). Array
+ * items are matched by `_key`, one to one: an item without one by its place, a repeated key by
+ * its count. An item the write adds starts from its member's initialValue, as the form adds
+ * one, so a locked field it holds there passes. As in Sanity, a lock protects a field's value,
+ * not the item holding it: removing a whole item passes, and so does adding one that copies an
+ * item the document holds (a duplicate, a copy and paste; keys aside).
+ */
+export function writeChangesLocked(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, next: unknown, schemas?: SchemaLike[]): boolean {
+  const person = checked(who)
+  if (pathReadOnly(type, fields, doc, person, rules, path, schemas)) return true
+  // Every object item under the path gets a key of its own, on both sides alike: one without a
+  // `_key` by its place, a second with the same `_key` by its count. So each is compared with
+  // its own pair and judged as itself (its parent's values too), never hidden behind the first.
+  const before = setPath(doc, path, ownKeys(getPath(doc, path)))
+  const after = setPath(doc, path, ownKeys(next))
+  // Judged as a write by path would be: on the document as it is, or, inside an item the write
+  // adds, on the document as the write leaves it (the item's member by its `_type` there).
+  const locked = (p: string, added: boolean) => pathReadOnly(type, fields, added ? after : before, person, rules, p, schemas)
+  const fresh = (at: string, item: Record<string, unknown>) => {
+    const member = memberAt(fields, after, at)
+    // As newMemberItem adds one: an image member without its starting values; a list of objects in
+    // them keyed afresh (template-resolve.ts keyedValue), so each takes the key the item gave it there.
+    return keyedAs({...(member?.type !== 'image' && member?.initialValue), ...('_type' in item && {_type: item._type}), _key: item._key}, item)
+  }
+  const changes = (p: string, a: unknown, b: unknown, added: boolean, top = false): boolean => {
+    if (same(a, b)) return false
+    if (!top && locked(p, added)) return true
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const byKey = (list: unknown) => new Map<string, unknown>(Array.isArray(list) ? list.map((i, n) => [isObj(i) ? String(i._key) : `${OWN}${n}`, i]) : [])
+      const was = byKey(a)
+      const now = byKey(b)
+      return [...new Set([...was.keys(), ...now.keys()])].some((k) => {
+        const at = `${p}[_key=="${k}"]`
+        const ia = was.get(k)
+        const ib = now.get(k)
+        // The whole item removed: its values go with it, as in Sanity; unless the item itself is locked (a read-only member).
+        if (ia !== undefined && ib === undefined) return locked(at, false)
+        // An item the write adds that copies one the document holds (a duplicate, a copy and paste) brings no new value.
+        if (ia === undefined && isObj(ib) && [...was.values()].some((x) => same(keyless(x), keyless(ib)))) return locked(at, true)
+        return ia === undefined && isObj(ib) ? changes(at, fresh(at, ib), ib, true) : changes(at, ia, ib, added)
+      })
+    }
+    if (isObj(a) || isObj(b)) {
+      const ao = isObj(a) ? a : {}
+      const bo = isObj(b) ? b : {}
+      // A text block's inline objects and annotations are judged below, by their own keys across the value.
+      const text = ao._type === 'block' || bo._type === 'block'
+      return [...new Set([...Object.keys(ao), ...Object.keys(bo)])].some((k) => k !== '_key' && !(text && (k === 'children' || k === 'markDefs')) && changes(`${p}.${k}`, ao[k], bo[k], added))
+    }
+    return false
+  }
+  const was = getPath(before, path)
+  const now = getPath(after, path)
+  if (changes(path, was, now, false, true)) return true
+  // Rich text's inline objects and annotations follow their text (as paste has them): a split, a
+  // merge, a copy or a move takes one along by its `_key`. Each is compared with the one of its key
+  // the document holds, wherever either is; one the write adds is new unless it is a copy of one
+  // the document holds; one it removes goes with its text.
+  const held = textObjects(was, path)
+  const all = [...held.values()].flat()
+  const bare = ({_key, ...o}: Record<string, unknown>) => o
+  for (const [k, list] of textObjects(now, path)) {
+    for (const {p, o} of list) {
+      // Two of one key (an import's, a split's): each is compared with the one where it stands, else the first.
+      const old = held.get(k)?.find((x) => x.p === p) ?? held.get(k)?.[0]
+      if (old ? changes(old.p, old.o, o, false) : !all.some((x) => same(bare(x.o), bare(o))) && changes(p, {...('_type' in o && {_type: o._type}), _key: o._key}, o, true)) return true
+    }
+  }
+  return false
+}
+
+/** The inline objects and annotations of the text blocks in `v` (at `p`), by kind and `_key`, each with its path. */
+function textObjects(v: unknown, p: string, out = new Map<string, {p: string; o: Record<string, unknown>}[]>()) {
+  if (Array.isArray(v)) v.forEach((i) => isObj(i) && textObjects(i, `${p}[_key=="${String(i._key)}"]`, out))
+  else if (isObj(v)) {
+    for (const [k, x] of Object.entries(v)) {
+      if (v._type === 'block' && (k === 'children' || k === 'markDefs') && Array.isArray(x))
+        for (const o of x) if (isObj(o) && o._type !== 'span') out.set(`${k}:${String(o._key)}`, [...(out.get(`${k}:${String(o._key)}`) ?? []), {p: `${p}.${k}[_key=="${String(o._key)}"]`, o}])
+      textObjects(x, `${p}.${k}`, out)
+    }
+  }
+  return out
+}
+
+/** `start` with each list object that has no `_key` given the key of the object in its place in `like`. */
+function keyedAs(start: unknown, like: unknown): unknown {
+  if (Array.isArray(start))
+    return start.map((x, n) => {
+      const l = Array.isArray(like) ? like[n] : undefined
+      const y = keyedAs(x, l)
+      return isObj(y) && typeof y._key !== 'string' && isObj(l) && typeof l._key === 'string' ? {...y, _key: l._key} : y
+    })
+  return isObj(start) ? Object.fromEntries(Object.entries(start).map(([k, x]) => [k, keyedAs(x, isObj(like) ? like[k] : undefined)])) : start
+}
+
+/** `v` without its items' keys: a duplicate's keys are new, its values the same. */
+const keyless = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(keyless) : isObj(v) ? Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (k === '_key' ? [] : [[k, keyless(x)]]))) : v
+
+/** A key mark no real `_key` holds (Sanity's are letters and digits). */
+const OWN = '\u0001'
+/** `v` with every object item in its arrays keyed uniquely: its `_key`, else its place; a repeat of a `_key`, that key and its count. */
+function ownKeys(v: unknown): unknown {
+  if (Array.isArray(v)) {
+    const seen = new Map<string, number>()
+    return v.map((i, n) => {
+      if (!isObj(i)) return i
+      const k = typeof i._key === 'string' && !i._key.includes(OWN) && !i._key.includes('"') ? i._key : undefined
+      const count = k === undefined ? 0 : (seen.get(k) ?? 0)
+      if (k !== undefined) seen.set(k, count + 1)
+      return ownKeys({...i, _key: k === undefined ? `${OWN}${n}` : count ? `${k}${OWN}${count}` : k})
+    })
+  }
+  return isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === '_key' ? x : ownKeys(x)])) : v
 }
 
 const KNOWN_ROLES = Object.keys(ROLE_TITLES)
@@ -412,3 +699,37 @@ export function pasteSkips(type: string, fields: Field[], doc: Record<string, un
   }
   return {skip, named}
 }
+
+type Lock = Field['readOnly']
+/** Either lock: true wins; two conditions lock while any of them holds. */
+const eitherLock = (a: Lock, b: Lock): Lock => (a === true || b === true ? true : !a || typeof a !== 'object' ? b || a : !b || typeof b !== 'object' ? a : ({any: [a, b]} as unknown as Condition))
+/**
+ * Sanity's fieldset `readOnly`: every field in the fieldset is read-only with it (true, or the
+ * condition shape a field's readOnly takes, read where the fields sit). Folded into each member
+ * field when the schema is read (server/schemas.ts), so everything that asks fieldState or
+ * pathReadOnly (the form, paste, the save) judges such a field as one read-only itself. Walks
+ * composites' own fieldsets and array members, wherever a `fields` list sits.
+ */
+export function withFieldsetLocks(fields: Field[], fieldsets: Field['fieldsets'] = []): Field[] {
+  const sets = Array.isArray(fieldsets) ? fieldsets : []
+  return fields.map((f) => {
+    if (!isObj(f)) return f
+    const set = typeof f.fieldset === 'string' ? sets.find((s) => isObj(s) && s.name === f.fieldset) : undefined
+    const readOnly = set ? eitherLock(f.readOnly, set.readOnly) : f.readOnly
+    const of = f.of as unknown
+    return {
+      ...walkLocks(f),
+      ...(readOnly !== f.readOnly && {readOnly}),
+      ...(Array.isArray(f.fields) && {fields: withFieldsetLocks(f.fields, f.fieldsets)}),
+      ...(Array.isArray(of) ? {of: of.map((m) => withFieldsetLocks([m as Field])[0]) as unknown as Field} : isObj(of) && {of: withFieldsetLocks([of as Field])[0]}),
+    }
+  })
+}
+/** Any other `fields` list a field declares (a rich-text value's block and inline types): folded with its own fieldsets. */
+const walkLocks = (f: Field): Field => {
+  const out: Record<string, unknown> = {...f}
+  for (const [k, v] of Object.entries(f)) if (k !== 'fields' && k !== 'of' && (isObj(v) || Array.isArray(v))) out[k] = walkValue(v)
+  return out as Field
+}
+const walkValue = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(walkValue) : isObj(v) ? (Array.isArray(v.fields) ? withFieldsetLocks([v as Field])[0] : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walkValue(x)]))) : v

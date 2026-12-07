@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {dashboardEnabled, DEFAULT_WIDGETS, docRows, draftsToCheck, dueState, memberRows, membersRefused, openTasks, orderExpr, quietRead, replayFrames, resolveWidgets, taskFrameKind, upcoming, withFrame, withoutFrame, withTaskFrame, type RowsKind, type WidgetConfig} from './dashboard.ts'
+import {dashboardEnabled, DEFAULT_WIDGETS, docRows, draftsToCheck, dueFlag, dueState, localDay, memberRows, membersRefused, openTasks, orderExpr, queryDocs, quietRead, replayFrames, resolveWidgets, taskFrameKind, upcoming, withFrame, withoutFrame, withTaskFrame, type RowsKind, type WidgetConfig} from './dashboard.ts'
 import type {Doc} from './data.ts'
 import type {Task} from './tasks.ts'
 
@@ -51,6 +51,56 @@ test("a config's widgets: Sanity's document list, a custom component, limits kep
   assert.equal(widgets.length, 5)
   // Two of a kind are two widgets.
   assert.deepEqual(resolveWidgets({widgets: [{type: 'recent'}, {type: 'recent'}]}).map((w) => w.key), ['recent', 'recent-2'])
+})
+
+test("a document list of its own GROQ query: query and params kept, the key differs per params", () => {
+  const query = '*[_type == "post" && featured == $featured] | order(_updatedAt desc)'
+  const [featured, notFeatured, same, typed, plain] = resolveWidgets({
+    widgets: [
+      {type: 'documentList', title: 'Featured posts', query, params: {featured: true}, limit: 5},
+      {type: 'documentList', query, params: {featured: false}},
+      {type: 'documentList', query: `  ${query} `, params: {featured: true}},
+      {type: 'documentList', query: 42 as unknown as string, params: {featured: true}, types: ['post']},
+      {type: 'documentList', query, params: ['not', 'an', 'object'] as unknown as Record<string, unknown>},
+    ],
+  })
+  assert.ok(featured!.kind === 'documentList' && notFeatured!.kind === 'documentList' && typed!.kind === 'documentList' && plain!.kind === 'documentList')
+  assert.equal(featured.query, query)
+  assert.deepEqual(featured.params, {featured: true})
+  assert.equal(featured.limit, 5)
+  assert.match(featured.key, /^list-query-/)
+  // Another $param is another list; the same query and params again is a second one of it.
+  assert.notEqual(featured.key, notFeatured.key)
+  assert.equal(same!.key, `${featured.key}-2`)
+  // A query that is not a string is no query: the list of its types, as without one.
+  assert.equal('query' in typed, false)
+  assert.equal(typed.key, 'list-post')
+  // Params that are not an object are none.
+  assert.deepEqual(plain.params, {})
+})
+
+test("a query's answer: its documents in its order, of the desk's types only", () => {
+  const read = [
+    {_id: 'b', _type: 'post', _updatedAt: '2026-01-02', featured: true},
+    {_id: 'task-1', _type: 'barkpark.task', _updatedAt: '2026-01-03'},
+    {title: 'a projection without an id'},
+    null,
+    {_id: 'drafts.a', _type: 'post', _updatedAt: '2026-01-04', featured: true},
+  ]
+  assert.deepEqual(queryDocs(read, ['post', 'author']).map((d) => d._id), ['b', 'drafts.a'])
+  assert.deepEqual(queryDocs({not: 'a list'}, ['post']), [])
+  // The rows keep the query's order, drafts merged as every list's.
+  const rows = docRows(queryDocs(read, ['post']), {a: {_updatedAt: '2026-01-01'}}, 10)
+  assert.deepEqual(rows.map((r) => [r._publishedId, r._draft, r._hasPublished]), [['b', false, true], ['a', true, true]])
+})
+
+test("a frame cannot place a document in a list of its own query: one read is asked", () => {
+  const rows = docRows([{_id: 'b', _type: 'post', _updatedAt: '2026-01-02'}], {}, 5)
+  const kind: RowsKind = {only: 'all', types: ['post'], order: '_createdAt desc', limit: 5, query: '*[featured == true]', params: {}}
+  const doc = {_id: 'c', _type: 'post', _updatedAt: '2026-01-05', _rev: '1', _publishedId: 'c', _draft: false} as unknown as Doc
+  assert.equal(withFrame(rows, doc, kind), null)
+  // Not of its types: none of its business.
+  assert.equal(withFrame(rows, {...doc, _type: 'author'} as Doc, kind), rows)
 })
 
 test('an order is GROQ the server can run, or the default: never what a config typed as it is', () => {
@@ -210,6 +260,18 @@ test('My tasks: open tasks assigned to me, the soonest deadline first; shared si
   assert.deepEqual(openTasks(tasks, 'me@x.io', 2), {rows: [tasks[2], tasks[0]], total: 3})
   assert.deepEqual(openTasks(tasks, null, 9).rows.map((x) => x._id), ['theirs', 'soon', 'late', 'none'])
   assert.deepEqual([dueState('2026-11-14', '2026-11-15'), dueState('2026-11-15', '2026-11-15'), dueState('2026-11-16', '2026-11-15'), dueState(null, '2026-11-15')], ['overdue', 'today', 'later', 'none'])
+})
+
+test('Tasks sidebar row: an open task due yesterday or today is flagged, a later one is not, a done one never', () => {
+  const today = '2026-11-15'
+  assert.equal(dueFlag(task('late', {dueAt: '2026-11-14'}), today), 'overdue')
+  assert.equal(dueFlag(task('now', {dueAt: '2026-11-15'}), today), 'today')
+  assert.equal(dueFlag(task('soon', {dueAt: '2026-11-16'}), today), undefined)
+  assert.equal(dueFlag(task('none', {}), today), undefined)
+  assert.equal(dueFlag(task('done late', {dueAt: '2026-11-14', state: 'done'}), today), undefined)
+  assert.equal(dueFlag(task('done today', {dueAt: '2026-11-15', state: 'done'}), today), undefined)
+  // The editor's own day, not UTC's: 00:30 local on 1 Feb is still 1 Feb.
+  assert.equal(localDay(new Date(2026, 1, 1, 0, 30)), '2026-02-01')
 })
 
 test('Scheduled: what is still to run, the soonest first', () => {

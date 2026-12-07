@@ -4,6 +4,7 @@ import {isCodeField} from './code-input.ts'
 import {isTableField, tableBlank} from './table-input.ts'
 import {patternProblem, sanityRules} from './validation-rules.ts'
 import {crossProblems} from './cross-rules.ts'
+import {slugText} from './slug-shape.ts'
 import {outsideList} from './list-options.ts'
 import {narrowImage, type WidthOf} from './image-min-width.ts'
 import {isReferenceMembers, memberFor, memberName, membersOf, mergedReference} from './array-members.ts'
@@ -38,17 +39,20 @@ const rulesOf = (field: Field): Rule[] => (Array.isArray(field.validation) ? fie
 export type Shut = (f: Field, at: {path: string; value: unknown; parent?: Record<string, unknown>}) => boolean
 const open: Shut = () => false
 
+/** A value as JSON with every object's keys sorted, so {a, b} and {b, a} read alike (Sanity's deep-equal for Rule.unique). */
+const keyOrderFree = (v: unknown) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x))
+
 /** Where a field sits: the object around it, the rule to ask, whether an object around it is shut already (readOnly or hidden for this person), and what is known of an image's width. */
 type Scope = {ask: Shut; parent?: Record<string, unknown>; shut: boolean; widthOf?: WidthOf}
 
 function check(field: Field, value: unknown, path: string, parents: string[], group: string | undefined, out: Problem[], target: RefTarget | undefined, t: T, at: Scope) {
   const title = field.title ?? field.name
-  const push = (rule: Rule, message: string) => out.push({path, title, message: rule.message ?? message, level: levelOf(rule), ...(parents.length ? {parents} : {}), group})
+  const push = (rule: Rule, message: string, where = path) => out.push({path: where, title, message: rule.message ?? message, level: levelOf(rule), ...(parents.length ? {parents} : {}), group})
   const rules = rulesOf(field)
   const required = rules.find((r) => r.required)
   // A code object with no code in it is empty too (its language alone is not a value).
-  // So is a table with no text in any cell.
-  if (required && (blank(value) || (isCodeField(field) && blank((value as {code?: unknown}).code)) || (isTableField(field) && tableBlank(value)))) return push(required, t('Required'))
+  // So is a table with no text in any cell, and a Sanity-shaped slug with no `current` text.
+  if (required && (blank(value) || (isCodeField(field) && blank((value as {code?: unknown}).code)) || (isTableField(field) && tableBlank(value)) || (field.type === 'slug' && !slugText(value)))) return push(required, t('Required'))
   if (blank(value)) return
   const shut = at.shut || at.ask(field, {path, value, parent: at.parent})
   // A slug's text is its `current` when Sanity-shaped.
@@ -58,13 +62,17 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
     const mismatch = text !== undefined && text !== '' ? patternProblem(r, text, t) : undefined
     if (mismatch) push(r, mismatch)
     // An arrayOf with no two items alike (Sanity's Rule.unique()): the same reference or value.
+    // As Sanity's, each duplicated item is marked on its own row; the list lights through markedAt.
     if (r.unique && Array.isArray(value)) {
-      const seen = value.map((it) => refId(it) ?? JSON.stringify(it && typeof it === 'object' ? {...(it as object), _key: undefined} : it))
-      if (new Set(seen).size !== seen.length) push(r, t("Can't be a duplicate"))
+      const seen = value.map((it) => refId(it) ?? keyOrderFree(it && typeof it === 'object' ? {...(it as object), _key: undefined} : it))
+      const count = new Map<string, number>()
+      for (const s of seen) count.set(s, (count.get(s) ?? 0) + 1)
+      value.forEach((it, i) => (count.get(seen[i]) ?? 0) > 1 && push(r, t("Can't be a duplicate"), itemPath(path, it, i)))
     }
     // A number min / max is a length or a number; a string one on a date is a date (lib/validation-rules).
     const [min, max] = [typeof r.min === 'number' ? r.min : undefined, typeof r.max === 'number' ? r.max : undefined]
-    if (field.type === 'number' && typeof value === 'number') {
+    // Sanity applies Rule.min / max to any number: number, integer and float alike.
+    if (['number', 'integer', 'float'].includes(field.type) && typeof value === 'number') {
       if (max !== undefined && value > max) push(r, t('Must be lower than or equal to {max}', {max}))
       if (min !== undefined && value < min) push(r, t('Must be greater than or equal to {min}', {min}))
     } else if (typeof value === 'string') {
@@ -87,6 +95,8 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
   // An image narrower than options.minWidth: a warning only, its own words (lib/image-min-width).
   const narrow = narrowImage(field.type, field.options, value, at.widthOf, t)
   if (narrow) out.push(narrowWarning({path, title, message: narrow, level: 'warning', ...(parents.length ? {parents} : {}), group}))
+  // Sanity: a reference field holding something without a `_ref` (a bare {_type: 'reference'}) is not one.
+  if (field.type === 'reference' && !refId(value)) push({}, t('Must be a reference to a document'))
   // Sanity: a strong reference must point at a published doc (a missing one fails the same
   // way), a bare id or Sanity's object alike. A weak field's may point anywhere (Sanity's).
   const ref = field.type === 'reference' && !field.weak ? refId(value) : undefined
@@ -130,10 +140,18 @@ export const aboutBlocks = (p: Problem) => textWarnings.has(p)
  */
 export const markedAt = (p: Problem, path: string, within?: boolean) => p.path === path || p.path.startsWith(`${path}[`) || (!!within && p.path.startsWith(`${path}.`))
 
-/** A rich-text field's declared block types as members: an object block (its fields) or an image block. */
+/**
+ * A rich-text field's declared block types as members: an object block (its fields) or an image
+ * block. Sanity's usual image member names no name (`{type: 'image', options}`): it is `image`.
+ */
 function blockMembers(field: Field): Field[] {
   const of = (field.blocks as {of?: unknown} | undefined)?.of
-  return (Array.isArray(of) ? of : []).flatMap((d) => (d && typeof d === 'object' && typeof (d as Field).name === 'string' ? (Array.isArray((d as Field).fields) ? [{...(d as Field), type: 'composite'}] : (d as Field).type === 'image' ? [d as Field] : []) : []))
+  return (Array.isArray(of) ? of : []).flatMap((d) => {
+    if (!d || typeof d !== 'object') return []
+    const f = d as Field
+    if (typeof f.name !== 'string') return f.type === 'image' ? [{...f, name: 'image'}] : []
+    return Array.isArray(f.fields) ? [{...f, type: 'composite'}] : f.type === 'image' ? [f] : []
+  })
 }
 
 /**
@@ -169,13 +187,13 @@ function checkItems(members: Field[], typed: boolean, value: unknown[], path: st
         const shown = typeof kind === 'string' && opts.fieldsByType?.[kind]
         for (const f of of.fields ?? [])
           if (!shown || shown.includes(f.name)) check(f, (it as Record<string, unknown>)[f.name], `${item}.${f.name}`, [...parents, title, ...own, ...(kindTitle ? [kindTitle] : [])], group, out, target, t, {ask: at.ask, parent: it as Record<string, unknown>, shut, widthOf: at.widthOf})
-      } else {
-        const shape = typeRule(of.type, it, t)
-        if (shape) out.push({path: item, title, message: shape, level: 'error', ...(parents.length ? {parents} : {}), group})
-        // An image member narrower than the member's options.minWidth (a gallery's): a warning on the item.
-        const narrow = narrowImage(of.type, of.options, it, at.widthOf, t)
-        // In rich text an image block is the image: the row names it under the text field.
-        if (narrow) out.push(narrowWarning({path: item, message: narrow, level: 'warning', ...(typed ? {title: own[0]!, parents: [...parents, title]} : {title, ...(parents.length ? {parents} : {})}), group}))
+      } else if (of.type !== 'composite') {
+        // A plain item (a string, a number, a url) by its member's own rules as well as its
+        // type's (Sanity's `of: [{type: 'string', validation: …}]`): required, min, max, pattern
+        // at the row's path, under the array's title. In rich text an image block is the image:
+        // the row names it under the text field.
+        const member = typed ? {...of, title: own[0]!} : {...of, title}
+        check(member, it, item, typed ? [...parents, title] : parents, group, out, target, t, {ask: at.ask, shut, widthOf: at.widthOf})
       }
     })
 }

@@ -1,7 +1,7 @@
 // Pane URLs in Sanity's format, split siblings included (J26): parse → print is identity.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {closeSplit, openAfter, panesPath, parsePanes, parseSingletonPanes, splitRight, withParams} from './panes.ts'
+import {closeFrom, closeSplit, openAfter, paneKey, panesPath, parsePanes, parseSingletonPanes, safeDecode, splitRight, withParams, type Pane} from './panes.ts'
 
 const round = (p: string) => panesPath(parsePanes(p.replace('/structure/', '')))
 
@@ -96,4 +96,24 @@ test('a new doc names its template and parameters, as Sanity writes them', () =>
   assert.equal(panesPath(parsePanes('category;n2,template=category')), '/structure/category;n2,template=category')
   // Padded base64 reads the same.
   assert.deepEqual((parsePanes('post;n1,template=post-by-author,eyJhdXRob3JJZCI6ImF1dGhvci1hZGEifQ==')[2] as {templateParams?: unknown}).templateParams, {authorId: 'author-ada'})
+})
+
+// Sanity's S.component(): a structure item's own pane is named by its item id, as a menu is.
+test('a component pane prints as its item id, opens after its list and closes back to it', () => {
+  const panes: Pane[] = [{kind: 'types'}, {kind: 'menu', node: 'editorial'}, {kind: 'component', node: 'house-style'}]
+  assert.equal(panesPath(panes), '/structure/editorial;house-style')
+  assert.equal(openAfter(panes.slice(0, 2), 1, {kind: 'component', node: 'house-style'}), '/structure/editorial;house-style')
+  assert.equal(closeFrom(panes, 2), '/structure/editorial')
+  assert.equal(paneKey(panes[2]!), 'component:house-style')
+})
+
+test('a broken percent escape stays as typed instead of throwing', () => {
+  const panes = parsePanes('post;post%E0,view=a%E0')
+  assert.deepEqual(panes[1], {kind: 'list', type: 'post'})
+  const doc = panes[2] as Extract<Pane, {kind: 'doc'}>
+  assert.equal(doc.id, 'post%E0')
+  assert.equal(doc.view, 'a%E0')
+  assert.doesNotThrow(() => parseSingletonPanes('settings%E0', new Set(['settings'])))
+  assert.equal(safeDecode('post%E0'), 'post%E0')
+  assert.equal(safeDecode('post%2D01'), 'post-01')
 })

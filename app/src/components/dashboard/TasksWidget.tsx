@@ -1,6 +1,6 @@
 import {useQuery} from '@tanstack/react-query'
 import {anyDocQuery, previewTitle, schemaOf, schemasQuery} from '../../lib/data'
-import {dueState, openTasks, type Resolved} from '../../lib/dashboard'
+import {dueState, localDay, openTasks, type Resolved} from '../../lib/dashboard'
 import {usePrimed} from '../../lib/prime'
 import {meQuery} from '../../lib/session'
 import {dashboardTasksQuery} from '../../lib/dashboard-data'
@@ -64,10 +64,7 @@ export function TasksWidget({widget}: {widget: Extract<Resolved, {kind: 'tasks'}
 function TaskRow({task, primed, onOpen}: {task: Task; primed: boolean; onOpen: () => void}) {
   const t = useT()
   const locale = useLocale()
-  // The editor's own day (a deadline is a date, not a moment).
-  const now = new Date()
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-  const due = dueState(task.dueAt, today)
+  const due = dueState(task.dueAt, localDay())
   const day = task.dueAt ? new Date(`${task.dueAt}T00:00:00`).toLocaleDateString(intlTag(locale), {month: 'short', day: 'numeric'}) : ''
   return (
     <button type="button" className="dash-task" data-testid="dash-task" onClick={onOpen} onPointerEnter={loadTasksPanel} onFocus={loadTasksPanel}>

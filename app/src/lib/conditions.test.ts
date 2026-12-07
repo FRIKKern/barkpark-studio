@@ -1,7 +1,7 @@
 // J30 + barkpark#22554: a condition reads the document, or (scope "parent") its object.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {fieldState, groupShows, isHidden, pasteSkips, type CurrentUser, type FieldConditions, type Person} from './conditions.ts'
+import {effectiveGroup, fieldState, fieldsetShows, groupShows, isHidden, pasteSkips, type CurrentUser, type FieldConditions, type Person} from './conditions.ts'
 import type {Field} from './data.ts'
 import {roleConditions} from './conditions.fixture.ts'
 import {known, mint, nobody, unknown} from './persons.fixture.ts'
@@ -25,6 +25,35 @@ test("a group shows while one of its fields does (Sanity's visibleGroups)", () =
   assert.equal(groupShows(fields, 'promo', {featured: false}), false)
   assert.equal(groupShows(fields, 'promo', {featured: true}), true)
   assert.equal(groupShows(fields, 'meta', {}), true)
+})
+
+test("a fieldset shows while one of its fields does (Sanity drops one whose members are all hidden)", () => {
+  const fields = [
+    {name: 'promoLine', type: 'string', fieldset: 'promo', visibleWhen: {field: 'featured', operator: 'eq', value: true}},
+    {name: 'promoImage', type: 'image', fieldset: 'promo', visibleWhen: {field: 'featured', operator: 'eq', value: true}},
+  ] as unknown as Field[]
+  assert.equal(fieldsetShows(fields, {featured: true}), true)
+  assert.equal(fieldsetShows(fields, {featured: false}), false)
+  assert.equal(fieldsetShows([fields[0]!, {name: 'note', type: 'string', fieldset: 'promo'} as unknown as Field], {featured: false}), true)
+  assert.equal(fieldsetShows([{name: 'rank', type: 'string', hidden: true} as unknown as Field], {}), false)
+  // The hidden rule passed in (a role's) counts too.
+  assert.equal(fieldsetShows(fields, {featured: true}, () => true), false)
+})
+
+test('a chosen group whose fields an edit hid falls back to the default, then All fields', () => {
+  const fields = [
+    {name: 'title', type: 'string', group: 'content'},
+    {name: 'featured', type: 'boolean', group: 'meta'},
+    {name: 'promoLine', type: 'string', group: 'promo', visibleWhen: {field: 'featured', operator: 'eq', value: true}},
+  ] as unknown as Field[]
+  assert.equal(effectiveGroup(fields, 'promo', 'content', {featured: true}), 'promo')
+  assert.equal(effectiveGroup(fields, 'promo', 'content', {featured: false}), 'content')
+  assert.equal(effectiveGroup(fields, 'promo', '', {featured: false}), '')
+  assert.equal(effectiveGroup(fields, '', 'content', {}), '') // All fields stays
+  // The default hidden as well: All fields.
+  const hidden = (f: Field) => f.group === 'promo' || f.group === 'content'
+  assert.equal(effectiveGroup(fields, 'promo', 'content', {featured: true}, hidden), '')
+  assert.equal(effectiveGroup(fields, 'meta', 'content', {featured: true}, hidden), 'meta')
 })
 
 // task-be96d37504cf4ed3: Sanity's hidden / readOnly callbacks with currentUser, from the studio config.

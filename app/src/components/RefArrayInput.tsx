@@ -1,10 +1,9 @@
 import {useEffect, useRef} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {docQuery, itemPath, refId, refOpenType, refTypesOf, type Doc, type Field} from '../lib/data'
-import {refTarget} from '../lib/refs'
-import {refFilterOf} from '../lib/ref-filter'
+import {refRowOptions, refTarget} from '../lib/refs'
 import {copyItem, signature} from '../lib/clipboard'
-import {ProblemMark, useProblems, type OpenRef} from './Fields'
+import {ProblemMark, useProblems, useRefFilter, type OpenRef} from './Fields'
 import {DocPreview} from './Preview'
 import {RefInput, Unavailable} from './RefInput'
 import {RefStrength} from './RefStrength'
@@ -27,6 +26,10 @@ export function RefArrayInput({id, field, value, onChange, readOnly, openRef}: {
   const types = refTypesOf(field.of)
   // Sanity's `of: [{type: 'reference', weak: true}]`: each pick stores `_weak: true`.
   const weak = field.of?.weak
+  // An empty row's search: no Create with the member's disableNew, nothing to search or pick read-only (Sanity's).
+  const row = refRowOptions(field.of, readOnly)
+  // The rows' search filter: the config's for the array (`post.authors`; its parent the array), else the member's.
+  const filter = useRefFilter(field.of?.options, id, value, value)
   const set = (next: Item[]) => onChange(next)
   const setRow = (i: number, v: unknown) => set(items.map((x, j) => (j === i ? (typeof v === 'string' ? {...x, _type: 'reference', _ref: v} : (v as Item)) : x)))
   // The row just added (or set to Replace): its search takes focus as it mounts, so
@@ -82,13 +85,15 @@ export function RefArrayInput({id, field, value, onChange, readOnly, openRef}: {
               invalid={problems.some((p) => p.path === itemPath(id, it, i) && p.level === 'error') || undefined}
               id={itemPath(id, it, i)}
               types={types}
-              filter={refFilterOf(field.of?.options)}
+              filter={filter}
               value={undefined}
               stored={it}
               weak={weak}
+              disableNew={row.disableNew}
+              readOnly={row.readOnly}
               onChange={(v) => v && setRow(i, v)}
               linkFor={(target, type) => link(target, type)}
-              autoFocus={it._key !== undefined && it._key === focusKey.current}
+              autoFocus={!row.readOnly && it._key !== undefined && it._key === focusKey.current}
             />
           </div>
         )

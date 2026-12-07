@@ -3,6 +3,7 @@
 // sections are named object types that Barkpark expands and marks with `namedType`. Sanity
 // draws each item with its own member's preview and icon, and "Add item" offers the members.
 import type {Field, Schema} from './data'
+import {keyedValue} from './template-resolve.ts'
 
 type Item = {_type?: unknown; _key?: string} & Record<string, unknown>
 
@@ -34,15 +35,21 @@ export function memberChoices(members: Field[], schemas: Pick<Schema, 'name' | '
   })
 }
 
-/** A new item of a member, as Sanity adds one: its `_type`, a fresh `_key` and the member's starting values. */
+/**
+ * A new item of a member, as Sanity adds one: its `_type`, a fresh `_key` and the member's
+ * starting values (a list of objects in them keyed too). An image starts with its values
+ * (a caption), never an asset: the editor picks the picture.
+ */
 export function newMemberItem(member: Field, key: string): Item {
-  if (member.type === 'image') return {_type: memberName(member), _key: key}
-  return {...member.initialValue, _type: memberName(member), _key: key}
+  const start = keyedValue(member.initialValue)
+  const values = start && typeof start === 'object' && !Array.isArray(start) ? (start as Record<string, unknown>) : {}
+  const kept = member.type === 'image' ? Object.fromEntries(Object.entries(values).filter(([k]) => k !== 'asset')) : values
+  return {...kept, _type: memberName(member), _key: key}
 }
 
 /**
  * The preview a member's item reads: the member's own, else its named type's list preview
- * (a section schema's), else none (the item's first string field titles it).
+ * (a section schema's), else none (guessedPreview stands in).
  */
 export function memberPreview(member: Field, schemas: Pick<Schema, 'name' | 'listPreview'>[] = []): Field['preview'] {
   if (member.preview && Object.keys(member.preview).length) return member.preview
@@ -50,13 +57,33 @@ export function memberPreview(member: Field, schemas: Pick<Schema, 'name' | 'lis
   return named && Object.keys(named).length ? (named as Field['preview']) : undefined
 }
 
+const TITLE_CANDIDATES = ['title', 'name', 'label', 'heading', 'header', 'caption']
+
+/**
+ * The preview Sanity guesses for a member with none: the first string field named title,
+ * name, label, heading, header or caption, else its first string field; its first image
+ * field as media.
+ */
+export function guessedPreview(member: Pick<Field, 'fields'>): NonNullable<Field['preview']> {
+  const strings = (member.fields ?? []).filter((f) => f.type === 'string').map((f) => f.name)
+  const title = TITLE_CANDIDATES.find((n) => strings.includes(n)) ?? strings[0]
+  const media = member.fields?.find((f) => f.type === 'image')?.name
+  return {...(title ? {title} : {}), ...(media ? {media} : {})}
+}
+
 /** Several reference members (Sanity's `of: [{type: 'reference', to: a}, {type: 'reference', to: b}]`). */
 export const isReferenceMembers = (members: Field[]) => members.length > 1 && members.every((m) => m.type === 'reference')
 
-/** Reference members as one: its `to` lists every member's targets, in order (task-3324220d080ea394). */
+/**
+ * Reference members as one: its `to` lists every member's targets, in order (task-3324220d080ea394).
+ * Its `options.disableNew` holds only when every member says it (a row's Create offers all the targets).
+ */
 export function mergedReference(members: Field[]): Field {
   const to = [...new Set(members.flatMap((m) => [...(m.to ?? []).map((x) => x.type), ...(m.refType ? [m.refType] : [])]))]
-  return {...members[0]!, type: 'reference', to: to.map((type) => ({type})), refType: to[0]}
+  const first = members[0]!
+  const disableNew = members.every((m) => (m.options as {disableNew?: unknown} | undefined)?.disableNew === true)
+  const options = first.options && !Array.isArray(first.options) ? {...first.options, disableNew} : {disableNew}
+  return {...first, type: 'reference', to: to.map((type) => ({type})), refType: to[0], options}
 }
 
 /**
@@ -68,4 +95,42 @@ export function mergedReference(members: Field[]): Field {
 export function referenceHeads(member: Pick<Field, 'fields'>, paths: string[]): string[] {
   const heads = [...new Set(paths.map((p) => p.split('.')[0]!))]
   return heads.filter((name) => member.fields?.find((f) => f.name === name)?.type === 'reference')
+}
+
+/** How an array of one plain member is edited (Sanity's array of primitives): each row its type's input. */
+export type PrimitiveEditor = 'checkboxes' | 'tags' | 'text' | 'number' | 'integer' | 'url' | 'email'
+
+const NUMBERS = new Set(['number', 'integer', 'float'])
+
+/**
+ * The editor for an array of `member`: checkboxes for a string or number list with
+ * `options.list`, chips for strings with `layout: 'tags'`, else sortable rows of the member's
+ * own input. Undefined: no plain editor (objects, references, a type with no row input).
+ */
+export function primitiveEditor(member: Pick<Field, 'type'> | undefined, options: unknown): PrimitiveEditor | undefined {
+  const type = member?.type
+  const o = options && typeof options === 'object' && !Array.isArray(options) ? (options as {list?: unknown; layout?: unknown}) : {}
+  const numeric = !!type && NUMBERS.has(type)
+  if ((type === 'string' || numeric) && Array.isArray(o.list)) return 'checkboxes'
+  if (type === 'string' || type === 'text') return o.layout === 'tags' ? 'tags' : 'text'
+  if (numeric) return type === 'integer' ? 'integer' : 'number'
+  if (type === 'url' || type === 'email') return type
+  return undefined
+}
+
+export type Choice = string | number | {value: string | number; title?: string; label?: string}
+
+/**
+ * A list's choices as checkboxes draw them: the value as the list holds it (6, never "6"), and
+ * its title, else Sanity's legacy `label` (as a dropdown reads it), else the value.
+ */
+export const choiceOptions = (choices: Choice[]): {value: string | number; title: string}[] =>
+  choices.map((c) => (c && typeof c === 'object' ? {value: c.value, title: String(c.title ?? c.label ?? c.value)} : {value: c, title: String(c)}))
+
+/** The checked values after `value` is turned on or off: in the list's order, as the list holds them. */
+export function toggleChoice(choices: Choice[], checked: unknown[], value: string | number, on: boolean): (string | number)[] {
+  const set = new Set(checked.map(String))
+  return choiceOptions(choices)
+    .map((o) => o.value)
+    .filter((v) => (String(v) === String(value) ? on : set.has(String(v))))
 }

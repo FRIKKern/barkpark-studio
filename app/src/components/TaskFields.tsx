@@ -1,8 +1,9 @@
-import {useEffect, useState, type ReactNode} from 'react'
+import {useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {useRouter} from '@tanstack/react-router'
 import {showTasks, type TaskTarget} from '../lib/tasks-ui'
 import {peopleNamesQuery, peopleQuery} from '../lib/people'
+import {insertMention, mentionAt} from '../lib/comment-threads'
 import {anyDocQuery, previewTitle, schemaOf, schemasQuery, searchAllDocs, type Doc} from '../lib/data'
 import {useT} from '../lib/i18n'
 import {MenuPopover} from './FocusScopes'
@@ -138,6 +139,77 @@ export function AssigneeField({value, onChange, id}: {value: string | null; onCh
           ))}
           {!shown.length && <p className="muted task-person-empty">{t('No users found')}</p>}
         </MenuPopover>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The task's description, as Sanity's (it is the comment input there): "@" opens the list of
+ * people, a pick puts @<email> in, and whoever it mentions follows the task (lib/tasks.ts).
+ */
+export function DescriptionBox({value, onChange, onBlur, rows}: {value: string; onChange: (text: string) => void; onBlur?: () => void; rows: number}) {
+  const t = useT()
+  const box = useRef<HTMLTextAreaElement>(null)
+  const listId = useId()
+  const [men, setMen] = useState<{start: number; query: string} | null>(null)
+  const [active, setActive] = useState(0)
+  const {data: people = [], isPending} = useQuery(peopleQuery)
+  const {data: known} = useQuery(peopleNamesQuery)
+  const matches = men ? people.filter((p) => `${p} ${known?.[p] ?? ''}`.toLowerCase().includes(men.query.toLowerCase())).slice(0, 8) : []
+  const follow = (text: string, caret: number) => (setMen(mentionAt(text, caret)), setActive(0))
+  const pick = (email: string) => {
+    if (!men) return
+    const out = insertMention(value, men.start, box.current?.selectionStart ?? value.length, email)
+    onChange(out.text)
+    setMen(null)
+    requestAnimationFrame(() => (box.current?.focus(), box.current?.setSelectionRange(out.caret, out.caret)))
+  }
+  const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!men) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (matches.length) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
+    } else if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && matches.length)) {
+      e.preventDefault()
+      if (matches[active]) pick(matches[active]!)
+      else setMen(null)
+    } else if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), setMen(null))
+  }
+  return (
+    <div className="task-description-box">
+      <textarea
+        ref={box}
+        className="input task-description"
+        rows={rows}
+        placeholder={t('Add description')}
+        aria-label={t('Add description')}
+        value={value}
+        aria-controls={men ? listId : undefined}
+        aria-activedescendant={men && matches[active] ? `${listId}-${active}` : undefined}
+        onChange={(e) => (onChange(e.target.value), follow(e.target.value, e.target.selectionStart))}
+        onClick={(e) => follow(e.currentTarget.value, e.currentTarget.selectionStart)}
+        onKeyDown={keys}
+        onBlur={() => (setMen(null), onBlur?.())}
+      />
+      {men && (
+        <div className="popover mention-menu" role="listbox" id={listId} aria-label={t('List of users to mention')}>
+          {isPending ? (
+            <p className="muted">{t('Loading…')}</p>
+          ) : matches.length ? (
+            matches.map((p, i) => (
+              <div key={p} id={`${listId}-${i}`} role="option" aria-selected={i === active} onMouseDown={(e) => (e.preventDefault(), pick(p))} onMouseEnter={() => setActive(i)}>
+                <ActorAvatar actor={p} />
+                <span className="mention-name">
+                  <PersonName who={p} />
+                </span>
+                <span className="muted">{p}</span>
+              </div>
+            ))
+          ) : (
+            <p className="muted">{t('No users found')}</p>
+          )}
+        </div>
       )}
     </div>
   )

@@ -7,6 +7,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {validate} from './validation.ts'
 import {refsToRead} from './publish-check.ts'
+import {refRowOptions} from './refs.ts'
+import {mergedReference} from './array-members.ts'
 
 const to = [{type: 'medlem'}]
 const ref = {type: 'reference', to}
@@ -46,7 +48,7 @@ const cases: [string, Record<string, unknown>, object[], object[]][] = [
   ['a weak member', {svake: [r('a', 'ny'), r('b', 'borte')]}, [], []],
   ['several reference members', {flere: [r('a', 'pub'), r('b', 'ny')]}, [], [err('flere[_key=="b"]', 'Flere', MUST)]],
   ['an empty row under several reference members', {flere: [{_key: 'a'}]}, [], [err('flere[_key=="a"]', 'Flere', 'Must be a reference to a document')]],
-  ['a duplicate under unique', {unike: [r('a', 'pub'), r('b', 'pub')]}, [err('unike', 'Unike', "Can't be a duplicate")], []],
+  ['a duplicate under unique', {unike: [r('a', 'pub'), r('b', 'pub')]}, [err('unike[_key=="a"]', 'Unike', "Can't be a duplicate"), err('unike[_key=="b"]', 'Unike', "Can't be a duplicate")], []],
   ['too many items', {maks: [r('a', 'pub'), r('b', 'pub')]}, [err('maks', 'Maks', 'Must have at most 1 items')], []],
   ['a required array left empty', {paakrevd: []}, [err('paakrevd', 'Påkrevd', 'Required')], []],
   ['object items holding a reference (#1381)', {kort: [{_key: 'a', medlem: {_ref: 'ny'}}]}, [err('kort[_key=="a"].medlem', 'Medlem', MUST, ['Kort'])], []],
@@ -72,4 +74,45 @@ test('what is read is what is judged: each strong item\'s target once per draft,
   // Each read asks the member's own target types (several members: all of them).
   const flere = refsToRead(schema, draft({flere: [r('e', 'pub')]}))
   assert.deepEqual(flere.map((x) => x.field.to), [[{type: 'medlem'}, {type: 'sak'}]])
+})
+
+// An empty row of a reference array (RefArrayInput) honours its member's options.disableNew and
+// the array's read-only, as a reference field and Sanity's array do (refRowOptions).
+test('an empty reference row offers Create unless its member says disableNew', () => {
+  assert.deepEqual(refRowOptions(ref), {disableNew: false, readOnly: false})
+  assert.deepEqual(refRowOptions({...ref, options: {disableNew: true}}), {disableNew: true, readOnly: false})
+  assert.deepEqual(refRowOptions({...ref, options: {disableNew: false, filter: '_type == "medlem"'}}), {disableNew: false, readOnly: false})
+  // No member, or options that are a list: Create as before.
+  assert.deepEqual(refRowOptions(undefined), {disableNew: false, readOnly: false})
+  assert.deepEqual(refRowOptions({...ref, options: [{disableNew: true}]}), {disableNew: false, readOnly: false})
+})
+
+test('a read-only reference array shuts the row search and its Create', () => {
+  assert.deepEqual(refRowOptions(ref, true), {disableNew: true, readOnly: true})
+  assert.deepEqual(refRowOptions({...ref, options: {disableNew: true}}, true), {disableNew: true, readOnly: true})
+  assert.deepEqual(refRowOptions(ref, false), {disableNew: false, readOnly: false})
+})
+
+test('several reference members: Create goes only when every member says disableNew', () => {
+  const shut = {...ref, options: {disableNew: true}}
+  const open = {type: 'reference', to: [{type: 'sak'}]}
+  assert.deepEqual(refRowOptions([shut, open]), {disableNew: false, readOnly: false})
+  assert.deepEqual(refRowOptions([shut, {...open, options: {disableNew: true}}]), {disableNew: true, readOnly: false})
+  // Merged as Fields draws them (one reference to every target): the same answer.
+  assert.equal(refRowOptions(mergedReference([shut, open] as never)).disableNew, false)
+  assert.equal(refRowOptions(mergedReference([shut, {...open, options: {disableNew: true}}] as never)).disableNew, true)
+  // The first member's other options stay on the merged one.
+  const merged = mergedReference([{...ref, options: {disableNew: true, filter: 'x'}}, open] as never)
+  assert.deepEqual(merged.options, {disableNew: false, filter: 'x'})
+})
+
+// A single reference field holding a stub with no _ref is not blank, so required passes; Sanity's
+// reference check still says it is not a reference, on the field's own path, and Publish holds.
+test('a reference field holding no _ref says it must be a reference to a document', () => {
+  const one = {name: 'bok', title: 'Bok', fields: [{name: 'author', title: 'Author', type: 'reference', to, validation: {required: true}}]} as never
+  const doc = (author: unknown) => ({_id: 'drafts.b', _publishedId: 'b', _type: 'bok', _draft: true, author}) as never
+  assert.deepEqual(JSON.parse(JSON.stringify(validate(doc({_type: 'reference'}), one, target))), [{path: 'author', title: 'Author', message: 'Must be a reference to a document', level: 'error'}])
+  // Left empty it is Required, as before; a reference to a published document passes.
+  assert.deepEqual(JSON.parse(JSON.stringify(validate(doc(undefined), one, target))), [err('author', 'Author', 'Required')])
+  assert.deepEqual(validate(doc({_type: 'reference', _ref: 'pub'}), one, target), [])
 })

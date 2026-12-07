@@ -1,0 +1,13 @@
+/* Vision's split panes (lib/vision-layout.ts) */
+/* Sanity's split panes: a 9 px drag area over the rule between query and result, and over the
+   one between the query and Params. A dragged height wins over the default and the phone's. */
+.vision-query[data-sized] > .vision-pane:first-child { flex: 0 1 var(--vision-query-h); }
+.vision-resizer { position: relative; flex: none; z-index: 3; }
+.vision-resizer[aria-orientation=vertical] { position: absolute; top: 0; bottom: 0; right: -5px; width: 9px; cursor: ew-resize; }
+.vision-resizer[aria-orientation=horizontal] { height: 0; }
+.vision-resizer[aria-orientation=horizontal]::after { content: ''; position: absolute; inset: -4px 0 -5px; cursor: ns-resize; }
+.vision-resizer[aria-orientation=vertical]:hover, .vision-resizer[aria-orientation=horizontal]:hover::after { background: color-mix(in srgb, var(--ring) 35%, transparent); }
+.vision-resizer:focus-visible { outline: none; }
+.vision-resizer[aria-orientation=vertical]:focus-visible { background: linear-gradient(to right, transparent 3px, var(--focus-ring) 3px, var(--focus-ring) 5px, transparent 5px); }
+.vision-resizer[aria-orientation=horizontal]:focus-visible::after { background: linear-gradient(transparent 3px, var(--focus-ring) 3px, var(--focus-ring) 5px, transparent 5px); }
+@media (max-width: 600px) { .vision-resizer[aria-orientation=vertical] { display: none; } } /* one column: nothing beside the query to size against */

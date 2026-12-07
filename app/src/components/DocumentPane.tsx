@@ -1,6 +1,9 @@
 import {announce} from '../lib/announce'
+import {foldsOnTheWay} from '../lib/item-fields'
 import {GroupIcon} from './GroupIcon'
-import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject} from 'react'
+import {matchesHotkey, type KeyEvent} from '../lib/hotkeys'
+import {canPublishNow, publishes} from '../lib/publish-phase'
 import {NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {AnchoredLayer, DialogBox, MenuPopover} from './FocusScopes'
 import {ConfirmDialog} from './ConfirmDialog'
@@ -9,12 +12,13 @@ import {fileInfoQuery} from '../lib/file-info'
 import {useCustomRules} from '../lib/use-custom-rules'
 import {useParseErrors} from '../lib/parse-errors'
 import {useQueries, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
-import {useInlineChanges, usePublishedPerspective} from '../lib/perspective'
+import {newDocHref, useInlineChanges, usePublishedPerspective} from '../lib/perspective'
 import {errorsOf, formOrder, worst, type Problem} from '../lib/validation'
 import {formCheck, refsToRead} from '../lib/publish-check'
 import {advisoryProblems} from '../lib/findings'
 import {docQuery, docTitle, isFixed, isSingleton, previewTitle, publishedQuery, refTypesOf, relatedQuery, schemaOf, schemasQuery, type DeskView, type Doc, type Field, type Schema} from '../lib/data'
-import {DocPreview} from './Preview'
+import {DocPreview, useTitleRefs} from './Preview'
+import {commentTrail} from '../lib/comment-trail'
 import {createDoc, discardDraft, discardPending, draftNew, edit, fieldTitle, flush, publish, reasonOf, recoverPending, restorePending, retrySave, setByAction, setKeepScope, undo, unpublish, useAdvisories, useSaveState, type Recovered} from '../lib/edits'
 import {fieldNames, keptText} from '../lib/kept-text'
 import '../kept-edits.css'
@@ -22,7 +26,7 @@ import {openAfter, paneKey, panesPath, splitRight, withView, type Pane, withPara
 import {choiceById, startFixed} from '../lib/templates'
 import {reportFocus} from '../lib/presence'
 import {useRevealed} from '../lib/reveal'
-import {fieldState, groupShows, keptEditsWait, roleRuled} from '../lib/conditions'
+import {effectiveGroup, fieldState, groupShows, keptEditsWait, roleRuled} from '../lib/conditions'
 import {DeletedBanner, ReferenceBanner, useDeleted} from './PaneBanners'
 import {SignInAgain} from './SignInAgain'
 import {useTip} from './Tip'
@@ -34,6 +38,7 @@ import {meQuery, useBoundElsewhere, useCanWrite, useStudioTokenRefused} from '..
 import {useCurrentUser} from '../lib/person-source'
 import {currentScopeQuery} from '../lib/scope-switch'
 import {editorMode, viewOf, viewParam, type View} from '../lib/editor-mode'
+import {onTabListKey, tabStop} from '../lib/tablist'
 import {InPresentationContext, PaneLink, usePaneNavigate, useStructureNavigate} from './PaneLink'
 import {UnknownFields} from './BrokenValues'
 import {unknownFields} from '../lib/broken'
@@ -42,6 +47,7 @@ import {changedFields} from '../lib/changes'
 import {DeleteDialog} from './DeleteDialog'
 import {offers, opensFixedNew} from '../lib/fixed-documents'
 import {TranslationsMenu} from './TranslationsMenu'
+import {duplicateWithTranslations, groupQuery, translationsIn} from '../lib/translations'
 import {UnpublishDialog} from './UnpublishDialog'
 import {setActiveDocument} from '../lib/tasks-ui'
 import {DocHeaderMenu, DocShareMenu, Keys, openPreview, useAltName} from './DocHeaderMenu'
@@ -64,10 +70,14 @@ import {intlTag, t as tt, useLocale, useT, type Locale} from '../lib/i18n'
 import {BoundDatasetCard, ReadErrorCard, RefusedTokenCard} from './PaneError'
 import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, scheduleQuery, type Schedule} from '../lib/schedules'
 import {ScheduleDialog} from './ScheduleDialog'
-import {deleteSchedule, publishScheduledNow} from '../lib/schedule-actions'
-import {ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
+import {deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
+import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
+import {actionMenuItem} from '../lib/plugins'
+import {ActionModal} from './ActionModal'
+import {footerActions, type FooterActionId} from '../lib/footer-actions'
+import {resolveDocumentActions, resolveDocumentBadges} from '../lib/plugin-resolvers'
 import {useSchemaActions} from './SchemaActions'
 import {LocationsBanner} from './LocationsBanner'
 import {IncomingReferences} from './IncomingReferences'
@@ -80,6 +90,7 @@ import {previewViewTemplate} from '../lib/preview-url'
 import {formLocked, freeformCanvas, paneFieldLock, unlessLocked} from '../lib/form-lock'
 import {segments} from '../lib/paths'
 import {hideDoc, showDoc} from '../lib/doc-lock'
+import {inspectorOpener, inspectorReturn} from '../lib/inspector-return'
 
 type Props = {panes: Pane[]; index: number; split?: boolean; closeHref: string; header: ReactNode; closeIcon: ReactNode}
 
@@ -173,9 +184,14 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // Sanity's: while History or Review changes is open the form shows all its fields (every
   // change in view) and the tabs wait; closed, the group chosen before is back.
   const reviewing = pane.inspect === 'history' || pane.inspect === 'review'
-  const group = reviewing ? '' : (chosenGroup ?? defaultGroup)
-  // J13: the schema's rules, checked as you type (the draft only; published is what it is).
+  // A group whose fields an edit hid (its tab gone) falls back to the default, then All fields.
   const schemaForPane = schemaOf(schemas, pane.type)
+  const group = reviewing
+    ? ''
+    : doc && schemaForPane
+      ? effectiveGroup(schemaForPane.fields, chosenGroup ?? defaultGroup, defaultGroup, doc, (f) => fieldState(schemaForPane.name, f, doc, user, studio.form?.conditions).hidden, schemaForPane.groups)
+      : (chosenGroup ?? defaultGroup)
+  // J13: the schema's rules, checked as you type (the draft only; published is what it is).
   // The docs this one's strong references point at, at any depth (cached already for their
   // previews). A bare id or Sanity's {_ref} alike (an import).
   const refs = useMemo(() => refsToRead(schemaForPane, doc), [schemaForPane, doc])
@@ -222,20 +238,25 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const openObjects = useOpenObjects(pane.id)
   // Sanity's `inspect=…/validation`: the panel survives a reload and a copied link.
   const inspecting = pane.inspect === 'validation'
-  const toggleValidation = () => navigate({href: withParams(panes, index, {inspect: inspecting ? undefined : 'validation', rev: undefined})})
+  // QUALITY F13: an inspector remembers the control that opened it (a menu item: its menu
+  // button) and hands focus back to it on close, else to the document actions button.
+  const inspectorFrom = useRef<HTMLElement | null>(null)
+  const actionsMenu = () => paneRoot.current?.querySelector<HTMLElement>('[data-doc-actions]') ?? null
+  const openInspector = (params: Parameters<typeof withParams>[2]) => {
+    inspectorFrom.current = inspectorOpener(document.activeElement as HTMLElement | null, actionsMenu(), document.body)
+    return navigate({href: withParams(panes, index, params)})
+  }
+  const closeInspector = (params: Parameters<typeof withParams>[2] = {inspect: undefined}) =>
+    navigate({href: withParams(panes, index, params)}).then(() => {
+      const target = inspectorReturn(inspectorFrom.current, actionsMenu())
+      inspectorFrom.current = null
+      target?.focus()
+    })
+  const toggleValidation = () => (inspecting ? closeInspector({inspect: undefined, rev: undefined}) : openInspector({inspect: 'validation', rev: undefined}))
   // A field inside collapsed objects and fieldsets: open each one on the way (J13/J14),
   // as Sanity's expandFieldSet. A fieldset's fold is keyed as Fieldset draws it.
-  const openTheWay = (path: string) => {
-    const names = path.split('[')[0]!.split('.')
-    let fields = schemaForPane?.fields
-    names.forEach((name, i) => {
-      const f = fields?.find((x) => x.name === name)
-      const at = names.slice(0, i).join('.')
-      if (f?.fieldset) openObjects.toggle(at ? `${at}.${f.fieldset}` : `fieldset:${f.fieldset}`, true)
-      if (i < names.length - 1) openObjects.toggle(names.slice(0, i + 1).join('.'), true)
-      fields = f?.fields
-    })
-  }
+  // Into an array item too: a fieldset in its dialog (lib/item-fields.ts).
+  const openTheWay = (path: string) => foldsOnTheWay(schemaForPane?.fields, path).forEach((key) => openObjects.toggle(key, true))
   const goTo = (p: Pick<Problem, 'path' | 'group'>) => {
     // A document rule's problem names no field: picking it goes nowhere, as Sanity's.
     if (!p.path) return
@@ -266,7 +287,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   openComments.current = (path, thread) => {
     setCommentField(path)
     setCommentThread(thread)
-    if (pane.inspect !== 'comments') void navigate({href: withParams(panes, index, {inspect: 'comments', rev: undefined})})
+    if (pane.inspect !== 'comments') void openInspector({inspect: 'comments', rev: undefined})
   }
   const commentsApi = useMemo(
     () => ({docId: pane.id, docType: pane.type, threads: threadsOf(commentsQ.data ?? []), open: (path?: string, thread?: string) => openComments.current(path, thread), active: commentThread, select: setCommentThread, otherVersion: viewingPublished || !!revision}),
@@ -276,7 +297,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const fieldLabels = useMemo(() => Object.fromEntries((schema?.fields ?? []).map((f) => [f.name, f.title ?? f.name])), [schema])
   // Decision 0004: a type with a layout also opens in Barkpark's block canvas (FF3,
   // lib/editor-mode.ts, from the schema's layout); an Expectation doc once it carries its block list.
-  const {canWrite, editReason, signedOut} = useCanWrite()
+  const {canWrite, canPublish, editReason, signedOut} = useCanWrite()
   const boundElsewhere = useBoundElsewhere()
   const studioTokenRefused = useStudioTokenRefused()
 
@@ -380,8 +401,9 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // The same lock where edits are written (lib/doc-lock.ts): edit() and the canvas's batches,
   // field by field as the form judges them (the one rule), on the doc at the write, for this person.
   const lockHolder = useRef({}).current
-  const judged = useRef({schema, doc, rules: studio.form?.conditions, canvas: canvasMode})
-  judged.current = {schema, doc, rules: studio.form?.conditions, canvas: canvasMode}
+  // The schemas too: a rich-text object of a named type is judged by its dialog's fields (none until they load).
+  const judged = useRef({schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined})
+  judged.current = {schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined}
   const fieldLock = useMemo(
     () =>
       paneFieldLock(
@@ -505,12 +527,21 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     const fields = withCopyNulls(schema?.initialValues, copyFields(from, copyRank(qc, from)))
     // A copy as it is: a "$today" typed into a field stays text.
     const created = createDoc(qc, from._type, id, {asIs: fields})
-    navigate({href: panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}])})
+    navigate({href: newDocHref(panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}]))})
     created.then(
       () => toast({title: tt('The document was successfully duplicated')}),
       (err) => toast({tone: 'critical', title: tt('Could not duplicate the document'), description: reasonOf((err as Error).message) ?? (err as Error).message}),
     )
   }
+  // B15: the plugin's Duplicate with translations, offered when this document has linked translations.
+  const groupId = doc?._publishedId ?? pane.id
+  const {data: translationGroup} = useQuery({...groupQuery(groupId), enabled: !!schema?.translations})
+  const groupCopyable = !!schema?.translations && !gone && Object.keys(translationsIn(translationGroup, groupId)).length > 1
+  const duplicateGroup = (from: Doc) =>
+    void duplicateWithTranslations(qc, from, schema?.initialValues).then(
+      (id) => (navigate({href: newDocHref(panesPath([...panes.slice(0, index), {...pane, id, view: undefined, path: undefined, rev: undefined}]))}), toast({title: tt('The document was successfully duplicated')})),
+      (err) => toast({tone: 'critical', title: tt('Could not duplicate the document'), description: reasonOf((err as Error).message) ?? tt((err as Error).message)}),
+    )
   // Keyed by `base`, the pane chain as a string: a new array each render, the same chain.
   // The field it opens from leaves this pane's `path=` (Sanity's Create new does): a reload
   // focused nothing on a filled reference and kept the form from taking focus.
@@ -543,17 +574,17 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   )
   // The form's fields with what they read: the pane's form, and (J68) each side of Compare versions.
   // Sanity's document shortcuts (Ctrl+Alt+P publish, I inspect, O preview, D delete).
-  const docShortcut = (e: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'code' | 'preventDefault'>) => {
-    // Sanity's publish shortcut, also mid-edit (publish flushes first). Like its
-    // button, a no-op with nothing to publish or while a publish is running.
+  const docShortcut = (e: KeyEvent & Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'code' | 'defaultPrevented' | 'preventDefault'>) => {
+    // Sanity's publish shortcut, also mid-edit (publish flushes first). Like its button, a
+    // no-op with nothing to publish, without the right, during a publish or with a paused schedule.
     if (e.ctrlKey && e.altKey && e.code === 'KeyP' && doc && !gone && !errors.length && !custom.validating) {
       e.preventDefault()
-      if (!publishingKey.current && !pristine && (doc._draft || saveState !== 'saved')) {
+      const now = canPublishNow({canPublish, phase: publishes.phase(doc._publishedId), paused: schedule?.status === 'paused'})
+      if (now && !publishingKey.current && !pristine && (doc._draft || saveState !== 'saved')) {
         publishingKey.current = true
         // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-        void custom
-          .check()
-          .then((ps) => (ps.some((p) => p.level === 'error') ? undefined : publishAndTell(qc, doc)))
+        void publishes
+          .track(doc._publishedId, () => custom.check().then((ps) => !ps.some((p) => p.level === 'error') && publishAndTell(qc, doc).then(() => true)))
           .catch((err: Error) => failedPublish(err))
           .finally(() => (publishingKey.current = false))
       }
@@ -564,7 +595,10 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       if (url) (e.preventDefault(), openPreview(url))
     }
     if (e.ctrlKey && e.altKey && e.code === 'KeyD' && doc && !viewingPublished) (e.preventDefault(), setAskDelete((n) => n + 1))
+    // J65: a plugin action's own `shortcut`, after the built-in ones (DocFooter fills this in).
+    if (!e.defaultPrevented) actionKeys.current?.(e)
   }
+  const actionKeys = useRef<ActionKeys | undefined>(undefined)
   // Sanity moves focus into a document as it opens, so its shortcuts work at once. Ours
   // stays where it was (the list row clicked, or the page): the last document pane
   // takes Inspect and Open preview from there too, but never from inside another pane,
@@ -598,7 +632,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     <FormDisabledContext.Provider value={o.disabled}>
     <FreeformBodyContext.Provider value={classicBody}>
     <fieldset className="form-fields" disabled={o.disabled} title={editReason}>
-      {inFieldsets(o.fields, schema?.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`fieldset:${g.set.name}`} fieldset={g.set}>{g.fields.map((f) => fieldView(f, o.values))}</Fieldset> : fieldView(g, o.values)))}
+      {inFieldsets(o.fields, schema?.fieldsets).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`fieldset:${g.set.name}`} fieldset={g.set} fields={g.fields} values={o.values}>{g.fields.map((f) => fieldView(f, o.values))}</Fieldset> : fieldView(g, o.values)))}
       {o.unknown && <UnknownFields doc={o.shown} names={unknownFields(schema!, o.shown)} onRemove={(name) => onEdit(name, undefined)} />}
     </fieldset>
     </FreeformBodyContext.Provider>
@@ -782,7 +816,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
             type="button"
             className="icon-btn"
             aria-label={t('Document metadata')}
-            title={t('Document metadata')}
+            data-tip={t('Document metadata')}
             aria-pressed={pane.inspect === 'meta'}
             onClick={() => navigate({href: withParams(panes, index, {inspect: pane.inspect === 'meta' ? undefined : 'meta'})})}
           >
@@ -797,7 +831,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
             data-tip={t('Comments')}
             title={t('Comments')}
             aria-pressed={pane.inspect === 'comments'}
-            onClick={() => navigate({href: withParams(panes, index, {inspect: pane.inspect === 'comments' ? undefined : 'comments', rev: undefined})})}
+            onClick={() => void (pane.inspect === 'comments' ? closeInspector({inspect: undefined, rev: undefined}) : openInspector({inspect: 'comments', rev: undefined}))}
           >
             <CommentIcon />
           </button>
@@ -810,7 +844,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           </button>
         )}
         {doc && schema && (
-          <DocHeaderMenu doc={doc} schema={schema} readOnly={locked} onEdit={onEdit} onInspect={() => setInspectOpen(true)} onHistory={() => navigate({href: withParams(panes, index, {inspect: 'history'})})} onIncoming={() => navigate({href: withParams(panes, index, {inspect: INCOMING, rev: undefined})})} onCompare={comparable ? compare.open : undefined} inline={inline} onInline={compare.toggleInline} />
+          <DocHeaderMenu doc={doc} schema={schema} readOnly={locked} onEdit={onEdit} onInspect={() => setInspectOpen(true)} onHistory={() => void openInspector({inspect: 'history'})} onIncoming={() => void openInspector({inspect: INCOMING, rev: undefined})} onCompare={comparable ? compare.open : undefined} inline={inline} onInline={compare.toggleInline} />
         )}
         {/* Sanity's Presentation: no focus mode, and a close that goes back to the page's documents. */}
         {inPresentation && (
@@ -920,9 +954,9 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
       <div className="doc-title-bar">
         {header}
         {/* Sanity shows the view tabs only when a document has more than one view, and none in Presentation. */}
-        {views.length > 1 && !inPresentation && <div className="view-tabs" role="tablist" aria-label={t('Views')}>
-          {views.map((v) => (
-            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
+        {views.length > 1 && !inPresentation && <div className="view-tabs" role="tablist" aria-label={t('Views')} onKeyDown={onTabListKey}>
+          {views.map((v, i) => (
+            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} tabIndex={tabStop(i, views.findIndex((w) => w.id === view))} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
               {v.icon}
               {v.title}
             </button>
@@ -1009,7 +1043,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           >
             {/* The type's name above the title, but not on a singleton: Sanity's FormHeader hides it when the doc's id is its type. */}
             {pane.id !== pane.type && <div className="kind">{schema.title}</div>}
-            <h1 data-off={gone || undefined}>{gone ? t('Untitled') : docTitle(doc, schema, t)}</h1>
+            <h1 data-off={gone || undefined}>{gone ? t('Untitled') : <DocHeading doc={doc} schema={schema} />}</h1>
             {!revision && <LocationsBanner doc={doc} />}
             <GroupTabs schema={schema} doc={revision ? ({...doc, ...revision.content} as Doc) : doc} value={group} onChange={setGroup} problems={problems} disabled={reviewing} />
             {/* The published version is read-only: a disabled fieldset disables every control in it. */}
@@ -1043,20 +1077,20 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         ? doc && <PublishedFooter doc={doc} single={single} />
         : gone
         ? <GoneFooter type={pane.type} id={pane.id} />
-        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} askDelete={askDelete} onReview={() => navigate({href: withParams(panes, index, {inspect: 'review', rev: undefined})})} />}
+        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} actionKeys={actionKeys} onReview={() => void openInspector({inspect: 'review', rev: undefined})} />}
       </div>
       {inspecting && !viewingPublished && <ValidationPanel problems={problems} onPick={goTo} onClose={() => void toggleValidation()} />}
-      {pane.inspect === INCOMING && <IncomingReferences id={pane.id} panes={panes} index={index} onClose={() => navigate({href: withParams(panes, index, {inspect: undefined})})} />}
+      {pane.inspect === INCOMING && <IncomingReferences id={pane.id} panes={panes} index={index} onClose={() => void closeInspector()} />}
       {pane.inspect === 'comments' && (
         <CommentsPanel
           docId={pane.id}
           docType={pane.type}
-          fieldTitle={(path) => path.split('.').map((part, i) => (i === 0 ? fieldLabels[part] ?? part : part)).join(' › ')}
+          fieldTitle={(path) => commentTrail(schema?.fields ?? [], doc, path, schemas).join(' › ')}
           focusField={commentField}
           active={commentThread}
           onSelect={setCommentThread}
           onGoToField={(path) => goTo({path, group: (schema?.fields.find((f) => f.name === path.split('.')[0]) as {group?: string} | undefined)?.group})}
-          onClose={() => (setCommentThread(undefined), navigate({href: withParams(panes, index, {inspect: undefined})}))}
+          onClose={() => (setCommentThread(undefined), void closeInspector())}
         />
       )}
       {(pane.inspect === 'history' || pane.inspect === 'review') && (
@@ -1077,7 +1111,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           }
           selected={pane.rev}
           onPick={(e) => navigate({href: withParams(panes, index, {rev: e?.revision.id})})}
-          onClose={() => navigate({href: withParams(panes, index, {inspect: undefined, rev: undefined})})}
+          onClose={() => void closeInspector({inspect: undefined, rev: undefined})}
         />
       )}
       </div>
@@ -1106,6 +1140,13 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   )
 }
 
+/** The document's title over its form; a title path through a reference ("author.name", J56) reads its target. */
+function DocHeading({doc, schema}: {doc: Doc; schema: Schema}) {
+  const t = useT()
+  const titleRefs = useTitleRefs(doc)
+  return <>{docTitle(doc, schema, t, titleRefs)}</>
+}
+
 /** Sanity's validation inspector: every problem, click one to go to its field. */
 function ValidationPanel({problems, onPick, onClose}: {problems: Problem[]; onPick: (p: Problem) => void; onClose: () => void}) {
   const t = useT()
@@ -1113,7 +1154,7 @@ function ValidationPanel({problems, onPick, onClose}: {problems: Problem[]; onPi
     <aside className="inspector validation" aria-label={t('Validation')}>
       <header>
         <h2>{t('Validation')}</h2>
-        <button type="button" className="icon-btn" aria-label={t('Close validation')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('Close validation')} data-tip={t('Close validation')} onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
@@ -1164,7 +1205,7 @@ function GroupTabs({schema, doc, value, onChange, problems, disabled}: {schema: 
   if (!schema.groups?.length) return null
   // A field hidden by its condition or the studio config's callback (a role) shows no tab (Sanity's visibleGroups).
   const hidden = (f: Field) => fieldState(schema.name, f, doc, user, studio.form?.conditions).hidden
-  const tabs = [{name: '', title: t('All fields')}, ...schema.groups.filter((g) => groupShows(schema.fields, g.name, doc, hidden))]
+  const tabs = [{name: '', title: t('All fields')}, ...schema.groups.filter((g) => groupShows(schema.fields, g.name, doc, hidden, g))]
   return (
     <div className="group-tabs-root">
       <span className="select-box group-select">
@@ -1234,36 +1275,81 @@ function WithCode({text, code}: {text: string; code: string}) {
 }
 
 /** `single` (B13): a singleton keeps Publish, Discard changes and (in History) Restore only. */
-function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, askDelete, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; askDelete: number; onReview: () => void}) {
+type ActionKeys = (e: KeyEvent & {preventDefault: () => void}) => void
+
+function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, onDuplicateGroup, askDelete, actionKeys, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; onDuplicateGroup?: () => void; askDelete: number; actionKeys: RefObject<ActionKeys | undefined>; onReview: () => void}) {
   const actionsButton = useRef<HTMLButtonElement>(null)
   const t = useT()
   const locale = useLocale()
   const zone = useZone()
   const qc = useQueryClient()
   const {state, error, retry} = useSaveState(doc._publishedId)
-  const {canWrite, canPublish, editReason, publishReason, createReason, deletePublishedReason} = useCanWrite()
+  const {canWrite, canPublish, editReason, publishReason, createReason, unpublishReason, deletePublishedReason} = useCanWrite()
   // A Contributor deletes a draft only: deleting a published document unpublishes it.
   const deleteReason = doc._hasPublished !== false && !canPublish ? deletePublishedReason : editReason
   const canDelete = canWrite && !(doc._hasPublished !== false && !canPublish)
   // A fixed set of documents (lib/fixed-documents.ts): no Duplicate, and no Delete of a listed one.
   const copyable = !single && offers(fixed, 'duplicate', doc._publishedId)
   const deletable = !single && offers(fixed, 'delete', doc._publishedId)
-  const [publishing, setPublishing] = useState(false)
+  // "Publishing…", then "Published" with a check for a moment (lib/publish-phase.ts). Only while
+  // the draft is gone, as Sanity's: the next edit (or one typed during the publish) ends it.
+  const phase = useSyncExternalStore(publishes.subscribe, () => publishes.phase(doc._publishedId), () => 'idle' as const)
+  useEffect(() => void (phase === 'published' && doc._draft && publishes.edited(doc._publishedId)), [phase, doc._draft])
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
   const [deleting, setDeleting] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   const [scheduling, setScheduling] = useState(false)
   const [unscheduling, setUnscheduling] = useState(false)
+  const [rescheduling, setRescheduling] = useState(false)
   const [publishingNow, setPublishingNow] = useState(false)
+  const [unpublishing, setUnpublishing] = useState(false)
+  // J65: a plugin action that asks first or shows its own dialog (its `dialog`), while open.
+  const [confirming, setConfirming] = useState<ReturnType<typeof actionMenuItem>>()
   const scheduleQ = useQuery(scheduleQuery(doc._publishedId, doc._type))
   const schedule = scheduleQ.data?.schedule ?? null
   const paused = schedule?.status === 'paused'
-  // Discard needs a draft to drop and a published version to fall back to.
-  const canDiscard = !!doc._draft && doc._hasPublished !== false
+  // The menu's built-in actions, in Sanity's order, each disabled with its reason (lib/footer-actions.ts).
+  // The studio config's resolver may drop built-ins for this type (Sanity's `(prev, context)`).
+  const resolved = resolveDocumentActions(studio.document?.actions, {schemaType: doc._type, documentId: doc._publishedId})
+  const items = footerActions(doc, {canWrite, canPublish, canDelete, editReason, publishReason, createReason, unpublishReason, deleteReason}, {unsaved: isPristine(doc, state), single, copyable, deletable, duplicateGroup: !!onDuplicateGroup, schedulable: !!scheduleQ.data?.supported, schedule: schedule ? {paused} : undefined, blocked}, t).filter((a) => resolved.builtIns.has(a.id))
+  const MENU: Record<Exclude<FooterActionId, 'delete'>, {icon: ReactNode; label: string; run: () => void; danger?: boolean}> = {
+    schedule: {icon: <Calendar />, label: t('Schedule publish'), run: () => setScheduling(true)},
+    duplicate: {icon: <Copy />, label: t('Duplicate'), run: onDuplicate},
+    duplicateGroup: {icon: <Copy />, label: t('Duplicate with translations'), run: () => onDuplicateGroup?.()},
+    // J40: Sanity's "Publish now" on a scheduled draft: published at once, the schedule dropped.
+    publishNow: {icon: <PublishIcon />, label: t('Publish now'), run: () => setPublishingNow(true)},
+    editSchedule: {icon: <Calendar />, label: t('Edit schedule'), run: () => setRescheduling(true)},
+    deleteSchedule: {icon: <Trash />, label: t('Delete schedule'), run: () => setUnscheduling(true), danger: true},
+    unpublish: {icon: <UnpublishIcon />, label: t('Unpublish'), run: () => setUnpublishing(true), danger: true},
+    discardChanges: {icon: <Reset />, label: t('Discard changes'), run: () => setDiscarding(true), danger: true},
+  }
+  const del = items.find((a) => a.id === 'delete')
+  // Duplicate keeps the focus (a singleton's Discard changes). Delete, with its shortcut, is last.
+  const menuItems = items.flatMap((a) => (a.id === 'delete' ? [] : [{...a, id: a.id}])).map((a) => (
+    <button key={a.id} type="button" role="menuitem" className={MENU[a.id].danger ? 'menu-item danger' : 'menu-item'} autoFocus={a.id === 'duplicate' || (single && a.id === 'discardChanges')} disabled={a.disabled} title={a.reason} onClick={() => (setMenu(false), MENU[a.id].run())}>
+      <span className="menu-icon-text">
+        {MENU[a.id].icon} {MENU[a.id].label}
+      </span>
+    </button>
+  ))
   // An action's set is the action's code, not an edit by hand: the document lock only (lib/doc-lock.ts).
   const set = (field: string, value: unknown) => setByAction(qc, doc, field, value) !== false
-  const actions = (studio.document?.actions?.(doc._type) ?? []).flatMap((action) => action({doc, set}) ?? [])
+  const actions = resolved.custom.flatMap((action) => action({doc, set, onComplete: () => setConfirming(undefined)}) ?? [])
+  // An action's `shortcut` does what its menu item's click does. A disabled one takes the key and does nothing, as Sanity's.
+  useEffect(() => {
+    actionKeys.current = (e) => {
+      const action = actions.find((a) => a.shortcut && matchesHotkey(a.shortcut, e))
+      if (!action) return
+      e.preventDefault()
+      const item = actionMenuItem(action, canWrite, editReason)
+      if (item.disabled) return
+      setMenu(false)
+      if (item.confirm || item.modal) setConfirming(item)
+      else action.onHandle()
+    }
+    return () => void (actionKeys.current = undefined)
+  })
   const schemaActions = useSchemaActions(doc, () => setMenu(false), menu)
   const alt = useAltName()
   // J13: blocked by errors, Sanity's tooltip says why (a role's limit stays the button's title,
@@ -1279,7 +1365,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   )
   // J28: Sanity's Delete shortcut (Ctrl+Alt+D) asks here.
   useEffect(() => {
-    if (askDelete && deletable && canDelete) setDeleting(true)
+    if (askDelete && del && !del.disabled) setDeleting(true)
   }, [askDelete])
   // J04: Sanity says "Saved" for about 3 s after a save, then "Edited N ago" (a
   // draft opened later says "Edited" at once). The clock's 30 s tick keeps "ago" current,
@@ -1355,8 +1441,9 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
       <>
       <span className="publish-tip" {...(publishReason ? {} : publishTip.anchor)}>
       <button
+        type="button"
         className="publish"
-        disabled={!canPublish || !doc._draft || isPristine(doc, state) || (state !== 'saved' && state !== 'saving') || publishing || blocked > 0 || validating}
+        disabled={!canPublishNow({canPublish, phase, paused}) || !doc._draft || isPristine(doc, state) || (state !== 'saved' && state !== 'saving') || blocked > 0 || validating}
         aria-busy={validating || undefined}
         title={publishReason}
         aria-keyshortcuts="Control+Alt+P"
@@ -1364,79 +1451,43 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           // The button disables itself now, which drops keyboard focus on the page; it
           // goes to "…" beside it instead, in the same footer.
           if (document.activeElement === e.currentTarget) actionsButton.current?.focus()
-          setPublishing(true)
           try {
             // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-            if (!(await checkRules?.())?.some((p) => p.level === 'error')) await publishAndTell(qc, doc)
+            await publishes.track(doc._publishedId, async () => !(await checkRules?.())?.some((p) => p.level === 'error') && (await publishAndTell(qc, doc), true))
           } catch (e) {
             failedPublish(e as Error)
-          } finally {
-            setPublishing(false)
           }
         }}
       >
-        <PublishIcon />
-        {publishing ? t('Publishing…') : t('Publish')}
+        {phase === 'published' ? <Check /> : <PublishIcon />}
+        {phase === 'publishing' ? t('Publishing…') : phase === 'published' ? t('Published') : t('Publish')}
       </button>
       {publishTip.tip}
       </span>
       </>
       )}
-      {(copyable || deletable || (!single && ((!!scheduleQ.data?.supported && !!doc._draft) || !!schedule)) || canDiscard || actions.length > 0) && <div className="menu-wrap">
+      {(items.length > 0 || actions.length > 0) && <div className="menu-wrap">
         <button ref={actionsButton} type="button" className="icon-btn" aria-label={t('Open document actions')} data-tip={t('Document actions')} aria-haspopup="menu" aria-expanded={menu} onPointerEnter={schemaActions.prefetch} onFocus={schemaActions.prefetch} onClick={() => setMenu((m) => !m)}>
           <Ellipsis />
         </button>
         {menu && (
           <AnchoredLayer anchor={actionsButton} className="doc-menu-layer" onClose={closeMenu}>
           <MenuPopover className="popover menu up" onClose={closeMenu}>
-            {/* J40: Sanity's Schedule publish (a draft to publish, a Barkpark that schedules), or Delete schedule once set. Listed first, as Sanity's; Duplicate keeps the focus. */}
-            {!single && scheduleQ.data?.supported && (!schedule || paused) && doc._draft && (
-              <button type="button" role="menuitem" className="menu-item" disabled={!canWrite || !!publishReason || blocked > 0} title={publishReason ?? (blocked > 0 ? t('Cannot Schedule Draft due to validation errors in the current draft.') : undefined)} onClick={() => (setMenu(false), setScheduling(true))}>
-                <span className="menu-icon-text">
-                  <Calendar /> {t('Schedule publish')}
-                </span>
-              </button>
-            )}
-            {copyable && (
-              <button type="button" role="menuitem" className="menu-item" autoFocus disabled={!canWrite} title={createReason} onClick={() => (setMenu(false), onDuplicate())}>
-                <span className="menu-icon-text">
-                  <Copy /> {t('Duplicate')}
-                </span>
-              </button>
-            )}
-            {/* J40: Sanity's "Publish now" on a scheduled draft: published at once, the schedule dropped. */}
-            {schedule && (
-              <button type="button" role="menuitem" className="menu-item" disabled={!canPublish} title={publishReason} onClick={() => (setMenu(false), setPublishingNow(true))}>
-                <span className="menu-icon-text">
-                  <PublishIcon /> {t('Publish now')}
-                </span>
-              </button>
-            )}
-            {schedule && (
-              <button type="button" role="menuitem" className="menu-item danger" disabled={!canWrite} title={editReason} onClick={() => (setMenu(false), setUnscheduling(true))}>
-                <span className="menu-icon-text">
-                  <Trash /> {t('Delete schedule')}
-                </span>
-              </button>
-            )}
-            {/* Sanity offers Discard only when there is a draft to discard. */}
-            {canDiscard && (
-              <button type="button" role="menuitem" className="menu-item danger" autoFocus={single} disabled={!canWrite} title={editReason} onClick={() => (setMenu(false), setDiscarding(true))}>
-                <span className="menu-icon-text">
-                  <Reset /> {t('Discard changes')}
-                </span>
-              </button>
-            )}
+            {menuItems}
             {/* J65: the studio config's actions, after Sanity's built-in ones and before Delete. */}
-            {actions.map((action) => (
-              <button key={action.label} type="button" role="menuitem" className="menu-item" disabled={!canWrite || action.disabled} title={editReason} onClick={() => (setMenu(false), action.onHandle())}>
-                {action.label}
-              </button>
-            ))}
+            {actions.map((action) => {
+              const item = actionMenuItem(action, canWrite, editReason)
+              return (
+                <button key={item.label} type="button" role="menuitem" className={item.className} disabled={item.disabled} title={item.title} onClick={() => (setMenu(false), item.confirm || item.modal ? setConfirming(item) : action.onHandle())}>
+                  {item.label}
+                  {item.keys && <Keys keys={item.keys} />}
+                </button>
+              )
+            })}
             {/* B10: the schema's own actions (a plugin's), as LiveView lists them last. */}
             {schemaActions.items}
-            {deletable && (
-              <button type="button" role="menuitem" className="menu-item danger" aria-keyshortcuts="Control+Alt+D" disabled={!canDelete} title={deleteReason} onClick={() => (setMenu(false), setDeleting(true))}>
+            {del && (
+              <button type="button" role="menuitem" className="menu-item danger" aria-keyshortcuts="Control+Alt+D" disabled={del.disabled} title={del.reason} onClick={() => (setMenu(false), setDeleting(true))}>
                 <span className="menu-icon-text">
                   <Trash /> {t('Delete')}
                 </span>
@@ -1448,6 +1499,8 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
         )}
       </div>}
       {deleting && <DeleteDialog doc={doc} closeHref={closeHref} onClose={() => setDeleting(false)} />}
+      {/* B07: who refers to it is listed before it goes, as the Published footer's. */}
+      {unpublishing && <UnpublishDialog docs={[doc]} run={() => unpublish(qc, doc).then(() => toast({tone: 'positive', title: named(qc, doc, tt('was unpublished. A draft has been created from the latest published revision.'))}))} onClose={() => setUnpublishing(false)} />}
       {schemaActions.dialog}
       {scheduling && (
         <ScheduleDialog
@@ -1461,6 +1514,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           onClose={() => setScheduling(false)}
         />
       )}
+      {rescheduling && schedule && <ScheduleDialog initial={new Date(schedule.publishAt)} run={(publishAt) => editSchedule(qc, doc, schedule, publishAt)} onClose={() => setRescheduling(false)} />}
       {publishingNow && schedule && (
         <ConfirmDialog
           title={t('Publish draft now')}
@@ -1479,6 +1533,18 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           onClose={() => setUnscheduling(false)}
         />
       )}
+      {confirming?.confirm && (
+        <ConfirmDialog
+          title={confirming.label}
+          body={confirming.confirm.message}
+          action={confirming.confirm.action ?? t('Confirm')}
+          cancel={confirming.confirm.cancel}
+          tone={confirming.confirm.tone}
+          run={confirming.confirm.run}
+          onClose={() => (confirming.confirm?.close(), setConfirming(undefined))}
+        />
+      )}
+      {confirming?.modal && <ActionModal title={confirming.label} header={confirming.modal.header} content={confirming.modal.content} footer={confirming.modal.footer} onClose={() => (confirming.modal?.close(), setConfirming(undefined))} />}
       {discarding && (
         <ConfirmDialog
           title={t('Discard changes?')}
@@ -1522,7 +1588,7 @@ function useSchedule(id: string, type: string, rev: string | undefined): Schedul
 }
 
 function DocBadges({doc}: {doc: Doc}) {
-  const badges = (studio.document?.badges?.(doc._type) ?? []).flatMap((badge) => badge(doc) ?? [])
+  const badges = resolveDocumentBadges(studio.document?.badges, {schemaType: doc._type, documentId: doc._publishedId}).flatMap((badge) => badge(doc) ?? [])
   if (!badges.length) return null
   return (
     <span className="doc-badges">
@@ -1614,7 +1680,7 @@ function PublishedFooter({doc, single}: {doc: Doc; single: boolean}) {
       </div>
       {/* B13: a singleton is never unpublished (it keeps Publish, Discard and Restore). */}
       {!single && (
-        <button className="publish danger" disabled={!canPublish || none} title={unpublishReason} onClick={() => setConfirm(true)}>
+        <button type="button" className="publish danger" disabled={!canPublish || none} title={unpublishReason} onClick={() => setConfirm(true)}>
           <UnpublishIcon />
           {t('Unpublish')}
         </button>

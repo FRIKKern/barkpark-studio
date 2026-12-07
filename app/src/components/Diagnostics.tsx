@@ -5,7 +5,7 @@ import {useQuery} from '@tanstack/react-query'
 import {DialogBox} from './FocusScopes'
 import {Close as CloseIcon} from './icons'
 import {toast} from './Toasts'
-import {useT} from '../lib/i18n'
+import {intlTag, useLocale, useT} from '../lib/i18n'
 import {BUILD, buildName} from '../lib/version'
 import {barkparkInfoQuery, diagnosticsJson, listenCheck, mediaCheck, pingStudio, runServerChecks, type Check, type ListenCheck} from '../lib/diagnostics'
 import {currentScopeQuery, scopeOptionsQuery} from '../lib/scope-switch'
@@ -52,6 +52,7 @@ const browserFacts = () => {
 export function Diagnostics({onClose}: {onClose: () => void}) {
   useHtmlMark('diagnostics-open') // toasts above it (styles.css)
   const t = useT()
+  const locale = useLocale()
   const bp = useQuery(barkparkInfoQuery).data
   const scope = useQuery(currentScopeQuery).data
   const schemas = useQuery(schemasQuery).data ?? []
@@ -85,7 +86,7 @@ export function Diagnostics({onClose}: {onClose: () => void}) {
   useEffect(() => void start(), [start])
   const browser = browserFacts()
   const pending = '…'
-  const time = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(undefined, utc ? {timeZone: 'UTC'} : undefined) : pending)
+  const time = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(intlTag(locale), utc ? {timeZone: 'UTC'} : undefined) : pending)
   // This tab's requests to the studio server since it opened (Resource Timing), read again per run.
   const samples = useMemo(() => requestSamples(), [run])
   const tabOpen = (() => {
@@ -257,6 +258,7 @@ const COLORS = ['var(--avatar-blue)', 'var(--avatar-green)', 'var(--avatar-orang
 /** Sanity's "Recent request timings": each request a dot (when, how long), and per series n / median / p95 / max. */
 function RequestTimings({samples, utc}: {samples: Sample[]; utc: boolean}) {
   const t = useT()
+  const locale = useLocale()
   const summary = summarize(samples)
   if (!samples.length) return <p className="muted">{t('No requests yet.')}</p>
   const color = (series: string) => COLORS[summary.findIndex((s) => s.series === series)] ?? 'var(--muted)'
@@ -266,7 +268,7 @@ function RequestTimings({samples, utc}: {samples: Sample[]; utc: boolean}) {
   const top = Math.max(...samples.map((s) => s.ms), 1)
   const x = (at: number) => L + ((at - t0) / (t1 - t0)) * (W - L - R)
   const y = (ms: number) => T + (1 - ms / top) * (H - T - B)
-  const clock = (at: number) => new Date(performance.timeOrigin + at).toLocaleTimeString(undefined, utc ? {timeZone: 'UTC'} : undefined)
+  const clock = (at: number) => new Date(performance.timeOrigin + at).toLocaleTimeString(intlTag(locale), utc ? {timeZone: 'UTC'} : undefined)
   return (
     <div className="diagnostics-card diagnostics-timings">
       <svg className="diagnostics-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('Request durations over time')}>

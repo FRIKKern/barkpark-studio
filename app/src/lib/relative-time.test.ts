@@ -38,3 +38,10 @@ test("relative time, not minimal (Sanity's comments): long phrases, and the date
   assert.equal(relativeTime(back(86_400), 'en-US', now, 'UTC', false), 'yesterday')
   assert.equal(relativeTime(back(45 * 86_400), 'en-US', now, 'UTC', false), 'Sep 5, 2026, 12:00 PM')
 })
+
+test('relative time: an empty or unreadable date gives no phrase instead of throwing', () => {
+  for (const iso of ['', 'not a date']) {
+    assert.equal(relativeTime(iso, 'en-US', now), null, JSON.stringify(iso))
+    assert.equal(relativeTime(iso, 'nb-NO', now, 'UTC', false), null, JSON.stringify(iso))
+  }
+})

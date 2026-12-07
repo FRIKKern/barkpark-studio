@@ -11,9 +11,13 @@ import {focusFirstField} from '../lib/focus'
 import {useFocusScope} from '../lib/focus-scope'
 import {ArrowLeft, Clock, Close, Controls, Search as SearchIcon} from './icons'
 import {DocPreview} from './Preview'
+import {useScopedHref} from './PaneLink'
+import {linkPress, structureHref} from '../lib/link-click'
 import {allFields, BUILTINS, filterLabel, isComplete, labelText, toRefFilter, type FilterField, type SearchFilter} from '../lib/search-filters'
 import {loadSearchFilters, SearchFilters, SearchOrdering} from './Panels'
 import {typesLabel, type SearchSort} from './search-labels'
+import {compareBy, fitSort, orderExpr, sortKeys, typeOrderings, valueCompare} from '../lib/search-order'
+import {addRecent, fromPref, readRecent, RECENT, RECENT_PREF, type Recent} from '../lib/recent-searches'
 
 /**
  * Global search, Sanity's: Cmd/Ctrl+K or the navbar button opens it, results
@@ -66,46 +70,12 @@ export function GlobalSearch() {
   )
 }
 
-// Recent searches, Sanity's: the last five opened searches (query, types and
-// filters), newest first, kept per editor on Barkpark (lib/prefs) so they follow
-// them to another browser; this browser's copy shows at once and stands in when
-// Barkpark can't keep them.
-type Recent = {query: string; types: string[]; filters: Omit<SearchFilter, 'id'>[]}
-const RECENT = 'bp-recent-searches'
-const RECENT_PREF = 'studio.search.recent'
-const readRecent = (): Recent[] => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RECENT) ?? '[]') as (Recent | string)[]
-    return raw.map((r) => (typeof r === 'string' ? {query: r, types: [], filters: []} : r))
-  } catch {
-    return []
-  }
-}
 const writeRecent = (list: Recent[]) => {
   try {
     localStorage.setItem(RECENT, JSON.stringify(list))
   } catch {}
 }
-// Barkpark keeps a JSON object per key: the list rides as {searches: [...]}.
-const fromPref = (v: unknown): Recent[] | null => {
-  const list = (v as {searches?: unknown} | null)?.searches
-  // Another tab or an older studio may have saved the same search twice: once each (React keys on it).
-  return Array.isArray(list) ? (list as Recent[]).filter((r, i, all) => r && typeof r.query === 'string' && all.findIndex((x) => same(x, r)) === i).slice(0, 5) : null
-}
-function same(a: Recent, b: Recent) {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-const addRecent = (list: Recent[], r: Recent) => [r, ...list.filter((x) => !same(x, r))].slice(0, 5)
 const strip = (filters: SearchFilter[]) => filters.filter(isComplete).map(({id: _, ...f}) => f)
-
-const ORDER: Record<SearchSort, [string, string]> = {
-  // Best match: by score when there is a query (lib/text-search), else the dataset's own order, oldest first.
-  best: ['_createdAt', 'asc'],
-  createdAsc: ['_createdAt', 'asc'],
-  createdDesc: ['_createdAt', 'desc'],
-  updatedAsc: ['_updatedAt', 'asc'],
-  updatedDesc: ['_updatedAt', 'desc'],
-}
 
 type Kept = {q: string; types: string[]; filters: SearchFilter[]; sort: SearchSort}
 // Sanity keeps the search (query, types, filters, order) while the Studio is open:
@@ -125,7 +95,11 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
   const [query, setQuery] = useState(kept.current.q.trim())
   const [types, setTypes] = useState(kept.current.types)
   const [filters, setFilters] = useState(kept.current.filters)
-  const [sort, setSort] = useState(kept.current.sort)
+  const [picked, setSort] = useState(kept.current.sort)
+  // A type's own ordering holds only while that type alone is picked; then best match again.
+  // Before the schemas arrive the kept sort stands (a reopen must not lose it).
+  const sort = schemaResult.data ? fitSort(picked, schemas, types) : picked
+  useEffect(() => void (sort !== picked && setSort(sort)), [sort, picked])
   kept.current = {q, types, filters, sort}
   const [recent, setRecent] = useState(readRecent)
   // The editor's own list from Barkpark, once it arrives (another device's searches too),
@@ -159,17 +133,18 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
   const showRecent = !searching && recent.length > 0
   // Ask once the typed query has settled (debounced), never for the empty one in between.
   const asking = !!query || types.length > 0 || filters.some(isComplete)
-  const [key, dir] = ORDER[sort]
+  const keys = sortKeys(sort, typeOrderings(schemas, types))
+  const order = orderExpr(keys)
   // A query searches every text field at once, ranked by Sanity's score (lib/text-search);
   // types and filters alone list each type in the chosen order.
   const textResult = useQuery({
-    ...textSearchQuery(query, asked.map(({s, filter}) => ({type: s.name, filter})), sort === 'best' ? '_score:desc' : `${key}:${dir}`, 50),
+    ...textSearchQuery(query, asked.map(({s, filter}) => ({type: s.name, filter})), sort === 'best' ? '_score:desc' : order, 50),
     enabled: !!query && asked.length > 0,
     placeholderData: keepPreviousData,
     retry: false,
   })
   const listResults = useQueries({
-    queries: asking && !query ? asked.map(({s, filter}) => ({...searchQuery(s.name, '', filter, `${key}:${dir}`, 50), placeholderData: keepPreviousData, retry: false})) : [],
+    queries: asking && !query ? asked.map(({s, filter}) => ({...searchQuery(s.name, '', filter, order, 50), placeholderData: keepPreviousData, retry: false})) : [],
   })
   const perType = query ? [textResult] : listResults
   const results: Doc[] = !searching
@@ -178,7 +153,7 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
       ? (textResult.data ?? [])
       : perType
           .flatMap((r) => r.data ?? [])
-          .sort((a, b) => (dir === 'desc' ? -1 : 1) * collate(String(a[key]), String(b[key])))
+          .sort(compareBy(keys, valueCompare(collate)))
           .slice(0, 50)
   const rows = showRecent ? recent.length : results.length
   useEffect(() => setActive(0), [query, types, filters, sort, showRecent])
@@ -227,13 +202,16 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
   }
   // Steady for the memoized rows (ResultRow): a keystroke re-renders the rows whose doc changed.
   const hover = useCallback((i: number) => ((byPointer.current = true), setActive(i)), [])
-  const opener = useRef<(d: Doc) => void>(() => {})
-  const open = useCallback((d: Doc) => opener.current(d), [])
-  const openDoc = (d: Doc | undefined) => {
+  const opener = useRef<(d: Doc, here: boolean) => void>(() => {})
+  const open = useCallback((d: Doc, here: boolean) => opener.current(d, here), [])
+  // `here` false: the browser opens the result in a new tab (Mod-click, middle click);
+  // the search is still remembered, and the dialog stays open, as Sanity's.
+  const openDoc = (d: Doc | undefined, here = true) => {
     if (!d || !settled) return
     remember(addRecent(recent, {query, types, filters: strip(filters)}))
+    if (!here) return
     onClose(false)
-    void navigate({href: `/structure/${d._type};${encodeURIComponent(d._publishedId)}`})
+    void navigate({href: structureHref(d)})
     focusFirstField(d._publishedId)
   }
   // A recent search comes back whole (query, types, filters) and moves to the top.
@@ -288,7 +266,7 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
         <Suspense fallback={null}>
           {filtersShown && <SearchFilters schemas={docTypes} fields={fields} types={types} onTypes={setTypes} filters={filters} onFilters={setFilters} />}
           {/* Sanity drops the order row when nothing matches. */}
-          {filtersShown && searching && !(results.length === 0 && settled) && <SearchOrdering sort={sort} onSort={setSort} />}
+          {filtersShown && searching && !(results.length === 0 && settled) && <SearchOrdering sort={sort} onSort={setSort} schemas={docTypes} types={types} />}
         </Suspense>
         {searching && (offline ? <p className="search-empty" role="status">{t("You're offline. Reconnect to search.")}</p> : failed ? (
           <div className="search-empty" role="alert">
@@ -368,12 +346,30 @@ const ROWS_STEP = 40
 /**
  * One result row, memoized: typing re-rendered every row's preview on each key (up to 200 of
  * them), about half of global search's script time per key at 4x CPU (task-69da2b03bcdba09f).
+ * A link to its document, as Sanity's: a plain press opens it here, Mod-click or the middle
+ * button opens a new tab and the search stays open, and the context menu offers the link.
  */
-const ResultRow = memo(function ResultRow({doc, index, listId, selected, badge, onHover, onOpen}: {doc: Doc; index: number; listId: string; selected: boolean; badge?: string; onHover: (i: number) => void; onOpen: (d: Doc) => void}) {
+const ResultRow = memo(function ResultRow({doc, index, listId, selected, badge, onHover, onOpen}: {doc: Doc; index: number; listId: string; selected: boolean; badge?: string; onHover: (i: number) => void; onOpen: (d: Doc, here: boolean) => void}) {
+  const scoped = useScopedHref()
   return (
-    <div id={`${listId}-${index}`} role="option" aria-selected={selected} onMouseEnter={() => onHover(index)} onMouseDown={(e) => (e.preventDefault(), onOpen(doc))}>
+    <a
+      id={`${listId}-${index}`}
+      role="option"
+      aria-selected={selected}
+      href={scoped(structureHref(doc))}
+      tabIndex={-1}
+      onMouseEnter={() => onHover(index)}
+      // Any button: the caret stays in the input.
+      onMouseDown={(e) => {
+        e.preventDefault()
+        const press = linkPress(e)
+        if (press !== 'none') onOpen(doc, press === 'here')
+      }}
+      // A plain click is ours (opened on the press, or waiting for the results): never a page load.
+      onClick={(e) => linkPress(e) === 'here' && e.preventDefault()}
+    >
       <DocPreview doc={doc} selected={false} badge={badge} />
-    </div>
+    </a>
   )
 }, (a, b) =>
   // Each typed prefix's results are new objects for the same docs: the same revision is the same row.

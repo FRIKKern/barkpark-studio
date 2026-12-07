@@ -2,11 +2,12 @@
 // (e.g. billing). Same env, every shard of e2e.yml's studio matrix, each on a CI dataset leased as Actions does
 // (scripts/ci-lease.mjs: CI runs and this one never share a dataset). Usage, from a PR worktree:
 //   node scripts/ci-local.mjs            # prints a summary to paste on the PR
+// Reads BARKPARK_* from the repo's own .env; a worktree without one sets CI_LOCAL_ENV=<main checkout>/.env.
 import {execSync} from 'node:child_process'
 import fs from 'node:fs'
 import {createRequire} from 'node:module'
 import {acquire, release} from './ci-lease.mjs'
-const primary = process.env.CI_LOCAL_ENV ?? '/Volumes/SATECHI/github/barkpark-studio/.env'
+const primary = process.env.CI_LOCAL_ENV ?? new URL('../.env', import.meta.url)
 const base = Object.fromEntries(fs.readFileSync(primary, 'utf8').split('\n').filter((l) => /^BARKPARK_(URL|WORKSPACE|PROJECT|TOKEN)=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
 // As the workflow: schemas from Barkpark, or from the checkout when this branch changes them.
 const fixtureSchemas = execSync('git fetch -q origin main && git diff --name-only origin/main...HEAD -- fixtures/barkpark-schema').toString().trim() !== ''
