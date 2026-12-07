@@ -13,6 +13,10 @@ import {DIFF_DELETE, DIFF_EQUAL, DIFF_INSERT, makeDiff} from '@sanity/diff-match
 // result is cut back into blocks at each SEP and each letter goes back to the span it came from.
 
 type Obj = Record<string, unknown>
+type Block = Obj & {children: Obj[]}
+type MarkDef = Obj & {_key: string}
+type MarkPositions = (MarkDef[] | undefined)[]
+type AddedMarks = {keys: Set<string>; mine: MarkPositions; theirs: MarkPositions}
 export const SEP = ' '
 export const OBJ = '￼'
 
@@ -35,7 +39,7 @@ export const newKey = () => fresh()
 /** Tests: keys made here are predictable. */
 export const keysFrom = (make: () => string) => void (fresh = make)
 
-/** One letter of the merge, as `mine` reads: kept (0), taken out (-1), or theirs added (1, `t` its place in theirs). */
+/** One letter of the merge, as `mine` reads: kept (0), taken out (-1), or theirs added (1). `t` is its place in theirs when present. */
 export type Op = {op: -1 | 0 | 1; ch: string; t?: number}
 
 /** One side's change to `base`: the text it puts before each base letter, and the base letters it takes out. */
@@ -134,7 +138,7 @@ function farMoves(diffs: [number, string][], base: string, to: string, keys?: Ke
 /** `base` → `side` letter by letter (a raw diff: no semantic clean-up), a moved block break read as one. */
 export const diff = (base: string, side: string, keys?: Keys) => breaksMoved(makeDiff(base, side), base, side, keys)
 
-function edits(base: string, side: string, keys?: Keys) {
+function edits(base: string, side: string, keys?: Keys, anchoredMarks?: MarkPositions) {
   const ins = new Map<number, {text: string; at: number}>()
   const del = new Uint8Array(base.length)
   let p = 0
@@ -149,6 +153,21 @@ function edits(base: string, side: string, keys?: Keys) {
       p += chunk.length
     } else (p += chunk.length), (s += chunk.length)
   }
+  // A paste before a newly marked span can share its first letters. If both positions
+  // describe the same insertion, keep that span intact at its start boundary.
+  if (anchoredMarks?.length && ins.size === 1 && side.length > base.length && !del.includes(1)) {
+    const [at, insertion] = ins.entries().next().value!
+    const marks = anchoredMarks[at]
+    if (marks && !insertion.text.includes(SEP)) {
+      let start = at
+      while (start > 0 && anchoredMarks[start - 1] === marks) start--
+      const end = start + insertion.text.length
+      if (start < at && side.slice(0, start) + side.slice(end) === base) {
+        ins.delete(at)
+        ins.set(start, {text: side.slice(start, end), at: start})
+      }
+    }
+  }
   return {ins, del}
 }
 
@@ -160,22 +179,27 @@ function edits(base: string, side: string, keys?: Keys) {
  * last, then one that replaced the letter before it, then by their letters. The same text
  * added at the same place by both counts once.
  */
-export function textMerge3(base: string, mine: string, theirs: string, keys?: {base: Keys[0]; mine: Keys[1]; theirs: Keys[1]}): {text: string; ops: Op[]} {
-  const m = edits(base, mine, keys && [keys.base, keys.mine])
-  const t = edits(base, theirs, keys && [keys.base, keys.theirs])
+export function textMerge3(base: string, mine: string, theirs: string, keys?: {base: Keys[0]; mine: Keys[1]; theirs: Keys[1]}, marks?: AddedMarks): {text: string; ops: Op[]} {
+  const m = edits(base, mine, keys && [keys.base, keys.mine], theirs === base ? marks?.theirs : undefined)
+  const t = edits(base, theirs, keys && [keys.base, keys.theirs], mine === base ? marks?.mine : undefined)
   const ops: Op[] = []
   const put = (op: Op['op'], s: string, at?: number) => {
     for (let i = 0; i < s.length; i++) ops.push(at === undefined ? {op, ch: s[i]!} : {op, ch: s[i]!, t: at + i})
   }
   const rank = (s: string, p: number, del: Uint8Array) => [s.endsWith(SEP) ? 0 : s.startsWith(SEP) ? 2 : 1, p > 0 && del[p - 1] ? 0 : 1] as const
+  let theirPos = 0
   for (let p = 0; p <= base.length; p++) {
     const M = m.ins.get(p)
     const T = t.ins.get(p)
     if (M && T) {
       // The same text at the same place, once. Blocks of theirs this editor drew already (a run
       // of theirs inside mine, block breaks and all) count as the same text too.
-      if (M.text === T.text || (T.text.includes(SEP) && M.text.includes(T.text))) put(0, M.text)
-      else if (M.text.includes(SEP) && T.text.includes(M.text)) put(-1, M.text), put(1, T.text, T.at)
+      if (M.text === T.text || (T.text.includes(SEP) && M.text.includes(T.text))) {
+        const at = M.text.indexOf(T.text)
+        put(0, M.text.slice(0, at))
+        put(0, T.text, T.at)
+        put(0, M.text.slice(at + T.text.length))
+      } else if (M.text.includes(SEP) && T.text.includes(M.text)) put(-1, M.text), put(1, T.text, T.at)
       else {
         const [a, b] = [rank(M.text, p, m.del), rank(T.text, p, t.del)]
         const mineFirst = a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : M.text < T.text
@@ -184,12 +208,37 @@ export function textMerge3(base: string, mine: string, theirs: string, keys?: {b
       }
     } else if (M) put(0, M.text)
     else if (T) put(1, T.text, T.at)
-    if (p < base.length && !m.del[p]) put(t.del[p] ? -1 : 0, base[p]!)
+    if (T) theirPos = T.at + T.text.length
+    if (p === base.length) break
+    if (!m.del[p]) put(t.del[p] ? -1 : 0, base[p]!, t.del[p] ? undefined : theirPos)
+    if (!t.del[p]) theirPos++
   }
   return {text: ops.filter((o) => o.op !== -1).map((o) => o.ch).join(''), ops}
 }
 
-type Run = {from: [block: number, child: number] | null; text: string; obj?: boolean}
+const markDefsOf = (block: Obj): MarkDef[] =>
+  Array.isArray(block.markDefs) ? block.markDefs.filter((d): d is MarkDef => !!keyOf(d)) : []
+
+/** The newly added annotations on each letter of a side's text. */
+function addedMarksAt(blocks: Block[], added: Set<string>): MarkPositions {
+  if (!added.size) return []
+  const at: MarkPositions = []
+  let pos = 0
+  for (const [i, block] of blocks.entries()) {
+    if (i) pos++
+    const defs = new Map(markDefsOf(block).filter((d) => added.has(d._key)).map((d) => [d._key, d]))
+    for (const c of block.children) {
+      const len = isSpan(c) ? String(c.text ?? '').length : 1
+      const marks = isSpan(c) && Array.isArray(c.marks) ? c.marks.flatMap((k) => defs.get(k) ?? []) : []
+      if (marks.length) for (let j = 0; j < len; j++) at[pos + j] = marks
+      pos += len
+    }
+  }
+  return at
+}
+
+type Part = {text: string; mine?: MarkDef[]; theirs?: MarkDef[]}
+type Run = {from: [block: number, child: number] | null; parts: Part[]; obj?: boolean}
 type Segment = {who: Obj; runs: Run[]; theirs?: number}
 
 /**
@@ -197,7 +246,7 @@ type Segment = {who: Obj; runs: Run[]; theirs?: number}
  * SEP of mine's text that stays starts mine's next block; one theirs added starts their
  * block it starts in `now` (their run's text). Nothing of mine is taken out but text.
  */
-function cut(mine: (Obj & {children: Obj[]})[], ops: Op[], theirs: Obj[], now: string): Obj[] {
+function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: AddedMarks): Obj[] {
   // Who each letter of mine's text belongs to.
   const owner: ({block: number; child: number} | {sep: number})[] = []
   mine.forEach((b, i) => {
@@ -211,23 +260,27 @@ function cut(mine: (Obj & {children: Obj[]})[], ops: Op[], theirs: Obj[], now: s
   const blockAt: number[] = []
   for (let i = 0, n = 0; i < now.length; i++) blockAt.push(now[i] === SEP ? ++n : n)
   const segments: Segment[] = [{who: mine[0]!, runs: []}]
-  const add = (from: Run['from'], ch: string, obj = false) => {
+  const add = (from: Run['from'], ch: string, obj = false, mine?: MarkDef[], theirs?: MarkDef[]) => {
     const runs = segments.at(-1)!.runs
     const last = runs.at(-1)
-    if (!obj && last && !last.obj && (last.from === from || (last.from && from && last.from[0] === from[0] && last.from[1] === from[1]))) last.text += ch
-    else runs.push({from, text: obj ? '' : ch, obj})
+    if (!obj && last && !last.obj && (last.from === from || (last.from && from && last.from[0] === from[0] && last.from[1] === from[1]))) {
+      const part = last.parts.at(-1)!
+      if (part.mine === mine && part.theirs === theirs) part.text += ch
+      else last.parts.push({text: ch, mine, theirs})
+    } else runs.push({from, obj, parts: obj ? [] : [{text: ch, mine, theirs}]})
   }
   let pos = 0
   for (const {op, ch, t} of ops) {
+    const remote = t === undefined ? undefined : added.theirs[t]
     if (op === 1) {
       const j = blockAt[t!] ?? 0
       if (ch === SEP) segments.push({who: theirs[j] ?? {_type: 'block', style: 'normal', markDefs: []}, runs: [], theirs: j})
-      else if (ch !== OBJ) add(null, ch)
+      else if (ch !== OBJ) add(null, ch, false, undefined, remote)
       continue
     }
     const o = owner[pos++]!
     if ('sep' in o) op === 0 && segments.push({who: mine[o.sep]!, runs: []}) // a block break they took out (a join) goes
-    else if (isSpan(mine[o.block]!.children[o.child]!)) op === DIFF_DELETE || add([o.block, o.child], ch)
+    else if (isSpan(mine[o.block]!.children[o.child]!)) op === DIFF_DELETE || add([o.block, o.child], ch, false, added.mine[pos - 1], remote)
     else add([o.block, o.child], ch, true) // an inline object stays
   }
   // Text of theirs alone, then a block break of theirs: their block before that one (a paste
@@ -247,29 +300,64 @@ function cut(mine: (Obj & {children: Obj[]})[], ops: Op[], theirs: Obj[], now: s
       if (r.from) return
       const before = runs.slice(0, i).reverse().find(span)
       const host = before ?? runs.slice(i + 1).find(span)
-      if (host) (host.text = before ? host.text + r.text : r.text + host.text), (r.text = '')
+      // A new annotation follows the letters its author marked, even through a paste or split.
+      if (host) {
+        host.parts = before ? host.parts.concat(r.parts) : r.parts.concat(host.parts)
+        r.parts = []
+      }
     })
-    const text = runs.map((r) => (r.obj ? OBJ : r.text)).join('')
+    const text = runs.map((r) => (r.obj ? OBJ : r.parts.map((p) => p.text).join(''))).join('')
     // No letter of mine in it: their block as they have it, when it says just that.
     const like = runs.every((r) => !r.from) ? ([who, ...theirs, ...mine].find((b) => isText(b) && keyOf(b) === keyOf(who) && textOf(b) === text) as (Obj & {children: Obj[]}) | undefined) : undefined
     const theirsSpans = (Array.isArray(who.children) ? (who.children as Obj[]) : []).filter((c) => isSpan(c) && keyOf(c)).map((c) => keyOf(c)!)
+    // An annotation is scoped to its block. A moved span carries its definitions with it.
+    const defs = new Map<string, MarkDef>()
+    for (const b of [who, ...runs.filter((r) => r.from).map((r) => mine[r.from![0]]!)]) {
+      for (const d of markDefsOf(b)) if (!defs.has(d._key)) defs.set(d._key, d)
+    }
+    const annotationKeys = new Map<MarkDef, string>()
+    const marksFor = (previous: unknown, part: Part) => {
+      if (!added.keys.size) return previous
+      const marks = Array.isArray(previous) ? previous.filter((k) => !added.keys.has(k)) : []
+      for (const d of [...(part.mine ?? []), ...(part.theirs ?? [])]) {
+        let k = annotationKeys.get(d)
+        if (k === undefined) {
+          k = defs.has(d._key) && !same(defs.get(d._key), d) ? fresh() : d._key
+          defs.set(k, k === d._key ? d : {...d, _key: k})
+          annotationKeys.set(d, k)
+        }
+        if (!marks.includes(k)) marks.push(k)
+      }
+      return marks.length || Array.isArray(previous) ? marks : previous
+    }
     const children = like
       ? like.children
       : runs.flatMap((r): Obj[] => {
-          if (!r.from) return r.text ? [{_type: 'span', _key: fresh(), text: r.text, marks: []}] : []
-          const c = mine[r.from[0]]!.children[r.from[1]]!
+          const c = r.from ? mine[r.from[0]]!.children[r.from[1]]! : {_type: 'span', marks: []}
           if (r.obj) return [c]
-          const k = keyOf(c) && !spanKeys.has(keyOf(c)!) ? keyOf(c)! : (theirsSpans.find((t) => !spanKeys.has(t)) ?? fresh())
-          spanKeys.add(k)
-          return [{...c, _key: k, text: r.text}]
+          const spans: (Obj & {text: string})[] = []
+          for (const part of r.parts) {
+            const marks = marksFor(c.marks, part)
+            const last = spans.at(-1)
+            if (last && same(last.marks, marks)) {
+              last.text += part.text
+              continue
+            }
+            let key: string | undefined
+            if (r.from && !spans.length) {
+              const original = keyOf(c)
+              key = original && !spanKeys.has(original) ? original : theirsSpans.find((t) => !spanKeys.has(t))
+            }
+            key ??= fresh()
+            spanKeys.add(key)
+            spans.push({...c, _key: key, text: part.text, ...(marks === undefined ? {} : {marks})})
+          }
+          return spans
         })
     for (const c of children) if (keyOf(c)) spanKeys.add(keyOf(c)!)
     if (!children.length) children.push({_type: 'span', _key: fresh(), text: '', marks: []})
-    // Marks on a span that moved here name its block's markDefs: they come with it.
-    const defs = new Map<string, unknown>()
-    for (const b of [who, ...runs.filter((r) => r.from).map((r) => mine[r.from![0]]!)]) for (const d of Array.isArray(b.markDefs) ? b.markDefs : []) if (keyOf(d) && !defs.has(keyOf(d)!)) defs.set(keyOf(d)!, d)
     const marks = new Set(children.flatMap((c) => (Array.isArray(c.marks) ? c.marks : [])))
-    const own = new Set((Array.isArray(who.markDefs) ? who.markDefs : []).map(keyOf))
+    const own = new Set(markDefsOf(who).map((d) => d._key))
     const markDefs = [...defs].filter(([k]) => own.has(k) || marks.has(k)).map(([, d]) => d)
     const key = keyOf(who) && !used.has(keyOf(who)!) ? keyOf(who)! : fresh()
     used.add(key)
@@ -368,20 +456,23 @@ export function withTheirWords(base: unknown[], mine: unknown[], theirs: unknown
     const ms = stretch(out, group, inBase, taken, fromMine)
     const ts = stretch(theirs, group, inBase, taken, fromTheirs)
     if (!ms || !ts) continue
-    const ours = out.slice(ms[0], ms[1] + 1) as (Obj & {children: Obj[]})[]
-    const their = theirs.slice(ts[0], ts[1] + 1) as (Obj & {children: Obj[]})[]
-    const was = group.map((k) => baseBy.get(k) as Obj & {children: Obj[]})
+    const ours = out.slice(ms[0], ms[1] + 1) as Block[]
+    const their = theirs.slice(ts[0], ts[1] + 1) as Block[]
+    const was = group.map((k) => baseBy.get(k) as Block)
     // Only where both changed it (a block's text or its new blocks around it); a span's own text holding a SEP is not cut there.
     if (same(ours, was) || same(their, was) || same(ours, their) || [...ours, ...their, ...was].some((x) => textOf(x).includes(SEP))) continue
     const text = ours.map(textOf).join(SEP)
     const now = their.map(textOf).join(SEP)
-    const merged = textMerge3(was.map(textOf).join(SEP), text, now, {base: group, mine: ours.map(keyOf), theirs: their.map(keyOf)})
+    const baseDefs = new Set(was.flatMap(markDefsOf).map((d) => d._key))
+    const addedKeys = new Set([...ours, ...their].flatMap(markDefsOf).map((d) => d._key).filter((k) => !baseDefs.has(k)))
+    const added = {keys: addedKeys, mine: addedMarksAt(ours, addedKeys), theirs: addedMarksAt(their, addedKeys)}
+    const merged = textMerge3(was.map(textOf).join(SEP), text, now, {base: group, mine: ours.map(keyOf), theirs: their.map(keyOf)}, added)
     for (const x of their) if (!inBase.has(keyOf(x)!)) consumed.add(keyOf(x)!)
     for (const x of [...ours, ...their]) taken.add(keyOf(x)!)
     // A base block they removed, or one out of the base's order here, keeps no key of its own: the
     // list merge would drop it (words and all) or put it back in its old place.
     let last = -1
-    const blocks = (merged.text === text && merged.ops.every((o) => o.op === 0) ? ours : cut(ours, merged.ops, their, now)).map((b) => {
+    const blocks = (!addedKeys.size && merged.text === text && merged.ops.every((o) => o.op === 0) ? ours : cut(ours, merged.ops, their, now, added)).map((b) => {
       const at = order.get(keyOf(b))
       if (at === undefined) return b
       if (at > last && inTheirs.has(keyOf(b)!)) return (last = at), b
