@@ -8,7 +8,7 @@ import {itemPath} from './refs.ts'
 // A schema's cross-field rules (Barkpark's `cross_validations`, api/lib/barkpark/content/
 // cross_validator.ex): `{name, title, rule, level, fields}`, where `rule` is a leaf
 // `{field, operator, value?}` or `all` / `any` of them, nested. Barkpark checks them at every
-// write; the studio shows them as you type, under each field the rule names.
+// write; the studio shows them as you type.
 // `each` (+ `type`) runs a rule once per list item, and its problem lands on that item.
 
 export type CrossRule = {name?: string; title?: string; rule?: unknown; level?: string; fields?: unknown; each?: unknown; type?: unknown}
@@ -90,17 +90,21 @@ const levelOf = (level: unknown): Level => (level === 'warning' ? 'warning' : le
 // the form reads a finding's path (lib/findings.ts formPath): its advisory after a save is the same problem.
 const DOCUMENT = '_document'
 
+// A rule moved off hidden fields still answers to the server's path for its save advisory.
+const movedCrossPaths = new WeakMap<Problem, string>()
+export const movedCrossPath = (problem: Problem) => movedCrossPaths.get(problem)
+
 /** A rule's title or name as Barkpark reads it: non-empty text, else absent (a per-language map is not text). */
 const text = (s: unknown) => (typeof s === 'string' && s !== '' ? s : undefined)
 // The studio's own words go through the render's translate (validate passes it); English by default.
 const english: T = (en, vars) => (vars ? en.replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? String(vars[k]) : all)) : en)
 
 /**
- * The violated rules as problems: one under each field the rule names (a document problem
- * when it names none), the rule's title as the message, else its name, else "cross-field rule", as
+ * The violated rules as problems: one under each field the rule names, or a document problem
+ * when it names no fields or all named fields are hidden. The message is its title, name, or "cross-field rule", as
  * Barkpark's findings (fixtures/cross-title-cases.json); the fallback and the item count in the studio's language.
  */
-export function crossProblems(doc: Doc, schema: Schema, t: T = english): Problem[] {
+export function crossProblems(doc: Doc, schema: Schema, t: T = english, hidden?: (field: Field) => boolean): Problem[] {
   const rules = schema.crossValidations
   if (!rules?.length) return []
   const names = new Set(['title', ...schema.fields.map((f) => f.name)])
@@ -113,6 +117,14 @@ export function crossProblems(doc: Doc, schema: Schema, t: T = english): Problem
     if (typeof r.each === 'string') return itemProblems(r, doc, schema, fields, message, level, t)
     if (holds(r.rule, doc as Record<string, unknown>)) return []
     if (!fields.length) return [{path: DOCUMENT, title: '', message, level}]
+    if (hidden && fields.every((name) => {
+      const field = schema.fields.find((f) => f.name === name)
+      return field && hidden(field)
+    })) {
+      const problem = {path: '', title: '', message, level}
+      movedCrossPaths.set(problem, fields[0]!)
+      return [problem]
+    }
     return fields.map((path) => ({path, ...describe(path), message, level}))
   })
 }

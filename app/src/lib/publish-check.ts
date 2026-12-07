@@ -38,7 +38,8 @@ export function refsToRead(schema: Schema | undefined, doc: Doc | null | undefin
 
 /** The form's own check of a document for this person: what the pane marks. */
 export function formCheck(doc: Doc, schema: Schema, who: Person, conditions: Conditions, {target, t, widthOf}: Ask = {}): Problem[] {
-  return validate(doc, schema, target, t, shutFor(schema, doc, who, conditions), widthOf)
+  const hidden = (f: Field) => fieldState(schema.name, f, doc, who, conditions).hidden
+  return validate(doc, schema, target, t, shutFor(schema, doc, who, conditions), widthOf, hidden)
 }
 
 /** The errors that hold this draft's Publish, in the form's order (the first is the one to name). */

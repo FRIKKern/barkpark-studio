@@ -226,12 +226,13 @@ function notAllowed(value: unknown, t: T): string {
  * field rule for this person (fieldState, as the pane asks it); without one no field is shut,
  * so a value outside its list is an error everywhere (Sanity's). `widthOf`: what is known of an
  * image asset's width (the pane's media-info reads); without it no image is judged narrow.
+ * `hidden`: the form's visibility check for fields named by a document cross rule.
  */
-export function validate(doc: Doc, schema: Schema, target?: RefTarget, t: T = english, shut: Shut = open, widthOf?: WidthOf): Problem[] {
+export function validate(doc: Doc, schema: Schema, target?: RefTarget, t: T = english, shut: Shut = open, widthOf?: WidthOf, hidden?: (field: Field) => boolean): Problem[] {
   const out: Problem[] = []
   for (const f of schema.fields) check(f, doc[f.name], f.name, [], f.group, out, target, t, {ask: shut, shut: false, widthOf})
   // The schema's cross-field rules (lib/cross-rules), as Barkpark checks them on write.
-  out.push(...crossProblems(doc, schema, t))
+  out.push(...crossProblems(doc, schema, t, hidden))
   return out
 }
 
