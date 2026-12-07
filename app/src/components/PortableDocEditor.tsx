@@ -4,7 +4,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {anyDocQuery, docQuery, previewTitle, schemaOf, searchAllDocs, type Doc, type Schema} from '../lib/data'
 import {canvasAtLeast, loadCanvas} from '../lib/canvas-bundle'
 import {applyBlockOps, readBlocks, type Block, type BlockOp, type Blocks, type OpsResult, type Rev} from '../lib/blocks'
-import {canvasLocked, docLocked} from '../lib/doc-lock'
+import {canvasLocked, checksCanvasBatch, docLocked} from '../lib/doc-lock'
 import {paceMs, paced} from '../lib/write-pace'
 
 import {toast} from './Toasts'
@@ -42,11 +42,19 @@ import {focusCanvas} from '../lib/canvas-focus'
 // Barkpark refuses a batch, so its words stay kept on this computer with the reason.
 type OpsArgs = Parameters<typeof applyBlockOps>[0]
 const refusal = (message: string) => ({ok: false, status: 423, message: translate(message), rev: ''}) as OpsResult
-const sendOps = async (args: OpsArgs) => {
-  const {id, field} = args.data
+const sendOps = async (args: OpsArgs): Promise<OpsResult> => {
+  const {type, id, field, ifRev, ops} = args.data
   if (docLocked(id)) return refusal('This document is read-only here: nothing was saved.')
   if (canvasLocked(id, field)) return refusal('Part of this document is read-only for you: nothing was saved.')
-  return (await applyBlockOps(args)) as unknown as OpsResult
+  const strictRev = !!field && checksCanvasBatch(id, field)
+  if (field && strictRev) {
+    const {doc, rev} = await readBlocks(type, id, field, true)
+    if (rev !== ifRev) return {ok: false, status: 412, message: translate('Someone else changed this document'), rev: ifRev, actual: rev}
+    if (!doc || !checksCanvasBatch(id, field) || docLocked(id) || canvasLocked(id, field, {doc, ops: ops as BlockOp[]})) {
+      return refusal('Part of this document is read-only for you: nothing was saved.')
+    }
+  }
+  return (await applyBlockOps({data: {...args.data, strictRev}})) as unknown as OpsResult
 }
 
 /** The element's host-facing surface (barkpark api/assets/paper-editor/src/canvas/index.js). */

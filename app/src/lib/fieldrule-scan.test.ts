@@ -289,7 +289,7 @@ const SURFACES: Surface[] = [
   {file: 'components/ImageBox.tsx', what: 'an image’s own fields', rule: 'the field rule', asks: [/<FieldView /]},
   {file: 'components/FileBox.tsx', what: 'a file’s own fields', rule: 'the field rule', asks: [/<FieldView /]},
   {file: 'components/CodeInput.tsx', what: 'a code field’s clash card', rule: 'the field rule', asks: [/<FieldClashCard path=\{`\$\{id\}\.code`\} readOnly=\{shut\} \/>/]},
-  {file: 'components/PortableDocEditor.tsx', what: 'the canvas’s save', rule: 'the field rule', asks: [/canvasLocked\(id, field\)/]},
+  {file: 'components/PortableDocEditor.tsx', what: 'the canvas’s save', rule: 'the field rule', asks: [/canvasLocked\(id, field\)/, /canvasLocked\(id, field, \{doc, ops:/, /applyBlockOps\(\{data: \{\.\.\.args\.data, strictRev/]},
   {file: 'components/TranslationsMenu.tsx', what: 'the language field, set from the menu: judged at the save', rule: 'the field rule', asks: [/if \(edit\(qc, doc, config\.languageField, language\.id\) === false\) return/]},
   {file: 'lib/edits.ts', what: 'the save of every edit by hand; Keep mine; kept edits put back', rule: 'the field rule', asks: [/export const edit = gated\('hand', /, /if \(keep === 'mine'\) keepMine\(qc, id, field\)/, /const keepMine = gated\('keep-mine', /, /putBackKept\(id, verdict\.fields, /, /putBackKept\(doc\._publishedId, fields, /, /keepPlan\(docKeyOf\(id\)/]},
   {file: 'lib/edits.ts', what: 'a document action’s set', rule: 'code: document lock only', asks: [/export const setByAction = gated\('action', /]},
@@ -371,7 +371,7 @@ test('every surface that shows or edits a field asks the one rule; the writers b
   assert.match(all['lib/doc-lock.ts']!, /const answer = mayWrite\(by, \{docLocked: docLocked\(id\), fieldReadOnly: path !== undefined && fieldLocked\(id, path, next\)\}\)/)
   // The helpers the surfaces ask are built on fieldState, the one rule.
   const src = tree()
-  assert.match(src['lib/form-lock.ts']!, /canvasFields\(schema\)\.map\(\(f\) => fieldState\(/)
+  assert.match(src['lib/form-lock.ts']!, /const fields = canvasFields\(schema\)\s+const states = fields\.map\(\(f\) => fieldState\(/)
   assert.match(src['lib/form-lock.ts']!, /pathReadOnly\(schema\.name, schema\.fields, doc, user, rules, path, schemas\)/)
   assert.match(src['lib/conditions.ts']!, /if \(named\.some\(\(f\) => fieldState\(type, f, doc, person, rules, \{path: at/)
   assert.match(src['lib/conditions.ts']!, /const readOnly = fieldState\(type, f, doc, currentUser, rules, at\)\.readOnly/)

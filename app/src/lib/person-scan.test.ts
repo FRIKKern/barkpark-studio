@@ -72,7 +72,7 @@ const RULE_MODULES = ['lib/conditions', 'lib/form-lock', 'lib/paste-reads', 'lib
 /** A dynamic import by a computed path, and why it is no way to the rule. */
 const COMPUTED_IMPORTS: Record<string, string> = {'components/DocEditors.tsx': 'loads a built chunk again by its own URL, after it failed to load'}
 /** The rule's functions that take a person, and where (0-based): nothing else may be handed it. */
-const RULES: Record<string, number> = {fieldState: 3, pathReadOnly: 3, writeChangesLocked: 3, fieldLock: 3, pasteSkips: 3, roleHidden: 2, keptEditsWait: 0, canvasAccess: 0, freeformCanvas: 1, paneFieldLock: 1, pasteDocumentWith: 3, pasteFieldWith: 5, pasteDocumentReading: 3, pasteFieldReading: 5}
+const RULES: Record<string, number> = {fieldState: 3, canvasObjectsReadOnly: 3, pathReadOnly: 3, writeChangesLocked: 3, fieldLock: 3, pasteSkips: 3, roleHidden: 2, keptEditsWait: 0, canvasAccess: 0, freeformCanvas: 1, paneFieldLock: 1, pasteDocumentWith: 3, pasteFieldWith: 5, pasteDocumentReading: 3, pasteFieldReading: 5}
 /** Hooks whose dependency list may name the person: a list is no read. */
 const DEPS = new Set(['useMemo', 'useEffect', 'useLayoutEffect', 'useCallback'])
 /** whoAmI's role, read: by currentUserOf (conditions.ts), and these, each waiting while unknown. */

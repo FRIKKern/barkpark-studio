@@ -8,7 +8,7 @@ import {actions} from '../lib/array-options'
 import {maxItems, maxRefusal} from '../lib/array-max'
 import {useQueryClient} from '@tanstack/react-query'
 import {usePaneNavigate} from './PaneLink'
-import {alwaysHidden, alwaysReadOnly, dependsOnDoc, fieldState, fieldsetShows} from '../lib/conditions'
+import {alwaysHidden, alwaysReadOnly, canvasObjectsReadOnly, dependsOnDoc, fieldState, fieldsetShows} from '../lib/conditions'
 import {SCHEMAS_NOT_LOADED} from '../lib/paste-locked'
 import {pasteFieldWith} from '../lib/paste-reads'
 import {setPath} from '../lib/paths'
@@ -736,7 +736,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       const broken = richTextProblem(value)
       if (broken) return shut(<RichTextCard problem={broken} onChange={onChange} />)
       // J10: a block-editor field is Barkpark's canvas (decision 0004), scoped to the field.
-      return field.editor === 'blocks' && !path.includes('.') ? <BodyCanvas field={path} title={field.title ?? field.name} value={value} vocabulary={(field as {blocks?: unknown}).blocks} readOnly={readOnly} openRef={openRef} /> : <ClassicBody id={path} value={value} />
+      return field.editor === 'blocks' && !path.includes('.') ? <BodyCanvas field={path} definition={field} title={field.title ?? field.name} value={value} readOnly={readOnly} openRef={openRef} /> : <ClassicBody id={path} value={value} />
     }
     case 'image':
       return <ImageInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} openRef={openRef} />
@@ -1092,7 +1092,7 @@ export function RichText({id, value}: {id: string; value: unknown}) {
  * with a body costs nothing extra (no canvas bundle, no block reads), and a remote
  * edit to the body just redraws.
  */
-function BodyCanvas({field, title, value, vocabulary, readOnly: ownReadOnly, openRef}: {field: string; title: string; value: unknown; vocabulary?: unknown; readOnly?: boolean; openRef: OpenRef}) {
+function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, openRef}: {field: string; definition: Field; title: string; value: unknown; readOnly?: boolean; openRef: OpenRef}) {
   const t = useT()
   const id = useContext(DocIdContext)
   const type = useContext(DocTypeContext)
@@ -1103,7 +1103,10 @@ function BodyCanvas({field, title, value, vocabulary, readOnly: ownReadOnly, ope
   const openDoc = useCallback((docId: string, docType: string) => void navigate({href: openRef(docType, docId, '').href}), [navigate, openRef])
   // A body that can't be edited (read-only, or a shut form: Published, a revision) stays as it
   // is: no wake to edit, no toolbar, the canvas not editable; it follows its internal links itself.
-  const readOnly = useContext(FormDisabledContext) || !!ownReadOnly
+  const vocabulary = definition.blocks
+  const user = useCurrentUser()
+  const objectsReadOnly = useDocSelect((doc) => !!doc && canvasObjectsReadOnly(type ?? '', definition, doc, user, studio.form?.conditions))
+  const readOnly = useContext(FormDisabledContext) || !!ownReadOnly || objectsReadOnly
   const linksOpen = readOnly
   const follow = (docId: string) =>
     void qc.fetchQuery(anyDocQuery(docId)).then((doc) => (doc ? openDoc(docId, doc._type) : toast({tone: 'critical', title: t('This link points to a document that does not exist'), description: docId})))
