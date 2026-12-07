@@ -85,6 +85,26 @@ test('a block of a named type is judged by the schemas; not loaded, it is refuse
   loading.done()
 })
 
+test('a named annotation locks its read-only field on both keyed and block writes', (t) => {
+  const field = {name: 'body', type: 'richText', format: 'portableText', blocks: {annotations: [{name: 'internalRef'}]}}
+  const schema: Schema = {...post, fields: [field]}
+  const annotation = {_key: 'r', _type: 'internalRef', ref: {_type: 'reference', _ref: 'page-original'}, label: 'Original'}
+  const block = {_key: 'b', _type: 'block', markDefs: [annotation], children: [span('s', 'See page', ['r'])]}
+  const doc = {_id: 'named-annotation', body: [block]}
+  let schemas: SchemaLike[] | undefined = [{name: 'internalRef', kind: 'object', fields: [{name: 'ref', type: 'reference', readOnly: true}, {name: 'label', type: 'string'}]}]
+  const key = {}
+  showDoc(doc._id, key, false, paneFieldLock(() => ({schema, doc, rules: undefined, canvas: 'editable', schemas}), editor, () => {}))
+  t.after(() => hideDoc(doc._id, key))
+  const set = (path: string, value: unknown) => fieldLocked(doc._id, path, {value})
+  const ref = {_type: 'reference', _ref: 'page-other'}
+  assert.equal(set('body[_key=="b"].markDefs[_key=="r"].ref', ref), true)
+  assert.equal(set('body[_key=="b"]', {...block, markDefs: [{...annotation, ref}]}), true)
+  assert.equal(set('body[_key=="b"].markDefs[_key=="r"].label', 'Updated'), false)
+  assert.equal(set('body[_key=="b"]', {...block, markDefs: [{...annotation, label: 'Updated'}]}), false)
+  schemas = undefined
+  assert.equal(set('body[_key=="b"].markDefs[_key=="r"].label', 'Updated'), true)
+})
+
 test('inline objects and annotations in a text block; its spans are the field’s', () => {
   const rules = {'post.body.mention.who': {readOnly: notAdmin}, 'post.body.link.href': {readOnly: notAdmin}}
   const p = pane(editor, rules)
