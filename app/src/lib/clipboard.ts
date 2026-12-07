@@ -103,7 +103,7 @@ const asText = (v: unknown): string =>
 
 /** Sanity's isEmptyValue, plus cleared slugs. */
 export function isEmpty(v: unknown, sig?: string): boolean {
-  if (sig === 'slug') return !slugText(v)
+  if (sig === 'slug' || (sig === undefined && (v as {_type?: unknown})?._type === 'slug')) return !slugText(v)
   return v == null || (Array.isArray(v) ? v.length === 0 : typeof v === 'object' && Object.keys(v).join() === '_key')
 }
 
@@ -150,6 +150,8 @@ export async function copy(clip: Clip, doc?: {id?: string; type?: string}) {
     ? isEmpty(clip.field.append ? (clip.field.value as unknown[])[0] : clip.field.value, clip.field.sig)
     : clip.fields.every((f) => isEmpty(f.value, f.sig))
   if (empty) return void toast({tone: 'caution', title: t('Empty value, nothing to copy')})
+  // Omit cleared slugs from both the native document payload and the browser's fallback.
+  if (clip.kind === 'document') clip = {...clip, fields: clip.fields.filter((f) => f.sig !== 'slug' || !isEmpty(f.value, f.sig))}
   try {
     localStorage.setItem(KEY, JSON.stringify(clip))
   } catch {
