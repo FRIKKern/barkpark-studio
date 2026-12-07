@@ -51,7 +51,7 @@ test("a readOnly array shuts its items' fields; an object's fields are judged wi
 test('the pane asks validate with the person and the studio config, through fieldState', () => {
   const pane = readFileSync(new URL('../components/DocumentPane.tsx', import.meta.url), 'utf8')
   // Through lib/publish-check.ts, which Publish selected asks too (task-2c8c20f6f510647f).
-  assert.match(pane, /formCheck\(doc, schemaForPane, user, studio\.form\?\.conditions, \{target: \(id\) => byId\.get\(id\), t, widthOf\}\)/)
+  assert.match(pane, /formCheck\(doc, schemaForPane, user, studio\.form\?\.conditions, \{target, t, widthOf\}\)/)
   const check = readFileSync(new URL('./publish-check.ts', import.meta.url), 'utf8')
   assert.match(check, /return validate\(doc, schema, target, t, shutFor\(schema, doc, who, conditions\), widthOf\b/)
   assert.match(check, /const s = fieldState\(schema\.name, f, doc, who, conditions, at\)\n    return s\.hidden \|\| s\.readOnly\n/)
