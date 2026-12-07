@@ -158,7 +158,7 @@ function edits(base: string, side: string, keys?: Keys, anchoredMarks?: MarkPosi
   if (anchoredMarks?.length && ins.size === 1 && side.length > base.length && !del.includes(1)) {
     const [at, insertion] = ins.entries().next().value!
     const marks = anchoredMarks[at]
-    if (marks && !insertion.text.includes(SEP)) {
+    if (marks) {
       let start = at
       while (start > 0 && anchoredMarks[start - 1] === marks) start--
       const end = start + insertion.text.length
@@ -310,9 +310,12 @@ function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: Adde
     // No letter of mine in it: their block as they have it, when it says just that.
     const like = runs.every((r) => !r.from) ? ([who, ...theirs, ...mine].find((b) => isText(b) && keyOf(b) === keyOf(who) && textOf(b) === text) as (Obj & {children: Obj[]}) | undefined) : undefined
     const theirsSpans = (Array.isArray(who.children) ? (who.children as Obj[]) : []).filter((c) => isSpan(c) && keyOf(c)).map((c) => keyOf(c)!)
-    // An annotation is scoped to its block. A moved span carries its definitions with it.
+    // Prefer definitions from the block whose children we copy, including when keys collide.
+    // A moved span also carries its block's definitions with it.
+    const sources = [who, ...runs.flatMap((r) => r.from ? [mine[r.from[0]]!] : [])]
+    if (like && like !== who) sources.unshift(like)
     const defs = new Map<string, MarkDef>()
-    for (const b of [who, ...runs.filter((r) => r.from).map((r) => mine[r.from![0]]!)]) {
+    for (const b of sources) {
       for (const d of markDefsOf(b)) if (!defs.has(d._key)) defs.set(d._key, d)
     }
     const annotationKeys = new Map<MarkDef, string>()
@@ -358,7 +361,7 @@ function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: Adde
     if (!children.length) children.push({_type: 'span', _key: fresh(), text: '', marks: []})
     const marks = new Set(children.flatMap((c) => (Array.isArray(c.marks) ? c.marks : [])))
     const own = new Set(markDefsOf(who).map((d) => d._key))
-    const markDefs = [...defs].filter(([k]) => own.has(k) || marks.has(k)).map(([, d]) => d)
+    const markDefs = [...defs].filter(([k]) => marks.has(k) || (own.has(k) && !added.keys.has(k))).map(([, d]) => d)
     const key = keyOf(who) && !used.has(keyOf(who)!) ? keyOf(who)! : fresh()
     used.add(key)
     return {...who, _key: key, children, ...(markDefs.length || 'markDefs' in who ? {markDefs} : {})}

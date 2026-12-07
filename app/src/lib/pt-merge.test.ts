@@ -246,6 +246,62 @@ test('a paste that splits linked text carries the definition to each block using
   }
 })
 
+test('a replacement block keeps the definitions of its overlapping links', () => {
+  const before = blk('b1', ['s', 'ABC'])
+  const mine = {...before, style: 'h2'}
+  const menu = {_key: 'menu', _type: 'link', href: 'https://example.test/menu'}
+  const specials = {_key: 'specials', _type: 'link', href: 'https://example.test/specials'}
+  const theirs = {...blk('b1', ['t1', 'X', [menu._key]], ['t2', 'Y', [menu._key, specials._key]], ['t3', 'Z', [specials._key]]), markDefs: [menu, specials]}
+
+  const [out] = mergeList3([before], [mine], [theirs]) as (typeof theirs)[]
+  assert.equal(out!.style, 'h2')
+  assert.deepEqual(out!.children, theirs.children)
+  assert.deepEqual(out!.markDefs, theirs.markDefs)
+})
+
+test('a replacement block keeps its own link when the replaced link used the same key', () => {
+  const before = blk('b1', ['s', 'ABC'])
+  const oldLink = {_key: 'link', _type: 'link', href: 'https://example.test/old'}
+  const newLink = {...oldLink, href: 'https://example.test/new'}
+  const mine = {...blk('b1', ['s', 'ABC', [oldLink._key]]), markDefs: [oldLink]}
+  const theirs = {...blk('b1', ['t', 'XYZ', [newLink._key]]), markDefs: [newLink]}
+
+  const [out] = mergeList3([before], [mine], [theirs]) as (typeof theirs)[]
+  assert.deepEqual(out!.children, theirs.children)
+  assert.deepEqual(out!.markDefs, [newLink])
+})
+
+for (const change of ['split', 'deletion'] as const) {
+  test(`a ${change} drops the new link definition where none of its text remains`, () => {
+    const existing = {_key: 'existing', _type: 'link', href: 'https://example.test/existing'}
+    const menu = {_key: 'menu', _type: 'link', href: 'https://example.test/menu'}
+    const before = [{...blk('b1', ['s', 'Read the menu']), markDefs: [existing]}]
+    const linked = [{...blk('b1', ['s', 'Read '], ['s2', 'the menu', [menu._key]]), markDefs: [existing, menu]}]
+    const edited = [{...blk('b1', ['s', 'Read ']), markDefs: [existing]}]
+    if (change === 'split') edited.push(blk('tail', ['ts', 'the menu']))
+
+    for (const [mine, theirs] of [[linked, edited], [edited, linked]] as const) {
+      const out = mergeList3(before, mine, theirs) as typeof linked
+      assert.deepEqual(texts(out), texts(edited))
+      assert.deepEqual(out.map((b) => b.markDefs), change === 'split' ? [[existing], [menu]] : [[existing]])
+    }
+  })
+}
+
+test('a multi-block paste sharing the link’s first letter keeps the link on the original word', () => {
+  const before = [blk('b1', ['s', 'Read the menu'])]
+  const menu = {_key: 'menu', _type: 'link', href: 'https://example.test/menu'}
+  const linked = [{...blk('b1', ['s', 'Read '], ['s2', 'the menu', [menu._key]]), markDefs: [menu]}]
+  const pasted = [blk('b1', ['s', 'Read today']), blk('mid', ['ms', 'Specials']), blk('tail', ['ts', 'the menu'])]
+
+  for (const [mine, theirs] of [[linked, pasted], [pasted, linked]] as const) {
+    const out = mergeList3(before, mine, theirs) as typeof linked
+    assert.deepEqual(texts(out), texts(pasted))
+    assert.deepEqual(out.map((b) => b.children.filter((c) => c.marks.includes(menu._key)).map((c) => c.text).join('')), ['', '', 'the menu'])
+    assert.deepEqual(out.map((b) => b.markDefs), [[], [], [menu]])
+  }
+})
+
 // The browser scenes type-during-show and join-line (build-paste2/scenes.mjs), on A's screen.
 const typedOn = [blk('a', ['as', 'Above']), blk('b1', ['b1s', 'Start text one two three']), blk('c', ['cs', 'Below'])]
 const bSplit = [typedOn[0], blk('b1', ['x1', 'XX']), blk('y', ['ys', 'y']), blk('z', ['zs', 'z QWERTY Start text one two three']), typedOn[2]]
