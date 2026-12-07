@@ -16,8 +16,8 @@ import {slugsTakenNow} from './slug-unique'
 import {strengthenPatch} from './ref-publish'
 import {plainReason} from './plain-reason'
 import {onto, revertSteps} from './merge'
-import {answered, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
-import {applyPaths, getPath, keyedRoots, setInside, setPath, within} from './paths'
+import {answered, overlaySpots, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
+import {getPath, keyedRoots, setInside, setPath, within} from './paths'
 import {createBody} from './create-nulls'
 import {setTableKeptScope, takeTableKept} from './table-kept'
 import {askUntilAnswered, carriesPatch, DMP_TTL_MS, landingUnsure, patchMayGo, settledAt, settleDmp, SPAN_TEXT, splitDmp} from './pt-dmp'
@@ -365,7 +365,7 @@ const entry = (id: string, type: string) => {
 /** `doc` with the values typed here that the server has not confirmed yet on top (keys may be paths). */
 function overlay(id: string, doc: Doc): Doc {
   const e = docs.get(id)
-  return e ? applyPaths(applyPaths(doc, e.inflight ?? []), e.dirty) : doc
+  return e ? overlaySpots(e, doc) : doc
 }
 // Every read of a doc keeps the values still on their way (see data.ts withUnsaved).
 setUnsavedOverlay((doc) => overlay(doc._publishedId, doc))
@@ -1309,6 +1309,7 @@ export function reapply(qc: QueryClient, restored: Doc, fields: [string, unknown
   e.inflight = null
   e.missed = undefined
   e.missedFrom = undefined
+  e.heldColumnMoves = undefined
   e.base.clear()
   e.notes = undefined
   e.sentNotes = undefined

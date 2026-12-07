@@ -1,10 +1,10 @@
 import type {Doc} from './data'
 import {merge3, mergeList3, mergeText} from './merge.ts'
 import {mergeBlock} from './pt-keep.ts'
-import {answeredInto, anyInside, applyPaths, getPath, mergePending, setInside, within} from './paths.ts'
+import {answeredInto, anyInside, applyPaths, getPath, mergePending, setInside, setPath, within} from './paths.ts'
 import {SPAN_TEXT} from './pt-dmp.ts'
 import {spanRoot, spansLifted} from './pt-span.ts'
-import {columnsOf, mergeTablePart, tableColumnsMoved, waitsWithTable} from './table-merge.ts'
+import {columnsOf, isTable, mergeTablePart, tableColumnsMoved, tableSpot, waitsWithTable} from './table-merge.ts'
 import {keepCell, keepOnShapeChange, type TableKept} from './table-keep.ts'
 
 // What lib/edits.ts keeps for a document's unsent edits, and how it changes with a server
@@ -33,6 +33,8 @@ export type Spots = {
   missed?: Doc
   /** The document as the server had it before the first frame held in `missed` (a table's merge reads it). */
   missedFrom?: Record<string, unknown>
+  /** Tables whose columns moved in a held frame while a row was on its way. */
+  heldColumnMoves?: Set<string>
   /** Fields whose last write got no answer (a network failure): Barkpark may hold it already. */
   unsure?: Set<string>
   /**
@@ -49,6 +51,30 @@ export type Spots = {
 
 export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
+/** Draw a held move in the old column order, so all the table's pending rows still line up. */
+export function overlaySpots<T extends Record<string, unknown>>(e: Spots, doc: T): T {
+  const before = e.missedFrom
+  if (before) for (const table of e.heldColumnMoves ?? []) {
+    const rows = `${table}.rows`
+    doc = setPath(doc, rows, getPath(before, rows))
+  }
+  return applyPaths(applyPaths(doc, e.inflight ?? []), e.dirty)
+}
+
+function holdColumnMoves(e: Spots, before: Record<string, unknown> | undefined, d: Doc) {
+  if (!before || !e.inflight) return
+  const sentRows = [...e.inflight].filter(([f]) => tableSpot(f)?.row !== undefined)
+  if (!sentRows.length) return
+  // A live move can be newer than the write on its way. Try reading the move with the
+  // sent cells in their original columns too, in case the write has already landed.
+  const asSent = applyPaths(before, sentRows)
+  for (const [f, cells] of sentRows) {
+    const {table} = tableSpot(f)!
+    if (e.heldColumnMoves?.has(table)) continue
+    if (tableColumnsMoved(f, asSent, d) || (!same(getPath(d, f), cells) && tableColumnsMoved(f, before, d))) (e.heldColumnMoves ??= new Set()).add(table)
+  }
+}
+
 /**
  * Move our unsent edits onto server doc `d`: fields someone else changed meanwhile merge.
  * Returns the fields that could not: text of ours they rewrote. Ours stays (on screen and
@@ -56,13 +82,16 @@ export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) ===
  */
 export function rebase(e: Spots, d: Doc, was?: Doc | null): string[] {
   const clashed: string[] = []
-  let missed = false
   // The document as the server had it before `d`: what this browser held (`was`), its own
   // pending edits taken out. A table's merge reads which column became which from it.
   const before = e.missedFrom ?? (was ? applyPaths(was as Record<string, unknown>, e.base) : undefined)
+  holdColumnMoves(e, before, d)
+  const held = e.heldColumnMoves
+  let missed = !!held?.size
   // A table whose columns changed (or a row of it gone) under my unsent text: that text is kept, not merged.
   keepOnShapeChange(e, d, before)
   for (const [f, base] of e.base) {
+    if (held?.has(tableSpot(f)?.table ?? '')) continue
     const theirs = getPath(d, f)
     if (same(theirs, base) && (!Array.isArray(base) || !tableColumnsMoved(f, before, d))) continue
     // Our own write coming back is not someone else's change.
@@ -157,6 +186,7 @@ export function unsent(e: Spots) {
   for (const f of dropped) (e.base.delete(f), e.notes?.delete(f))
   e.dirty = pending
   e.sentNotes = undefined
+  e.heldColumnMoves = undefined
 }
 
 /**
@@ -209,14 +239,20 @@ function sentNotesLanded(e: Spots, f: string) {
  */
 export function answered(e: Spots, saved: unknown) {
   for (const f of e.inflight!.keys()) {
-    if (e.dirty.has(f)) e.base.set(f, getPath(saved, f))
+    const value = getPath(saved, f)
+    if (e.dirty.has(f)) e.base.set(f, value)
     else e.base.delete(f)
-    answeredInto(e.base, f, getPath(saved, f))
+    answeredInto(e.base, f, value)
+    // A later live frame may have moved the saved cell to another column. The saved text
+    // in its original column helps place edits in this row and the other rows of the table.
+    const spot = e.missedFrom ? tableSpot(f) : null
+    if (spot?.row !== undefined && e.missedFrom && isTable(getPath(e.missedFrom, spot.table))) e.missedFrom = setPath(e.missedFrom, f, value)
     for (const k of e.dirty.keys()) if (k !== f && within(k, f) && ![...e.base.keys()].some((b) => within(k, b))) e.base.set(k, getPath(saved, k))
     sentNotesLanded(e, f)
     e.unsure?.delete(f)
   }
   e.sentNotes = undefined
+  e.heldColumnMoves = undefined
 }
 
 /** A span's field, merged whole when their frame added or removed its blocks (lib/pt-span.ts spansLifted). */
