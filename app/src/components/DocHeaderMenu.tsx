@@ -191,7 +191,7 @@ export function DocHeaderMenu({doc, schema, readOnly, onEdit, onInspect, onHisto
               const values = Object.fromEntries(
                 schema.fields.flatMap((f) => {
                   const from = clip.fields.find((c) => c.name === f.name)
-                  const pasted = from && !isEmpty(from.value) ? transfer(from, f, doc[f.name]) : undefined
+                  const pasted = from && !isEmpty(from.value, from.sig) ? transfer(from, f, doc[f.name]) : undefined
                   return pasted && 'value' in pasted ? [[f.name, pasted.value] as const] : []
                 }),
               )

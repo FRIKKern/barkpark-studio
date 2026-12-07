@@ -475,7 +475,7 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
     const clip = await read()
     const item = clip?.kind === 'field' ? clip.field : undefined
     // Nothing copied, something else copied since, or an empty copy (kept by an older studio): nothing to paste.
-    if (!item || isEmpty(item.value)) return toast({title: tBrowser('Nothing to paste')})
+    if (!item || isEmpty(item.value, item.sig)) return toast({title: tBrowser('Nothing to paste')})
     const pasted = transfer(item, field, value, at)
     if ('why' in pasted) return toast({tone: 'critical', title: tBrowser('Invalid clipboard item'), description: pasted.why})
     // Inside this object or its items, a field read-only, or hidden from this person but shown to another role, keeps its value (lib/paste-locked.ts).
