@@ -139,7 +139,8 @@ check: `cross_validations` `[{name, title, rule, level, fields, each?, type?}]`,
 `visibleWhen` or `all` / `any` / `one` (exactly one holds) of them. `gt`, `gte`, `lt`, `lte` with
 `valueField` compare two fields (`{field: 'end', operator: 'gte', valueField: 'start'}`); a
 missing or empty side holds. Barkpark checks it on every write; the studio shows a
-broken one as you type, under each field in `fields` (`app/src/lib/cross-rules.ts`). With `each`
+broken one as you type, under each field in `fields`. When all named fields are hidden, the
+rule appears once on the document (`app/src/lib/cross-rules.ts`). With `each`
 (a list, `meny` or `meny.under`) and an optional member `type`, the rule runs once per item and
 shows on each broken item instead; past 50, one "(N more items)" problem on the outer field
 (Barkpark's contract: `docs/contracts/schema-cross-validations.md`). A rule the

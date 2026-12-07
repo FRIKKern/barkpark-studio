@@ -6,6 +6,7 @@
 // `custom` is the schema author's own text: shown as written.
 
 import type {Field, Schema} from './data'
+import {movedCrossPath} from './cross-rules.ts'
 import {aboutBlocks, type Level, type Problem} from './validation.ts'
 import {itemPath} from './refs.ts'
 
@@ -131,9 +132,10 @@ export const keyedAt = (findings: Finding[], saved: unknown): Finding[] =>
 export function advisoryProblems(findings: Finding[], schema: Schema, known: Problem[], t: Translate): Problem[] {
   // A minWidth warning on a rich-text field is about an image in a block: the field's own findings still show.
   const flagged = new Set(known.filter((p) => !aboutBlocks(p)).map((p) => p.path))
+  const moved = new Set(known.map(movedCrossPath))
   return findings.flatMap((f) => {
     const path = f.at ?? formPath(f.path)
-    if (flagged.has(path)) return []
+    if (flagged.has(path) || (f.code === 'cross_validation' && moved.has(path))) return []
     const parents: string[] = []
     let fields: Field[] | undefined = schema.fields
     let field: Field | undefined
