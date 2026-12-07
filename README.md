@@ -4,6 +4,8 @@
 </picture></h1>
 <p><sub>a <a href="https://github.com/FRIKKern/barkpark">Barkpark</a> project</sub></p>
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/park-scene-dark.svg"><img src="docs/brand/park-scene-light.svg" width="760" alt="Athens Acropolis Cultural World Park with a Greek meander-key border"></picture></p>
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/milestones-dark.svg"><img src="docs/brand/milestones-light.svg" width="760" alt="Studio milestones, from the foundation through live editing, history, and Presentation. Panes and references are in motion."></picture>
 
 **Barkpark Studio is an open-source workspace for editing and publishing content on Barkpark. Follow a reference without leaving your draft, and see your teammate’s edits as you type.**
