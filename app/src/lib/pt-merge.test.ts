@@ -204,17 +204,101 @@ test('the net: words a list merge dropped go at the end of their block run, once
   assert.equal(caught.count, was + 1)
 })
 
-test('a heading set on the block while the other pasted into it stays, either order; a link there keeps every word', () => {
+test('a heading set on the block while the other pasted into it stays, either order', () => {
   const doc = [blk('a', ['as', 'Above']), blk('b1', ['b1s', 'Start text']), blk('c', ['cs', 'Below'])]
   const h2 = [doc[0], {...doc[1]!, style: 'h2'}, doc[2]]
-  const link = [doc[0], {...blk('b1', ['b1s', 'St'], ['L', 'art te', ['l1']], ['b1t', 'xt']), markDefs: [{_key: 'l1', _type: 'link', href: 'https://x.test'}]}, doc[2]]
   for (const paste of [[doc[0], blk('b1', ['b1s', 'Sta one two rt text']), doc[2]], [doc[0], blk('b1', ['b1s', 'Stax']), blk('y', ['ys', 'y']), blk('z', ['zs', 'zrt text']), doc[2]]]) {
     for (const out of [mergeList3(doc, paste, h2), mergeList3(doc, h2, paste), freshItems(doc, paste, h2)]) {
       assert.deepEqual(texts(out), texts(paste))
       assert.equal((out as {_key: string; style: string}[]).find((b) => b._key === 'b1')!.style, 'h2')
     }
-    // The link is dropped when the paste saves second (a known gap); no word is.
-    for (const out of [mergeList3(doc, paste, link), mergeList3(doc, link, paste)]) assert.deepEqual(texts(out), texts(paste))
+  }
+})
+
+for (const linkFirst of [true, false]) {
+  test(`a link keeps its text and definition through a paste when the link saves ${linkFirst ? 'first' : 'second'}`, () => {
+    const before = blk('b1', ['s', 'Read the menu'])
+    const def = {_key: 'l1', _type: 'link', href: 'https://example.test/menu'}
+    const linked = {...blk('b1', ['s', 'Read '], ['s2', 'the menu', ['l1']]), markDefs: [def]}
+    for (const text of ['Read specials: the menu', 'Read the specials menu', 'Read today: the menu']) {
+      const pasted = blk('b1', ['s', text])
+      const [first, second] = linkFirst ? [linked, pasted] : [pasted, linked]
+      const outputs = [mergeList3([before], [second], [first]), freshItems([before], [second], [first]), [mergeBlock(before, second, first)]] as (typeof linked[])[]
+      for (const out of outputs) {
+        assert.deepEqual(texts(out), [text])
+        assert.deepEqual(out[0]!.markDefs, [def])
+        assert.equal(out[0]!.children.filter((c) => c.marks.includes(def._key)).map((c) => c.text).join(''), 'the menu')
+      }
+    }
+  })
+}
+
+test('a paste that splits linked text carries the definition to each block using it, in either save order', () => {
+  const before = [blk('b1', ['s', 'Read the menu'])]
+  const def = {_key: 'l1', _type: 'link', href: 'https://example.test/menu'}
+  const linked = [{...blk('b1', ['s', 'Read '], ['s2', 'the menu', ['l1']]), markDefs: [def]}]
+  const pasted = [blk('b1', ['s', 'Read the ']), blk('mid', ['ms', 'Specials']), blk('tail', ['ts', 'menu'])]
+  for (const [mine, theirs] of [[pasted, linked], [linked, pasted]] as const) {
+    const out = mergeList3(before, mine, theirs) as typeof linked
+    assert.deepEqual(texts(out), ['Read the ', 'Specials', 'menu'])
+    assert.deepEqual(out.map((b) => b.markDefs), [[def], [], [def]])
+    assert.deepEqual(out.map((b) => b.children.filter((c) => c.marks.includes(def._key)).map((c) => c.text).join('')), ['the ', '', 'menu'])
+  }
+})
+
+test('a replacement block keeps the definitions of its overlapping links', () => {
+  const before = blk('b1', ['s', 'ABC'])
+  const mine = {...before, style: 'h2'}
+  const menu = {_key: 'menu', _type: 'link', href: 'https://example.test/menu'}
+  const specials = {_key: 'specials', _type: 'link', href: 'https://example.test/specials'}
+  const theirs = {...blk('b1', ['t1', 'X', [menu._key]], ['t2', 'Y', [menu._key, specials._key]], ['t3', 'Z', [specials._key]]), markDefs: [menu, specials]}
+
+  const [out] = mergeList3([before], [mine], [theirs]) as (typeof theirs)[]
+  assert.equal(out!.style, 'h2')
+  assert.deepEqual(out!.children, theirs.children)
+  assert.deepEqual(out!.markDefs, theirs.markDefs)
+})
+
+test('a replacement block keeps its own link when the replaced link used the same key', () => {
+  const before = blk('b1', ['s', 'ABC'])
+  const oldLink = {_key: 'link', _type: 'link', href: 'https://example.test/old'}
+  const newLink = {...oldLink, href: 'https://example.test/new'}
+  const mine = {...blk('b1', ['s', 'ABC', [oldLink._key]]), markDefs: [oldLink]}
+  const theirs = {...blk('b1', ['t', 'XYZ', [newLink._key]]), markDefs: [newLink]}
+
+  const [out] = mergeList3([before], [mine], [theirs]) as (typeof theirs)[]
+  assert.deepEqual(out!.children, theirs.children)
+  assert.deepEqual(out!.markDefs, [newLink])
+})
+
+for (const change of ['split', 'deletion'] as const) {
+  test(`a ${change} drops the new link definition where none of its text remains`, () => {
+    const existing = {_key: 'existing', _type: 'link', href: 'https://example.test/existing'}
+    const menu = {_key: 'menu', _type: 'link', href: 'https://example.test/menu'}
+    const before = [{...blk('b1', ['s', 'Read the menu']), markDefs: [existing]}]
+    const linked = [{...blk('b1', ['s', 'Read '], ['s2', 'the menu', [menu._key]]), markDefs: [existing, menu]}]
+    const edited = [{...blk('b1', ['s', 'Read ']), markDefs: [existing]}]
+    if (change === 'split') edited.push(blk('tail', ['ts', 'the menu']))
+
+    for (const [mine, theirs] of [[linked, edited], [edited, linked]] as const) {
+      const out = mergeList3(before, mine, theirs) as typeof linked
+      assert.deepEqual(texts(out), texts(edited))
+      assert.deepEqual(out.map((b) => b.markDefs), change === 'split' ? [[existing], [menu]] : [[existing]])
+    }
+  })
+}
+
+test('a multi-block paste sharing the link’s first letter keeps the link on the original word', () => {
+  const before = [blk('b1', ['s', 'Read the menu'])]
+  const menu = {_key: 'menu', _type: 'link', href: 'https://example.test/menu'}
+  const linked = [{...blk('b1', ['s', 'Read '], ['s2', 'the menu', [menu._key]]), markDefs: [menu]}]
+  const pasted = [blk('b1', ['s', 'Read today']), blk('mid', ['ms', 'Specials']), blk('tail', ['ts', 'the menu'])]
+
+  for (const [mine, theirs] of [[linked, pasted], [pasted, linked]] as const) {
+    const out = mergeList3(before, mine, theirs) as typeof linked
+    assert.deepEqual(texts(out), texts(pasted))
+    assert.deepEqual(out.map((b) => b.children.filter((c) => c.marks.includes(menu._key)).map((c) => c.text).join('')), ['', '', 'the menu'])
+    assert.deepEqual(out.map((b) => b.markDefs), [[], [], [menu]])
   }
 })
 
