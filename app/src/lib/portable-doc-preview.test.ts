@@ -152,16 +152,22 @@ for (const [screen, options, version, readOnly] of [
   })
 }
 
-test('a read-only wikilink follows the referenced document on Enter', async (t) => {
+test('a read-only wikilink follows the referenced document on click and Enter', async (t) => {
   const {el, router} = await mount(t, {search: '?perspective=published'})
   const navigate = t.mock.method(router, 'navigate', async () => {})
   const link = el.querySelector('.body-static [data-doc-id="related"]')
   assert.ok(link)
+  assert.equal(link.getAttribute('tabindex'), '0')
   await act(async () => {
     const event = new win.KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
     assert.equal(link.dispatchEvent(event as unknown as Event), false)
   })
-  assert.match(navigate.mock.calls[0]?.arguments[0]?.href ?? '', /;related,type=post\?perspective=published$/)
+  await act(async () => {
+    link.dispatchEvent(new win.MouseEvent('click', {bubbles: true}) as unknown as Event)
+  })
+  assert.equal(navigate.mock.callCount(), 2)
+  for (const call of navigate.mock.calls)
+    assert.match(call.arguments[0]?.href ?? '', /;related,type=post\?perspective=published$/)
 })
 
 test('Compare versions renders the published and draft bodies side by side', async (t) => {

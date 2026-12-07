@@ -1275,7 +1275,7 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
           {!readOnly && <BodyToolbar host={box} vocabulary={vocabulary} onWake={() => setActive(true)} />}
           {!readOnly && <ExpandButton expanded={false} onClick={(e) => (e.stopPropagation(), setActive(true), setExpanded(true))} />}
         </div>
-        <div className="bp-paper-editor-body" ref={staticBody} onScroll={(e) => (scrolled.current.top = e.currentTarget.scrollTop)}>{blocks?.length ? <PortableDocPreview blocks={blocks} linksOpen={linksOpen} vocabulary={vocabulary} /> : <p className="muted">{t('Empty')}</p>}</div>
+        <div className="bp-paper-editor-body" ref={staticBody} onScroll={(e) => (scrolled.current.top = e.currentTarget.scrollTop)}>{Array.isArray(blocks) && blocks.length ? <PortableDocPreview blocks={blocks} linksOpen={linksOpen} vocabulary={vocabulary} /> : <p className="muted">{t('Empty')}</p>}</div>
         {id && <BlockPresence docId={id} field={field} />}
       </div>
     )

@@ -2097,9 +2097,11 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 .pd-image-head { display: flex; align-items: flex-start; gap: 8px; height: 33px; box-sizing: border-box; padding: 3px 4px 0 8px; }
 .pd-image-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/19px 'Inter Variable', Inter, -apple-system, system-ui, sans-serif; color: var(--fg); }
 .pd-image-more { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; margin-top: -3px; color: var(--fg-header); }
+.pd-image-more svg { width: 21px; height: 21px; }
 .pd-image img { display: block; width: 100%; height: auto; }
 .pd-object { display: flex; align-items: center; gap: 4px; margin: 18px 0 0; padding: 4px; border-radius: 1px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
 .pd-object:hover { box-shadow: 0 0 0 1px var(--tool-disabled); }
+.pd-object-media { display: flex; flex: none; width: 33px; height: 33px; align-items: center; justify-content: center; border-radius: 1px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); }
 .pd-object-title { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/19px 'Inter Variable', Inter, -apple-system, system-ui, sans-serif; color: var(--fg); }
 .pd-object .pd-image-more { margin-top: 0; height: 33px; }
 /* Its menu (in <body>), as Sanity's menus: 33 px items 4 px apart, icons in the muted grey. */
