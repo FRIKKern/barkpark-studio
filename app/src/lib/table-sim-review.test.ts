@@ -3,20 +3,22 @@ import assert from 'node:assert/strict'
 import {Client, Server, leftover, playAt, simGate} from './table-sim.ts'
 import {moveColumn} from './table-input.ts'
 
-function movingTable(cells: string[][]) {
-  const server = new Server({_type: 'table', rows: cells.map((cells, i) => ({_type: 'tableRow', _key: `r${i}`, cells}))})
-  const ids = cells[0]!.map((_, i) => i)
-  const typer = new Client('T', server.doc, [], () => ids)
-  const mover = new Client('P', server.doc, [], () => ids)
+const table = (cells: string[][]) => ({_type: 'table', rows: cells.map((cells, i) => ({_type: 'tableRow', _key: `r${i}`, cells}))})
+
+function movingTable(cells: string[][] | null) {
+  const server = new Server(cells && table(cells))
+  const ids = (width: number) => Array.from({length: width}, (_, i) => i)
+  const typer = new Client('T', server.doc, [], ids)
+  const mover = new Client('P', server.doc, [], ids)
   const deliver = (client: Client) => {
     const request = client.request!
     client.request = null
     client.answer = server.mutate(request.rev, request.set, request.unset)
   }
-  const move = () => {
+  const move = (from = 0, to?: number) => {
     mover.applyServer(server.doc)
     mover.render()
-    mover.write(moveColumn(mover.view.t, 0, ids.length - 1, () => 'unused'))
+    mover.write(moveColumn(mover.view.t, from, to ?? mover.drawn!.columns - 1, () => 'unused'))
     mover.send()
     deliver(mover)
     assert.equal(mover.answer?.ok, true)
@@ -73,6 +75,57 @@ test('a move delivered before an earlier successful row save rebases the rest of
   assert.equal(typer.caret?.column, 1)
   assert.deepEqual(typer.kept, [])
 })
+
+const threeColumns = [['a', 'b', 'c'], ['', '', '']]
+const movedTable = () => table([['c', 'a', 'b'], ['', '', '']])
+
+for (const {name, start, write, from, to, expected} of [
+  {
+    name: 'moving a column',
+    start: threeColumns,
+    write: (client: Client) => client.write(moveColumn(client.view.t, 2, 0, () => 'unused')),
+    from: 0,
+    to: 2,
+    expected: [['a', 'b', 'c'], ['', '', 'hello']],
+  },
+  {
+    name: 'inserting a column',
+    start: [['a', 'b'], ['', '']],
+    write: (client: Client) => client.press({kind: 'inscol', at: 0}),
+    from: 2,
+    to: 0,
+    expected: [['b', '', 'a'], ['hello', '', '']],
+  },
+  ...[null, threeColumns].map((start) => ({
+    name: start ? 'replacing a table' : 'creating a table',
+    start,
+    write: (client: Client) => client.write([['', movedTable()]]),
+    from: 0,
+    to: 2,
+    expected: [['a', 'b', 'c'], ['', '', 'hello']],
+  })),
+]) {
+  test(`after ${name}, typing follows a move that arrives before the save answer`, () => {
+    const {server, typer, deliver, move} = movingTable(start)
+    write(typer)
+    typer.render()
+    typer.send()
+    deliver(typer)
+    assert.equal(typer.answer?.ok, true)
+
+    assert.ok(typer.click('r1', from))
+    for (const ch of 'hello') typer.key(ch)
+    move(from, to)
+
+    typer.onAnswer(server)
+    typer.send()
+    deliver(typer)
+    assert.equal(typer.answer?.ok, true)
+    typer.onAnswer(server)
+    assert.deepEqual(server.doc.t.rows.map((r: {cells: string[]}) => r.cells), expected)
+    assert.deepEqual(typer.kept, [])
+  })
+}
 
 for (const start of [['', '', ''], ['left', 'center', 'right']])
   test(`a late row save supplies column evidence for another pending row starting with ${JSON.stringify(start)}`, () => {

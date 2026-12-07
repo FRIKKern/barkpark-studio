@@ -93,7 +93,15 @@ export function rebase(e: Spots, d: Doc, was?: Doc | null): string[] {
   for (const [f, base] of e.base) {
     if (held?.has(tableSpot(f)?.table ?? '')) continue
     const theirs = getPath(d, f)
-    if (same(theirs, base) && (!Array.isArray(base) || !tableColumnsMoved(f, before, d))) continue
+    if (same(theirs, base) && (!Array.isArray(base) || !tableColumnsMoved(f, before, d))) {
+      // A later move can put the table back in its pre-save order. Hold that frame until
+      // the answer supplies the column order any typing since the save was made on.
+      const sent = e.inflight?.get(f)
+      const spot = Array.isArray(sent) ? tableSpot(f) : null
+      const sentRows = spot && spot.row === undefined && isTable(getPath(d, spot.table))
+      if ((sentRows || isTable(sent)) && !same(theirs, sent)) missed = true
+      continue
+    }
     // Our own write coming back is not someone else's change.
     if (e.inflight?.has(f) && same(theirs, e.inflight.get(f))) {
       e.base.set(f, theirs)
@@ -243,10 +251,12 @@ export function answered(e: Spots, saved: unknown) {
     if (e.dirty.has(f)) e.base.set(f, value)
     else e.base.delete(f)
     answeredInto(e.base, f, value)
-    // A later live frame may have moved the saved cell to another column. The saved text
-    // in its original column helps place edits in this row and the other rows of the table.
-    const spot = e.missedFrom ? tableSpot(f) : null
-    if (spot?.row !== undefined && e.missedFrom && isTable(getPath(e.missedFrom, spot.table))) e.missedFrom = setPath(e.missedFrom, f, value)
+    // A later live frame may have moved columns. Rebase it from the saved cells, rows,
+    // or whole table so pending typing follows the columns it was made on.
+    if (e.missedFrom) {
+      const spot = tableSpot(f)
+      if (isTable(value) || (spot && isTable(getPath(e.missedFrom, spot.table)))) e.missedFrom = setPath(e.missedFrom, f, value)
+    }
     for (const k of e.dirty.keys()) if (k !== f && within(k, f) && ![...e.base.keys()].some((b) => within(k, b))) e.base.set(k, getPath(saved, k))
     sentNotesLanded(e, f)
     e.unsure?.delete(f)
