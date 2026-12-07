@@ -5,6 +5,7 @@ import {DialogBox} from './FocusScopes'
 import type {Doc} from '../lib/data'
 import {Close as CloseIcon, Search as SearchIcon} from './icons'
 import {useT, type T} from '../lib/i18n'
+import {onTabListKey} from '../lib/tablist'
 
 // Sanity's Inspect (J28, Ctrl+Alt+I or the header "…" menu): the document as
 // stored, over its own pane. "Parsed" is a collapsible tree with a filter, "Raw
@@ -66,15 +67,16 @@ export function InspectDialog({doc, title, onClose}: {doc: Doc; title: string; o
             <CloseIcon />
           </button>
         </header>
-        <div className="view-tabs inspect-tabs" role="tablist" aria-label={t('Inspect views')}>
-          <button type="button" role="tab" aria-selected={tab === 'parsed'} onClick={() => setTab('parsed')}>
+        <div className="view-tabs inspect-tabs" role="tablist" aria-label={t('Inspect views')} onKeyDown={onTabListKey}>
+          <button type="button" role="tab" aria-selected={tab === 'parsed'} tabIndex={tab === 'parsed' ? 0 : -1} onClick={() => setTab('parsed')}>
             {t('Parsed')}
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'raw'} onClick={() => setTab('raw')}>
+          <button type="button" role="tab" aria-selected={tab === 'raw'} tabIndex={tab === 'raw' ? 0 : -1} onClick={() => setTab('raw')}>
             {t('Raw JSON')}
           </button>
         </div>
-        <div className="dialog-body inspect-body">
+        {/* The tabs control this panel, named after the one shown (as History's). */}
+        <div className="dialog-body inspect-body" role="tabpanel" aria-label={tab === 'raw' ? t('Raw JSON') : t('Parsed')}>
           {tab === 'parsed' ? (
             <>
               <label className="inspect-search">

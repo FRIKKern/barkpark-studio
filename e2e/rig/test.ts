@@ -1,4 +1,5 @@
 import {test as base, expect as baseExpect, type Browser, type BrowserContext, type Page} from '@playwright/test'
+import {deskRoutes} from './desk-routes.mjs'
 
 export * from '@playwright/test'
 
@@ -56,12 +57,16 @@ async function deskSignIn(browser: Browser, baseURL: string | undefined) {
   return deskSession
 }
 
-export const test = base.extend<{errorWatch: void}>({
+export const test = base.extend<{errorWatch: void; testStart: number}>({
+  // When this test's timeout began counting (fixtures included): set up first, it only reads the clock.
+  testStart: [async ({}, use) => use(Date.now()), {auto: true}],
   errorWatch: [
     async ({context, browser}, use, info) => {
       const problems: string[] = []
       const session = info.project.name === 'desk' ? await deskSignIn(browser, info.project.use.baseURL) : undefined
       const watchPage = (page: Page) => {
+        // The desk's pages hold its own reference search for a spec's '**/_serverFn/**' (rig/desk-routes.mjs).
+        if (session) deskRoutes(page)
         page.on('pageerror', (e) => problems.push(`uncaught error in ${page.url()}: ${e.message}`))
         page.on('console', (m) => {
           if (m.type() === 'error' && /must not return anything besides a function/.test(m.text())) problems.push(`React: an effect returned a non-function (${page.url()})`)

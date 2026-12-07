@@ -1,0 +1,3 @@
+/* A failed scheduled publish in Releases: critical, with Barkpark's reason on one line (the whole of it on hover). */
+.releases-state[data-tone='critical'] { color: var(--badge-critical-fg); }
+.releases-reason { max-width: 420px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; color: var(--badge-critical-fg); }

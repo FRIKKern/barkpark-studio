@@ -1,7 +1,11 @@
 import type {Field} from './data'
 import {pastedRef} from './refs'
+import {hasList, listValues} from './list-options'
 import {toast} from '../components/Toasts'
 import {t} from './i18n'
+import {fromBase64, toBase64} from './clipboard-base64'
+import {insertItems} from './array-paste'
+import {slugText, slugWrite} from './slug-shape'
 
 // Sanity's copy/paste (J29): "Copy field" / "Paste field" on a field's "…" menu,
 // "Copy document" / "Paste document" on the document's, through the system clipboard
@@ -22,9 +26,14 @@ export function signature(f: Field): string {
     case 'url':
     case 'email':
     case 'select':
+    case 'markdown':
       return 'string'
+    // A tags field stores a list of strings (lib/broken.ts), so it pastes as one.
+    case 'tags':
+      return 'array:string'
+    // Every type its `to` accepts, sorted, so a paste can check each one (transfer, fits).
     case 'reference':
-      return `reference:${f.refType}`
+      return `reference:${f.to?.length ? f.to.map((x) => x.type).sort().join(',') : f.refType}`
     case 'arrayOf':
       return `array:${f.of ? signature(f.of) : '?'}`
     case 'composite':
@@ -34,26 +43,47 @@ export function signature(f: Field): string {
   }
 }
 
+const NUMBERS = ['number', 'integer', 'float']
+
 /**
  * What a copied `item` pastes as in field `f` (now holding `current`), as Sanity's transferValue,
  * or why it can't, in Sanity's words. A number goes into text as its digits (Count 3 -> Title '3'),
- * and a number or text into a list of strings as one more item; a select takes only its options.
+ * and a number or text into a list of strings as one more item; a field with a list takes only its values.
+ * `at`: a row's Paste item before/after (lib/array-paste.ts): the copied items go in at that index.
  */
-export function transfer(item: ClipField, f: Field, current: unknown): {value: unknown} | {why: string} {
+export function transfer(item: ClipField, f: Field, current: unknown, at?: number): {value: unknown} | {why: string} {
   const target = signature(f)
   let {sig, value, append} = item
-  if (['number', 'integer', 'float'].includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
+  if (NUMBERS.includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
+  // Sanity has one number type: number, integer and float paste into each other; an integer takes only a whole one.
+  if (NUMBERS.includes(sig) && NUMBERS.includes(target)) {
+    if (target === 'integer' && !Number.isInteger(value)) return {why: t('Must be an integer')}
+    sig = target
+  }
   if (sig === 'string' && target === 'array:string') (sig = target), (value = [value]), (append = true)
+  if (fits(sig, target)) sig = target
   if (sig !== target) return {why: mismatch(sig, value, target)}
-  const raw = f.type === 'select' ? ((Array.isArray(f.options) ? f.options : (f.options as {list?: unknown[]})?.list) ?? []) : []
-  const allowed = raw.map((o) => (o && typeof o === 'object' ? (o as {value: unknown}).value : o))
-  if (f.type === 'select' && value != null && !allowed.includes(value)) return {why: t('Value "{value}" is not allowed in "{list}"', {value: String(value), list: allowed.join(',')})}
+  // A field with a list (a select, or a number's options.list) takes only its values, as they are.
+  const allowed = hasList(f) ? listValues(f) : []
+  if (hasList(f) && value != null && !allowed.includes(value)) return {why: t('Value "{value}" is not allowed in "{list}"', {value: String(value), list: allowed.join(',')})}
+  // A copied plain slug keeps the destination's wrapper when it has one.
+  if (f.type === 'slug' && typeof value === 'string') value = slugWrite(current, value)
   // Sanity's: a reference takes the strength of the field it lands in (lib/refs.ts pastedRef).
   if (f.type === 'reference') value = pastedRef(value, f.weak)
   // A bare id made an object in a list gets a key, as every list item has one.
   if (f.type === 'arrayOf' && f.of?.type === 'reference' && Array.isArray(value))
     value = value.map((v) => (typeof v === 'string' && f.of!.weak ? {_key: crypto.randomUUID().replace(/-/g, '').slice(0, 12), ...(pastedRef(v, true) as object)} : pastedRef(v, f.of!.weak)))
-  return {value: append ? [...(Array.isArray(current) ? current : []), ...rekeyed(value as unknown[])] : value}
+  // Pasted at a row, a whole list copied goes in there too, its items beside the row's.
+  if (at !== undefined && Array.isArray(value)) append = true
+  return {value: append ? insertItems(current, rekeyed(value as unknown[]), at) : value}
+}
+
+/** A reference (or list of them) lands where the field accepts every type it was copied as: author into person-or-author. */
+function fits(sig: string, target: string): boolean {
+  const prefix = /^(array:)?reference:/.exec(sig)?.[0]
+  if (!prefix || !target.startsWith(prefix)) return false
+  const accepts = target.slice(prefix.length).split(',')
+  return sig.slice(prefix.length).split(',').every((type) => accepts.includes(type))
 }
 
 function mismatch(sig: string, value: unknown, target: string): string {
@@ -71,8 +101,11 @@ function mismatch(sig: string, value: unknown, target: string): string {
 const asText = (v: unknown): string =>
   v == null ? '' : typeof v === 'object' ? (Array.isArray(v) ? v.map(asText).filter(Boolean).join(', ') : Object.entries(v).filter(([k]) => !k.startsWith('_')).map(([, x]) => asText(x)).filter(Boolean).join(', ')) : String(v)
 
-/** Sanity's isEmptyValue: nothing, an empty list, or an object holding only its _key. */
-export const isEmpty = (v: unknown) => v == null || (Array.isArray(v) ? v.length === 0 : typeof v === 'object' && Object.keys(v).join() === '_key')
+/** Sanity's isEmptyValue, plus cleared slugs. */
+export function isEmpty(v: unknown, sig?: string): boolean {
+  if (sig === 'slug' || (sig === undefined && (v as {_type?: unknown})?._type === 'slug')) return !slugText(v)
+  return v == null || (Array.isArray(v) ? v.length === 0 : typeof v === 'object' && Object.keys(v).join() === '_key')
+}
 
 // The system clipboard, in Sanity's format (task-11fcedbfe2d62bc8), so a copy pastes in
 // another tab, window or browser and between Sanity and this studio, and copying anything
@@ -105,8 +138,6 @@ function sanityItem(clip: Clip, doc?: {id?: string; type?: string}): SanityItem 
   return {type: 'sanityClipboardItem', documentId: docId, documentType: doc?.type, isDocument: false, schemaTypeName: sanityTypeOf(clip.field.sig), valuePath: [clip.field.name], value: clip.field.value, patchType: 'replace', barkpark: clip}
 }
 
-const toBase64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)))
-const fromBase64 = (b: string) => new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)))
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!)
 
 /**
@@ -115,7 +146,12 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<
  * leaves both clipboards as they were, so a later paste can't wipe a field.
  */
 export async function copy(clip: Clip, doc?: {id?: string; type?: string}) {
-  if (clip.kind === 'field' ? isEmpty(clip.field.append ? (clip.field.value as unknown[])[0] : clip.field.value) : clip.fields.every((f) => isEmpty(f.value))) return void toast({tone: 'caution', title: t('Empty value, nothing to copy')})
+  const empty = clip.kind === 'field'
+    ? isEmpty(clip.field.append ? (clip.field.value as unknown[])[0] : clip.field.value, clip.field.sig)
+    : clip.fields.every((f) => isEmpty(f.value, f.sig))
+  if (empty) return void toast({tone: 'caution', title: t('Empty value, nothing to copy')})
+  // Omit cleared slugs from both the native document payload and the browser's fallback.
+  if (clip.kind === 'document') clip = {...clip, fields: clip.fields.filter((f) => f.sig !== 'slug' || !isEmpty(f.value, f.sig))}
   try {
     localStorage.setItem(KEY, JSON.stringify(clip))
   } catch {

@@ -117,6 +117,9 @@ export const apiBase = () => config().base
  * attached (`token` overrides the request's). A 429
  * waits out Retry-After (capped) and tries again, up to 3 times, rather than
  * failing a pane. Streams (listen) are not retried here.
+ * A read (GET, not a stream) that meets a reset or a 502/503/504, as during a Barkpark
+ * deploy, is asked again with back-off for about BLIP_BUDGET_MS (6 s), even with
+ * `retry: false`, so it can take that much longer than its first try; a write never is.
  */
 export async function bpFetch(path: string, init: RequestInit = {}, token = requestToken(), {retry = true, at, fresh = false}: {retry?: boolean; at?: Scope; fresh?: boolean} = {}): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase()

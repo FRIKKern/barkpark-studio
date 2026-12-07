@@ -7,7 +7,7 @@ import type {Field} from '../lib/data'
 import {useFileInfo} from '../lib/file-info'
 import {boxOf as box, boxOf, focusIn, holdAct, settleBox, type Act} from '../lib/held-act'
 import {useT} from '../lib/i18n'
-import {cropView, imageRef, imageSrc, sanityImageId, type ImageValue} from '../lib/image'
+import {cropView, imageAccept, imageRef, imageSrc, sanityImageId, type ImageValue} from '../lib/image'
 
 // task-05dcdef359da08fc: the image input in two parts, both outside the editors' chunk.
 //  - ImageFrame: the field's box and the image's own fields (alt). It is never swapped, so typing
@@ -92,7 +92,7 @@ export function ImageBox({id, field, value, readOnly, live}: BoxProps) {
   const onLoadRef = (el: HTMLImageElement | null) => void (el?.complete && el.naturalWidth && loaded !== ref && setLoaded(ref))
   return (
     <>
-      {live ? live.chooser : <input ref={own} type="file" accept="image/*" hidden />}
+      {live ? live.chooser : <input ref={own} type="file" accept={imageAccept(field.options)} hidden />}
       {live?.uploading ? (
         live.uploading
       ) : !ref ? (
@@ -140,7 +140,7 @@ export function ImageBox({id, field, value, readOnly, live}: BoxProps) {
               </button>
             )}
             <div className="menu-wrap" onBlur={(e) => live && !e.currentTarget.contains(e.relatedTarget) && live.onMenuBlur()}>
-              <button id={`${id}-menuButton`} type="button" className="icon-btn" data-act="menu" aria-label={t('Open image options menu')} aria-haspopup="menu" aria-expanded={!!live?.menu} onClick={press('menu')}>
+              <button id={`${id}-menuButton`} type="button" className="icon-btn" data-act="menu" aria-label={t('Open image options menu')} data-tip={t('Open image options menu')} aria-haspopup="menu" aria-expanded={!!live?.menu} onClick={press('menu')}>
                 <Ellipsis />
               </button>
               {live?.menu && live.menuItems}

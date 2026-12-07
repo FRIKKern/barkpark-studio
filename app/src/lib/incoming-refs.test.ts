@@ -140,6 +140,9 @@ test('"Add item" presets the reference: the id in a reference field, one keyed i
   assert.deepEqual(referencePreset(post, 'categories', 'category-news', {categories: had}, () => 'k2'), {categories: [...had, {_key: 'k2', _type: 'reference', _ref: 'category-news'}]})
   assert.deepEqual(referencePreset(post, 'categories', 'category-news', {}, () => 'k2'), {categories: [{_key: 'k2', _type: 'reference', _ref: 'category-news'}]})
   assert.deepEqual(referencePreset(post, 'categories', 'category-tech', {categories: had}, () => 'k2'), {categories: had})
+  // An array whose member is declared weak gets a weak item, as Sanity writes it.
+  const weakly = {fields: [{name: 'related', type: 'arrayOf', of: {type: 'reference', to: ['post'], weak: true}}]} as unknown as Pick<Schema, 'fields'>
+  assert.deepEqual(referencePreset(weakly, 'related', 'post-01', {}, () => 'k2'), {related: [{_key: 'k2', _type: 'reference', _ref: 'post-01', _weak: true}]})
   // Inside an object: the whole top-level field, the template's other subfields kept.
   assert.deepEqual(referencePreset(post, 'cta.page', 'post-01', {cta: {kind: 'internal'}}), {cta: {kind: 'internal', page: 'post-01'}})
   // No reference field: nothing is preset (and nothing is created).

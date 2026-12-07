@@ -81,12 +81,21 @@ export function CountedInput(props: TextInputProps) {
 const FeatureAction: DocumentActionComponent = ({id, type, draft, published, onComplete}) => {
   const {patch} = useDocumentOperation(id, type)
   const featured = Boolean((draft ?? published)?.featured)
+  const [asking, setAsking] = useState(false)
+  const toggle = () => {
+    patch.execute([{set: {featured: !featured}}])
+    onComplete()
+  }
+  // Unmarking asks first; marking does not.
   return {
     label: featured ? 'Unmark featured' : 'Mark featured',
     disabled: Boolean(patch.disabled),
-    onHandle: () => {
-      patch.execute([{set: {featured: !featured}}])
-      onComplete()
+    onHandle: featured ? () => setAsking(true) : toggle,
+    dialog: asking && {
+      type: 'confirm',
+      message: 'Unmark this post as featured? It is no longer shown first on the site.',
+      onCancel: () => (setAsking(false), onComplete()),
+      onConfirm: () => (setAsking(false), toggle()),
     },
   }
 }

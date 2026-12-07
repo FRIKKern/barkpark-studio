@@ -35,8 +35,13 @@ export const Route = createFileRoute('/api/e2e-listen')({
         }
         if (action === 'access') setAccessStub(body as StubCommand)
         else if (action === 'read-blip') e2eReadBlip(ms ?? 0)
-        else if (action === 'write-fault') setWriteFault(id!, kind && kind !== 'none' ? {kind, ms, count} : null)
-        else e2eListen(action, ms)
+        else if (action === 'write-fault') {
+          // A fault with no id would be set for the document "undefined" and never fire.
+          if (typeof id !== 'string' || !id) return Response.json({error: 'write-fault needs an id'}, {status: 400})
+          setWriteFault(id, kind && kind !== 'none' ? {kind, ms, count} : null)
+        } else if (action === 'deaf' || action === 'cut' || action === 'flip') e2eListen(action, ms)
+        // A misspelled action must not fall through to e2eListen, which cuts every stream on anything else.
+        else return Response.json({error: `unknown action ${JSON.stringify(action)}`}, {status: 400})
         return Response.json({ok: true})
       },
     },

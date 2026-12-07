@@ -54,6 +54,29 @@ test('chip wording is Sanity\'s', () => {
   assert.equal(label(f('title:string', 'contains')), 'Title')
 })
 
+test('"in the last N months" on the 31st starts on the last day of the shorter month, as date-fns subMonths', () => {
+  const last = (n: string, unit: 'months' | 'years', now: Date) => toRefFilter(post, [{...f('day:date', 'last', n), unit}], fields, now)
+  assert.deepEqual(last('1', 'months', new Date(2026, 2, 31, 12)), {day: {gte: '2026-02-28'}})
+  assert.deepEqual(last('1', 'years', new Date(2028, 1, 29, 12)), {day: {gte: '2027-02-28'}})
+  assert.deepEqual(last('2', 'months', new Date(2026, 4, 15, 12)), {day: {gte: '2026-03-15'}})
+})
+
+test('"in the last 7 days" on a date field starts on the local day 7 back, in any zone', () => {
+  const tz = process.env.TZ
+  try {
+    for (const zone of ['Pacific/Kiritimati', 'Asia/Tokyo', 'UTC', 'America/Los_Angeles', 'Pacific/Pago_Pago']) {
+      process.env.TZ = zone
+      for (const [h, m] of [[0, 30], [23, 30]]) {
+        const now = new Date(2026, 2, 10, h, m)
+        assert.deepEqual(toRefFilter(post, [{...f('day:date', 'last', '7'), unit: 'days'}], fields, now), {day: {gte: '2026-03-03'}}, `${zone} ${h}:${m}`)
+      }
+    }
+  } finally {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+  }
+})
+
 test('a new boolean filter is "is True" at once, a new date "in the last 7 days" (Sanity\'s)', () => {
   assert.deepEqual(newFilter({key: 'agree:boolean', path: 'agree', title: 'Agree', kind: 'boolean', types: ['post']}, 'x'), {id: 'x', field: 'agree:boolean', op: 'eq', value: 'true'})
   assert.deepEqual(newFilter(fields.get('_updatedAt')!, 'x'), {id: 'x', field: '_updatedAt', op: 'last', value: '7', unit: 'days'})
@@ -95,4 +118,9 @@ test('a date-time "is not" is "not on that day" (barkpark nbetween)', () => {
   const [from, to] = got.publishedAt!.nbetween!.split(',')
   assert.equal(new Date(to!).getTime() - new Date(from!).getTime(), 24 * 3600_000 - 1)
   assert.equal(new Date(from!).getTime(), new Date('2026-10-01T00:00').getTime())
+})
+
+test('a select filter titles its options as the form does', () => {
+  const s: Schema = {name: 'doc', title: 'Doc', fields: [{name: 'state', title: 'State', type: 'select', options: ['draft', {value: 'x', label: 'Ex'}]}]}
+  assert.deepEqual(allFields([s]).find((x) => x.path === 'state')?.options, [{value: 'draft', title: 'Draft'}, {value: 'x', title: 'Ex'}])
 })

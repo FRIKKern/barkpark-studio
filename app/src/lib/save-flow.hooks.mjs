@@ -20,15 +20,19 @@ const STUB = {
   '/src/server/auth.ts': `export const currentEditor = () => null; export const signOut = async () => {}`,
   '/src/server/listen.ts': `export const expectEcho = () => {}; export const mutatedIds = () => []`,
   '/src/server/client-gone.ts': `export const clientGone = () => null`,
+  '/src/components/Toasts.tsx': `export const toast = () => {}`,
   '/src/lib/i18n.tsx': `
     export const t = (s, v = {}) => s.replace(/\\{(\\w+)\\}/g, (_, k) => String(v[k] ?? ''))
     export const translate = t
     export const localeQuery = {queryKey: ['locale'], queryFn: () => globalThis.saveFlowLocale?.() ?? Promise.resolve({locale: 'en'})}`,
   '/src/lib/data.ts': `
-    export const readServerDoc = () => globalThis.saveFlowServer.read(new URL(import.meta.url).search)
+    export const readServerDoc = (...a) => globalThis.saveFlowServer.read(new URL(import.meta.url).search, ...a)
     export const schemasQuery = {queryKey: ['schemas']}
     export const docQuery = (id) => ({queryKey: ['doc', id]})
-    export const setUnsavedOverlay = () => {}`,
+    export const setUnsavedOverlay = () => {}
+    export const schemaOf = (schemas, type) => schemas.find((s) => s.name === type)`,
+  // lib/templates.ts's studio config (a .tsx node does not load): no templates of its own.
+  '/src/studio.config.tsx': `export default {templates: []}`,
 }
 const TRACE = `
 export function rebase(e, d, was) {

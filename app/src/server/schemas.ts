@@ -10,9 +10,14 @@ import {ACCOUNT_SESSION_LOST} from '../lib/content-model-credential'
 import ICONS from '../lib/desk-icons.json'
 import {withIconBodies, withOptionIconBodies} from '../lib/desk-icon-bodies'
 import {deskId, servesDesk, structurePath} from '../lib/desk-id'
+import {withFieldsetLocks} from '../lib/conditions'
+import type {Field} from '../lib/data'
 
-/** This deployment's desk document (STUDIO_DESK_ID, lib/desk-id.ts). An invalid id fails every read here, with the reason. */
-const DESK_ID = deskId(process.env.STUDIO_DESK_ID)
+/**
+ * This deployment's desk document (STUDIO_DESK_ID, lib/desk-id.ts). Read per call, never at
+ * import: an invalid id fails the desk read with its reason and leaves the schema reads working.
+ */
+const studioDeskId = () => deskId(process.env.STUDIO_DESK_ID)
 
 async function readContentModel(path: string) {
   const response = await bpFetch(path, {}, await contentModelToken())
@@ -23,7 +28,7 @@ async function readContentModel(path: string) {
   return response
 }
 
-export type RawSchema = {name: string; title: string; icon?: unknown; fields: unknown[]; listPreview?: unknown; list_preview?: unknown; groups?: unknown; fieldsets?: unknown; initialValues?: unknown; initial_values?: unknown; crossValidations?: unknown; cross_validations?: unknown; desk?: unknown; singleton?: unknown; layout?: unknown; prefill?: unknown; kind?: unknown}
+export type RawSchema = {name: string; title: string; icon?: unknown; fields: unknown[]; listPreview?: unknown; list_preview?: unknown; groups?: unknown; fieldsets?: unknown; initialValues?: unknown; initial_values?: unknown; crossValidations?: unknown; cross_validations?: unknown; desk?: unknown; singleton?: unknown; fixedDocuments?: unknown; layout?: unknown; prefill?: unknown; kind?: unknown}
 
 /**
  * The studio's own record types (lib/tasks.ts, lib/comments.ts; lib/translations.ts's
@@ -43,6 +48,13 @@ export async function readCommentSchema(): Promise<RawSchema | undefined> {
 }
 
 async function readAllSchemas(): Promise<RawSchema[]> {
+  return (await readModel()).map(fieldsetLocks)
+}
+
+/** A fieldset's `readOnly` (Sanity's), folded into the fields it holds (conditions.ts withFieldsetLocks). */
+const fieldsetLocks = (s: RawSchema): RawSchema => (Array.isArray(s.fields) ? {...s, fields: withFieldsetLocks(s.fields as Field[], s.fieldsets as Field['fieldsets'])} : s)
+
+async function readModel(): Promise<RawSchema[]> {
   if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') {
     const dir = resolve(process.cwd(), '../fixtures/barkpark-schema')
     const files = (await readdir(dir)).filter((f) => f.endsWith('.json'))
@@ -72,6 +84,7 @@ function asBarkparkServes({list_preview, initial_values, cross_validations, ...s
 // Fixtures mode (CI) has no desk.
 export async function readDesk(): Promise<unknown | null> {
   if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') return null
+  const DESK_ID = studioDeskId()
   const declared = await readContentModel(`/v1/data/doc/${dataset()}/deskStructure/${DESK_ID}?perspective=published`)
   if (declared.status === 404) return null
   if (!declared.ok) throw new Error(`Could not read the desk configuration (${declared.status})`)
@@ -96,14 +109,22 @@ export async function readDesk(): Promise<unknown | null> {
  */
 export async function readRest(): Promise<unknown[]> {
   if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') return []
-  const res = await serviceToken().then((token) => bpFetch(structurePath(dataset(), DESK_ID), {}, token)).catch(() => null)
-  if (!res?.ok) return []
-  const body = (await res.json()) as {structure?: {items?: {id?: string; items?: unknown[]}[]}; desk?: unknown}
-  if (!servesDesk(DESK_ID, body)) return []
-  const tree = body.structure
-  const rest = (tree?.items?.find((i) => i.id === 'rest')?.items ?? []) as {typeName?: string}[]
-  // The studio's own records are never "…Rest" content, even in a dataset whose schema list lacks them.
-  return withIconBodies(rest.filter((i) => !STUDIO_TYPES.includes(i.typeName ?? '')), ICONS)
+  // An invalid STUDIO_DESK_ID (readDesk shows its reason), a failed fetch, a 200 that is not
+  // JSON (a proxy's HTML page) or a tree of an odd shape is a failed read too.
+  try {
+    const DESK_ID = studioDeskId()
+    const res = await bpFetch(structurePath(dataset(), DESK_ID), {}, await serviceToken())
+    if (!res.ok) return []
+    const body = (await res.json()) as {structure?: {items?: {id?: string; items?: unknown[]}[]}; desk?: unknown}
+    if (!servesDesk(DESK_ID, body)) return []
+    const tree = body.structure
+    const rest = tree?.items?.find((i) => i?.id === 'rest')?.items
+    if (!Array.isArray(rest)) return []
+    // The studio's own records are never "…Rest" content, even in a dataset whose schema list lacks them.
+    return withIconBodies((rest as {typeName?: string}[]).filter((i) => !STUDIO_TYPES.includes(i?.typeName ?? '')), ICONS)
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -111,10 +132,10 @@ export async function readRest(): Promise<unknown[]> {
  * desk's icons come (lib/desk-icon-bodies.ts). A row with no media draws it, as Sanity draws
  * the type's icon (components/Preview.tsx). No icon, no keys.
  */
+export const schemaIcon = (icon: unknown): {icon?: string; iconSvg?: string} => (typeof icon === 'string' && icon ? (withIconBodies({icon}, ICONS) as {icon: string; iconSvg?: string}) : {})
+
 /** A schema's fields with their select options' icons drawn the same way (an insert menu's member types). */
 export const fieldIcons = <T,>(fields: T): T => withOptionIconBodies(fields, ICONS)
-
-export const schemaIcon = (icon: unknown): {icon?: string; iconSvg?: string} => (typeof icon === 'string' && icon ? (withIconBodies({icon}, ICONS) as {icon: string; iconSvg?: string}) : {})
 
 /**
  * The content model as one short string (each type's name and Barkpark's schemaHash):

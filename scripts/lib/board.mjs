@@ -75,7 +75,8 @@ export function replaceBlock(file, name, body) {
   const src = fs.readFileSync(file, 'utf8');
   const re = new RegExp(`(<!-- ${name}:start -->\\n)[\\s\\S]*?(<!-- ${name}:end -->)`);
   if (!re.test(src)) throw new Error(`${file}: missing <!-- ${name}:start/end --> markers`);
-  const next = src.replace(re, `$1${body}$2`);
+  // A replacer function, so `$1`, `$&` or `$$` in the body land as written.
+  const next = src.replace(re, (_, start, end) => `${start}${body}${end}`);
   if (next !== src) fs.writeFileSync(file, next);
   return next !== src;
 }

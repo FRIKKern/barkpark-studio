@@ -30,7 +30,7 @@ per-trial attribution is unavailable. This matrix does not certify overlapping d
 Prioritize [write/presence budgets](https://github.com/FRIKKern/barkpark/issues/21708) and [atomic draft creation](https://github.com/FRIKKern/barkpark/issues/21709); both already have BP tasks. Measure steady editing and conflict retries before J06 closes.
 Yjs preserved concurrent inserts using [binary updates](https://docs.yjs.dev/api/document-updates) and [relative carets](https://docs.yjs.dev/api/relative-positions), but production adoption also needs scoped auth, durable update storage/compaction, reconnect state exchange, and a defined bridge to drafts, publish, history and undo.
 
-Reproduce: `cd spikes/concurrent-text && pnpm install && pnpm measure` (local only). Real app: `node measure-studio.mjs`; set `STUDIO_URL`, Barkpark credentials and `BARKPARK_DATASET=e2e-local-*`. Output goes to `e2e/evidence/`; `node summarize.mjs` assembles the raw results.
+Reproduce: `cd spikes/concurrent-text && pnpm install && pnpm measure` (local only). Real app: `node measure-studio.mjs`; set `STUDIO_URL`, Barkpark credentials and `BARKPARK_DATASET=e2e-local-*`. Output goes to `e2e/evidence/concurrent-text/` (`SPIKE_OUTPUT` to change); `node summarize.mjs` assembles the raw results.
 
 ## Rich-text blocks both editors changed (2026-11-19, `task-7777e1ba8c35d896`)
 

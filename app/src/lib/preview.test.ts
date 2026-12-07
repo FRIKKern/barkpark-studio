@@ -1,7 +1,7 @@
 // J56: prepared previews, read the way Sanity's prepare in reference/sanity/schemaTypes/category.ts reads.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {firstMedia, formatPreview, iconPick, loadRefs, mediaRefs, mediaUrl, pathsOf, previewMedia, previewRefs, readPath, rowMedia, textRefs, type IconPick, type PreviewText} from './preview.ts'
+import {firstMedia, formatPreview, iconPick, loadRefs, mediaRefs, mediaUrl, pathsOf, previewMedia, previewRefs, readPath, rowMedia, textRefs, titleText, type IconPick, type PreviewText} from './preview.ts'
 
 const featured: PreviewText = {parts: ['featuredPost.title', 'featuredPost.publishedAt|date'], join: ' · ', empty: 'No featured post'}
 const read = (values: Record<string, unknown>) => (path: string) => values[path]
@@ -113,6 +113,9 @@ test('object parts: text, when, map, nested parts, each, and the case modifiers'
   assert.equal(formatPreview(spec, at), 'Landingsside · Utkast · Ada (writer) · Innbundet +')
   // A value the map does not name shows as stored; {each} skips items with no value and references.
   assert.equal(formatPreview({parts: [{path: 'status', map: {}}]}, at), 'draft')
+  // A value named like an Object method shows as stored, not the inherited function.
+  assert.equal(formatPreview({parts: [{path: 'kind', map: {a: 'A'}}]}, () => 'constructor'), 'constructor')
+  assert.equal(formatPreview({parts: [{path: 'kind', map: {a: 'A'}}]}, () => 'toString'), 'toString')
   assert.equal(formatPreview({parts: [{each: 'formats', show: 'code', join: '/'}]}, at), 'BB/EB/DG')
   assert.equal(formatPreview({parts: [{each: 'nothing'}], empty: 'Ingen'}, at), 'Ingen')
   assert.equal(formatPreview('name|upper', at), 'ADA')
@@ -333,4 +336,42 @@ test('|date reads a date-time in the workspace zone, whatever the browser zone',
     if (tz === undefined) delete process.env.TZ
     else process.env.TZ = tz
   }
+})
+
+// A `when` part with valueField compares its field with the other field, not with nothing.
+test('a when part with valueField shows only when the two fields relate as the operator says', () => {
+  const spec: PreviewText = {parts: [{when: {field: 'a', operator: 'eq', valueField: 'b'}, show: {text: 'same'}}], empty: 'differ'}
+  assert.equal(formatPreview(spec, read({a: 1, b: 1})), 'same')
+  assert.equal(formatPreview(spec, read({a: 1, b: 2})), 'differ')
+  const nested: PreviewText = {parts: [{when: {field: 'r.lo', operator: 'lt', valueField: 'r.hi'}, show: {text: 'ordered'}}], empty: 'not'}
+  assert.equal(formatPreview(nested, read({'r.lo': 1, 'r.hi': 2})), 'ordered')
+  assert.equal(formatPreview(nested, read({'r.lo': 3, 'r.hi': 2})), 'not')
+})
+
+// J56: a list preview title is a path, as the subtitle is: inside the document or through a reference.
+test('a title path reads inside the document and through a reference, else falls back', () => {
+  assert.equal(titleText({_id: 'p1', slug: {current: 'hello-world'}}, 'slug.current'), 'hello-world')
+  const book = {_id: 'b1', author: {_ref: 'a1'}}
+  const deref = (id: string) => (id === 'a1' ? {_id: 'a1', name: 'Ada Lovelace'} : undefined)
+  assert.equal(titleText(book, 'author.name', deref), 'Ada Lovelace')
+  // The reference the title crosses is the one a row (or a list's batch) reads first.
+  assert.deepEqual(textRefs('author.name', book), ['a1'])
+  // Not loaded yet, or no such field: the document's own title, then its name, then nothing.
+  assert.equal(titleText(book, 'author.name'), undefined)
+  assert.equal(titleText({...book, name: 'Notes'}, 'author.name'), 'Notes')
+  assert.equal(titleText({title: 'Own'}, 'headline'), 'Own')
+  assert.equal(titleText({headline: ''}, 'headline'), undefined)
+  assert.equal(titleText({author: {_ref: 'a1'}}, 'author.name', () => ({name: ''})), undefined)
+  assert.equal(titleText(null, 'title'), undefined)
+})
+
+test("a media path to a select draws the chosen entry's icon; an image at the path still wins, and no icon falls through", () => {
+  const icons: Record<string, {name: string; svg?: string}> = {heart: {name: 'heart', svg: '<path/>'}, graph: {name: 'bar-chart'}}
+  const optionIcon = (path: string, value: unknown) => (path === 'icon' ? icons[value as string] : undefined)
+  assert.deepEqual(rowMedia('icon', {icon: 'heart'}, undefined, optionIcon).map((c) => c.media), [{kind: 'icon', name: 'heart', svg: '<path/>'}])
+  assert.deepEqual(rowMedia(['image', 'icon'], {icon: 'graph'}, undefined, optionIcon).map((c) => c.media), [{kind: 'icon', name: 'bar-chart'}])
+  assert.deepEqual(rowMedia(['image', 'icon'], {image: {asset: {_ref: 'asset-1'}}, icon: 'graph'}, undefined, optionIcon)[0]!.media, {kind: 'image', ref: 'asset-1'})
+  assert.deepEqual(rowMedia('icon', {icon: 'plain'}, undefined, optionIcon), [])
+  // Without the schema's lookup (the default), a plain value is no media, as before.
+  assert.deepEqual(rowMedia('icon', {icon: 'heart'}), [])
 })

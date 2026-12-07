@@ -46,3 +46,10 @@ test("a GROQ parse error draws Sanity's code frame", () => {
   assert.match(token.frame!, /\|               \^\^\^\^ Undefined/)
   assert.equal(queryError('post?limit=abc', JSON.stringify({error: {message: '?limit= must be a whole number', details: {parameter: 'limit'}}}))!.frame, undefined)
 })
+
+test('a GROQ parse error after å or ø: its byte offset puts the carets under the right character', () => {
+  const query = '*[title == "blåbær"]{nope(}'
+  const byte = new TextEncoder().encode(query.slice(0, query.indexOf('('))).length
+  const e = queryError(query, JSON.stringify({error: {code: 'malformed', type: 'queryParseError', message: 'x', description: 'expected an expression', start: byte, end: byte + 1}}))!
+  assert.deepEqual(e.spot, {line: query, lineNumber: 1, column: query.indexOf('('), columnEnd: query.indexOf('(') + 1})
+})

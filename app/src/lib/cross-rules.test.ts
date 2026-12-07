@@ -5,6 +5,9 @@ import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import type {Doc, Schema} from './data.ts'
 import {validate} from './validation.ts'
+import {crossProblems} from './cross-rules.ts'
+import type {T} from './i18n'
+import nb from '../i18n/nb/fields.ts'
 
 // The repo's own fixture type, as Barkpark serves it: the rules as `crossValidations`.
 const post = JSON.parse(readFileSync(new URL('../../../fixtures/barkpark-schema/post.json', import.meta.url), 'utf8')) as Schema
@@ -51,4 +54,16 @@ test('a schema without cross rules validates as before, and a rule the server ca
     null,
   ]
   assert.deepEqual(validate(d, withRules(odd)), before)
+})
+
+test("in nb-NO a rule with no title or name, and an item rule's count past the cap, read Norwegian", () => {
+  const dict = nb as Record<string, string>
+  const t: T = (en, vars) => (dict[en] ?? en).replace(/\{(\w+)\}/g, (all, k: string) => (vars && k in vars ? String(vars[k]) : all))
+  const unnamed = withRules([{rule: {field: 'rating', operator: 'non_empty'}}])
+  assert.deepEqual(validate(doc({}), unnamed, undefined, t).filter((p) => p.path === '_document'), [{path: '_document', title: '', message: 'regel på tvers av felt', level: 'error'}])
+  const list = {name: 't', title: 'T', fields: [{name: 'meny', title: 'Meny', type: 'arrayOf', of: {name: 'item', type: 'composite', fields: [{name: 'side', type: 'string'}]}}]}
+  const rule = {name: 'Velg en side', each: 'meny', rule: {field: 'side', operator: 'non_empty'}}
+  const summary = (n: number) => crossProblems({_id: 'x', _type: 't', meny: Array.from({length: n}, (_, i) => ({_key: `k${i}`}))} as unknown as Doc, {...list, crossValidations: [rule]} as unknown as Schema, t).at(-1)!.message
+  assert.equal(summary(52), 'Velg en side (2 elementer til)')
+  assert.equal(summary(51), 'Velg en side (1 element til)')
 })

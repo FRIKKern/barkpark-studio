@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
+import {keyCaps, modFor} from '../lib/hotkeys'
 
 /**
  * Sanity's hover tooltip: shown after a short pause on hover or keyboard focus,
@@ -71,7 +72,7 @@ export function useTip(content: () => ReactNode) {
 }
 
 /** The key that pairs with Enter etc. in a hotkey hint, as Sanity names it. */
-export const modKey = () => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl')
+export const modKey = () => modFor(typeof navigator !== 'undefined' ? navigator.platform : '')
 
 /**
  * J57: Sanity's tooltip on every icon button. Mark the button with `data-tip="Label"`
@@ -96,7 +97,7 @@ export function IconTips() {
       current = el
       timer = setTimeout(() => {
         const keys = el.getAttribute('data-tip-keys')
-        setShown({el, rect: el.getBoundingClientRect(), text: el.getAttribute('data-tip') ?? '', keys: keys ? keys.split('+') : undefined})
+        setShown({el, rect: el.getBoundingClientRect(), text: el.getAttribute('data-tip') ?? '', keys: keys ? keyCaps(keys) : undefined})
       }, DELAY)
     }
     const leave = (e: Event) => {

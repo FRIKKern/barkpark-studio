@@ -3,12 +3,16 @@ import {useEffect, useRef, useState, type KeyboardEvent, type ReactNode} from 'r
 import {DialogBox} from './FocusScopes'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {restoreRevision, timeline, useTimeline, type HistoryEntry} from '../lib/history'
-import {applyServer} from '../lib/edits'
+import {historyView} from '../lib/history-state'
+import {applyServer, reasonOf} from '../lib/edits'
 import type {Doc} from '../lib/data'
 import {Add, ChevronDown, ChevronLeft, Close as CloseIcon, EditIcon, InfoOutline, PublishIcon, RestoreIcon, Trash, Undo, UnpublishIcon} from './icons'
 import {toast} from './Toasts'
 import {ago, dateTitle, intlTag, t as tt, useLocale, useT, type Locale} from '../lib/i18n'
 import {initialsOf, usePersonName} from '../lib/person'
+import {onTabListKey} from '../lib/tablist'
+import {useCanWrite} from '../lib/session'
+import {revertOffer} from '../lib/timeline'
 
 // Sanity's History inspector (J16), beside the document: a timeline of what
 // happened, who did it and when; picking an entry shows the document as it was
@@ -40,7 +44,7 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
   // read landed (a click opened v3 for v4). List only rows read since the panel opened.
   const [opened] = useState(Date.now)
   const history = useTimeline(type, id, {live: true})
-  const {error, dataUpdatedAt, revisions} = history
+  const {error, dataUpdatedAt, revisions, isPending} = history
   // Sanity's timeline loads older history as you reach its end.
   const end = useRef<HTMLLIElement>(null)
   useEffect(() => {
@@ -49,20 +53,23 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
     seen.observe(end.current)
     return () => seen.disconnect()
   })
-  const entries = revisions && dataUpdatedAt >= opened ? timeline(revisions) : []
+  const fresh = !!revisions && dataUpdatedAt >= opened
+  const entries = fresh && revisions ? timeline(revisions) : []
+  // A spinner row until the rows arrive, an error with Retry when the read fails (F9).
+  const view = historyView({isPending, error, entries: entries.length, fresh})
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   return (
     <aside className="inspector history" aria-label={t('History')}>
       <header>
-        <div className="view-tabs" role="tablist" aria-label={t('Inspector')}>
-          <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => onTab('history')}>
+        <div className="view-tabs" role="tablist" aria-label={t('Inspector')} onKeyDown={onTabListKey}>
+          <button type="button" role="tab" aria-selected={tab === 'history'} tabIndex={tab === 'history' ? 0 : -1} onClick={() => onTab('history')}>
             {t('History')}
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'review'} onClick={() => onTab('review')}>
+          <button type="button" role="tab" aria-selected={tab === 'review'} tabIndex={tab === 'review' ? 0 : -1} onClick={() => onTab('review')}>
             {t('Review changes')}
           </button>
         </div>
-        <button type="button" className="icon-btn" aria-label={t('Close history')} onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t('Close history')} data-tip={t('Close history')} onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
@@ -75,7 +82,21 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
       </p>
       <div role="tabpanel" aria-label={tab === 'review' ? t('Review changes') : t('History')}>
       {tab === 'review' ? review : <>
-      {error && <p role="alert">{t('Could not load the history: {error}', {error: String(error)})}</p>}
+      {/* Plain words; the server's own (a status) only in development, as the panes do. */}
+      {view === 'error' && (
+        <p role="alert">
+          {t('Could not load the history.')}
+          {import.meta.env.DEV && <span className="muted"> {error instanceof Error ? error.message : String(error)}</span>}{' '}
+          <button type="button" className="btn" disabled={history.isFetching} onClick={history.refetch}>
+            {t('Retry')}
+          </button>
+        </p>
+      )}
+      {view === 'loading' && (
+        <p className="muted" role="status">
+          {t('Loading history…')}
+        </p>
+      )}
       {/* A list of buttons, the shown revision aria-current: a listbox of options holding
           buttons is axe's nested-interactive (F13); Sanity's has that. */}
       <ul className="history-list" aria-label={t('Document revisions')} onKeyDown={stepRows}>
@@ -100,7 +121,7 @@ export function HistoryPanel({type, id, selected, onPick, onClose, tab = 'histor
             ...(open ? (e.children ?? []).map((c) => <Row key={c.revision.id} e={c} child selected={c.revision.id === selected} onPick={() => onPick(c)} />) : []),
           ]
         })}
-        {history.hasMore && (
+        {history.hasMore && entries.length > 0 && (
           // A list item still (a role on the li made axe's list rule fail): the status is inside it.
           <li ref={end} className="history-more muted">
             <span role="status">{t('Loading history…')}</span>
@@ -138,13 +159,14 @@ export function Row({e, selected, child, onPick, children}: {e: HistoryEntry; se
   const locale = useLocale()
   const zone = useZone()
   const when = ago(e.revision.timestamp, locale, undefined, zone)
-  // Who, by name (lib/person.ts); a service token's row keeps its label.
-  const who = usePersonName(e.revision.author) ?? e.revision.author
+  // Who, by name (lib/person.ts); a service token's row its label, in the Studio's language.
+  const name = usePersonName(e.revision.author) ?? e.revision.author
+  const who = name === 'API token' ? t('API token') : name
   return (
     <li data-current={selected ? '' : undefined} data-child={child || undefined}>
       <button type="button" onClick={onPick} aria-label={`${who} ${t(e.label)} ${when}`} aria-current={selected ? 'true' : undefined}>
         <span className="avatar" title={who}>
-          {initials(who)}
+          {initials(name)}
           <Badge kind={BADGE[e.label] ?? 'edited'} />
         </span>
         <span className="history-text">
@@ -191,6 +213,9 @@ export function RevisionFooter({type, revisionId, timestamp, onRestored}: {type:
   const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [asking, setAsking] = useState(false)
+  // A Viewer sees Revert to revision disabled, with the role's reason (J49).
+  const {canWrite, editReason} = useCanWrite()
+  const locked = revertOffer({canWrite}) === 'locked'
   const revert = async () => {
     setBusy(true)
     try {
@@ -200,7 +225,7 @@ export function RevisionFooter({type, revisionId, timestamp, onRestored}: {type:
       setAsking(false)
       onRestored()
     } catch (err) {
-      toast({tone: 'critical', title: tt('Could not restore this revision'), description: (err as Error).message})
+      toast({tone: 'critical', title: tt('Could not restore this revision'), description: reasonOf((err as Error).message) ?? (err as Error).message})
     } finally {
       setBusy(false)
     }
@@ -212,10 +237,10 @@ export function RevisionFooter({type, revisionId, timestamp, onRestored}: {type:
         {t('Revision from')} <strong>{timestamp ? revisionDate(timestamp, locale) : '…'}</strong>
       </span>
       <div className="menu-wrap">
-        <button className="publish caution" disabled={busy} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
+        <button type="button" className="publish caution" disabled={busy || locked} title={locked ? editReason : undefined} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
           <Undo /> {t('Revert to revision')}
         </button>
-        {asking && (
+        {asking && !locked && (
           <DialogBox className="popover confirm up" aria-label={t('Restore this document?')} onClose={() => setAsking(false)}>
             <p>{t('Are you sure you want to restore this document?')}</p>
             <div className="confirm-actions">

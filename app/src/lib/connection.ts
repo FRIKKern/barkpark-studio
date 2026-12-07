@@ -41,7 +41,8 @@ export function setLivePaused(reason: string | null) {
   pausedListeners.forEach((l) => l())
 }
 
-/** "Live updates paused", with Barkpark's reason, while the server's hub backs off. */
+/** "Live updates paused", with Barkpark's reason, while the server's hub backs off. The studio's own
+ * reasons (lib/listen-backoff.ts, lib/stream.ts) have Norwegian; Barkpark's own text shows as it came. */
 export function useLivePausedToast() {
   const reason = useSyncExternalStore(
     (l) => (pausedListeners.add(l), () => pausedListeners.delete(l)),
@@ -50,7 +51,7 @@ export function useLivePausedToast() {
   )
   useEffect(() => {
     if (!reason) return
-    stickyToast('live-paused', {tone: 'caution', title: translate('Live updates paused'), description: reason})
+    stickyToast('live-paused', {tone: 'caution', title: translate('Live updates paused'), description: translate(reason)})
     return () => stickyToast('live-paused', null)
   }, [reason])
 }

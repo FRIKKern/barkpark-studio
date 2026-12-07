@@ -1,7 +1,7 @@
 // B12: desk URLs read against a declared desk, Sanity-style, and print back unchanged.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {deskFilterParams, deskSort, orGroupRefused, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
+import {defaultSortOf, deskFilterParams, emptyListText, deskSort, orGroupRefused, listChoices, listFilter, newDocPreset, normalizeDesk, paneTitleOf, parseDeskPanes, rootDesk, unsupportedOps, type DeskFilter, type DeskNode} from './desk.ts'
 import {panesPath} from './panes.ts'
 
 // The shape GET /v1/structure returns for the Agency twin, cut down.
@@ -88,6 +88,15 @@ test('filters, tree levels, ops the query API lacks, and orderings', () => {
   assert.equal(deskSort({...tree, orderings: [{field: 'year', direction: 'desc'}, {field: 'title', direction: 'asc'}]}), 'year:desc,title:asc')
 })
 
+test('J55: Default sort returns a list to its declared order, else Last edited', () => {
+  const list: DeskNode = {id: 'books', type: 'document_type_list', typeName: 'book'}
+  assert.equal(defaultSortOf({...list, orderings: [{field: 'year', direction: 'desc'}]}), 'year:desc')
+  assert.equal(defaultSortOf({...list, orderings: [{field: 'orderRank', direction: 'asc'}]}), 'orderRank:asc')
+  assert.equal(defaultSortOf({...list, orderings: [{field: 'title', direction: 'asc'}]}), 'title')
+  assert.equal(defaultSortOf(list), 'updated')
+  assert.equal(defaultSortOf(undefined), 'updated')
+})
+
 test('J18: a child list opens the docs that point at the row, then a doc of its type', () => {
   const own: DeskNode = {id: '__studio', type: 'list', items: [{id: 'posts-by-author', type: 'document_type_list', typeName: 'author', child: {typeName: 'post', field: 'author'}}]}
   const panes = parseDeskPanes('posts-by-author;author-alan;post-07', own)
@@ -124,6 +133,23 @@ test("a declared list's initialValues go on the document its + starts (Barkpark 
   // normalizeDesk keeps it.
   const root = normalizeDesk({id: 'root', type: 'list', items: [landing]})
   assert.deepEqual(newDocPreset(root.items![0], false), {pageType: 'landingPage'})
+})
+
+test("a structure item's templates narrow its + to the named ones, in its order (Sanity's initialValueTemplates)", () => {
+  const choices = [{id: 'post'}, {id: 'post-nb'}, {id: 'post-by-alan'}, {id: 'post-featured'}]
+  const featured: DeskNode = {id: 'featured-posts', type: 'document_type_list', typeName: 'post'}
+  // Absent: every way to start the type, as before.
+  assert.deepEqual(listChoices(featured, choices), choices)
+  assert.deepEqual(listChoices(undefined, choices), choices)
+  // One named: the + starts it directly, no menu.
+  assert.deepEqual(listChoices({...featured, templates: ['post-featured']}, choices), [{id: 'post-featured'}])
+  // Several: the declared order, not the type's; an unknown id is skipped.
+  assert.deepEqual(listChoices({...featured, templates: ['post-by-alan', 'gone', 'post']}, choices), [{id: 'post-by-alan'}, {id: 'post'}])
+  // Empty: no + at all.
+  assert.deepEqual(listChoices({...featured, templates: []}, choices), [])
+  // normalizeDesk keeps it.
+  const root = normalizeDesk({id: 'root', type: 'list', items: [{...featured, templates: ['post']}]})
+  assert.deepEqual(listChoices(root.items![0], choices), [{id: 'post'}])
 })
 
 test("a desk filter with neqOrMissing (GROQ's !=, Barkpark #23913) can be listed", () => {
@@ -183,4 +209,32 @@ test('a Barkpark without $or groups gets the advisory, not a failed list', () =>
   assert.equal(orGroupRefused(f, 500, old), false)
   assert.equal(orGroupRefused({a: {eq: '1'}}, 400, old), false)
   assert.equal(orGroupRefused(f, 400, {error: {code: 'invalid_filter', message: 'unknown filter operator "bogus"', details: {field: 'a'}}}), false)
+})
+
+// Sanity's S.component(): a studio config item drawn as a pane of its own, with its place in the URL.
+test('a component item opens its own pane, its URL round-trips, and an unknown id falls back', () => {
+  const Pane = () => null
+  const own: DeskNode = {
+    id: '__studio',
+    type: 'list',
+    items: [{id: 'editorial', type: 'list', title: 'Editorial', items: [{id: 'category', type: 'document_type_list', typeName: 'category'}, {id: 'house-style', type: 'component', title: 'House style', component: Pane}]}],
+  }
+  assert.deepEqual(parseDeskPanes('editorial;house-style', own), [{kind: 'types'}, {kind: 'menu', node: 'editorial'}, {kind: 'component', node: 'house-style'}])
+  assert.equal(panesPath(parseDeskPanes('editorial;house-style', own)), '/structure/editorial;house-style')
+  // Nothing opens to its right: a segment after it is dropped.
+  assert.equal(panesPath(parseDeskPanes('editorial;house-style;post-1', own)), '/structure/editorial;house-style')
+  // An id the list lacks opens the list only; a first segment no item names reads as a type list.
+  assert.equal(panesPath(parseDeskPanes('editorial;no-such-pane', own)), '/structure/editorial')
+  assert.deepEqual(parseDeskPanes('house-style', own), [{kind: 'types'}, {kind: 'list', type: 'house-style'}])
+})
+
+test("an empty list says what Sanity's says: a filtered list has no matching documents, not none of its type", async () => {
+  assert.equal(emptyListText(false, undefined), 'No documents of this type')
+  assert.equal(emptyListText(false, {}), 'No documents of this type')
+  assert.equal(emptyListText(false, {active: {eq: false}}), 'No matching documents')
+  assert.equal(emptyListText(false, listFilter({id: 'by', type: 'documentList', child: {field: 'author'}} as unknown as DeskNode, 'a1')), 'No matching documents')
+  assert.equal(emptyListText(true, {active: {eq: false}}), 'No results found')
+  // Said through t(emptyListText(…)), out of the literal scan's sight (nb-complete.test.ts): each has its Norwegian.
+  const nb: Record<string, string> = {...(await import('../i18n/nb/structure.ts')).default, ...(await import('../i18n/nb/presentation.ts')).default}
+  for (const en of ['No documents of this type', 'No matching documents', 'No results found']) assert.ok(nb[en], en)
 })

@@ -43,6 +43,10 @@ PREVIEW_SOURCE=sanity-on-barkpark PREVIEW_DATASET=e2e-local PREVIEW_PORT=4537 PR
   drag handle and the item menu, and `useOptimistic` shows the new order at once. The
   studio writes the change itself, to the draft, as a form edit.
 - Barkpark Studio's Presentation (J58) talks to the page through `src/barkpark.ts`:
-  the page posts `{bp: 'preview', type: 'hello' | 'location'}` to its parent and
-  takes `{bp: 'studio', type: 'navigate' | 'refresh'}` back. Sanity's comlink is
-  untouched, so the same page serves both studios.
+  the page posts `{bp: 'preview', type: …}` to its parent: `hello`, `location` (after
+  every navigation), `documents` (the ones it shows), `tokens` (asks for preview tokens),
+  and from its overlays `edit`, `alt` and `overlays-toggle`. It takes
+  `{bp: 'studio', type: …}` back, only from a `localhost` or `127.0.0.1` origin:
+  `navigate`, `refresh`, `perspective`, `overlays`, `tokens` (the answer), `icons` and
+  `doc` (an unsaved edit). Sanity's comlink is untouched, so the same page serves both
+  studios.

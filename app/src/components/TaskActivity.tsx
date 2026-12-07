@@ -2,7 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 
 import {keepPreviousData, useQueries, useQuery, useQueryClient} from '@tanstack/react-query'
 import {useRouter} from '@tanstack/react-router'
 import {followTask, taskHistoryQuery, tasksQuery, TASK_TYPE, type Task} from '../lib/tasks'
-import {activityFeed, changeKind, snapshotRows, taskChanges, type TaskChange, type TaskSnapshot} from '../lib/task-activity'
+import {activityFeed, changeKind, snapshotRows, taskChanges, taskErrorText, type TaskChange, type TaskSnapshot} from '../lib/task-activity'
 import {postComment, readerCommentsQuery, taskCommentsQuery, threadsOf} from '../lib/comments'
 import {mentionsIn} from '../lib/comment-threads'
 import {revisionQuery} from '../lib/history'
@@ -84,7 +84,7 @@ export function TaskActivity({task}: {task: Task}) {
         qc.setQueryData<Task[]>(tasksQuery.queryKey, (all) => all?.map((x) => (x._id === task._id ? {...x, subscribers} : x)))
       } catch (e) {
         // A read seat may comment and cannot change the task: its comment stands, it just does not follow.
-        if (canWrite) toast({tone: 'critical', title: t('Could not save the task'), description: (e as Error).message})
+        if (canWrite) toast({tone: 'critical', title: t('Could not save the task'), description: taskErrorText(e, t)})
       }
     },
     [task._id, qc, canWrite, t],

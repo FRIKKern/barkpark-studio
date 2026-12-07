@@ -11,6 +11,13 @@ test('bulk summary counts like LiveView and names the wall rule', () => {
   assert.equal(r.description, '2 blocked by the publish wall — A description must be non-trivial. 1 failed: mutate 500')
 })
 
+test('bulk summary names five held drafts and counts the rest', () => {
+  const held = Array.from({length: 8}, (_, i) => ({kind: 'held' as const, doc: `d${i + 1}`, reason: 'Tittel: Required'}))
+  const r = bulkSummary('publish', [{kind: 'done'}, ...held])
+  assert.equal(r.description, '8 held back by errors — d1 (Tittel: Required); d2 (Tittel: Required); d3 (Tittel: Required); d4 (Tittel: Required); d5 (Tittel: Required) and 3 more')
+  assert.ok(!r.description!.includes('d6'))
+})
+
 test('the wall is told apart from other refusals by its code', () => {
   assert.ok(isWall('mutate 422: {"error":{"code":"label_spine","message":"x"}}'))
   assert.ok(isWall('mutate 422: {"error":{"code":"unknown_tag"}}'))

@@ -25,7 +25,7 @@ function shownDate(field: Field, d: Date): string {
   const o = (field.options ?? {}) as {dateFormat?: string; timeFormat?: string}
   const date = o.dateFormat || 'YYYY-MM-DD'
   if (field.type === 'date') return formatWall({year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes()}, date)
-  return formatWall({year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: d.getMinutes()}, `${date} ${o.timeFormat || 'HH:mm'}`)
+  return formatWall({year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds()}, `${date} ${o.timeFormat || 'HH:mm'}`)
 }
 // Sanity's numberValidator: the places after the point, less a negative exponent's (1e-7 has 7).
 const precisionRx = /(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/

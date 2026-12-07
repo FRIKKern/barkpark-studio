@@ -15,8 +15,12 @@ export const BUILT_IN = ['drafts', 'recent', 'tasks', 'scheduled', 'members', 'p
 export type BuiltIn = (typeof BUILT_IN)[number]
 /** One of the studio's own widgets, by name. */
 export type BuiltInWidget = {type: BuiltIn; title?: string; limit?: number; layout?: WidgetLayout}
-/** Sanity's document list widget (sanity-plugin-dashboard-widget-document-list): its options, `order` as GROQ's (`_createdAt desc`). */
-export type DocumentListWidget = {type: 'documentList'; title?: string; types?: string[]; order?: string; limit?: number; createNew?: boolean; createButtonText?: string; layout?: WidgetLayout}
+/**
+ * Sanity's document list widget (sanity-plugin-dashboard-widget-document-list): its options,
+ * `order` as GROQ's (`_createdAt desc`). `query` (with its `$params`): the rows are what it
+ * reads, in its order, instead of the list's own `*[_type in $types]`.
+ */
+export type DocumentListWidget = {type: 'documentList'; title?: string; types?: string[]; order?: string; limit?: number; query?: string; params?: Record<string, unknown>; createNew?: boolean; createButtonText?: string; layout?: WidgetLayout}
 /** A widget of the studio's own making: Sanity's `{name, component, layout}`; `title` is its header. */
 export type CustomWidget = {name: string; title?: string; component: ComponentType; layout?: WidgetLayout}
 export type WidgetConfig = BuiltInWidget | DocumentListWidget | CustomWidget
@@ -25,7 +29,7 @@ export type DashboardConfig = {widgets?: WidgetConfig[]}
 type ResolvedBuiltIn = {[K in BuiltIn]: {kind: K; title: string; limit: number}}[BuiltIn]
 export type Resolved = {key: string; width: Width} & (
   | ResolvedBuiltIn
-  | {kind: 'documentList'; title: string; types: string[] | null; order: string; limit: number; createNew: boolean; createButtonText?: string}
+  | {kind: 'documentList'; title: string; types: string[] | null; order: string; limit: number; query?: string; params?: Record<string, unknown>; createNew: boolean; createButtonText?: string}
   | {kind: 'custom'; title?: string; component: ComponentType}
 )
 
@@ -43,6 +47,22 @@ const widthOf = (layout: unknown, kind: keyof typeof WIDTHS): Width => {
 }
 const limitOf = (limit: unknown, otherwise: number) => (typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(LIMIT_MAX, Math.floor(limit))) : otherwise)
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+
+/** A list's `params` as they travel to the server: a plain object of JSON values, else none. */
+function paramsOf(v: unknown): Record<string, unknown> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
+  try {
+    return JSON.parse(JSON.stringify(v)) as Record<string, unknown>
+  } catch {
+    return {}
+  }
+}
+/** A short stable name for a string (a list's query and params, in its key). */
+const hashOf = (s: string) => {
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
+}
 
 const ORDER_PART = /^([A-Za-z_][\w.]*)(?:[\s:]+(asc|desc))?$/i
 /** A list's order as GROQ takes it (`_updatedAt desc, title asc`), from Sanity's spelling or Barkpark's (`_updatedAt:desc`); anything else is Sanity's default, last created. */
@@ -74,15 +94,19 @@ export function resolveWidgets(config: DashboardConfig | undefined): Resolved[] 
     if (w.type === 'documentList') {
       const types = Array.isArray(w.types) ? w.types.filter((x): x is string => typeof x === 'string' && !!x) : null
       const order = orderExpr(w.order)
+      const query = text(w.query)
+      const params = query ? paramsOf(w.params) : undefined
       return [
         {
           kind: 'documentList',
-          key: keyed(`list-${types?.join('+') || 'all'}`),
+          // A list of its own query is named by it and its params: the same query for another $param is another list.
+          key: keyed(query ? `list-query-${hashOf(`${query}\n${JSON.stringify(params)}`)}` : `list-${types?.join('+') || 'all'}`),
           // Sanity's default title is for its default order.
           title: text(w.title) ?? (order === '_updatedAt desc' ? 'Last edited' : 'Last created'),
           types: types?.length ? types : null,
           order,
           limit: limitOf(w.limit, 10),
+          ...(query ? {query, params} : {}),
           // Sanity's: on unless turned off, and only a list of one type has a button.
           createNew: w.createNew !== false && types?.length === 1,
           createButtonText: text(w.createButtonText),
@@ -152,7 +176,14 @@ export const draftsToCheck = (raw: RawDoc[]): string[] => {
   return [...new Set(raw.filter((d) => d._id.startsWith('drafts.')).map((d) => publishedId(d._id)))].filter((id) => !held.has(id))
 }
 
-export type RowsKind = {only: 'drafts' | 'all'; types: string[] | null; order: string; limit: number}
+export type RowsKind = {only: 'drafts' | 'all'; types: string[] | null; order: string; limit: number; query?: string; params?: Record<string, unknown>}
+
+/**
+ * The documents among what a list's own query read: its rows in its order, of the desk's
+ * `types` only (never the studio's records, nor a projection without `_id` and `_type`).
+ */
+export const queryDocs = (result: unknown, types: string[]): RawDoc[] =>
+  (Array.isArray(result) ? result : []).filter((d): d is RawDoc => !!d && typeof d === 'object' && typeof (d as RawDoc)._id === 'string' && typeof (d as RawDoc)._type === 'string' && types.includes((d as RawDoc)._type))
 
 /**
  * A live frame's document (as editors now see it) put into a widget's rows without a read:
@@ -163,6 +194,9 @@ export type RowsKind = {only: 'drafts' | 'all'; types: string[] | null; order: s
  */
 export function withFrame(rows: Doc[], doc: Doc, kind: RowsKind): Doc[] | null {
   if (kind.types && !kind.types.includes(doc._type)) return rows
+  // A list of its own query: only the query can tell whether the document is among its rows
+  // now. The page asks one read once frames go quiet (quietRead), never one per frame.
+  if (kind.query) return null
   const at = rows.findIndex((r) => r._publishedId === doc._publishedId)
   const was = at < 0 ? undefined : rows[at]
   if (was && was._updatedAt > doc._updatedAt) return rows
@@ -265,6 +299,19 @@ export function openTasks(tasks: Task[], me: string | null | undefined, limit: n
 
 /** A task's deadline against today (`yyyy-mm-dd`, the editor's own day). */
 export const dueState = (dueAt: string | null | undefined, today: string): 'none' | 'overdue' | 'today' | 'later' => (!dueAt ? 'none' : dueAt < today ? 'overdue' : dueAt === today ? 'today' : 'later')
+
+/** The editor's own day, `yyyy-mm-dd`, for dueState (a deadline is a date, not a moment). */
+export const localDay = (now = new Date()) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+
+/**
+ * A task row's deadline flag in the Tasks sidebar (Sanity's due badge, critical once passed):
+ * overdue or due today, else none. A done task is never flagged, however late.
+ */
+export const dueFlag = (task: Pick<Task, 'dueAt' | 'state'>, today: string): 'overdue' | 'today' | undefined => {
+  if (task.state === 'done') return undefined
+  const due = dueState(task.dueAt, today)
+  return due === 'overdue' || due === 'today' ? due : undefined
+}
 
 /** The schedules still to run, the soonest first. */
 export function upcoming(schedules: Schedule[], limit: number): {rows: Schedule[]; total: number} {

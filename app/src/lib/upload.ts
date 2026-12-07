@@ -35,7 +35,10 @@ export async function existingAsset(file: File, signal?: AbortSignal): Promise<{
   const sha1 = await sha1Of(file)
   if (!sha1 || signal?.aborted) return null
   const res = await fetch(`/api/media/by-sha1?sha1=${sha1}`, {signal}).catch(() => null)
-  return res?.ok ? ((await res.json()) as {ref: string; url?: string}) : null
+  if (!res?.ok) return null
+  // An ok answer that isn't JSON (an HTML error page, a cut body) or names no ref: upload.
+  const body = (await res.json().catch(() => null)) as {ref?: unknown; url?: string} | null
+  return typeof body?.ref === 'string' ? {ref: body.ref, url: body.url} : null
 }
 
 /** `meta`: the optional metadata Barkpark reads at upload, as Sanity's (`exif`, `location`; lib/image-meta.ts). */
@@ -66,11 +69,13 @@ function send(file: File, onProgress: (fraction: number) => void, signal: AbortS
       done()
       if (xhr.status === 413) return reject(new UploadError('The file is too large to upload.', false, true))
       if (xhr.status < 200 || xhr.status >= 300) return reject(new UploadError(`The server answered ${xhr.status}.`))
+      // A 2xx with no asset ref ({} or {error}) would leave the field pointing at nothing.
+      let ref: unknown
       try {
-        resolve((JSON.parse(xhr.responseText) as {ref: string}).ref)
-      } catch {
-        reject(new UploadError('The server answered with something unreadable.'))
-      }
+        ref = (JSON.parse(xhr.responseText) as {ref?: unknown} | null)?.ref
+      } catch {}
+      if (typeof ref === 'string' && ref) resolve(ref)
+      else reject(new UploadError('The server answered with something unreadable.'))
     }
     xhr.onerror = () => (done(), reject(new UploadError('The network is unreachable.', true)))
     xhr.onabort = () => (done(), reject(new DOMException('Upload cancelled', 'AbortError')))

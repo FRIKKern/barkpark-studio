@@ -30,3 +30,16 @@ test('an open inspector widens the document, so earlier panes give way (1440, Sa
   assert.equal(collapsed([T, L, 'docInspect'] as never, 1440).map((c) => (c ? 'S' : '.')).join(''), 'S..')
   assert.equal(collapsed([T, L, 'docInspect'] as never, 1200).map((c) => (c ? 'S' : '.')).join(''), 'SS.')
 })
+
+test('a folded list pane at 1440 px is a strip and gives its room to the panes after it', () => {
+  assert.equal(collapsed([T, L, D] as never, 1440, 2, [false, true, false]).map((c) => (c ? 'S' : '.')).join(''), '.S.')
+})
+
+test('a folded pane counts as a strip, so the panes before it open again (1440, 4 panes)', () => {
+  assert.equal(collapsed([T, L, D, D] as never, 1440).map((c) => (c ? 'S' : '.')).join(''), 'SS..')
+  assert.equal(collapsed([T, L, D, D] as never, 1440, 3, [false, false, true, false]).map((c) => (c ? 'S' : '.')).join(''), '..S.')
+})
+
+test('a folded pane stays a strip even when it has focus', () => {
+  assert.equal(collapsed([T, L, D] as never, 1440, 1, [false, true, false]).map((c) => (c ? 'S' : '.')).join(''), '.S.')
+})

@@ -79,8 +79,11 @@ let streamId: string | null = null
 let parked = false
 let retry: ReturnType<typeof setTimeout> | undefined
 let heard = 0
-let silentMs = 20_000
+const SILENT_MS = 20_000
 let muted: EventSource | null = null // e2e: __muteLive / __mutePresence
+let mutedMs = 0 // e2e: the muted stream's own quiet; gone with that stream
+/** Quiet this long, the stream is called dead: 20 s, or the e2e lever's window while its stream is the open one. */
+const silentMs = () => (es && es === muted ? mutedMs : SILENT_MS)
 let watchdog: ReturnType<typeof setInterval> | undefined
 let unhide = () => {}
 const parkers = new Set<(parked: boolean) => void>()
@@ -92,13 +95,15 @@ export function onPark(cb: (parked: boolean) => void): () => void {
 export const isParked = () => parked
 
 let openedKey = ''
-function open() {
+/** `since`: resume past this id (the closed stream's last), else past the last frame applied. */
+function open(since?: string) {
   const w = wanted()
   sentKey = openedKey = `${w.ids.join(',')}|${w.types.join(',')}`
   const q = new URLSearchParams()
   if (w.ids.length) q.set('ids', w.ids.join(','))
   if (w.types.length) q.set('types', w.types.join(','))
-  if (position.lastSeen) q.set('since', position.lastSeen)
+  const from = since || position.lastSeen
+  if (from) q.set('since', from)
   if (position.fromRender) q.set('resumed', '1')
   position.fromRender = false
   const session = presenceWanted ? sessionOf() : null
@@ -106,10 +111,12 @@ function open() {
   const stream = (es = new EventSource(`/api/stream?${q}`))
   streamId = null
   heard = Date.now()
+  let lastId = '' // what EventSource would send as Last-Event-ID
   for (const name of NAMES)
     stream.addEventListener(name, (e) => {
       if (stream !== es || stream === muted) return
       heard = Date.now()
+      lastId = (e as MessageEvent).lastEventId || lastId
       if (name === 'stream') {
         streamId = (JSON.parse((e as MessageEvent).data) as {id: string}).id
         // The server listens to what the URL said (EventSource reconnects by itself with
@@ -129,6 +136,16 @@ function open() {
   stream.onerror = () => {
     if (stream !== es) return
     setLiveDown(true) // J50: "Trying to connect…" if it stays down
+    // EventSource comes back on the URL it opened. A tab's first stream opens before its
+    // presence session is known, so a stream the server ended (a Barkpark deploy, a new
+    // boot, a leave) came back as a new session: the others lost this tab's for good. It
+    // comes back with its session here, where it left off, at EventSource's pace.
+    const now = presenceWanted ? sessionOf() : null
+    if (now && now !== session && stream.readyState !== EventSource.CLOSED) {
+      stream.close()
+      retry = setTimeout(() => open(lastId), 500)
+      return
+    }
     if (stream.readyState === EventSource.CLOSED && !parked) retry = setTimeout(open, 1000)
   }
 }
@@ -151,7 +168,7 @@ function start() {
   // A stream can die without a word (a Wi-Fi switch, a sleep, a proxy dropping an idle
   // connection): it stays open and hears nothing. The server pings every 10 s and
   // Barkpark's presence every 5 s; this long with no event at all, it opens again.
-  watchdog = setInterval(() => Date.now() - heard > silentMs && reopen(), 1000)
+  watchdog = setInterval(() => Date.now() - heard > silentMs() && reopen(), 1000)
   addEventListener('online', reopen)
   // Hidden a while, the tab lets the stream go (lib/hidden.ts); shown, it opens again.
   unhide = onLongHidden(
@@ -191,8 +208,10 @@ function stopLater() {
 if (typeof window !== 'undefined') {
   const w = window as {__muteLive?: (ms: number) => void; __mutePresence?: (ms: number) => void; __dropLive?: (ms: number) => void}
   // e2e probe: the stream goes quiet without closing (what a dropped network does), and
-  // the page calls it dead after `ms` of nothing.
-  w.__muteLive = w.__mutePresence = (ms) => ((muted = es), (silentMs = ms))
+  // the page calls it dead after `ms` of nothing. The window is that stream's: the one
+  // opened in its place has the 20 s again (a later stream on `ms` was reopened over and
+  // over before its first frame on a slow link: task-dfe7c5bfbaa1c3ca).
+  w.__muteLive = w.__mutePresence = (ms) => ((muted = es), (mutedMs = ms))
   // e2e probe: cut the stream for `ms`, as a dead network would.
   w.__dropLive = (ms) => {
     es?.close()

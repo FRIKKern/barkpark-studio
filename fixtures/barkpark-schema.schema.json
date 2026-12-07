@@ -193,6 +193,13 @@
       "description": "One document, whose id is the type's name.",
       "type": "boolean"
     },
+    "fixedDocuments": {
+      "description": "A fixed set of documents: the ids of the type's only documents. Nothing new is created or duplicated, and a listed one is not deleted (Barkpark refuses both).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "layout": {
       "description": "The Expectation for PortableDoc types (decision 0004)."
     },
@@ -398,10 +405,10 @@
           }
         },
         "options": {
-          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), slug's source, image's hotspot, file's accept, reference's filter, an array's insertMenu ({filter, groups, views: list/grid, showIcons}) and collapseItemsAfter, a Portable Text field's oneLine (its text one block, as Sanity's), …"
+          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), and a number's, integer's or float's the same way (stored as the number), slug's source and slugify (a built-in table's name: \"nb\"), image's hotspot and minWidth (a warning when the image is narrower, in minWidthMessage's words), file's accept, reference's filter, an array's insertMenu ({filter, groups, views: list/grid, showIcons}) and collapseItemsAfter, a Portable Text field's oneLine (its text one block, as Sanity's), …"
         },
         "layout": {
-          "description": "arrayOf: \"grid\" or \"list\"."
+          "description": "arrayOf: \"grid\" or \"list\". select, or a number with a list: \"radio\" draws radio buttons."
         },
         "group": {
           "description": "The field group (tab) it shows in.",
@@ -455,7 +462,7 @@
           "description": "true, or a condition like visibleWhen."
         },
         "fieldsets": {
-          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}}]."
+          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field's) locks every field in it."
         },
         "fieldset": {
           "description": "The fieldset (of its composite) it shows in."
@@ -595,10 +602,10 @@
           }
         },
         "options": {
-          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), slug's source, image's hotspot, file's accept, reference's filter, an array's insertMenu ({filter, groups, views: list/grid, showIcons}) and collapseItemsAfter, a Portable Text field's oneLine (its text one block, as Sanity's), …"
+          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), and a number's, integer's or float's the same way (stored as the number), slug's source and slugify (a built-in table's name: \"nb\"), image's hotspot and minWidth (a warning when the image is narrower, in minWidthMessage's words), file's accept, reference's filter, an array's insertMenu ({filter, groups, views: list/grid, showIcons}) and collapseItemsAfter, a Portable Text field's oneLine (its text one block, as Sanity's), …"
         },
         "layout": {
-          "description": "arrayOf: \"grid\" or \"list\"."
+          "description": "arrayOf: \"grid\" or \"list\". select, or a number with a list: \"radio\" draws radio buttons."
         },
         "group": {
           "description": "The field group (tab) it shows in.",
@@ -652,7 +659,7 @@
           "description": "true, or a condition like visibleWhen."
         },
         "fieldsets": {
-          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}}]."
+          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field's) locks every field in it."
         },
         "fieldset": {
           "description": "The fieldset (of its composite) it shows in."

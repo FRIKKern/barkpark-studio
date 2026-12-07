@@ -1,5 +1,6 @@
 import type {Doc, Field, Schema} from './data'
 import type {Level, Problem} from './validation'
+import type {T} from './i18n'
 import {holds} from './conditions.ts'
 import {describeField} from './custom-rules.ts'
 import {itemPath} from './refs.ts'
@@ -34,6 +35,8 @@ function evaluable(body: unknown, names: Set<string> | null, item = false): bool
   const truthy = (v: unknown) => (v === false || v === null || v === undefined ? undefined : v)
   const preds = truthy(body.all) ?? truthy(body.any) ?? truthy(body.one)
   if (preds !== undefined) return Array.isArray(preds) && preds.length > 0 && preds.every((p) => evaluable(p, names, item))
+  // A leaf with `false` there has no list to run: unevaluable (barkpark#28112, which looped on it).
+  if (body.all === false || body.any === false || body.one === false) return false
   const {field, operator, valueField} = body
   // In an item rule only a "document" leaf names the document's fields.
   const known = item && body.scope !== 'document' ? null : names
@@ -87,21 +90,27 @@ const levelOf = (level: unknown): Level => (level === 'warning' ? 'warning' : le
 // the form reads a finding's path (lib/findings.ts formPath): its advisory after a save is the same problem.
 const DOCUMENT = '_document'
 
+/** A rule's title or name as Barkpark reads it: non-empty text, else absent (a per-language map is not text). */
+const text = (s: unknown) => (typeof s === 'string' && s !== '' ? s : undefined)
+// The studio's own words go through the render's translate (validate passes it); English by default.
+const english: T = (en, vars) => (vars ? en.replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? String(vars[k]) : all)) : en)
+
 /**
  * The violated rules as problems: one under each field the rule names (a document problem
- * when it names none), the rule's title as the message, else its name, as Barkpark's findings.
+ * when it names none), the rule's title as the message, else its name, else "cross-field rule", as
+ * Barkpark's findings (fixtures/cross-title-cases.json); the fallback and the item count in the studio's language.
  */
-export function crossProblems(doc: Doc, schema: Schema): Problem[] {
+export function crossProblems(doc: Doc, schema: Schema, t: T = english): Problem[] {
   const rules = schema.crossValidations
   if (!rules?.length) return []
   const names = new Set(['title', ...schema.fields.map((f) => f.name)])
   const describe = describeField(schema)
   return rules.flatMap((r) => {
     if (!isMap(r) || !shapeOk(r, names)) return []
-    const message = r.title || r.name || 'Cross-field rule'
+    const message = text(r.title) ?? text(r.name) ?? t('cross-field rule')
     const level = levelOf(r.level)
     const fields = Array.isArray(r.fields) ? r.fields.filter((f): f is string => typeof f === 'string' && f !== '') : []
-    if (typeof r.each === 'string') return itemProblems(r, doc, schema, fields, message, level)
+    if (typeof r.each === 'string') return itemProblems(r, doc, schema, fields, message, level, t)
     if (holds(r.rule, doc as Record<string, unknown>)) return []
     if (!fields.length) return [{path: DOCUMENT, title: '', message, level}]
     return fields.map((path) => ({path, ...describe(path), message, level}))
@@ -117,14 +126,14 @@ export const ITEM_CAP = 50
  * items, one problem on the outer field (`meny`, also for `meny.under`) says how many more, as
  * Barkpark's finding does: its path ("/meny/under") is a label, not a pointer (lib/findings keyedAt).
  */
-function itemProblems(r: CrossRule, doc: Doc, schema: Schema, fields: string[], message: string, level: Level): Problem[] {
+function itemProblems(r: CrossRule, doc: Doc, schema: Schema, fields: string[], message: string, level: Level, t: T): Problem[] {
   const body = itemScoped(r.rule)
   const segs = (r.each as string).split('.')
   const outer = schema.fields.find((f) => f.name === segs[0])
   const group = outer?.group
   const broken = items(doc, segs, '', schema.fields, []).filter(({item}) => !((r.type !== undefined && r.type !== null && item._type !== r.type) || holds(body, doc as Record<string, unknown>, item)))
   const more = broken.length - ITEM_CAP
-  const summary: Problem[] = more > 0 ? [{path: segs[0]!, title: outer?.title ?? segs[0]!, ...(group ? {group} : {}), message: `${message} (${more} more ${more === 1 ? 'item' : 'items'})`, level}] : []
+  const summary: Problem[] = more > 0 ? [{path: segs[0]!, title: outer?.title ?? segs[0]!, ...(group ? {group} : {}), message: `${message} (${more === 1 ? t('1 more item') : t('{n} more items', {n: more})})`, level}] : []
   return broken.slice(0, ITEM_CAP).flatMap(({path, lists}) => {
     const parents = lists.map((f) => f.title ?? f.name)
     const at = {...(group ? {group} : {}), message, level}

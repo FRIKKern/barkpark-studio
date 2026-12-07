@@ -27,6 +27,11 @@ const SIDE_PROJECT = Symbol('project')
 const args = process.argv.slice(2)
 const showDiff = args.includes('--diff')
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null
+// A bare --only (last, or followed by another flag) would otherwise run every query.
+if (args.includes('--only') && (!only || only.startsWith('--'))) {
+  console.error('--only needs a query id prefix, e.g. --only ref')
+  process.exit(2)
+}
 const csm = args.find((a) => a.startsWith('--csm'))
 const csmMode = csm === '--csm=plain' ? 'true' : csm ? 'withKeyArraySelector' : null
 const need = (k) => process.env[k] || (console.error(`missing env ${k}`), process.exit(2))
@@ -127,6 +132,14 @@ const Q = [
   {id: 'docs-user-attributes', q: '{"a": user::attributes(), "b": user::attributes().branch, "d": defined(user::attributes()), "missing": count(*[_type == "post" && nosuchfield == user::attributes().branch]), "set": count(*[_type == "post" && title == user::attributes().branch])}'},
 ]
 
+// Before any env or network: a prefix that matches no id says so instead of an empty table.
+const picked = Q.filter((e) => !only || e.id.startsWith(only))
+if (!picked.length) {
+  const prefixes = [...new Set(Q.map((e) => e.id.split('-')[0]))].sort().join(', ')
+  console.error(`no query id starts with ${only} (id prefixes: ${prefixes})`)
+  process.exit(2)
+}
+
 const bpBase = `${need('BARKPARK_URL')}/w/${need('BARKPARK_WORKSPACE')}/p/${process.env.BARKPARK_PROJECT || 'default'}/${API}/data/query/${DATASET}`
 const sanityBase = `https://${PROJECT}.api.sanity.io/${API}/data/query/${DATASET}`
 const sideProject = (base) => (base === sanityBase ? PROJECT : process.env.BARKPARK_PROJECT || 'default')
@@ -181,7 +194,6 @@ const mapDiff = (s, b) => {
   return `${s.length} vs ${b.length} mappings; ${minus.length ? `- ${minus[0]}` : ''}${minus.length && plus.length ? ' ; ' : ''}${plus.length ? `+ ${plus[0]}` : ''}`
 }
 
-const picked = Q.filter((e) => !only || e.id.startsWith(only))
 const sanityToken = need('SANITY_TOKEN'), bpToken = need('BARKPARK_TOKEN')
 const rows = []
 const queue = [...picked]

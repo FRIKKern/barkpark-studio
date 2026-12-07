@@ -18,7 +18,7 @@ import {hasTextBlocks} from './pt-merge.ts'
 
 type Obj = Record<string, unknown>
 export type PtBlock = Obj & {_type: string; _key?: string}
-type Named = {name: string; title?: string}
+export type Named = {name: string; title?: string}
 /** A field as @portabletext/editor's schema takes it: the editor keeps only the fields it is told. */
 type PtField = {name: string; type: 'string' | 'number' | 'boolean' | 'object'}
 type NamedWithFields = Named & {fields?: (PtField | (typeof TABLE_FIELDS)[number])[]}
@@ -53,8 +53,13 @@ function named(entry: unknown, alias: Record<string, string> = {}): Named | null
   return {name: alias[name] ?? name, ...(typeof entry.title === 'string' && {title: entry.title})}
 }
 
-const list = (v: unknown, fallback: string[], alias?: Record<string, string>): Named[] =>
+export const list = (v: unknown, fallback: string[], alias?: Record<string, string>): Named[] =>
   Array.isArray(v) ? v.map((e) => named(e, alias)).filter((n): n is Named => !!n) : fallback.map((name) => ({name}))
+
+// Barkpark's flat form puts the decorators in `marks` (or `decorators`) and the annotations beside
+// them; Sanity nests both: marks: {decorators, annotations}.
+export const declaredDecorators = (b: Obj): unknown => (isObj(b.marks) ? (b.marks.decorators ?? b.decorators) : (b.marks ?? b.decorators))
+export const declaredAnnotations = (b: Obj): unknown => (isObj(b.marks) && Array.isArray(b.marks.annotations) ? b.marks.annotations : b.annotations)
 
 /** The field's declared vocabulary (its `blocks`), Sanity's defaults where it names none. */
 export function declaredVocabulary(field: Pick<Field, 'blocks'>): PtVocabulary {
@@ -62,8 +67,8 @@ export function declaredVocabulary(field: Pick<Field, 'blocks'>): PtVocabulary {
   return {
     styles: list(b.styles, DEFAULT_STYLES),
     lists: list(b.lists, DEFAULT_LISTS),
-    decorators: list(b.marks ?? b.decorators, DEFAULT_DECORATORS, MARK_ALIAS),
-    annotations: list(b.annotations, DEFAULT_ANNOTATIONS),
+    decorators: list(declaredDecorators(b), DEFAULT_DECORATORS, MARK_ALIAS),
+    annotations: list(declaredAnnotations(b), DEFAULT_ANNOTATIONS),
     blockObjects: list(b.of, []),
     inlineObjects: list(b.inline, []),
   }
@@ -679,7 +684,8 @@ const KIND_KEY: Record<PtKind, string> = {annotation: 'annotations', block: 'of'
 /** The annotations the toolbar offers: the declared ones; none declared, those the value uses; none used, Sanity's `link`. */
 export function offeredAnnotations(field: Pick<Field, 'blocks'>, value: unknown): Named[] {
   const b = isObj(field.blocks) ? field.blocks : {}
-  if (Array.isArray(b.annotations)) return list(b.annotations, [])
+  const declared = declaredAnnotations(b)
+  if (Array.isArray(declared)) return list(declared, [])
   const used = observedVocabulary(value).annotations
   return used.length ? used : [{name: 'link'}]
 }
@@ -759,9 +765,9 @@ export function inferFields(objects: Obj[], schemas: SchemaLike[]): Field[] {
 }
 
 /** The raw entry a field's `blocks` declares for one type, if any. */
-function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): Obj | undefined {
+export function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): Obj | undefined {
   const b = isObj(field.blocks) ? field.blocks : {}
-  const entries = b[KIND_KEY[kind]]
+  const entries = kind === 'annotation' ? declaredAnnotations(b) : b[KIND_KEY[kind]]
   return Array.isArray(entries) ? (entries.find((e) => isObj(e) && named(e)?.name === name) as Obj | undefined) : undefined
 }
 
@@ -916,7 +922,9 @@ export function remoteCarets<P extends {sessionId: string; selection?: {anchor: 
   const at = (p: CaretPoint) => ({path: [{_key: p.blockId}, 'children', {_key: p.path!}], offset: Math.max(0, Math.min(p.offset, text(p)!.length))})
   return people.flatMap((person) => {
     const s = person.selection
-    if (!s || text(s.anchor) === null || text(s.head) === null) return []
+    // An offset that is not a number (left out of their presence) is a caret nowhere: none.
+    const placed = (p: CaretPoint) => Number.isFinite(p.offset) && text(p) !== null
+    if (!s || !placed(s.anchor) || !placed(s.head)) return []
     const head = at(s.head)
     const anchor = at(s.anchor)
     const caret = {person, kind: 'caret' as const, selection: {anchor: head, focus: head}}
@@ -931,4 +939,18 @@ export function remoteCarets<P extends {sessionId: string; selection?: {anchor: 
     const backward = a[0]! > h[0]! || (a[0] === h[0] && (a[1]! > h[1]! || (a[1] === h[1] && a[2]! > h[2]!)))
     return [{person, kind: 'selection' as const, selection: {anchor, focus: head, backward}}, caret]
   })
+}
+
+/**
+ * The inline object a selection is on (Sanity's inline object popover shows over it): its
+ * block's and its own key, the object as the value holds it, and its path for the editor.
+ * Null on text, across more than the one object, or where the value has no such child.
+ */
+export function selectedInlineObject(selection: {anchor: Point; focus: Point} | null | undefined, value: unknown): {block: string; child: string; node: Obj & {_type: string; _key: string}; path: [Keyed, 'children', Keyed]} | null {
+  const at = selection && caretOf(selection)
+  if (!at || at.anchor.blockId !== at.head.blockId || at.anchor.path !== at.head.path) return null
+  const block = Array.isArray(value) ? (value as unknown[]).find((b): b is PtBlock => isText(b) && b._key === at.head.blockId) : undefined
+  const node = (Array.isArray(block?.children) ? (block.children as unknown[]) : []).find((c): c is Obj => isObj(c) && c._key === at.head.path)
+  if (!node || typeof node._type !== 'string' || node._type === 'span') return null
+  return {block: at.head.blockId, child: at.head.path!, node: node as Obj & {_type: string; _key: string}, path: [{_key: at.head.blockId}, 'children', {_key: at.head.path!}]}
 }

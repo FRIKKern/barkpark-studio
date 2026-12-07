@@ -3,6 +3,10 @@ export default {
   ' or ': ' eller ',
   '(no codelist registered: {id})': '(ingen kodeliste registrert: {id})',
   ', has text': ', har tekst',
+  // A cross-field rule with no title or name, and an item rule's count past its cap (lib/cross-rules).
+  'cross-field rule': 'regel på tvers av felt',
+  '1 more item': '1 element til',
+  '{n} more items': '{n} elementer til',
   // Sanity's form.field.deprecated-label (nb-NO pack: 'Utfaset').
   deprecated: 'Utfaset',
   // Array power tools (Sanity's inputs.array.insert-menu.*, inputs.array.action.show-all-items, tree-editing-dialog.*).
@@ -85,8 +89,15 @@ export default {
   'Username/password not allowed': 'Brukernavn/passord er ikke tillatt',
   'Must be a valid email address': 'Må være en gyldig e-postadresse',
   'Must be an integer': 'Må være et heltall',
+  'The image is under {minWidth} pixels wide. It may look blurry.': 'Bildet er under {minWidth} piksler bredt. Det kan bli uskarpt.',
+  "Not a value of this field's type: fix the schema": 'Ikke en verdi av feltets type: rett skjemaet',
+  'Value "{value}" did not match any allowed values': 'Verdien «{value}» er ikke blant de tillatte verdiene',
+  'Value did not match any allowed values': 'Verdien er ikke blant de tillatte verdiene',
   'Must be a valid ISO-8601 formatted date string': 'Må være en gyldig dato i ISO-8601-format',
   'No color': 'Ingen farge',
+  // The colour field's hex box (Sanity's color input), and its message for unreadable text.
+  'Hex colour': 'Heksadesimal farge',
+  'Not a hex colour': 'Ikke en heksadesimal farge',
   'No entries.': 'Ingen oppføringer.',
   'No items': 'Ingen elementer',
   'No matches for "{query}".': 'Ingen treff for «{query}».',
@@ -101,6 +112,8 @@ export default {
   'A locked item stays, so this would pass the maximum': 'Et låst element blir stående, så dette ville gått over maksimum',
   'Open in new tab': 'Åpne i ny fane',
   'Paste field': 'Lim inn felt',
+  'Paste item after': 'Lim inn etter',
+  'Paste item before': 'Lim inn før',
   'Reference to {types}': 'Referanse til {types}',
   'References of type "{source}" is not allowed in reference field that accepts types "{target}"': 'Referanser av typen «{source}» er ikke tillatt i et referansefelt som godtar typene «{target}»',
   'Referenced document must be published': 'Referert dokument må være publisert',
@@ -112,6 +125,7 @@ export default {
   Replace: 'Erstatt',
   Required: 'Obligatorisk',
   'Slug is already in use': 'Slug er allerede i bruk et annet sted, og må være unik',
+  'Slug could not be checked. Try again.': 'Slug kunne ikke sjekkes. Prøv igjen.',
   'Reset value': 'Tilbakestill verdi',
   'Review changes': 'Gjennomgå endringer',
   // Sanity's change bar says Se endringer (changes.change-bar.aria-label); the History tab Gjennomgå endringer.
@@ -214,6 +228,33 @@ export default {
   // S4a, the Portable Text input.
   'Block style': 'Blokkstil',
   'This text holds content the editor cannot read. It is shown read-only and kept as it is.': 'Denne teksten har innhold redigeringsverktøyet ikke kan lese. Den vises skrivebeskyttet og beholdes som den er.',
+  // The editor's fix for a value it can't read (lib/pt-fix.ts).
+  'Invalid Portable Text value': 'Ugyldig Portable Text-verdi',
+  Ignore: 'Ignorer',
+  'The value must be a list of blocks.': 'Verdien må være en liste med blokker.',
+  'Unset the value': 'Fjern verdien',
+  'Block {index} is not an object.': 'Blokk {index} er ikke et objekt.',
+  'Remove the item': 'Fjern elementet',
+  'Block {index} is missing its key.': 'Blokk {index} mangler nøkkel.',
+  'Add a key': 'Legg til nøkkel',
+  'Block {key} has the wrong type name. The schema calls it {expectedTypeName}.': 'Blokk {key} har feil typenavn. Skjemaet kaller den {expectedTypeName}.',
+  'Block {key} has no type name. The schema calls it {expectedTypeName}.': 'Blokk {key} mangler typenavn. Skjemaet kaller den {expectedTypeName}.',
+  'Use type {expectedTypeName}': 'Bruk typen {expectedTypeName}',
+  'Block {key} has the type {typeName}, which this field does not allow.': 'Blokk {key} har typen {typeName}, som dette feltet ikke tillater.',
+  'Remove the block': 'Fjern blokken',
+  'Block {key} has no type.': 'Blokk {key} mangler type.',
+  'The children of block {key} are not a list.': 'Innholdet i blokk {key} er ikke en liste.',
+  'Reset the children': 'Tilbakestill innholdet',
+  'Block {key} has no text span.': 'Blokk {key} har ingen tekst.',
+  'Insert empty text span': 'Sett inn tom tekst',
+  'Block {key} holds marks no text uses: {unusedMarkDefs}.': 'Blokk {key} har merker ingen tekst bruker: {unusedMarkDefs}.',
+  'Remove the unused marks': 'Fjern de ubrukte merkene',
+  'Item {index} in block {key} is not an object.': 'Element {index} i blokk {key} er ikke et objekt.',
+  'Item {index} in block {key} is missing its key.': 'Element {index} i blokk {key} mangler nøkkel.',
+  'Span {childKey} in block {key} has no text.': 'Tekstbit {childKey} i blokk {key} mangler tekst.',
+  'Set empty text value': 'Sett tom tekstverdi',
+  'Item {childKey} in block {key} has the type {childType}, which this field does not allow.': 'Element {childKey} i blokk {key} har typen {childType}, som dette feltet ikke tillater.',
+  'Item {childKey} in block {key} has no type.': 'Element {childKey} i blokk {key} mangler type.',
   // S4b, annotations in the Portable Text input.
   'Edit {name}': 'Rediger {name}',
   // Sanity's array item popover (options.modal), read-only.
@@ -223,6 +264,9 @@ export default {
   // The popover over an annotation (Sanity's nb pack).
   'Edit annotation': 'Rediger annotasjon',
   'Remove annotation': 'Fjern annotasjon',
+  // The popover over an inline object (Sanity's nb pack).
+  'Edit object': 'Rediger objekt',
+  'Remove object': 'Fjern objekt',
   // S4c, custom blocks and inline objects.
   'Insert': 'Sett inn',
   'Normal': 'Normal',
@@ -243,6 +287,7 @@ export default {
   'Link': 'Lenke',
   'Internal link': 'Intern lenke',
   'Search documents': 'Søk i dokumenter',
+  'Could not search documents.': 'Kunne ikke søke i dokumenter.',
   'Documents': 'Dokumenter',
   'Insert {typeName} (block)': 'Sett inn {typeName} (blokk)',
   'Insert {typeName} (inline)': 'Sett inn {typeName} (i teksten)',
@@ -262,6 +307,13 @@ export default {
   // Review changes for a table (components/PtChanges.tsx).
   'Row {row}': 'Rad {row}',
   'Row {row}, column {column}': 'Rad {row}, kolonne {column}',
+  // ... and for a text block's style, list and annotations.
+  'Changed block style from {before} to {after}': 'Endret blokkstil fra {before} til {after}',
+  'Changed list from {before} to {after}': 'Endret liste fra {before} til {after}',
+  'Added {annotation}': 'La til {annotation}',
+  'Removed {annotation}': 'Fjernet {annotation}',
+  'Changed {annotation}': 'Endret {annotation}',
+  'None': 'Ingen',
   'Use a web, mail or phone address (https:, mailto:, tel:) or a path.': 'Bruk en nett-, e-post- eller telefonadresse (https:, mailto:, tel:) eller en sti.',
   // The code field (components/CodeInput.tsx; Sanity's @sanity/code-input).
   'Language': 'Språk',

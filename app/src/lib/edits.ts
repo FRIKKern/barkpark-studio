@@ -18,6 +18,7 @@ import {plainReason} from './plain-reason'
 import {onto, revertSteps} from './merge'
 import {answered, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
 import {applyPaths, getPath, keyedRoots, setInside, setPath, within} from './paths'
+import {createBody} from './create-nulls'
 import {setTableKeptScope, takeTableKept} from './table-kept'
 import {askUntilAnswered, carriesPatch, DMP_TTL_MS, landingUnsure, patchMayGo, settledAt, settleDmp, SPAN_TEXT, splitDmp} from './pt-dmp'
 import {spanAnswer, spanRoot, type Typed} from './pt-span'
@@ -27,6 +28,7 @@ import {combine, dropPending, judge, keepPlan, keptOnly, ownedElsewhere, pending
 import {WRITE_BURST, WRITE_GAP_MS, writeBudget} from './write-budget'
 import {noteEdit} from './pane-clock'
 import {paceMs, paced} from './write-pace'
+import {canvasSnap, footerSnap, type CanvasSlow} from './canvas-save'
 
 // Local-first editing. A keystroke writes the query cache at once (input, pane
 // title, list row all repaint with no network wait); the write goes to Barkpark
@@ -145,6 +147,8 @@ type DocEdits = Spots & {
   timer?: ReturnType<typeof setTimeout>
   /** A new doc that exists only here: its first write creates it with these values. */
   pendingCreate?: Record<string, unknown>
+  /** The type's own initial values (Start's `schema`): where a cleared field goes as null (lib/create-nulls). */
+  initial?: Record<string, unknown>
   /** Create even without fields; untouched lazy drafts still cost no write. */
   createRequested?: boolean
   /** The server rev our unsent edits are made against (sent as ifRevisionID). */
@@ -157,6 +161,8 @@ type DocEdits = Spots & {
   keys?: Map<string, string[]>
   /** Rebases in a row (a guard against a write that never gets through). */
   conflicts: number
+  /** Stopped at the rebase cap, on this revision of theirs: unsent until Retry, typing on, or a newer read (restart). */
+  stoppedAt?: string
   /** Text of ours someone rewrote meanwhile (clash): held, unsent, until the editor types on. */
   held?: boolean
   /** The clashed fields: what the other writer left there, and the version it came with. */
@@ -248,7 +254,7 @@ export async function writeSlot() {
   if (wait) await new Promise((go) => setTimeout(go, wait))
   budget.spend()
 }
-const STALL_MS = 4000
+export const STALL_MS = 4000
 export const OFFLINE_RETRY_MS = 5000
 
 const online = () => typeof navigator === 'undefined' || navigator.onLine
@@ -339,6 +345,15 @@ const setState = (e: DocEdits, state: SaveState, error?: string, retry = false) 
   setFooterOffline(anyOffline())
   listeners.forEach((l) => l())
 }
+/** Rebases in a row before a conflict stops the save (the person is told; restart starts it again). */
+const CONFLICT_REBASES = 5
+/** A save stopped at the rebase cap starts again, with its rebases anew; false when it was not stopped. */
+const restart = (e: DocEdits) => {
+  if (e.stoppedAt === undefined) return false
+  e.stoppedAt = undefined
+  e.conflicts = 0
+  return true
+}
 const anyOffline = () => [...docs.values()].some((d) => d.snap.state === 'offline') || [...canvasOffline.values()].some((k) => k.size > 0)
 
 const entry = (id: string, type: string) => {
@@ -419,13 +434,15 @@ export function applyServer(qc: QueryClient, doc: Doc) {
   historyChanged(qc, id)
   writeCache(qc, id, doc._type, overlay(id, {...doc, _hasPublished} as Doc))
   if (e && clashed.length) clash(qc, id, e, clashed, doc)
+  // A save stopped at the rebase cap goes again on a newer revision of theirs, rebased on it.
+  else if (e && e.stoppedAt !== undefined && doc._rev !== e.stoppedAt && restart(e)) (setState(e, 'saving'), schedule(qc, id))
 }
 
 /**
  * `field` is a field name or a dotted path into an object ("seo.metaTitle"): only that path is sent. `value` may be a function of the path's value now.
  * An edit by hand: refused (false, nothing kept or sent) while every pane showing the doc is locked, or the field is read-only for this person (lib/doc-lock.ts).
  */
-export const edit = gated('hand', ([, doc]) => doc._publishedId, write, ([, , field]) => field)
+export const edit = gated('hand', ([, doc]) => doc._publishedId, write, ([, , field]) => field, ([, , , value]) => ({value}))
 /** A document action's set: the action's code decides what it writes, a read-only field too, as Sanity's patch.execute (conditions.ts mayWrite). */
 export const setByAction = gated('action', ([, doc]) => doc._publishedId, write, ([, , field]) => field)
 
@@ -490,7 +507,7 @@ function write(qc: QueryClient, doc: Doc, field: string, value: unknown, record 
   keepUnsaved(id, e)
   // An edit makes (or updates) the draft: show it as one now.
   writeCache(qc, id, doc._type, setPath({...held, _draft: true} as Doc, field, value))
-  if (e.snap.state === 'saved') setState(e, 'saving')
+  if (e.snap.state === 'saved' || restart(e)) setState(e, 'saving')
   // Signed out: hold it with the rest until the editor signs in again.
   if (e.snap.state === 'signedOut') return
   schedule(qc, id)
@@ -531,7 +548,9 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
   const now = revertSteps(steps, was)
   // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
   if (same(now, was)) return
-  edit(qc, doc, change.field, now, false)
+  // Refused (it would change a value this person may not change now): the step stays where it was.
+  const took = edit(qc, doc, change.field, now, false)
+  if (took === false) return void list!.push(change)
   ;(back ? e.redo : e.undo).push({...change, at: 0})
   return change.field
 }
@@ -565,7 +584,7 @@ export function flushOnUnload() {
     const fields = new Map([...going, ...e.dirty])
     if (fields.size === 0 && (!e.createRequested || e.inflight)) return []
     const {set, unset} = toPatch(fields)
-    return [e.pendingCreate ? {create: {_id: id, _type: e.type, ...applyPaths(e.pendingCreate as Record<string, Json>, e.dirty)}} : {patch: {id, type: e.type, set, unset}}]
+    return [e.pendingCreate ? {create: {_id: id, _type: e.type, ...createBody(e.pendingCreate as Record<string, Json>, e.dirty, e.initial)}} : {patch: {id, type: e.type, set, unset}}]
   })
   if (mutations.length) navigator.sendBeacon('/api/mutate', new Blob([JSON.stringify({mutations})], {type: 'application/json'}))
 }
@@ -614,14 +633,14 @@ export function fieldTitle(fields: Field[], path: string): string | undefined {
 /** Barkpark's own reason, from a thrown "mutate 403: {error: {message}}" (cut at 600 characters). */
 export function reasonOf(msg: string): string | undefined {
   try {
-    const body = JSON.parse(msg.slice(msg.indexOf('{'))) as {error?: {code?: string; message?: string; details?: {rule?: unknown; fix?: unknown; kind?: string; max?: number}}}
+    const body = JSON.parse(msg.slice(msg.indexOf('{'))) as {error?: {code?: string; message?: string; details?: {rule?: unknown; fix?: unknown; kind?: string; max?: number; action?: unknown; type?: unknown}}}
     // Too many of one kind in one request (Barkpark #22499): the studio splits deletes, but say it plainly if it ever shows.
     if (body.error?.code === 'batch_too_large') {
       const {kind, max} = body.error.details ?? {}
       return kind === 'delete' ? t('Too many deletions at once (at most {limit}). Try fewer.', {limit: max ?? 500}) : t('Too many changes at once. Try fewer.')
     }
     // A fault on Barkpark's side (a 500, a lost race, a busy database) in plain words.
-    const plain = plainReason(body.error?.code, t)
+    const plain = plainReason(body.error?.code, t, body.error?.details)
     if (plain) return plain
     // A publish wall says which rule broke and how to fix it (D12).
     const {rule, fix} = body.error?.details ?? {}
@@ -635,7 +654,7 @@ export function reasonOf(msg: string): string | undefined {
 /** Retry, by hand, a save refused with a Retry offered (too large, 413). */
 export function retrySave(qc: QueryClient, id: string) {
   const e = docs.get(id)
-  if (e?.snap.retry && (e.dirty.size || e.createRequested)) (setState(e, 'saving'), void send(qc, id))
+  if (e?.snap.retry && (e.dirty.size || e.createRequested)) (restart(e), setState(e, 'saving'), void send(qc, id))
 }
 
 /** After signing in again: send every doc's edits that waited for it. */
@@ -664,6 +683,7 @@ export function forgetEdits() {
   canvasSnaps.clear()
   canvasProblems.clear()
   canvasOffline.clear()
+  canvasSlow.clear()
   setFooterOffline(false)
   listeners.forEach((l) => l())
 }
@@ -687,6 +707,8 @@ async function send(qc: QueryClient, id: string) {
   if (e.snap.state === 'signedOut') return
   // A clash waits for the editor (no retry, no blur flush sends it over theirs).
   if (e.held) return
+  // Stopped at the rebase cap: nothing goes, not even a flush on blur, until restart (Retry, typing on, a newer read).
+  if (e.stoppedAt !== undefined) return
   if (e.pendingCreate) e.createRequested = true
   if (!online()) return waitForNetwork(qc, id, e)
   const hold = (e.holdUntil ?? 0) - Date.now()
@@ -719,7 +741,7 @@ async function send(qc: QueryClient, id: string) {
     // Span patches alone need no fence there: they merge into the draft another editor's
     // first key made a moment ago (fenced, the second editor's first word cost a 412).
     const mutations: Json[] = creating
-      ? [{create: {_id: id, _type: e.type, ...applyPaths(creating as Record<string, Json>, e.inflight)}}]
+      ? [{create: {_id: id, _type: e.type, ...createBody(creating as Record<string, Json>, e.inflight, e.initial)}}]
       : e.forks
         ? [{patch: {id, type: e.type, set: {}, ...(sets.size ? fence : {})}}, {patch: {id, type: e.type, set, unset, ...diffMatchPatch}}]
         : [{patch: {id, type: e.type, set, unset, ...diffMatchPatch, ...fence, ...(e.rev ? FIELDS_FENCE : {})}}]
@@ -789,6 +811,7 @@ async function send(qc: QueryClient, id: string) {
     e.missed = undefined
     if (!later) e.missedFrom = undefined
     e.conflicts = 0
+    e.stoppedAt = undefined
     clearTimeout(stall)
     keepUnsaved(id, e)
     applyServer(qc, saved)
@@ -891,9 +914,13 @@ async function send(qc: QueryClient, id: string) {
     }
     // The create may have committed before its response was lost. Recover that
     // same generated id; keep later typing queued instead of creating a duplicate.
+    // Read and not there: the 409 was a refusal (a fixed set of documents, an id another
+    // type holds), final below.
+    let notThere = false
     if (creating && /^mutate 409\b|already been taken/.test(msg)) {
       try {
         const saved = await readServerDoc(e.type, id)
+        notThere = !saved
         if (saved) {
           e.pendingCreate = undefined
           e.createRequested = false
@@ -911,7 +938,7 @@ async function send(qc: QueryClient, id: string) {
     // Someone else wrote first (a stale rev): read theirs, rebase ours onto it, send again.
     // (Two first edits forking one draft no longer collide: Barkpark fixed that,
     // task-324b4d00706a6cfb.)
-    if (!creating && /^mutate (409|412)\b/.test((err as Error).message) && e.conflicts++ < 5) {
+    if (!creating && /^mutate (409|412)\b/.test((err as Error).message) && e.conflicts++ < CONFLICT_REBASES) {
       try {
         const latest = await readServerDoc(e.type, id)
         unsent(e)
@@ -926,6 +953,31 @@ async function send(qc: QueryClient, id: string) {
       } catch {
         // fall through: a plain failure, retried below
       }
+    }
+    // Past the rebases (task-b75cf995142c2105): a conflict they did not cure is no longer sent
+    // again on the timer (it was, every 2 s, for as long as the tab was open). Every value is
+    // kept; the person is told, and Retry, typing on or a newer read of theirs starts it again.
+    if (!creating && /^mutate (409|412)\b/.test(msg) && e.conflicts > CONFLICT_REBASES) {
+      unsent(e)
+      e.inflight = null
+      keepUnsaved(id, e)
+      e.stoppedAt = qc.getQueryData<Doc>(['doc', id])?._rev ?? ''
+      const status = Number(/^mutate (\d{3})\b/.exec(msg)![1])
+      return setState(e, 'refused', t('Barkpark refused the change ({status}): someone else keeps saving this document. Your changes are kept here; Retry sends them again.', {status}), true)
+    }
+    // One rule for what is sent again (task-8eefa46ccbe23d49): only what can go better later
+    // (no network, a 5xx, 408 and 429, a conflict the queue replays: a stale rev, a create
+    // whose fate the read could not tell). Any other refusal (4xx) is final, as the ones
+    // above: keep every value (here and in this browser's store), say why in Barkpark's
+    // words, stop, and a createDoc rejects (createNow). It was "Not saved — retrying" every
+    // 2 s, forever (a 400, a 422 without findings, a 409 fixed_document).
+    const status = Number(/^mutate (\d{3})\b/.exec(msg)?.[1] ?? 0)
+    const replayed = status === 408 || status === 412 || status === 429 || (status === 409 && !notThere)
+    if (status >= 400 && status < 500 && !replayed) {
+      unsent(e)
+      e.inflight = null
+      keepUnsaved(id, e)
+      return setState(e, 'refused', reasonOf(msg) ?? t('Barkpark refused the change ({status})', {status}))
     }
     // Keep every value: put the failed batch back under anything typed since, retry. A
     // failure with no clear refusal may still have saved it.
@@ -949,6 +1001,7 @@ export function draftNew(qc: QueryClient, type: string, id: string, start: Start
     const e = entry(id, type)
     if (qc.getQueryData(['doc', id])) return
     e.pendingCreate = values
+    e.initial = start.schema
     qc.setQueryData(['doc', id], {_id: `drafts.${id}`, _publishedId: id, _type: type, _draft: true, _hasPublished: false, _rev: '', _updatedAt: '', ...values} as Doc)
   })
 }
@@ -960,20 +1013,23 @@ export function draftNew(qc: QueryClient, type: string, id: string, start: Start
  * resolved here (lib/today-start), never in its `asIs` part (typed text, a copy).
  */
 export function createDoc(qc: QueryClient, type: string, id: string, start: Start): Promise<void> {
-  return new Promise((resolve, reject) => startValues(qc, localeQuery, start, (values) => void createNow(qc, type, id, values).then(resolve, reject)))
+  return new Promise((resolve, reject) => startValues(qc, localeQuery, start, (values) => void createNow(qc, type, id, values, start.schema).then(resolve, reject)))
 }
 
-async function createNow(qc: QueryClient, type: string, id: string, fields: Record<string, unknown>) {
+async function createNow(qc: QueryClient, type: string, id: string, fields: Record<string, unknown>, initial?: Record<string, unknown>) {
   const e = entry(id, type)
   e.pendingCreate = fields
+  e.initial = initial
   e.createRequested = true
   e.dirty = new Map(Object.entries(fields))
   writeCache(qc, id, type, {_id: `drafts.${id}`, _publishedId: id, _type: type, _draft: true, _hasPublished: false, _rev: '', _updatedAt: '', ...fields} as Doc)
   setState(e, 'saving')
   // Reuse the edit queue's offline, refusal and retry handling. Callers that set
   // a parent reference wait for actual creation, including after a reconnect.
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
     const check = () => {
+      // Refused for good (the save says why; a sign-out is not that: it goes on after sign-in).
+      if (e.pendingCreate && e.snap.state === 'refused') return (listeners.delete(check), reject(new Error(e.snap.error ?? t('Barkpark refused the change'))))
       if (e.pendingCreate) return
       listeners.delete(check)
       resolve()
@@ -1005,8 +1061,10 @@ export async function publish(qc: QueryClient, doc: Doc, {slugsChecked = false} 
   if (!now?._draft) return // nothing to publish
   // A slug someone else took since the form last asked is refused here, as Sanity's publish does.
   // (A bulk publish asked for all its docs at once: slugsTakenAmong.)
-  const taken = slugsChecked ? [] : await slugsTakenNow(qc, now, qc.getQueryData(schemasQuery.queryKey)?.find((x) => x.name === doc._type))
+  const {taken, unknown} = slugsChecked ? {taken: [], unknown: []} : await slugsTakenNow(qc, now, qc.getQueryData(schemasQuery.queryKey)?.find((x) => x.name === doc._type))
   if (taken.length) throw new Error(`${taken.join(', ')}: ${t('Slug is already in use')}`)
+  // Barkpark could not answer: never published on "can't tell" (task-eee5e04cf67a1b23).
+  if (unknown.length) throw new Error(`${unknown.join(', ')}: ${t('Slug could not be checked. Try again.')}`)
   // Sanity's strengthen-on-publish, in the same transaction as the publish (lib/ref-publish.ts).
   const strengthen = await strengthenPatch(now)
   const r = (await mutate({data: {mutations: [...strengthen, {publish: {id, type: doc._type}}]}})) as {results: {document: Doc}[]}
@@ -1031,7 +1089,7 @@ export function settleClash(qc: QueryClient, id: string, field: string, keep: 'm
   else settle(qc, id, field, 'theirs')
 }
 /** Keep mine sends mine over theirs: as gated as an edit by hand (lib/doc-lock.ts); refused, the card stays and the pane says why. */
-const keepMine = gated('keep-mine', ([, id]) => id, (qc: QueryClient, id: string, field: string) => settle(qc, id, field, 'mine'), ([, , field]) => field)
+const keepMine = gated('keep-mine', ([, id]) => id, (qc: QueryClient, id: string, field: string) => settle(qc, id, field, 'mine'), ([, , field]) => field, ([, id, field]) => ({value: docs.get(id)?.dirty.get(field)}))
 function settle(qc: QueryClient, id: string, field: string, keep: 'mine' | 'theirs') {
   const e = docs.get(id)
   const c = e?.clashes?.get(field)
@@ -1055,6 +1113,8 @@ function settle(qc: QueryClient, id: string, field: string, keep: 'mine' | 'thei
 }
 
 const NO_FINDINGS: Finding[] = []
+/** Barkpark's findings on this doc's last save, as held now (Publish selected asks them as the pane does). */
+export const advisoriesOf = (id: string): Finding[] => docs.get(id)?.advisories ?? NO_FINDINGS
 /** Barkpark's advisory findings on this doc's last save (lib/findings.ts says them). */
 export function useAdvisories(id: string): Finding[] {
   return useSyncExternalStore(
@@ -1084,7 +1144,6 @@ export function setCanvasProblem(docId: string, key: string, message: string | n
 
 /** A canvas holding a batch until the network is back: the footer says offline, as for a field. */
 const canvasOffline = new Map<string, Set<string>>()
-const OFFLINE: Snap = {state: 'offline'}
 export function setCanvasOffline(docId: string, key: string, on: boolean) {
   const held = canvasOffline.get(docId) ?? new Set<string>()
   if (on === held.has(key)) return
@@ -1092,6 +1151,21 @@ export function setCanvasOffline(docId: string, key: string, on: boolean) {
   else held.delete(key)
   canvasOffline.set(docId, held)
   setFooterOffline(anyOffline())
+  listeners.forEach((l) => l())
+}
+
+/**
+ * A canvas batch on its way longer than STALL_MS (`stalled`), or the first one sent again
+ * after the network came back (`recovering`): the footer says so, as for a field; null when
+ * the batch is answered.
+ */
+const canvasSlow = new Map<string, Map<string, CanvasSlow>>()
+export function setCanvasStalled(docId: string, key: string, state: CanvasSlow | null) {
+  const held = canvasSlow.get(docId) ?? new Map<string, CanvasSlow>()
+  if ((held.get(key) ?? null) === state) return
+  if (state) held.set(key, state)
+  else held.delete(key)
+  canvasSlow.set(docId, held)
   listeners.forEach((l) => l())
 }
 
@@ -1103,8 +1177,8 @@ export function useSaveState(id: string): Snap {
     (l) => (listeners.add(l), () => listeners.delete(l)),
     () => {
       const own = docs.get(id)?.snap ?? SAVED
-      const canvas = canvasSnaps.get(id) ?? (canvasOffline.get(id)?.size ? OFFLINE : undefined)
-      return canvas && (own.state === 'saved' || own.state === 'saving') ? canvas : own
+      const canvas = canvasSnap(canvasSnaps.get(id), !!canvasOffline.get(id)?.size, canvasSlow.get(id)?.values() ?? [])
+      return footerSnap(own, canvas) as Snap
     },
     () => SAVED,
   )
@@ -1201,7 +1275,7 @@ export function restorePending(qc: QueryClient, doc: Doc, {pending, fields, keys
     // Its result already stands there (it landed; they edited on top): done, nothing to write.
     if (same(value, getPath(now, at))) return
     ;(entry(doc._publishedId, doc._type).noDmp ??= new Set()).add(at)
-    edit(qc, now, at, value)
+    return edit(qc, now, at, value)
   })
   const kept = keepRefused(doc._publishedId, keys, pending, [...refused, ...untold])
   const left = untold.length && kept ? {pending, fields: fields.filter(([f]) => untold.includes(f)), gone, keys: [kept], untold, ...(refused.length && {alsoKept: refused})} : null

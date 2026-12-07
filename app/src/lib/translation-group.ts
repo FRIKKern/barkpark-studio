@@ -104,6 +104,20 @@ export function seedMutations(metaId: string, sourceId: string, language: string
   return [{createIfNotExists: doc as unknown as Json}, {publish: {id: metaId, type: METADATA_TYPE}}]
 }
 
+/**
+ * Duplicate with translations (the plugin's action): a copy of each member, its own language
+ * and content kept, and ONE new group that links the copies, all for one transaction (a
+ * refused write leaves neither copies nor group). `newIds` and `keys` line up with `members`;
+ * the group's id derives from the first copy's. The originals and their group are untouched.
+ */
+export function duplicateGroupMutations(members: {language: string; doc: Record<string, unknown>}[], newIds: string[], type: string, keys: string[]): Json[] {
+  if (members.length < 2 || newIds.length !== members.length || keys.length !== members.length) throw new Error('A group to duplicate needs two members, each with a new id and key')
+  const creates = members.map((m, i) => ({create: {...Object.fromEntries(Object.entries(m.doc).filter(([k]) => !k.startsWith('_'))), _id: newIds[i]!, _type: type} as Record<string, Json>}))
+  const [seed, publish] = seedMutations(metadataId(newIds[0]!), newIds[0]!, members[0]!.language, type, keys[0]!) as [{createIfNotExists: {translations: Json[]}}, Json]
+  seed.createIfNotExists.translations.push(...members.slice(1).map((m, i) => translationRef(m.language, newIds[i + 1]!, type, keys[i + 1]!) as unknown as Json))
+  return [...creates, seed as unknown as Json, publish]
+}
+
 const fenced = (meta: Metadata, translations: TranslationRef[]): Json => ({patch: {id: meta._id, type: METADATA_TYPE, ifRevisionID: meta._rev, set: {translations: translations as unknown as Json}}})
 
 /**

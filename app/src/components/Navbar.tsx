@@ -10,19 +10,22 @@ import {ActorAvatar, WhoIsOnline} from './Presence'
 import {Diagnostics, loadDiagnostics, loadTasksPanel, TasksPanel, usePrefetchPanels} from './Panels'
 import {showTasks, useTasksView} from '../lib/tasks-ui'
 import {DialogBox, MenuPopover} from './FocusScopes'
-import {Calendar, CheckmarkCircle, ChevronDown, Close, Desktop, HelpCircle, MenuIcon, Moon, SignOut, Sun, UserCircle as UserIcon, BugIcon, FeedbackIcon} from './icons'
+import {Calendar, CheckmarkCircle, ChevronDown, Close, Desktop, Ellipsis, HelpCircle, MenuIcon, Moon, SignOut, Sun, UserCircle as UserIcon, BugIcon, FeedbackIcon} from './icons'
 import {setAppearance, useAppearance, type Appearance} from '../lib/theme'
-import {Suspense, useEffect, useState} from 'react'
+import {Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
 import {useHydratedMark} from '../lib/hydrated'
 import {BUILD, buildName, useNewVersion, useSchemaChanged} from '../lib/version'
 import {saveAll} from '../lib/edits'
 import {stickyToast} from './Toasts'
 import {intlTag, useLocale, useT} from '../lib/i18n'
+import {roleTitle} from '../lib/members-admin'
 import studio from '../studio.config'
 import {studioBrand} from '../lib/plugins'
 import {usePublishedPerspective, withPerspective} from '../lib/perspective'
 import {useRouterState} from '@tanstack/react-router'
+import {fitTools} from '../lib/navbar-fit'
+import {SHORTCUTS, shortcutCaps} from '../lib/shortcuts'
 
 /** Sanity's navbar name and initials, from the studio config's title. */
 const brand = studioBrand(studio.title)
@@ -44,13 +47,7 @@ export function Navbar() {
         <GlobalSearch />
       </div>
       {/* J37: Sanity's tool switcher. The active tool is the highlighted tab. */}
-      <div className="tools">
-        {TOOLS.map(([to, label]) => (
-          <Link key={to} to={to} search={(published ? {perspective: 'published'} : {}) as never} className="tool" activeProps={{className: 'tool tab', 'aria-current': 'page'}}>
-            {t(label)}
-          </Link>
-        ))}
-      </div>
+      <ToolTabs />
       <div className="nav-right">
         <PerspectivePicker />
         {/* Sanity's order: Tasks, presence, help, the user. */}
@@ -61,6 +58,88 @@ export function Navbar() {
       </div>
     </nav>
   )
+}
+
+/**
+ * Sanity's tool tabs: the ones that do not fit between the search and the perspective
+ * picker fold into a More menu (its ellipsis), and the open tool always stays in the bar.
+ * A hidden copy of the tabs gives their widths; the room is what the navbar's equal side
+ * columns leave in the middle.
+ */
+function ToolTabs() {
+  const t = useT()
+  const published = usePublishedPerspective()
+  const path = useRouterState({select: (st) => st.location.pathname})
+  const active = TOOLS.findIndex(([to]) => path === to || path.startsWith(`${to}/`))
+  const measure = useRef<HTMLDivElement>(null)
+  const [folded, setFolded] = useState<number[]>([])
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    const row = measure.current
+    const nav = row?.closest('nav')
+    if (!row || !nav) return
+    const fit = () => {
+      const tabs = [...row.children] as HTMLElement[]
+      const more = tabs.pop()!
+      const gap = 4 // .navbar .tools
+      const style = getComputedStyle(nav)
+      const inner = nav.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      const side = Math.max(...[...nav.children].filter((el) => el.matches('.brand, .nav-right')).map(contentWidth), 0)
+      const room = inner - 2 * (side + 8) // 8 px clear of each side
+      const next = fitTools(tabs.map((el) => el.offsetWidth + gap), room, more.offsetWidth, active).folded
+      setFolded((was) => (was.join() === next.join() ? was : next))
+    }
+    fit()
+    const watch = new ResizeObserver(fit)
+    for (const el of [nav, row, ...nav.querySelectorAll(':scope > .brand > *, :scope > .nav-right')]) watch.observe(el)
+    return () => watch.disconnect()
+  }, [active])
+  const search = (published ? {perspective: 'published'} : {}) as never
+  return (
+    <div className="tools">
+      {TOOLS.map(([to, label], i) =>
+        folded.includes(i) ? null : (
+          <Link key={to} to={to} search={search} className="tool" activeProps={{className: 'tool tab', 'aria-current': 'page'}}>
+            {t(label)}
+          </Link>
+        ),
+      )}
+      {folded.length > 0 && (
+        <div className="menu-wrap tools-more" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
+          <button type="button" className="icon-btn" aria-label={t('More')} data-tip={t('More')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            <Ellipsis />
+          </button>
+          {open && (
+            <MenuPopover className="popover menu tools-menu" onClose={() => setOpen(false)}>
+              {folded.map((i) => (
+                <Link key={TOOLS[i][0]} to={TOOLS[i][0]} search={search} role="menuitem" className="menu-item" onClick={() => setOpen(false)}>
+                  {t(TOOLS[i][1])}
+                </Link>
+              ))}
+            </MenuPopover>
+          )}
+        </div>
+      )}
+      {/* Every tab and the More button at their own widths, unseen, for the measuring above. */}
+      <div ref={measure} className="tools-measure" aria-hidden="true">
+        {TOOLS.map(([to, label]) => (
+          <span key={to} className="tool">
+            {t(label)}
+          </span>
+        ))}
+        <span className="icon-btn">
+          <Ellipsis />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** How wide a navbar side's buttons are, not the grid column it stretches to. */
+function contentWidth(el: Element) {
+  const shown = [...el.children].filter((c) => c.getClientRects().length > 0)
+  if (!shown.length) return 0
+  return shown[shown.length - 1].getBoundingClientRect().right - shown[0].getBoundingClientRect().left
 }
 
 /**
@@ -90,7 +169,7 @@ function NavDrawer() {
           <DialogBox className="nav-drawer" aria-modal="true" aria-label={t('Menu')} onClose={close}>
             <header>
               {signedIn ? <ActorAvatar actor={me!.name ?? me!.email!} /> : <span className="logo">B</span>}
-              <span className="drawer-who">{signedIn ? (me!.name ?? me!.email) : 'Barkpark Studio'}</span>
+              <span className="drawer-who">{signedIn ? (me!.name ?? me!.email) : brand.name}</span>
               <button type="button" className="icon-btn" aria-label={t('Close menu')} onClick={close}>
                 <Close />
               </button>
@@ -209,6 +288,7 @@ function Help({inDrawer = false}: {inDrawer?: boolean}) {
   const [diagnostics, setDiagnostics] = useState(false)
   const [version, setVersion] = useState(false)
   const [whatsNew, setWhatsNew] = useState(false)
+  const [shortcuts, setShortcuts] = useState(false)
   const [reloading, setReloading] = useState(false)
   const reload = async () => {
     setReloading(true)
@@ -255,11 +335,14 @@ function Help({inDrawer = false}: {inDrawer?: boolean}) {
               <BugIcon /> {t('Diagnostics')}
             </span>
           </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={() => (setOpen(false), setShortcuts(true))}>
+            {t('Keyboard shortcuts')}
+          </button>
           <hr />
           {/* Up to date, it opens the version dialog, as Sanity's; with a newer build, it reloads to it. */}
           <button type="button" role="menuitem" className="menu-item studio-version" disabled={reloading} data-update={next ? '' : undefined} onClick={() => (next ? void reload() : (setOpen(false), setVersion(true)))}>
             <span className="version-text">
-              <span>Barkpark Studio</span>
+              <span>{brand.name}</span>
               <span className="muted">
                 {reloading
                   ? t('Saving, then reloading…')
@@ -292,6 +375,7 @@ function Help({inDrawer = false}: {inDrawer?: boolean}) {
       )}
       {version && <VersionDialog onClose={() => setVersion(false)} />}
       {whatsNew && <WhatsNewDialog onClose={() => setWhatsNew(false)} />}
+      {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
     </div>
   )
 }
@@ -340,6 +424,45 @@ function WhatsNewDialog({onClose}: {onClose: () => void}) {
   )
 }
 
+/** Help > Keyboard shortcuts: the studio's shortcuts (lib/shortcuts.ts), in this platform's key caps. */
+function ShortcutsDialog({onClose}: {onClose: () => void}) {
+  useHtmlMark('diagnostics-open') // toasts above it (styles.css)
+  const t = useT()
+  const platform = navigator.platform // opened by a click: always in the browser
+  return createPortal(
+    <div className="dialog-backdrop diagnostics-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <DialogBox className="dialog shortcuts-dialog" aria-modal="true" aria-label={t('Keyboard shortcuts')} onClose={onClose}>
+        <header>
+          <h2>{t('Keyboard shortcuts')}</h2>
+          <button type="button" className="icon-btn" aria-label={t('Close')} onClick={onClose}>
+            <Close />
+          </button>
+        </header>
+        <div className="dialog-body">
+          {SHORTCUTS.map((g) => (
+            <section key={g.title} className="shortcuts-group">
+              <h3>{t(g.title)}</h3>
+              <dl className="shortcuts">
+                {g.shortcuts.map((s) => (
+                  <div key={`${s.keys} ${s.label}`}>
+                    <dt>{t(s.label)}</dt>
+                    <dd>
+                      {shortcutCaps(s.keys, platform).map((k) => (
+                        <kbd key={k}>{k}</kbd>
+                      ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
+      </DialogBox>
+    </div>,
+    document.body,
+  )
+}
+
 /** Sanity's studio version dialog: which build this tab runs, that it is current, its commit. */
 function VersionDialog({onClose}: {onClose: () => void}) {
   useHtmlMark('diagnostics-open') // toasts above it (styles.css)
@@ -353,7 +476,7 @@ function VersionDialog({onClose}: {onClose: () => void}) {
         <div className="dialog-body version-body">
           <span className="logo version-logo" aria-hidden="true">{brand.initials}</span>
           <p className="version-name">
-            <strong>Barkpark Studio</strong>
+            <strong>{brand.name}</strong>
             {/^[0-9a-f]{7,}$/.test(commit) ? (
               <a className="version-badge" href={`https://github.com/FRIKKern/barkpark-studio/commit/${commit}`} target="_blank" rel="noreferrer" aria-label={t('Open commit {commit} on GitHub', {commit})}>
                 {commit}
@@ -413,11 +536,11 @@ function Editor() {
                 <span className="user-who">
                   <span className="user-name">{me!.name ?? me!.email}</span>
                   {me!.name && <span className="user-email">{me!.email}</span>}
-                  {me!.role && <span className="user-role">{me!.role[0]!.toUpperCase() + me!.role.slice(1)}</span>}
+                  {me!.role && <span className="user-role">{roleTitle(me!.role, t)}</span>}
                 </span>
               </div>
             ) : (
-              <div className="user-head">Barkpark Studio</div>
+              <div className="user-head">{brand.name}</div>
             )}
             <hr />
             {APPEARANCES.map(([a, label, Icon]) => (

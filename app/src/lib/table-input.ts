@@ -65,8 +65,8 @@ export function tablePreview(value: unknown): {rows: number; columns: number; te
   return {rows: g.rows.length, columns: g.columns, text: first.length > 80 ? `${first.slice(0, 79)}…` : first}
 }
 
-/** A table's text, a line per row, cells tab-separated: what a copy puts on the clipboard. */
-export const tableText = (value: unknown): string => tableGrid(value).rows.map((r) => r.cells.join('\t')).join('\n')
+/** A table's text, a line per row, cells tab-separated: what a copy puts on the clipboard. A tab or line break inside a cell becomes a space, so the cell stays one cell. */
+export const tableText = (value: unknown): string => tableGrid(value).rows.map((r) => r.cells.map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t')).join('\n')
 
 // --- What an edit writes -----------------------------------------------------------------
 

@@ -38,11 +38,18 @@ export default {
   '{online} of {total} online': '{online} av {total} pålogget',
   '{total} members': '{total} medlemmer',
   "This studio's token may not list the workspace's members.": 'Dette studioets token har ikke lov til å liste arbeidsområdets medlemmer.',
-  'Online': 'Pålogget',
+  // A member's dot: signed in. Diagnostics' browser row says the network is up (Tilkoblet, nb/structure).
+  'member\u0004Online': 'Pålogget',
   'you': 'deg',
   'and {count} more': 'og {count} til',
   'Studio': 'Studio',
   'Workspace': 'Arbeidsområde',
   'Project': 'Prosjekt',
   'Dataset': 'Datasett',
+  // The Stats tool (plugins/stats.tsx); Type, Published, Drafts, Loading…, Retry and Error: come from the other modules.
+  'Stats': 'Statistikk',
+  'Could not count the documents': 'Kunne ikke telle dokumentene',
+  // The demo text input's character count (studio.config.tsx CountedInput).
+  '1 character': '1 tegn',
+  '{n} characters': '{n} tegn',
 }

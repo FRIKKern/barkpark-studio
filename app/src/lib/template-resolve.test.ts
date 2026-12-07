@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {resolveTemplate} from './template-resolve.ts'
+import {languageChoices, plain, resolveTemplate, templateValue} from './template-resolve.ts'
+import {translationsOf} from './translation-group.ts'
 import type {Template} from './plugins.ts'
 
 // task-464876895f8ab042: a new document's URL (and an intent link) names its template and
@@ -37,4 +38,38 @@ test('parameters: only declared names, only strings; a missing one or a throwing
 
 test('no system field from a template or its parameters', () => {
   for (const c of [resolve('post', 'post-by-alan'), resolve('post', 'post-by-author', {authorId: 'a'}), resolve('post', 'post')]) assert.ok(c && !Object.keys(c.value).some((k) => k.startsWith('_')), JSON.stringify(c))
+})
+
+test("the + menu's config templates drop system fields too, as a template= link does", () => {
+  assert.deepEqual(plain({_id: 'x', _type: 'author', _rev: 'r', a: 1}), {a: 1})
+  assert.deepEqual(plain(undefined), {})
+})
+
+test("a parameterised template whose value throws gives templateChoice undefined (a child list's +)", () => {
+  assert.equal(templateValue(templates[2]!, {n: '1'}), undefined)
+  assert.deepEqual(templateValue(templates[1]!, {authorId: 'a'}), {author: 'a'})
+})
+
+test('a template without parameters may give its value as a function, run when picked; one that throws gives none', () => {
+  const fn: Template[] = [
+    {id: 't', title: 'T', schemaType: 'post', value: () => ({a: 1, _id: 'x'})},
+    {id: 'bad', title: 'Bad', schemaType: 'post', value: () => { throw new Error('bad') }},
+  ]
+  assert.deepEqual(resolveTemplate(fn, () => undefined, 'post', 't')?.value, {a: 1})
+  assert.equal(resolveTemplate(fn, () => undefined, 'post', 'bad'), undefined)
+  assert.deepEqual(templateValue(fn[0]!, {}), {a: 1})
+})
+
+// B15: Create new document offers each language of a translated type, as the
+// document-internationalization plugin's templates do; picking one starts with that language.
+test('a translated type gives one choice per language, its language set; an untranslated type none', () => {
+  const translations = translationsOf({translations: {languages: [{id: 'en', title: 'English'}, 'nb']}})
+  assert.deepEqual(languageChoices('post', {title: 'Post', initialValues: {stage: 'draft', _id: 'x'}, translations}), [
+    {id: 'post-en', title: 'Post (English)', type: 'post', value: {stage: 'draft', language: 'en'}},
+    {id: 'post-nb', title: 'Post (nb)', type: 'post', value: {stage: 'draft', language: 'nb'}},
+  ])
+  const locale = translationsOf({translations: {languages: ['de'], languageField: 'locale'}})
+  assert.deepEqual(languageChoices('page', {translations: locale}), [{id: 'page-de', title: 'page (de)', type: 'page', value: {locale: 'de'}}])
+  assert.deepEqual(languageChoices('post', {title: 'Post', initialValues: {stage: 'draft'}}), [])
+  assert.deepEqual(languageChoices('post', undefined), [])
 })

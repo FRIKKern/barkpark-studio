@@ -1,5 +1,5 @@
 import {expect, test} from '../rig/test'
-import {installProbes, timeToReady} from '../rig/feel'
+import {installProbes, median, timeToReady} from '../rig/feel'
 import {target, closeAndSettle} from '../rig/targets'
 import {referenceHold} from '../rig/reference'
 
@@ -51,13 +51,23 @@ test('J08: replace the author by search, open it in the next pane; then the same
   await expect.poll(documentPath, PAGE_POLL).toBe(t.docPath('post', ID))
   await referenceHold(page, t.refLink(pane, 'author'))
 
-  const opened = await timeToReady(page, t.refLink(pane, 'author'), `() => location.pathname.includes('author-grace')`, null)
-  await expect(t.field(page, 'name')).toHaveValue('Grace Hopper')
+  // F2: the median of three opens of the picked ref (one open on a shared runner is a
+  // noisy sample: 116 to 220 ms seen on CI where it usually runs under 100). Each open
+  // is in the run's feel log; any one that shifts layout fails.
+  const opens = []
+  for (let i = 0; i < (t.name === 'studio' ? 3 : 1); i++) {
+    if (i) {
+      await t.closeButton(t.pane(page, 3)).click()
+      await expect(page.locator('[data-pane-index]')).toHaveCount(3)
+    }
+    opens.push(await timeToReady(page, t.refLink(pane, 'author'), `() => location.pathname.includes('author-grace')`, null))
+    await expect(t.field(page, 'name')).toHaveValue('Grace Hopper')
+  }
   await expect.poll(documentPath, PAGE_POLL).toBe(`${t.docPath('post', ID)};author-grace`)
   await referenceHold(page, t.field(page, 'name'), 'Grace Hopper')
   if (t.name === 'studio') {
-    expect(opened.ms, 'F2 open picked ref').toBeLessThan(100)
-    expect(opened.cls, 'F2 no late layout shift').toBe(0)
+    expect(median(opens.map((o) => o.ms)), 'F2 open picked ref (median of three)').toBeLessThan(100)
+    expect(Math.max(...opens.map((o) => o.cls)), `F2 no late layout shift: ${opens.map((o) => o.shifted).filter(Boolean).join(' | ')}`).toBe(0)
   }
 
   // F5, same pane, keyboard only: close the author pane, then replace again and open.

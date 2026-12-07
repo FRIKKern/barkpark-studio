@@ -6,12 +6,13 @@ import {CodeChanges} from './CodeChanges'
 import {codeOptions, isCodeField} from '../lib/code-input'
 import {TableChanges} from './TableChanges'
 import {isTableField} from '../lib/table-input'
-import {asText, authorsByField, changedFields, sinceLastPublish, textDiff, type FieldChange} from '../lib/changes'
+import {asText, authorsByField, changedFields, revertSubField, sinceLastPublish, textDiff, type FieldChange} from '../lib/changes'
 import {revisionQuery, useTimeline, type HistoryEntry, type Revision} from '../lib/history'
-import {flatEntries, rangeOptions, reviewRange, timeline} from '../lib/timeline'
+import {flatEntries, rangeOptions, revertOffer, reviewRange, timeline} from '../lib/timeline'
+import {useCanWrite} from '../lib/session'
 import {docDiff, type AttrChange, type DocBlock, type DocInline, type Piece} from '../lib/doc-diff'
 import {anyDocQuery, docQuery, previewTitle, refId, refTypesOf, schemaOf, schemasQuery, type Doc, type Field, type Schema} from '../lib/data'
-import {arrayDiff} from '../lib/array-diff'
+import {arrayDiff, revertItem} from '../lib/array-diff'
 import {isPortableText} from '../lib/pt-diff'
 import {PtChanges} from './PtChanges'
 import {useItemPreview} from './ObjectArrayInput'
@@ -23,7 +24,7 @@ import {assetUrl, imageRef, type ImageValue} from '../lib/image'
 import {sizeLabel} from '../lib/image-meta'
 import {useFileInfo} from './FileInput'
 import {useLocale, useT, type T} from '../lib/i18n'
-import {formatDate, parseDate} from '../lib/date-format'
+import {reviewText} from '../lib/review-value'
 
 // Sanity's "Review changes" (J15): every field the draft changed since it was last
 // published, with who changed it, the change itself (text as a word diff), a
@@ -58,6 +59,10 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
   const toEntry = entries.find((e) => e.revision.id === picked.to) ?? null
   const custom = !!(picked.from || picked.to) && !!fromEntry
   const range = custom ? reviewRange(revisions, fromEntry!, toEntry) : undefined
+  // Revert writes into today's draft: offered only when To is now, and locked for a Viewer (J49).
+  const {canWrite, editReason} = useCanWrite()
+  const offer = revertOffer({to: toEntry?.revision.id, newest: entries[0]?.revision.id, canWrite})
+  const locked = offer === 'locked' ? editReason : undefined
   // Nothing unpublished (just published): Sanity shows what the last publish changed,
   // from the publish before it to that one, not an empty panel.
   const publishes = revisions.filter((r) => r.action === 'publish')
@@ -110,17 +115,20 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
                   <span className="review-field">{c.field.title ?? c.field.name}</span>
                 </div>
                 <div className="review-body">
-                  <ChangeView change={c} author={c.authors[0]} />
-                  <Revert label={t('Revert changes to {field}', {field: c.field.title ?? c.field.name})} onConfirm={() => onRevert([c])}>
-                    <Undo />
-                  </Revert>
+                  {/* Each array item, or sub-field of an object or image, reverts on its own; the field keeps its own revert. */}
+                  <ChangeView change={c} author={c.authors[0]} revert={offer === 'hidden' ? undefined : {locked, onRevert: (key) => onRevert([{...c, before: revertPart(c, key)}])}} />
+                  {offer !== 'hidden' && (
+                    <Revert label={t('Revert changes to {field}', {field: c.field.title ?? c.field.name})} locked={locked} onConfirm={() => onRevert([c])}>
+                      <Undo />
+                    </Revert>
+                  )}
                 </div>
               </li>
             ))}
           </ul>
           {/* Sanity offers Revert all only when there is more than one change. */}
-          {changes.length > 1 && (
-            <Revert label={t('Revert all')} className="revert-all" count={changes.length} onConfirm={() => onRevert(changes)}>
+          {changes.length > 1 && offer !== 'hidden' && (
+            <Revert label={t('Revert all')} className="revert-all" count={changes.length} locked={locked} onConfirm={() => onRevert(changes)}>
               <Undo /> {t('Revert all')}
             </Revert>
           )}
@@ -130,11 +138,15 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
   )
 }
 
+/** The field's value with one part's change undone: an array item (by its key) or a sub-field (by its name). */
+const revertPart = (c: FieldChange, key: string) =>
+  Array.isArray(c.before) || Array.isArray(c.after) ? revertItem((c.before ?? []) as unknown[], (c.after ?? []) as unknown[], key) : revertSubField(c.before, c.after, key)
+
 /** An image value's asset id, if `v` is one. */
 const imageRefOf = (v: unknown) => imageRef(v)
 
 /** One side of an image change: the picture, then its file name and size (Sanity's MetaInfo, "640 × 400"). */
-function ImageSide({asset, alt}: {asset: string; alt: string}) {
+export function ImageSide({asset, alt}: {asset: string; alt: string}) {
   const {data: info} = useFileInfo(asset)
   const size = sizeLabel(info)
   return (
@@ -151,7 +163,7 @@ function ImageSide({asset, alt}: {asset: string; alt: string}) {
 }
 
 /** One field's change; text is tinted with its author's colour, as Sanity's. */
-function ChangeView({change, author}: {change: FieldChange; author?: string}) {
+function ChangeView({change, author, revert}: {change: FieldChange; author?: string; revert?: SubRevert}) {
   const t = useT()
   const by = (what: string) => (author ? t(`${what} by {author}`, {author}) : t(what))
   // A code object: its code line by line.
@@ -178,7 +190,7 @@ function ChangeView({change, author}: {change: FieldChange; author?: string}) {
             {thumb(change.after, 'After')}
           </p>
         )}
-        <Attrs attrs={subs} fields={change.field.fields} by={by} />
+        <Attrs attrs={subs} fields={change.field.fields} by={by} revert={revert} />
       </div>
     )
   }
@@ -196,18 +208,25 @@ function ChangeView({change, author}: {change: FieldChange; author?: string}) {
       </p>
     )
   // Portable Text: each changed block's words, a table cell by cell (lib/pt-diff.ts).
-  if (isPortableText(change.before) || isPortableText(change.after)) return <PtChanges before={change.before} after={change.after} author={author} />
-  // An array: each item added, removed or moved, as Sanity's array diff.
+  if (isPortableText(change.before) || isPortableText(change.after)) return <PtChanges before={change.before} after={change.after} author={author} field={change.field} />
+  // An array: each item added, removed, moved or changed, as Sanity's array diff.
   if (Array.isArray(change.before) || Array.isArray(change.after)) {
     const items = arrayDiff((change.before ?? []) as unknown[], (change.after ?? []) as unknown[]).filter((x) => x.kind !== 'kept')
     return (
       <ul className="review-diff review-array" style={userColorVars(author ?? 'unknown')}>
-        {items.map(({item, kind}, i) => {
+        {items.map(({item, key, kind, changed}, i) => {
           const label = <ItemLabel item={item} field={change.field} />
           return (
             <li key={i} data-kind={kind}>
               {kind === 'added' ? <ins title={by('Added')}>{label}</ins> : kind === 'removed' ? <del title={by('Removed')}>{label}</del> : <span>{label}</span>}
               {kind === 'moved' && <span className="review-moved">{t('Moved')}</span>}
+              {changed && <span className="review-moved">{t('Changed')}</span>}
+              {/* Sanity's per-item revert: only this item's change is undone. */}
+              {revert && (
+                <Revert label={`${change.field.title ?? change.field.name}: ${t('Revert change')}`} locked={revert.locked} onConfirm={() => revert.onRevert(key)}>
+                  <Undo />
+                </Revert>
+              )}
             </li>
           )
         })}
@@ -234,7 +253,7 @@ function ChangeView({change, author}: {change: FieldChange; author?: string}) {
       .map((name): AttrChange => ({name, before: then[name], after: nowObj[name]}))
     return (
       <div className="review-diff" style={userColorVars(author ?? 'unknown')}>
-        <Attrs attrs={subs} fields={change.field.fields} by={by} />
+        <Attrs attrs={subs} fields={change.field.fields} by={by} revert={revert} />
       </div>
     )
   }
@@ -265,8 +284,6 @@ const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 
 /** How a from → to field shows one side of its change (undefined: not such a field, or no value). */
 function valueLabel(field: Field, v: unknown, t: T): ReactNode | undefined {
-  if (v === undefined || v === null || v === '') return undefined
-  const options = (field.options ?? {}) as {list?: unknown[]; dateFormat?: string; timeFormat?: string; layout?: string}
   if (field.type === 'boolean' && typeof v === 'boolean')
     // Sanity's: the switch as it was and as it is.
     return (
@@ -275,21 +292,7 @@ function valueLabel(field: Field, v: unknown, t: T): ReactNode | undefined {
         <span />
       </span>
     )
-  if (field.type === 'number' && typeof v === 'number') return String(v)
-  // As the date input shows it: options.dateFormat (YYYY-MM-DD) and timeFormat (HH:mm), local time.
-  if (field.type === 'datetime' && typeof v === 'string' && !Number.isNaN(Date.parse(v))) return formatDate(new Date(v), `${options.dateFormat ?? 'YYYY-MM-DD'} ${options.timeFormat ?? 'HH:mm'}`)
-  if (field.type === 'date' && typeof v === 'string') {
-    const d = parseDate(v, 'YYYY-MM-DD')
-    return d ? formatDate(d, options.dateFormat ?? 'YYYY-MM-DD') : v
-  }
-  // A picked option shows its title (Sanity's StringFieldDiff over options.list).
-  const list = Array.isArray(field.options) ? field.options : options.list
-  if (Array.isArray(list) && (typeof v === 'string' || typeof v === 'number')) {
-    const hit = list.find((o) => (o && typeof o === 'object' ? (o as {value?: unknown}).value === v : o === v))
-    if (hit === undefined) return String(v)
-    return hit && typeof hit === 'object' ? String((hit as {title?: string; label?: string}).title ?? (hit as {label?: string}).label ?? v) : String(v)
-  }
-  return undefined
+  return reviewText(field, v)
 }
 
 /** A referenced document by its preview title. */
@@ -443,8 +446,11 @@ function DocTitle({id}: {id: string}) {
   return <>{doc ? previewTitle(doc, schemaOf(schemas, doc._type), t) : id}</>
 }
 
-/** A block's or an image's other properties that changed: name, then before → after. */
-function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[]; by: (what: string) => string}) {
+/** Reverting one row of Attrs: sets that sub-field back to before (Sanity's per nested field "Revert change"). */
+type SubRevert = {locked?: string; onRevert: (key: string) => void}
+
+/** A block's or an image's other properties that changed: name, then before → after, each with its own revert when `revert` is given. */
+export function Attrs({attrs, fields, by, revert}: {attrs: AttrChange[]; fields?: Field[]; by: (what: string) => string; revert?: SubRevert}) {
   const t = useT()
   const NAMES: Record<string, string> = {tone: t('Tone'), level: t('Level'), alt: t('Alternative text'), caption: t('Caption'), hotspot: t('Hotspot'), crop: t('Crop')}
   const show = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? null : String(v))
@@ -454,7 +460,8 @@ function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[]; by: 
         const label = fields?.find((f) => f.name === name)?.title ?? NAMES[name] ?? name
         const [b, a] = [show(before), show(after)]
         return (
-          <p key={name} className="review-attr">
+          // A div, not a p: the revert's confirm is a div.
+          <div key={name} className="review-attr">
             <span className="review-attr-name">{label}</span>
             {b === null || a === null ? (
               <span className="muted">{t('Changed')}</span>
@@ -465,7 +472,12 @@ function Attrs({attrs, fields, by}: {attrs: AttrChange[]; fields?: Field[]; by: 
                 <ins title={by('Added')}>{a}</ins>
               </>
             )}
-          </p>
+            {revert && (
+              <Revert label={`${label}: ${t('Revert change')}`} locked={revert.locked} onConfirm={() => revert.onRevert(name)}>
+                <Undo />
+              </Revert>
+            )}
+          </div>
         )
       })}
     </>
@@ -509,16 +521,17 @@ function RangePicker({label, text, options, selected, more, onPick}: {label: str
 }
 
 /** A revert button that asks first, with Sanity's words. */
-function Revert({label, className = 'revert-one', count, onConfirm, children}: {label: string; className?: string; count?: number; onConfirm: () => void; children: React.ReactNode}) {
+function Revert({label, className = 'revert-one', count, locked, onConfirm, children}: {label: string; className?: string; count?: number; locked?: string; onConfirm: () => void; children: React.ReactNode}) {
   const t = useT()
   // Sanity's per-field revert is an icon with a "Revert change" tooltip; Revert all keeps its words
   // and asks about all `count` changes.
-  const title = className === 'revert-one' ? t('Revert change') : undefined
+  // Locked (a Viewer): disabled, its title the role's reason.
+  const title = locked ?? (className === 'revert-one' ? t('Revert change') : undefined)
   const question = count ? t('Are you sure you want to revert all {count} changes?', {count}) : t('Are you sure you want to revert the change?')
   const [asking, setAsking] = useState(false)
   return (
     <span className="menu-wrap">
-      <button type="button" className={className} aria-label={label} title={title} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
+      <button type="button" className={className} aria-label={label} title={title} disabled={!!locked} aria-expanded={asking} onClick={() => setAsking((a) => !a)}>
         {children}
       </button>
       {asking && (

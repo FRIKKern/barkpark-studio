@@ -95,12 +95,18 @@ export const Route = createFileRoute('/api/stream')({
         return new Response(stream, {headers: {'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive'}})
       },
       POST: async ({request}) => {
-        const body = (await request.json().catch(() => ({}))) as {stream?: string; ids?: string[]; types?: string[]; since?: number | string | null}
+        const body = (await request.json().catch(() => ({}))) as {stream?: string; ids?: unknown; types?: unknown; since?: number | string | null}
         const s = body.stream ? open.get(body.stream) : undefined
         // Only the stream's own editor moves it (its id is random, and the token must match).
         if (!s || s.token !== requestToken()) return new Response('no such stream', {status: 404})
+        // subscribe() maps every id through publishedId, so a string or a number in here was a 500.
+        const strings = (v: unknown): string[] | undefined =>
+          v == null ? [] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined
+        const ids = strings(body.ids)
+        const types = strings(body.types)
+        if (!ids || !types) return new Response('ids and types must be lists', {status: 400})
         const since = Number(body.since ?? NaN)
-        s.listen(body.ids ?? [], body.types ?? [], Number.isFinite(since) ? since : undefined)
+        s.listen(ids, types, Number.isFinite(since) ? since : undefined)
         return new Response(null, {status: 204})
       },
     },

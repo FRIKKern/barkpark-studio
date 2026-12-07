@@ -52,6 +52,8 @@ export type ComlinkOptions = {
   /** The field the document panel has focus in. */
   focus: {id: string; path: string} | null
   onConnected: () => void
+  /** A click on an outlined value, or a change made on the page, opened a pane. */
+  onFocus?: () => void
   /** The site is at this path (on its own origin). */
   onPage: (path: string) => void
   onDocuments: (docs: PageDoc[]) => void
@@ -169,6 +171,7 @@ export function usePresentationComlink(o: ComlinkOptions) {
           if (stopped) return
           const pane = focusPane({id: hit.id, type, path: hit.path && fieldPath(hit.path, doc)})
           void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane})})
+          opts.current.onFocus?.()
         })()
       })
       visual.on('visual-editing/navigate', (data) => {
@@ -204,7 +207,7 @@ export function usePresentationComlink(o: ComlinkOptions) {
         panelDoc: () => opts.current.panelDoc,
         tally: tallyOf(origin),
         putBack: () => opts.current.onReload(),
-        open: (pane) => void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane})}),
+        open: (pane) => (void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane})}), opts.current.onFocus?.()),
       })
       const syncOverlay = () => {
         const want = opts.current.overlays && opts.current.perspective === 'drafts'

@@ -25,6 +25,17 @@ test('custom rules: at once, as a Promise, a throw, and the parent', async () =>
   assert.deepEqual((await later)!.map((p) => [p.path, p.level, p.message]), [['featuredNote', 'error', 'Later'], ['featuredNote', 'error', 'rejected']])
 })
 
+// A rule on an array item gets the list holding the item as its parent, as Sanity's does.
+test('custom rules: an item path has its list as the parent', () => {
+  const links = [{_key: 'a', url: 'x'}, {_key: 'b', url: 'y'}]
+  const withLinks = {_id: 'p', _type: 'post', links} as never
+  let parent: unknown
+  let value: unknown
+  runCustomRules([{path: 'links[_key=="a"]', validate: (v, ctx) => ((value = v), (parent = ctx.parent), true)}], withLinks, title)
+  assert.equal(parent, links)
+  assert.equal(value, links[0])
+})
+
 // A Promise that never settles fails after the timeout, so Publish never waits on it forever;
 // and only the latest run's answer counts.
 test('custom rules: a stuck Promise times out; a stale run is dropped', async () => {
@@ -69,4 +80,17 @@ test('custom rules: the last async answers stay until the next run answers', () 
   assert.deepEqual(visibleProblems(startRun(answered, 'a', 'k2', [], false), 'a'), [])
   assert.deepEqual(visibleProblems(startRun(answered, 'b', 'k3', [], true), 'b'), [])
   assert.deepEqual(visibleProblems(answered, 'b'), [])
+})
+
+// As Sanity's Rule.custom, a rule may answer {message, path} (path added to the rule's own, so a
+// document rule marks one field) or a list of messages; each one is a problem, none is dropped.
+test('custom rules: {message, path} and a list of answers are each a problem', async () => {
+  const rules: CustomRule[] = [
+    {validate: () => ({message: 'Need a title', path: ['title']})},
+    {path: 'x', validate: () => ['a', {message: 'b'}]},
+    {path: 'seo', validate: async () => [{message: 'Too long', path: ['metaTitle']}]},
+  ]
+  const {now, later} = runCustomRules(rules, doc, title)
+  assert.deepEqual(now.map((p) => [p.path, p.message]), [['title', 'Need a title'], ['x', 'a'], ['x', 'b']])
+  assert.deepEqual((await later)!.map((p) => [p.path, p.message]), [['seo.metaTitle', 'Too long']])
 })

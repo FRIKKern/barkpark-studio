@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {backoff, idempotent, isTransient, waitOut429, withRetry} from './retry.mjs'
+import {draftOnlyWrite} from './seed-map.mjs'
 
 const res = (status, body = '') => new Response(body, {status})
 // A fake clock: sleeping moves it on, so the budget is real but the test takes no time.
@@ -23,6 +24,10 @@ test('idempotent: replace, delete, publish and set/unset patches; not create, in
   assert.ok(!idempotent([{create: {_id: 'a'}}]))
   assert.ok(!idempotent([{patch: {id: 'a', inc: {n: 1}}}]))
   assert.ok(!idempotent([{patch: {id: 'a', insert: {after: 'x[-1]', items: [1]}}}]))
+})
+
+test("idempotent: the e2e rig's draftOnly write may be sent again after a closed socket", () => {
+  assert.ok(idempotent(draftOnlyWrite('a', 'post', {title: 'Draft only'})))
 })
 
 test('retries a transient failure with backoff and logs each retry, then returns the answer', async () => {

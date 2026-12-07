@@ -6,15 +6,18 @@ import {resumeMark} from '../server/listen'
 import {fieldIcons, readDesk, readRest, readSchemas, schemaIcon, STUDIO_TYPES} from '../server/schemas'
 import type {Condition} from './conditions'
 import {crossRulesOf, type CrossRule} from './cross-rules'
+import {fixedList, offers} from './fixed-documents'
 import {paneRetry} from './connection'
 import {collate, translate, type T} from './i18n'
 import {deskFilterParams, normalizeDesk, orGroupRefused, type DeskFilter, type DeskNode} from './desk'
-import {listSearch} from './list-search'
+import {listSearch, listSearchPath} from './list-search'
 import type {Sort} from './list-prefs'
 import {pathsOf, type PreviewMediaSpec, type PreviewText} from './preview'
+import {previewTitle} from './doc-preview'
 import {readDocOf} from './refs'
 import {METADATA_TYPE, translatedFields, type TranslationConfig} from './translation-group'
 import {excluded, memberPreviewRefs, parseTextQuery, refBoost, textScore, tieLength} from './text-search'
+import {compareBy, parseOrder, valueCompare} from './search-order'
 import {groqKeepPath, isGroqFilter, referencingPath, refFilterParams, type RefFilter} from './ref-filter'
 import {draftsPaths, parseIncoming, relatedPath, shadowable, unshadowed, type IncomingDecl, type Related} from './incoming-refs'
 
@@ -76,8 +79,8 @@ export type Field = {
   /** Barkpark's (and Sanity's) `hidden: true`: never in the form, its value kept (a manual order's orderRank). */
   hidden?: boolean
   readOnly?: boolean | Condition
-  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}}]. */
-  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}}[]
+  /** Sanity's fieldsets on an object: [{name, title, options: {collapsible, collapsed, columns}, readOnly, hidden}]. readOnly locks every field in it; hidden: true draws none of it. */
+  fieldsets?: {name: string; title?: string; options?: {collapsible?: boolean; collapsed?: boolean; columns?: number}; readOnly?: boolean | Condition; hidden?: boolean}[]
   /** The fieldset (of its object) this field shows in. */
   fieldset?: string
   /** reference: Sanity's weak reference: a pick stores `{_ref, _weak: true}` (lib/refs.ts pickedRef). */
@@ -85,14 +88,15 @@ export type Field = {
   /** Sanity's deprecated: {reason}: a badge and the reason by the field; as a member or block type, disabled in insert menus (lib/deprecated.ts). */
   deprecated?: {reason: string}
 }
-export type Group = {name: string; title?: string; default?: boolean}
+/** Sanity's field group; `hidden: true`: no tab, its fields only under All fields. */
+export type Group = {name: string; title?: string; default?: boolean; hidden?: boolean}
 /** J55: a type's own sort, Sanity's `orderings` (Barkpark: the schema's `desk.orderings`). */
 export type Ordering = {name: string; title: string; by: {field: string; direction: 'asc' | 'desc'}[]}
 /** A row's preview: title and media name fields; the subtitle may be prepared (J56, lib/preview.ts). */
 export type ListPreview = {title?: string; subtitle?: PreviewText; media?: PreviewMediaSpec}
 /** One entry of a type's Expectation (Barkpark's `layout`): a bound field block, or the free region. */
 export type LayoutItem = {kind: 'field' | 'region' | string; name: string; max?: number; enforce?: boolean}
-export type Schema = {name: string; title: string; kind?: 'object'; icon?: string; iconSvg?: string; previewView?: {title?: string}; fields: Field[]; listPreview?: ListPreview; groups?: Group[]; fieldsets?: Field['fieldsets']; initialValues?: Record<string, unknown>; crossValidations?: CrossRule[]; orderings?: Ordering[]; singleton?: boolean; views?: DeskView[]; incoming?: IncomingDecl[]; preview?: string; layout?: LayoutItem[]; prefill?: Record<string, unknown>; translations?: TranslationConfig}
+export type Schema = {name: string; title: string; kind?: 'object'; icon?: string; iconSvg?: string; previewView?: {title?: string}; fields: Field[]; listPreview?: ListPreview; groups?: Group[]; fieldsets?: Field['fieldsets']; initialValues?: Record<string, unknown>; crossValidations?: CrossRule[]; orderings?: Ordering[]; singleton?: boolean; fixedDocuments?: string[]; views?: DeskView[]; incoming?: IncomingDecl[]; preview?: string; layout?: LayoutItem[]; prefill?: Record<string, unknown>; translations?: TranslationConfig}
 /**
  * B09: a related-documents view the schema declares (`desk.views`, Barkpark's LiveView
  * "view bar"): docs of `type` whose `by` field references the open doc.
@@ -123,7 +127,7 @@ const previewViewOf = (v: unknown): {previewView?: {title?: string}} =>
 const fetchSchemas = createServerFn({method: 'GET'}).handler(async () => {
   const schemas = await readSchemas()
   return schemas
-    .map(({name, title, icon, fields, listPreview, list_preview, groups, fieldsets, initialValues, initial_values, crossValidations, cross_validations, desk, singleton, layout, prefill, kind}) => ({
+    .map(({name, title, icon, fields, listPreview, list_preview, groups, fieldsets, initialValues, initial_values, crossValidations, cross_validations, desk, singleton, fixedDocuments, layout, prefill, kind}) => ({
       name, title,
       // Document translations (desk.translations): the languages, and the language field kept out of the form.
       ...translatedFields(fieldIcons(fields) as {name: string}[], desk),
@@ -136,6 +140,8 @@ const fetchSchemas = createServerFn({method: 'GET'}).handler(async () => {
       ...crossRulesOf(crossValidations ?? cross_validations),
       layout: Array.isArray(layout) ? layout : [], prefill: prefill ?? {},
       singleton: singleton === true,
+      // A fixed set of documents (lib/fixed-documents.ts): only when the type has a list.
+      ...(fixedList(fixedDocuments) ? {fixedDocuments: fixedList(fixedDocuments)} : {}),
       orderings: ((desk as {orderings?: RawOrdering[]} | undefined)?.orderings ?? []).filter((o) => o.field || o.by?.length).map(ordering),
       views: ((desk as {views?: Json[]} | undefined)?.views ?? []) as Json[],
       // Sanity's incoming references input: the lists the type's form shows (lib/incoming-refs.ts).
@@ -227,17 +233,31 @@ export const relatedQuery = (view: Related, id: string, published = false) =>
 
 /** List search over the whole type, not just the rows loaded (J41): Barkpark's full-text search. */
 const fetchListSearch = createServerFn({method: 'GET'})
-  .validator((d: {type: string; q: string}) => d)
+  .validator((d: {type: string; q: string; filter?: DeskFilter; published?: boolean}) => d)
   .handler(async ({data}) => {
-    const search = (q: string, limit: number) =>
-      bpJson<{documents: Doc[]; count: number}>(`/v1/data/search/${dataset()}?q=${encodeURIComponent(q)}&type=${encodeURIComponent(data.type)}&limit=${limit}&perspective=drafts`)
-    const documents = await listSearch(data.q, LIST_PAGE, search)
+    // The Published perspective searches published documents, as its list shows them.
+    const perspective = data.published ? 'published' : 'drafts'
+    const search = (q: string, limit: number, offset = 0) => bpJson<{documents: Doc[]; count: number}>(listSearchPath(dataset(), data.type, q, limit, perspective, offset))
+    // A filtered list keeps only the hits its filter holds: one read of those ids under the filter, as global search does.
+    const keep = async (docs: Doc[]) => {
+      const ids = [...new Set(docs.flatMap((d) => [d._id, d._publishedId]))]
+      if (!ids.length) return docs
+      const r = await bpJson<{result: {documents: Doc[]}}>(
+        `/v1/data/query/${dataset()}/${encodeURIComponent(data.type)}?perspective=${perspective}&limit=${ids.length}&filter[_id][in]=${ids.map(encodeURIComponent).join(',')}${filterParams(data.filter)}`,
+      )
+      const held = new Set(r.result.documents.map((d) => d._publishedId))
+      return docs.filter((d) => held.has(d._publishedId))
+    }
+    const documents = await listSearch(data.q, LIST_PAGE, search, data.filter && Object.keys(data.filter).length ? keep : undefined)
+    if (data.published) return documents.map((d) => ({...d, _hasPublished: true, _publishedAt: d._updatedAt})) as unknown as Json
     return (await withHasPublished(data.type, documents)) as unknown as Json
   })
 
 // A reference with several target types names them all; the doc is whichever has the id.
+// `fresh`: Barkpark's answer now, never the read the studio server shares for 0.5 s (bpFetch):
+// Publish selected's reads, which a publish must not trust from before an edit (task-bc49c598e05b1fbf).
 const fetchDoc = createServerFn({method: 'GET'})
-  .validator((d: {type: string | string[]; id: string}) => d)
+  .validator((d: {type: string | string[]; id: string; fresh?: boolean}) => d)
   .handler(async ({data}) =>
     // An id any of several types may hold (presence names a doc by id only): one read names
     // its type. Asking each type in turn was a read per type, 64 in a row for a 64-type model.
@@ -245,7 +265,7 @@ const fetchDoc = createServerFn({method: 'GET'})
       typeOf: async (id) => (await typesOf([id]))[id],
       read: async (type, id) => {
         const path = `/v1/data/doc/${dataset()}/${encodeURIComponent(type)}/${encodeURIComponent(id)}?perspective=drafts`
-        const res = await bpFetch(path)
+        const res = await bpFetch(path, {}, undefined, {fresh: data.fresh})
         if (res.status === 404) return null
         if (!res.ok) throw new Error(`Barkpark ${path} → ${res.status}`)
         const [doc] = await withHasPublished(type, [((await res.json()) as {result: Doc}).result])
@@ -270,19 +290,21 @@ export const publishedQuery = (type: string, id: string) =>
 
 /**
  * Mark which docs have a published version. A row read through the drafts
- * perspective that is not a draft is published; only drafts need asking, in one
- * query for the lot.
+ * perspective that is not a draft is published; only drafts need asking, in reads
+ * of at most PUBLISHED_PER ids each (no more than the read's limit, so a list of
+ * up to LIST_MAX drafts has every published version answered).
  */
+const PUBLISHED_PER = 50
 async function withHasPublished(type: string, docs: Doc[]): Promise<Doc[]> {
   const drafts = docs.filter((d) => d._draft).map((d) => d._publishedId)
-  let live = new Map<string, string>()
-  if (drafts.length) {
-    const ids = drafts.map(encodeURIComponent).join(',')
-    const r = await bpJson<{result: {documents: Doc[]}}>(
-      `/v1/data/query/${dataset()}/${encodeURIComponent(type)}?perspective=published&limit=200&filter[_id][in]=${ids}`,
+  const reads: Promise<{result: {documents: Doc[]}}>[] = []
+  for (let i = 0; i < drafts.length; i += PUBLISHED_PER)
+    reads.push(
+      bpJson<{result: {documents: Doc[]}}>(
+        `/v1/data/query/${dataset()}/${encodeURIComponent(type)}?perspective=published&limit=${PUBLISHED_PER}&filter[_id][in]=${drafts.slice(i, i + PUBLISHED_PER).map(encodeURIComponent).join(',')}`,
+      ),
     )
-    live = new Map(r.result.documents.map((d) => [d._id, d._updatedAt]))
-  }
+  const live = new Map((await Promise.all(reads)).flatMap((r) => r.result.documents.map((d) => [d._id, d._updatedAt] as const)))
   return docs.map((d) => ({...d, _hasPublished: !d._draft || live.has(d._publishedId), _publishedAt: d._draft ? live.get(d._publishedId) : d._updatedAt}))
 }
 
@@ -417,13 +439,15 @@ const fetchTextSearch = createServerFn({method: 'GET'})
     const extra = viaRefs.filter((d) => !kept.flat().includes(d._id))
     if (extra.length) kept.push(extra.flatMap((d) => [d._id, d._publishedId]))
     const keep = new Set(kept.flat())
-    const [key, dir] = data.order.split(':') as [string, string]
-    const lengths = new Map(hits.map((d) => [d._id, key === '_score' ? tieLength(d, q, schemaOf(d)) : 0]))
+    // A type's own ordering may hold several keys ('a:asc,b:desc', lib/search-order).
+    const keys = parseOrder(data.order)
+    const byOrder = compareBy(keys, cmp)
+    const lengths = new Map(hits.map((d) => [d._id, keys[0]?.field === '_score' ? tieLength(d, q, schemaOf(d)) : 0]))
     hits = hits
       .filter((d) => keep.has(d._id))
       // Equal scores: the shorter doc first (Sanity's BM25, lib/text-search), then the dataset's
       // order, oldest first.
-      .sort((a, b) => (dir === 'desc' ? -1 : 1) * cmp(a[key], b[key]) || lengths.get(a._id)! - lengths.get(b._id)! || cmp(a._createdAt, b._createdAt) || cmp(a._id, b._id))
+      .sort((a, b) => byOrder(a, b) || lengths.get(a._id)! - lengths.get(b._id)! || cmp(a._createdAt, b._createdAt) || cmp(a._id, b._id))
     return hits.slice(0, data.limit) as unknown as Json
   })
 /**
@@ -479,7 +503,7 @@ async function previewRefHits(raw: string, q: ReturnType<typeof parseTextQuery>,
   return {docs: hits.flat(), refIds}
 }
 const REF_IDS_MAX = 50
-const cmp = (a: unknown, b: unknown) => (typeof a === 'number' && typeof b === 'number' ? a - b : collate(String(a ?? ''), String(b ?? '')))
+const cmp = valueCompare(collate)
 
 export const textSearchQuery = (q: string, asked: {type: string; filter: RefFilter}[], order: string, limit: number) =>
   queryOptions({
@@ -617,15 +641,17 @@ export const publishedListQuery = (type: string, order: ListOrder = 'updated', l
     },
   })
 
-export const listSearchQuery = (type: string, q: string) =>
+export const listSearchQuery = (type: string, q: string, filter?: DeskFilter, published = false) =>
   queryOptions({
-    queryKey: ['list-search', type, q],
+    queryKey: [published ? 'list-search-published' : 'list-search', type, q, ...(filter ? [filter] : [])],
     staleTime: 10_000,
     queryFn: async ({client}) => {
-      const docs = (await fetchListSearch({data: {type, q}})) as unknown as Doc[]
+      const docs = (await fetchListSearch({data: {type, q, filter, published}})) as unknown as Doc[]
       // Results beyond the loaded list also hold complete documents. Opening
       // one should reuse it, without overwriting a newer local cached edit.
-      for (const d of docs) if (!client.getQueryData(['doc', d._publishedId])) client.setQueryData(['doc', d._publishedId], d)
+      // A published result is the published version, as the Published list holds it.
+      if (published) for (const d of docs) client.setQueryData(['doc-published', d._publishedId], d)
+      else for (const d of docs) if (!client.getQueryData(['doc', d._publishedId])) client.setQueryData(['doc', d._publishedId], d)
       return docs
     },
   })
@@ -640,13 +666,13 @@ let withUnsaved = (doc: Doc) => doc
 export const readServerDoc = async (type: string | string[], id: string) => (await fetchDoc({data: {type, id}})) as unknown as Doc | null
 export const setUnsavedOverlay = (f: (doc: Doc) => Doc) => void (withUnsaved = f)
 
-export const docQuery = (type: string | string[], id: string) =>
+export const docQuery = (type: string | string[], id: string, {fresh = false}: {fresh?: boolean} = {}) =>
   queryOptions({
     queryKey: ['doc', id],
     staleTime: 30_000,
     ...paneRetry,
     queryFn: async () => {
-      const doc = (await fetchDoc({data: {type, id}})) as unknown as Doc | null
+      const doc = (await fetchDoc({data: {type, id, ...(fresh ? {fresh} : {})}})) as unknown as Doc | null
       return doc && withUnsaved(doc)
     },
   })
@@ -696,6 +722,9 @@ export const searchAllDocs = async (q: string) => (await fetchSearchAll({data: {
 export const schemaOf = (schemas: Schema[], type: string) => schemas.find((s) => s.name === type)
 /** B13: a singleton type has one document, whose id is the type's name (Barkpark's rule): no list, no create, duplicate, delete or unpublish. */
 export const isSingleton = (schemas: Schema[], type: string) => schemaOf(schemas, type)?.singleton === true
+/** A type with a fixed set of documents (lib/fixed-documents.ts): no create or duplicate, and no delete of a listed one. */
+/** A type the Studio offers no new document of: a fixed set of documents (lib/fixed-documents.ts decides). */
+export const isFixed = (schemas: Schema[], type: string) => !offers(schemaOf(schemas, type)?.fixedDocuments, 'create', '')
 
 /** The types a reference field (or a reference array's member) may point to. */
 export {itemPath, refId, refOpenType} from './refs'
@@ -708,18 +737,7 @@ export function referringTypes(schemas: Schema[], type: string): string[] {
   return schemas.filter((s) => points(s.fields)).map((s) => s.name)
 }
 
-/**
- * Preview title per Sanity's rules: list_preview.title, else title/name. Without one,
- * the placeholder: 'Untitled', or with `t` in the editor's language (anything shown
- * or announced passes it; sorting and matching don't).
- */
-export function previewTitle(doc: Doc | null | undefined, schema?: Schema, t?: T): string {
-  const none = t ? t('Untitled') : 'Untitled'
-  if (!doc) return none
-  const key = schema?.listPreview?.title
-  const v = (key && doc[key]) ?? doc.title ?? doc.name
-  return typeof v === 'string' && v ? v : none
-}
+export {previewTitle}
 
 export type {QueryClient}
 
@@ -728,8 +746,8 @@ export type {QueryClient}
  * edit saves a draft); anything else untitled, a draft too, is "Untitled". `t`: the
  * render's translate (English when not given).
  */
-export const docTitle = (doc: Doc, schema: Schema, t: T = (en, vars) => translate('en', en, vars)) => {
-  const title = previewTitle(doc, schema)
+export const docTitle = (doc: Doc, schema: Schema, t: T = (en, vars) => translate('en', en, vars), deref?: (id: string) => unknown) => {
+  const title = previewTitle(doc, schema, undefined, deref)
   if (title !== 'Untitled') return title
   // A singleton without a title field is named by its type, as Sanity's fixed
   // preview titles do ("Forside", "Nettstedsinnstillinger").

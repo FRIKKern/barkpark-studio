@@ -11,6 +11,11 @@ test('fills :slug and :id, and swaps the origin when overridden', () => {
   assert.equal(previewUrlOf('https://x.test/p/:id', 'a/1', undefined, ''), 'https://x.test/p/a%2F1')
 })
 
+test('a relative template loads from the configured origin, not the studio', () => {
+  assert.equal(previewUrlOf('/posts/:slug', 'a1', 'x', 'https://site.example/'), 'https://site.example/posts/x')
+  assert.equal(previewUrlOf('posts/:id', 'a1', undefined, 'https://site.example'), 'https://site.example/posts/a1')
+})
+
 test('no slug, no URL: the view asks for one', () => {
   assert.equal(previewUrlOf(tpl, 'a1', undefined, ''), null)
   assert.equal(slugOf({slug: {current: 'x'}} as unknown as Doc), 'x')

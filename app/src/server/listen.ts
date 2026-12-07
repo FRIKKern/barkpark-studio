@@ -204,7 +204,9 @@ function watchBoot() {
   const check = async () => {
     if (![...hubs.values()].some((h) => h.upstream) && !onBoot.size) return
     try {
-      const s = (await (await fetch(`${process.env.BARKPARK_URL}/status.json`)).json()) as {checked_at?: string; uptime_seconds?: number}
+      // A hung read ends before the next check starts, so checks never pile up during a deploy.
+      const res = await fetch(`${process.env.BARKPARK_URL}/status.json`, {signal: AbortSignal.timeout(BOOT_CHECK_MS)})
+      const s = (await res.json()) as {checked_at?: string; uptime_seconds?: number}
       if (!s.checked_at || typeof s.uptime_seconds !== 'number') return
       const boot = Date.parse(s.checked_at) - s.uptime_seconds * 1000 + bootShift
       if (booted !== null && Math.abs(boot - booted) > 5000) {
@@ -337,8 +339,16 @@ function dispatch(hub: Hub, frame: string) {
   // Not to the welcome's id on a resume: it comes before the replay (lib/listen-resume).
   hub.lastEventId = resumeAt(hub.lastEventId, event, id)
   if (event !== 'mutation' || data.length === 0) return
-  const payload = JSON.parse(data.join('\n')) as {documentId?: string; type?: string; mutation?: string}
-  if (!payload.documentId || !id) return
+  // One frame that is not JSON is skipped, not thrown out of pump(): that would drop
+  // the upstream, and with it the live stream of every tab on this hub.
+  let payload: {documentId?: string; type?: string; mutation?: string} | null
+  try {
+    payload = JSON.parse(data.join('\n'))
+  } catch {
+    console.error('[listen] skipped a mutation frame that is not JSON, id:', id)
+    return
+  }
+  if (!payload?.documentId || !id) return
   const n = Number(id)
   if (buffer.length && n <= buffer[buffer.length - 1].id) return // replayed by upstream after a reconnect
   const docId = publishedId(payload.documentId)

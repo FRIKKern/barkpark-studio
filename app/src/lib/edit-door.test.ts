@@ -79,7 +79,7 @@ const CALLERS: Record<string, string> = {
   'components/UnpublishDialog.tsx': 'writes the documents that reference this one, not this one',
   'components/OrderableRows.tsx': "a list's rank writes, to docs that exist: stamped as a restore's",
   'lib/bulk-run.ts': 'creates a copy: a new doc, quiet as just made is right',
-  'lib/translations.ts': 'creates a translation and its metadata: new docs, quiet as just made',
+  'lib/translations.ts': "creates a translation, or a group's copies, and their metadata: new docs, quiet as just made",
 }
 
 test('every document write outside edits.ts: its files found two ways, and each caller known', () => {

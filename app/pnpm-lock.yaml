@@ -54,6 +54,9 @@ importers:
       '@lezer/highlight':
         specifier: 1.2.5
         version: 1.2.5
+      '@portable-doc/react':
+        specifier: 0.1.0-alpha.1
+        version: 0.1.0-alpha.1(react@19.3.0)
       '@portabletext/editor':
         specifier: 8.2.5
         version: 8.2.5(@types/react@19.3.0)(react@19.3.0)
@@ -495,6 +498,12 @@ packages:
 
   '@oxc-project/types@0.152.0':
     resolution: {integrity: sha512-oM/5rLBm2tPkg0iBgkH/FOeR3PCDpY19GTgAZjMFM8h9WI9VW7cLgzp6nwtarYKmovavIQZ+Fe/RKX/8C8O/Rw==}
+
+  '@portable-doc/react@0.1.0-alpha.1':
+    resolution: {integrity: sha512-PDDqiV2YiinNPjd/+hrIpPYoKeR5COZS3QAOF1/y4oEXsCmv27AH2RKg3cl1/z2VfdHxuUytqp2gzVOFSZruDQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      react: '>=19'
 
   '@portabletext/editor@8.2.5':
     resolution: {integrity: sha512-Wrh2ccr+0OVcYj8Iy0iFsltVVhuo36VrRWmJ4UTDe0ateyXsBp8nmjm2kxoqit1IEUk02UXP26DZzRlA+0KA7g==}
@@ -2142,6 +2151,10 @@ snapshots:
   '@oozcitak/util@10.0.0': {}
 
   '@oxc-project/types@0.152.0': {}
+
+  '@portable-doc/react@0.1.0-alpha.1(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
 
   '@portabletext/editor@8.2.5(@types/react@19.3.0)(react@19.3.0)':
     dependencies:

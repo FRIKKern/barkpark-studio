@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {bulkSlugAsks, slugInQueries, slugQueries, takenAmong, takenByOther} from './slug-shape.ts'
+import {bulkSlugAsks, slugFieldsOf, slugInQueries, slugQueries, slugSource, slugText, slugWrite, takenAmong, takenByOther} from './slug-shape.ts'
 
 // A slug is the same slug in either stored shape: Barkpark's plain string and Sanity's
 // {_type: 'slug', current} (imported content). Both are asked for; another document holding
@@ -32,4 +32,51 @@ test('bulk publish: one ask per type and field, chunked, and who holds each slug
   const found = [{_id: 'drafts.x', slug: 'mine'}, {_id: 'other', slug: {_type: 'slug', current: 'theirs'}}, {_id: 'drafts.y', slug: 'theirs'}]
   // x: only its own draft; y: another doc has it (Sanity's shape); z and w: picked together with one slug.
   assert.deepEqual([...takenAmong(found, 'slug', picked)].sort(), ['w', 'y', 'z'])
+})
+
+// A slug inside an object: Generate reads options.source as a dotted path from the document
+// root, and the in-use check finds the slug at any depth through objects (not into arrays),
+// asks and reads it by that path, and names it with the objects it sits in.
+test('a slug inside an object: source by dotted path, collected, asked and found by its path', () => {
+  const seo = {name: 'seo', title: 'SEO', type: 'composite', group: 'meta', fields: [
+    {name: 'title', type: 'string'},
+    {name: 'slug', title: 'Slug', type: 'slug', options: {source: 'seo.title'}},
+    {name: 'deep', type: 'composite', fields: [{name: 'handle', type: 'slug'}]},
+  ]}
+  const fields = [{name: 'slug', type: 'slug'}, seo, {name: 'items', type: 'arrayOf', of: {name: 'it', type: 'composite', fields: [{name: 'slug', type: 'slug'}]}}]
+  assert.deepEqual(slugFieldsOf(fields), [
+    {path: 'slug', title: 'slug', parents: []},
+    {path: 'seo.slug', title: 'Slug', parents: ['SEO'], group: 'meta'},
+    {path: 'seo.deep.handle', title: 'handle', parents: ['SEO', 'deep'], group: 'meta'},
+  ])
+  const doc = {title: 'Top', seo: {title: 'Blåbær på Ørsta', slug: {_type: 'slug', current: 'taken'}}}
+  assert.equal(slugSource(doc, 'seo.title'), 'Blåbær på Ørsta')
+  assert.equal(slugSource(doc, 'title'), 'Top')
+  assert.equal(slugSource(doc, 'seo.missing.x'), undefined)
+  assert.equal(slugSource(doc, undefined), undefined)
+  assert.equal(slugSource(null, 'title'), undefined)
+  assert.deepEqual(slugQueries('seo.slug', 'taken'), [
+    'perspective=raw&limit=5&filter[seo.slug][eq]=taken',
+    'perspective=raw&limit=5&filter[seo.slug.current][eq]=taken',
+  ])
+  const picked = [{_id: 'drafts.a', _publishedId: 'a', _type: 'post', seo: {slug: 'taken'}}, {_id: 'drafts.b', _publishedId: 'b', _type: 'post', seo: {}}]
+  assert.deepEqual(bulkSlugAsks(picked, () => ['seo.slug']), [{type: 'post', field: 'seo.slug', picked: [{id: 'a', value: 'taken'}]}])
+  assert.deepEqual([...takenAmong([{_id: 'other', seo: {slug: {_type: 'slug', current: 'taken'}}}], 'seo.slug', [{id: 'a', value: 'taken'}])], ['a'])
+})
+
+// An edit keeps the stored shape: typing or Generate on an imported {_type: 'slug', current}
+// wrote a plain string back, and a site query on slug.current lost the document.
+test('an edited slug keeps its stored shape, even when cleared', () => {
+  assert.deepEqual(slugWrite({_type: 'slug', current: 'a'}, 'b'), {_type: 'slug', current: 'b'})
+  assert.deepEqual(slugWrite({current: 'a'}, 'b'), {_type: 'slug', current: 'b'})
+  assert.equal(slugWrite('a', 'b'), 'b')
+  assert.equal(slugWrite(undefined, 'b'), 'b')
+  assert.deepEqual(slugWrite({current: 'a', extra: 'keep'}, ''), {_type: 'slug', current: '', extra: 'keep'})
+  assert.equal(slugWrite('a', ''), undefined)
+})
+
+test('clearing and retyping a slug keeps its object wrapper', () => {
+  const empty = slugWrite({_type: 'slug', current: 'old-slug'}, '')
+  assert.equal(slugText(empty), '')
+  assert.deepEqual(slugWrite(empty, 'new-slug'), {_type: 'slug', current: 'new-slug'})
 })

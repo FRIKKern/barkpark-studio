@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {samplesOf, summarize} from './request-timings.ts'
+import {samplesOf, seriesOf, summarize} from './request-timings.ts'
 
 test("Diagnostics' request timings: the tab's own requests by series, live streams left out", () => {
   const o = 'http://localhost:3000'
@@ -9,6 +9,7 @@ test("Diagnostics' request timings: the tab's own requests by series, live strea
       {name: `${o}/api/query/x`, startTime: 30, duration: 40.4},
       {name: `${o}/_serverFn/abc?payload=1`, startTime: 10, duration: 12},
       {name: `${o}/api/listen?q=1`, startTime: 5, duration: 9000},
+      {name: `${o}/api/stream?ids=x`, startTime: 6, duration: 90000},
       {name: `${o}/assets/index.js`, startTime: 1, duration: 3},
       {name: 'https://elsewhere.example/api/query', startTime: 2, duration: 5},
     ],
@@ -18,6 +19,7 @@ test("Diagnostics' request timings: the tab's own requests by series, live strea
     {series: 'server function', at: 10, ms: 12},
     {series: 'query', at: 30, ms: 40},
   ])
+  assert.equal(seriesOf('/api/stream'), null)
 })
 
 test("Diagnostics' percentiles: nearest rank, most requests first", () => {

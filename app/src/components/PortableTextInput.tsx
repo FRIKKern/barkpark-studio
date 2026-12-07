@@ -10,6 +10,7 @@ import {
   useEditor,
   useEditorSelector,
   type EditorEmittedEvent,
+  type InvalidValueResolution,
   type PortableTextBlock,
   type RegistrableNode,
 } from '@portabletext/editor'
@@ -30,19 +31,25 @@ import {useFileInfo} from './FileInput'
 import {useT} from '../lib/i18n'
 import {insertItemProps, ptDeprecated} from '../lib/deprecated'
 import {OneLine, oneLineEditable} from '../lib/pt-one-line'
+import {SafeLinks} from '../lib/pt-safe-links'
+import {annotationHref, refusedUrl} from '../lib/link-href'
 import {MINE_WAIT_MS, startsHold, waitsForMine as waitsForMineSince} from '../lib/pt-hold'
-import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
+import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, selectedInlineObject, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
 import {parsePatch} from '@sanity/diff-match-patch'
 import {applyText} from '../lib/merge'
 import {mergeBlock} from '../lib/pt-keep'
+import {applyFix} from '../lib/pt-fix'
+import {PtInvalidCard} from './BrokenValues'
 import {BlockObjectDialog, type BlockObjectRequest} from './BlockObjectDialog'
 import {CodeCard, codeCardLine} from './CodeCard'
 import type {CodeOptions} from '../lib/code-input'
 import {EditPathContext, ExpandButton, useExpandArea, type OpenRef} from './Fields'
 import {DocIdContext} from './doc-ids'
 import {onKeyedMiss, whenSaved} from '../lib/edits'
-import {reportSelection, usePresences} from '../lib/presence'
+import {reportSelection, usePresences, type Presence} from '../lib/presence'
 import {usePersonNamer} from '../lib/person'
+import {byBlock} from '../lib/presence-people'
+import {AvatarStack} from './Presence'
 import {MenuPopover} from './FocusScopes'
 import {PtCommentValue, PtInlineComments, type PtCommentBridge} from './PtInlineComments'
 import {BlockIcon, TableIcon, BoldIcon, ChevronDown, CodeIcon, EditIcon, Ellipsis, InlineIcon, ItalicIcon, LinkIcon, OlistIcon, StrikeIcon, Trash, UlistIcon, UnderlineIcon} from './icons'
@@ -188,21 +195,21 @@ function BlockCard({node, path, title, code, readOnly, attributes, children}: {n
   )
 }
 
-/** An inline object: its type's title (and a line of its text); a click opens it. */
+/** An inline object: its type's title (and a line of its text); a click selects it, and its popover (InlineObjectPopover) edits or removes it. */
 function InlineChip({node, path, title, readOnly, attributes, children}: {node: Obj; path: unknown[]; title: string; readOnly: boolean; attributes: Record<string, unknown>; children: ReactNode}) {
-  const t = useT()
+  const editor = useEditor()
   const edit = useContext(EditObject)
   const line = preview(node)
+  const select = () => {
+    if (readOnly || !edit) return
+    const point = {path, offset: 0}
+    editor.send({type: 'select', at: {anchor: point, focus: point} as never})
+    editor.send({type: 'focus'})
+  }
   return (
-    <span {...attributes} className="pt-inline-object" data-type={node._type}>
+    <span {...attributes} className="pt-inline-object" data-type={node._type} data-key={node._key}>
       {children}
-      <span
-        contentEditable={false}
-        role={readOnly || !edit ? undefined : 'button'}
-        tabIndex={readOnly || !edit ? undefined : -1}
-        aria-label={readOnly || !edit ? undefined : t('Edit {name}', {name: title})}
-        onClick={() => !readOnly && edit?.({kind: 'inline', node, path})}
-      >
+      <span contentEditable={false} role={readOnly || !edit ? undefined : 'button'} tabIndex={readOnly || !edit ? undefined : -1} onClick={select}>
         {line ? `${title}: ${line}` : title}
       </span>
     </span>
@@ -278,11 +285,15 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
   const tables = useMemo(() => tablesIn(field, stored).on, [field, stored])
   const nodes = useMemo(() => [textBlock, decorators, annotations, ...objectNodes(schema, (kind, name) => objectTitle(field, kind, name, schemas), tables, (name) => codeBlockOptions(field, name))], [schema, field, schemas, tables])
   const [objectEdit, setObjectEdit] = useState<ObjectEdit | null>(null)
-  // A value the editor can't read: it stays read-only and nothing is saved from it.
-  const [invalid, setInvalid] = useState(false)
+  // A value the editor can't read: it stays read-only and nothing is saved from it. With the
+  // editor's resolution, Sanity's card offers its fix (lib/pt-fix.ts) or Ignore; the fixed value
+  // comes back as another value and remounts the editor (PortableTextInput).
+  const [invalid, setInvalid] = useState<{resolution: InvalidValueResolution | null} | null>(null)
+  const [ignored, setIgnored] = useState(false)
+  const fixed = useMemo(() => (invalid?.resolution ? applyFix(stored, invalid.resolution.patches) : null), [invalid, stored])
   // The toolbar waits for the editor to have read the value (its 'ready').
   const [ready, setReady] = useState(false)
-  const locked = readOnly || invalid
+  const locked = readOnly || !!invalid
   // Writes one path of the doc (lib/edits.ts): none in a dialog, where the whole value goes back.
   const editPath = useContext(EditPathContext)
   const openers = useMemo(() => new Map<string, () => void>(), [])
@@ -314,13 +325,16 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
       }}
     >
       <EditorProvider initialConfig={{schemaDefinition: schema, initialValue: stored as PortableTextBlock[], readOnly: locked}}>
+        <SafeLinks urlFields={(type) => urlFieldNames(field, type, stored, schemas)} />
         <OneLine field={field} />
         <NodePlugin nodes={nodes} />
         {tables && <PtTablePlugin />}
         {!locked && <SanityPlugins field={field} stored={stored} />}
-        <Saver id={id} tables={tables} stored={stored} incoming={value} onChange={invalid ? () => {} : onChange} editPath={invalid ? null : editPath} onInvalid={() => setInvalid(true)} onReady={() => setReady(true)} mine={mine} focused={focused} onBlur={onBlur} />
+        <Saver id={id} tables={tables} stored={stored} incoming={value} onChange={invalid ? () => {} : onChange} editPath={invalid ? null : editPath} onInvalid={(resolution) => setInvalid({resolution})} onReady={() => setReady(true)} mine={mine} focused={focused} onBlur={onBlur} />
         <PtCommentValue bridge={comments} ready={ready} />
-        {invalid && (
+        {invalid?.resolution && !ignored ? (
+          <PtInvalidCard resolution={invalid.resolution} onIgnore={() => setIgnored(true)} onFix={fixed === null || readOnly ? null : () => onChange(fixed)} />
+        ) : invalid && (
           <p className="pt-note" role="status">
             {t('This text holds content the editor cannot read. It is shown read-only and kept as it is.')}
           </p>
@@ -330,6 +344,7 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
             {!locked && <Toolbar id={id} field={field} stored={stored} schemas={schemas} openRef={openRef} ready={ready} tables={tables} />}
             <Editable id={id} oneLine={isOneLine(field)} />
             {!locked && <AnnotationPopover field={field} />}
+            {!locked && <InlineObjectPopover field={field} schemas={schemas} />}
             {!locked && <ImagePaste field={field} />}
           </AnnotationOpeners.Provider>
         </EditObject.Provider>
@@ -387,25 +402,28 @@ const spanKeys = (p: RemotePatch) => p.path.flatMap((s) => (typeof s === 'string
  * presence colour with a dot on top (their name on hover), their selection tinted. From their
  * presence in this field, so a caret goes when its editor leaves the field. Drawn on a layer
  * over the text, never in it (task-5318637e9d1cfc7e): as range decorations they split the text
- * a caret sat in, and this editor's own selection there fell to the block's start.
+ * a caret sat in, and this editor's own selection there fell to the block's start. Their
+ * avatars on the same layer at the right edge of the block their caret is in (J07, Sanity's).
  */
 function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
   const docId = useContext(DocIdContext)
   const nameOf = usePersonNamer()
-  const here = usePresences()
-    .filter((p) => p.documentId === docId && p.field === id && p.selection)
-    .map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
+  const present = usePresences().filter((p) => p.documentId === docId && p.field === id && p.selection)
+  const here = present.map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
   const key = JSON.stringify(here.map((p) => [p.sessionId, p.color, p.name, p.selection]))
   // The value only while another editor's caret is here: text moving under a caret moves it.
   const anyone = here.length > 0
   const value = useEditorSelector(useEditor(), (s) => (anyone ? s.context.value : undefined))
   const layer = useRef<HTMLDivElement>(null)
   const [marks, setMarks] = useState<CaretMark[]>([])
+  const [stacks, setStacks] = useState<BlockStack[]>([])
   useLayoutEffect(() => {
     const box = layer.current?.parentElement
     const text = document.getElementById(id)
-    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m))
+    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m)), setStacks((s) => (s.length ? [] : s))
     const carets = remoteCarets(value, here)
+    // AvatarStack names them itself: the people as presence has them.
+    const groups = byBlock(value, present)
     let frame = 0
     const draw = () => {
       cancelAnimationFrame(frame)
@@ -416,6 +434,8 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
         Object.assign(layer.current!.style, {left: `${t.left - b.left}px`, top: `${t.top - b.top}px`, width: `${t.width}px`, height: `${t.height}px`})
         const next = caretMarks(text, carets)
         setMarks((m) => (JSON.stringify(m) === JSON.stringify(next) ? m : next))
+        const placed = blockStacks(text, groups)
+        setStacks((s) => (JSON.stringify(s) === JSON.stringify(placed) ? s : placed))
       })
     }
     draw()
@@ -441,6 +461,11 @@ function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
             )}
           </Fragment>
         ))}
+        {stacks.map((s) => (
+          <span key={s.key} className="pt-block-presence" style={{top: s.y, right: s.right}} data-testid={`pt-block-presence-${s.key}`}>
+            <AvatarStack people={s.people} max={2} />
+          </span>
+        ))}
       </div>
     </>
   )
@@ -458,6 +483,19 @@ function domPoint(text: HTMLElement, p: CaretPoint): [Node, number] | null {
   const node = el?.querySelector('[data-pt-text]')?.firstChild ?? el?.querySelector('[data-pt-zero-width]')?.firstChild
   if (!node) return null
   return [node, node.nodeType === Node.TEXT_NODE && el!.querySelector('[data-pt-text]') ? Math.min(p.offset, (node as Text).length) : 0]
+}
+
+type BlockStack = {key: string; y: number; right: number; people: Presence[]}
+
+/** Each block's people at that block's right edge, in the layer's box; a block not drawn has none. */
+function blockStacks(text: HTMLElement, groups: {key: string; people: Presence[]}[]): BlockStack[] {
+  const at = text.getBoundingClientRect()
+  // In the text's right gutter (styles.css), clear of its scrollbar.
+  const right = Math.round(at.width - text.clientLeft - text.clientWidth + 4)
+  return groups.flatMap(({key, people}) => {
+    const el = [...text.children].find((e) => e.getAttribute('data-pt-path') === `[_key=="${key}"]`)
+    return el ? [{key, y: Math.round(el.getBoundingClientRect().top - at.top), right, people}] : []
+  })
 }
 
 /** Where the carets and selections fall, in the layer's box (the text's, as it is scrolled). */
@@ -493,7 +531,7 @@ const Text = memo(function Text({id, oneLine}: {id: string; oneLine: boolean}) {
 })
 
 /** Saves an edit as the merged value; nothing at all when the merge equals what is stored. */
-function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onReady, mine, focused, onBlur}: Shared & {id: string; tables: boolean; stored: PtBlock[]; incoming: unknown; onChange: (v: unknown) => void; editPath: ((path: string, value: unknown) => void) | null; onInvalid: () => void; onReady: () => void}) {
+function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onReady, mine, focused, onBlur}: Shared & {id: string; tables: boolean; stored: PtBlock[]; incoming: unknown; onChange: (v: unknown) => void; editPath: ((path: string, value: unknown) => void) | null; onInvalid: (resolution: InvalidValueResolution | null) => void; onReady: () => void}) {
   const editor = useEditor()
   const docId = useContext(DocIdContext)
   const qc = useQueryClient()
@@ -542,7 +580,7 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     // D11: this editor's caret goes out with its presence, for the others' text.
     if (event.type === 'selection' && focused.current && docId) reportSelection(docId, caretOf(event.selection))
     if (event.type === 'selection') (window as {__ptCarets?: unknown[]}).__ptCarets?.push(event.selection) // e2e probe: the caret as the editor has it
-    if (event.type === 'invalid value') return onInvalid()
+    if (event.type === 'invalid value') return onInvalid(event.resolution)
     // The editor's own reading of the stored value, before any edit: what an untouched block looks like.
     if (event.type === 'ready') (seen.current = (editor.getSnapshot().context.value ?? []) as PtBlock[]), onReady()
     // Each keystroke as it lands; `mutation` comes batched. A paste or split holds their frames
@@ -975,6 +1013,7 @@ function InsertMenu({field, schemas, tables}: {field: Field; schemas: SchemaLike
 
 /** A custom block's or inline object's fields: what changed sets on it, an emptied field goes. */
 function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id: string; edit: ObjectEdit; field: Field; stored: PtBlock[]; schemas: SchemaLike[]; openRef: OpenRef; onClose: () => void}) {
+  const t = useT()
   const editor = useEditor()
   const {kind, node, path} = edit
   const title = objectTitle(field, kind, node._type, schemas)
@@ -986,14 +1025,20 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
   const isCode = whole === 'code'
   // Steady while the dialog is open: a new request has the dialog focus its first field again,
   // which took the caret out of the code editor mid-word whenever this input re-rendered.
+  // An address the link input would refuse: the dialog asked again on what was typed, the field named.
+  const [retry, setRetry] = useState<{value: Record<string, unknown>; field: string} | null>(null)
   const request = useMemo((): BlockObjectRequest => {
     const {_key: _k, ...own} = node
-    return {type: node._type, title, inline: kind === 'inline', fields, value: (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : node) as unknown as BlockObjectRequest['value'], error: null}
-  }, [node, title, kind, fields, image, isCode])
+    const value = (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : retry ? {...node, ...retry.value} : node) as unknown as BlockObjectRequest['value']
+    return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
+  }, [node, title, kind, fields, image, isCode, retry, t])
   const done = (value: Record<string, unknown> | null) => {
+    const names = image || isCode ? [] : withNamedTypes(fields, schemas)
+    const refused = value && !image && !isCode ? refusedUrl(value, names) : null
+    if (value && refused !== null) return setRetry({value, field: topField(refused)})
     onClose()
     if (value) {
-      const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : isCode ? {...(value.code as Obj | undefined), _key: node._key, _type: node._type} : storedShape(fields, value, node)
+      const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : isCode ? {...(value.code as Obj | undefined), _key: node._key, _type: node._type} : storedShape(fields, annotationHref(value, names) ?? value, node)
       const {set, unset} = objectChanges(node, next)
       const at = path as never
       if (Object.keys(set).length) editor.send(kind === 'block' ? {type: 'block.set', at, props: set} : {type: 'child.set', at, props: set})
@@ -1001,7 +1046,34 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
     }
     editor.send({type: 'focus'})
   }
-  return <BlockObjectDialog key={JSON.stringify(path)} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} />
+  // An inline object's dialog removes it too, as its popover does.
+  const remove = () => {
+    onClose()
+    editor.send({type: 'delete.child', at: path as never})
+    editor.send({type: 'focus'})
+  }
+  return <BlockObjectDialog key={`${JSON.stringify(path)}${retry ? JSON.stringify(retry.value) : ''}`} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} onRemove={kind === 'inline' ? remove : undefined} removeLabel={t('Remove object')} />
+}
+
+/** A dialog's address fields: its url fields (`href` is always one, lib/link-href.ts). */
+/** The dialog field a refused address's path (`cta.link.url`, `links[1]`) sits in: the one its error names. */
+const topField = (path: string) => path.split(/[.[]/)[0]!
+/** The url fields of the annotation, inline or block object type `type` the field has, whatever their names. */
+const urlFieldNames = (field: Field, type: string, stored: PtBlock[], schemas: SchemaLike[]) => {
+  const byName = new Map<string, Field>()
+  for (const kind of ['annotation', 'inline', 'block'] as const) for (const f of objectFields(field, kind, type, stored, schemas)) if (!byName.has(f.name)) byName.set(f.name, f)
+  return withNamedTypes([...byName.values()], schemas)
+}
+/** Fields whose object type is a named schema type (`namedType`, or a member `{type: 'source'}`) with that type's fields filled in, a few levels deep. */
+function withNamedTypes(fields: Field[], schemas: SchemaLike[], depth = 0): Field[] {
+  if (depth > 6) return fields
+  const fill = (f: Field): Field => {
+    const named = !f.fields?.length ? schemas.find((s) => s.kind === 'object' && (s.name === f.namedType || s.name === f.type)) : undefined
+    const own = (named?.fields as Field[] | undefined) ?? f.fields
+    const of = f.of as Field | Field[] | undefined
+    return {...f, ...(own && {fields: withNamedTypes(own, schemas, depth + 1)}), ...(of && {of: (Array.isArray(of) ? withNamedTypes(of, schemas, depth + 1) : withNamedTypes([of], schemas, depth + 1)[0]) as Field})}
+  }
+  return fields.map(fill)
 }
 
 type Selection = NonNullable<ReturnType<ReturnType<typeof useEditor>['getSnapshot']>['context']['selection']>
@@ -1039,7 +1111,15 @@ function AnnotationButton({id, name, field, stored, schemas, openRef}: {id: stri
     const e = edit
     setEdit(null)
     if (!e || !value) return editor.send({type: 'focus'})
-    const shaped = storedShape(e.request.fields, value, e.def ?? {})
+    // An address the link input would refuse (javascript:, data:), in href or any url field, is never stored:
+    // the dialog stays open on what was typed, the field named.
+    const names = withNamedTypes(e.request.fields, schemas)
+    const refused = refusedUrl(value, names)
+    const checked = refused === null ? annotationHref(value, names) : null
+    if (!checked) {
+      return setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value'], error: {field: refused && topField(refused), message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')}}})
+    }
+    const shaped = storedShape(e.request.fields, checked, e.def ?? {})
     if (e.def && e.blockPath && e.markDefs) {
       // This markDef only, whole: a field emptied in the dialog goes from it.
       const markDefs = e.markDefs.map((d) => (d._key === e.def!._key ? {...shaped, _key: d._key, _type: d._type} : d))
@@ -1142,6 +1222,65 @@ function AnnotationPopover({field}: {field: Field}) {
               </button>
             </span>
           ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * Sanity's popover over an inline object: with it selected (a click on its chip, or the
+ * arrows onto it) and the editor focused, its title, Edit object (its dialog) and Remove
+ * object, centred 4 px above the chip. Which object: lib/pt-value.ts.
+ */
+function InlineObjectPopover({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
+  const t = useT()
+  const editor = useEditor()
+  const edit = useContext(EditObject)
+  const selection = useEditorSelector(editor, (s) => s.context.selection)
+  const value = useEditorSelector(editor, (s) => s.context.value)
+  const picked = useMemo(() => selectedInlineObject(selection, value), [selection, value])
+  const [focused, setFocused] = useState(false)
+  const [at, setAt] = useState<{left: number; top: number} | null>(null)
+  const ref = useRef<HTMLSpanElement>(null)
+  const show = focused && !!picked && !!edit
+  useLayoutEffect(() => {
+    const box = ref.current?.closest('.pt-input')
+    const scroller = box?.querySelector('.pt-editable')
+    if (!show || !picked || !box || !scroller) return setAt(null)
+    const place = () => {
+      const chip = scroller.querySelector(`.pt-inline-object[data-key="${CSS.escape(picked.child)}"]`)
+      if (!chip) return setAt(null)
+      const r = chip.getBoundingClientRect()
+      const view = scroller.getBoundingClientRect()
+      const outer = box.getBoundingClientRect()
+      setAt(r.bottom < view.top || r.top > view.bottom ? null : {left: r.left + r.width / 2 - outer.left, top: r.top - outer.top - 4})
+    }
+    place()
+    scroller.addEventListener('scroll', place)
+    return () => scroller.removeEventListener('scroll', place)
+  }, [show, picked])
+  const remove = () => {
+    if (!picked) return
+    editor.send({type: 'delete.child', at: picked.path as never})
+    editor.send({type: 'focus'})
+  }
+  return (
+    <>
+      <EventListenerPlugin on={(e) => (e.type === 'focused' ? setFocused(true) : e.type === 'blurred' && setFocused(false))} />
+      <span ref={ref} hidden />
+      {show && picked && at && (
+        // Its buttons keep the editor's focus (and so the popover) while clicked.
+        <div className="pt-annotation-pop pt-inline-pop" style={{left: at.left, top: at.top}} onMouseDown={(e) => e.preventDefault()}>
+          <span className="pt-annotation-pop-row">
+            <span className="pt-annotation-pop-title">{objectTitle(field, 'inline', picked.node._type, schemas)}</span>
+            <button type="button" className="icon-btn" aria-label={t('Edit object')} data-tip={t('Edit object')} data-tip-side="top" onClick={() => edit?.({kind: 'inline', node: picked.node, path: picked.path})}>
+              <EditIcon />
+            </button>
+            <button type="button" className="icon-btn" aria-label={t('Remove object')} data-tip={t('Remove object')} data-tip-side="top" onClick={remove}>
+              <Trash />
+            </button>
+          </span>
         </div>
       )}
     </>

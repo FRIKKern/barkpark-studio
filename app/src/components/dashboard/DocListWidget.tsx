@@ -22,7 +22,13 @@ export function DocListWidget({widget}: {widget: ListWidget}) {
   const {data: schemas} = useQuery(schemasQuery)
   // No `types` of its own: every document type of the desk, which the server names (a 64-type
   // model's names in each request's address is what a search once outgrew, lib/data.ts).
-  const kind: RowsKind = {only: widget.kind === 'drafts' ? 'drafts' : 'all', types: widget.kind === 'documentList' ? widget.types : null, order: widget.kind === 'documentList' ? widget.order : '_updatedAt desc', limit: widget.limit}
+  const kind: RowsKind = {
+    only: widget.kind === 'drafts' ? 'drafts' : 'all',
+    types: widget.kind === 'documentList' ? widget.types : null,
+    order: widget.kind === 'documentList' ? widget.order : '_updatedAt desc',
+    limit: widget.limit,
+    ...(widget.kind === 'documentList' && widget.query ? {query: widget.query, params: widget.params} : {}),
+  }
   const q = useQuery(rowsQuery(kind))
   const {canWrite, createReason} = useCanWrite()
   const title = t(widget.title)

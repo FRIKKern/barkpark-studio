@@ -12,6 +12,7 @@ export default {
   Menu: 'Meny',
   'Open menu': 'Åpne meny',
   'Close menu': 'Lukk meny',
+  More: 'Mer',
   'Open user menu': 'Åpne brukermeny',
   System: 'System',
   Dark: 'Mørk',
@@ -56,6 +57,13 @@ export default {
   Diagnostics: 'Diagnostikk',
   "What's new": 'Hva er nytt',
   Changelog: 'Endringslogg',
+  // Help > Keyboard shortcuts (lib/shortcuts.ts).
+  'Keyboard shortcuts': 'Hurtigtaster',
+  Global: 'Overalt',
+  Editing: 'Redigering',
+  'Your work is saved automatically': 'Arbeidet ditt lagres automatisk',
+  'Comment on the selected text': 'Kommenter den markerte teksten',
+  'Fetch in Vision': 'Hent i Vision',
   'Full changelog on GitHub': 'Hele endringsloggen på GitHub',
   'No changes are listed in this build.': 'Denne versjonen viser ingen endringer.',
   'Manage project': 'Administrer prosjekt',
@@ -119,6 +127,7 @@ export default {
   'No perspective (raw)': 'Uten perspektiv (rå)',
   Params: 'Parametre',
   '$name takes its value from Params.': '$navn får verdien sin fra Parametre.',
+  'Params must be a JSON object, like {"title": "post"}': 'Parametrene må være et JSON-objekt, som {"title": "post"}',
   "Who's online": 'Hvem er pålogget',
   'Who is here': 'Hvem er her',
   'Global presence': 'Hvem er her',
@@ -136,6 +145,8 @@ export default {
   'Search document types': 'Filtrér',
   'No results for': 'Ingen resultater for',
   'Could not create the document': 'Kunne ikke opprette dokumentet',
+  // A fixed type's listed page with no document yet (task-b3f4ccc4f9cfe129).
+  'Not created yet': 'Ikke opprettet ennå',
 
   // Scope switcher (B02)
   'Workspace {workspace}, project {project}, dataset {dataset}. Switch': 'Arbeidsområde {workspace}, prosjekt {project}, datasett {dataset}. Bytt',
@@ -157,6 +168,7 @@ export default {
   List: 'Liste',
   Settings: 'Innstillinger',
   'Expand {title}': 'Utvid {title}',
+  'Collapse {title}': 'Skjul {title}',
   'Go back': 'Gå tilbake',
   'Unknown document type': 'Ukjent dokumenttype',
   'Unknown document type:': 'Ukjent dokumenttype:',
@@ -245,6 +257,11 @@ export default {
   '{n} were not published.': '{n} var ikke publisert.',
   '{n} blocked by the publish wall — {reason}': '{n} stoppet av publiseringsveggen — {reason}',
   '{n} failed: {reason}': '{n} mislyktes: {reason}',
+  '{n} held back by errors — {list}': '{n} holdt tilbake av feil — {list}',
+  'It could not be read: open it to check': 'Den kunne ikke leses: åpne den for å sjekke',
+  'A document it refers to could not be read: open it to check': 'Et dokument den viser til kunne ikke leses: åpne den for å sjekke',
+  'Its type could not be read: open it to check': 'Typen kunne ikke leses: åpne den for å sjekke',
+  'It changed while it was checked: open it to check': 'Den ble endret mens den ble sjekket: åpne den for å sjekke',
 
   // Dev sign-in
   'Dev sign-in — no password. Never enabled in a production build.': 'Utviklerinnlogging — uten passord. Aldri slått på i en produksjonsversjon.',
@@ -272,8 +289,10 @@ export default {
   'Sign in': 'Logg inn',
   // Sanity's intent links (routes/intent.$.tsx).
   'Go to Structure': 'Gå til Struktur',
+  'Page not found': 'Fant ikke siden',
   'Opening…': 'Åpner…',
   'This link is not one the Studio knows.': 'Studioet kjenner ikke denne lenken.',
+  'Could not open this link.': 'Kunne ikke åpne lenken.',
   // Sanity's pane divider.
   'Resize pane': 'Endre bredden på ruten',
   // Manual order (Sanity's orderable document list; components/OrderableRows.tsx).

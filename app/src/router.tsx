@@ -2,7 +2,7 @@ import {QueryClient} from '@tanstack/react-query'
 import {createRouter} from '@tanstack/react-router'
 import {setupRouterSsrQueryIntegration} from '@tanstack/react-router-ssr-query'
 import {routeTree} from './routeTree.gen'
-import {StudioError} from './components/PaneError'
+import {StudioError, StudioNotFound} from './components/PaneError'
 import {parseScope, scopedPath, type Scope} from './lib/scope'
 import {holdAppClient} from './lib/person-source'
 
@@ -24,6 +24,7 @@ export function getRouter() {
     scrollRestoration: true,
     defaultPreload: 'intent',
     defaultErrorComponent: StudioError,
+    defaultNotFoundComponent: StudioNotFound,
     rewrite: {
       input: ({url}) => {
         const {scope: named, rest} = parseScope(url.pathname)

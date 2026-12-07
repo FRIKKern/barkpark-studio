@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {formOrder, validate} from './validation.ts'
+import {formOrder, markedAt, validate} from './validation.ts'
 import type {Doc, Schema} from './data.ts'
 
 // Sanity's Rule.regex as Barkpark declares it (`validation: {pattern, message}`), single
@@ -15,6 +15,7 @@ const schema: Schema = {
     {name: 'note', type: 'string', validation: {pattern: '^ok', level: 'warning'}},
     {name: 'broken', type: 'string', validation: {pattern: '('}},
     {name: 'tags', type: 'arrayOf', of: {name: 'tag', type: 'reference', refType: 'tag'}, validation: {unique: true}},
+    {name: 'pairs', type: 'arrayOf', of: {name: 'pair', type: 'composite', fields: [{name: 'a', type: 'string'}, {name: 'b', type: 'string'}]}, validation: {unique: true}},
   ],
 }
 const doc = (fields: Record<string, unknown>) => ({_id: 'p', _publishedId: 'p', _type: 'post', _draft: true, _rev: 'r', _updatedAt: '', ...fields}) as Doc
@@ -31,8 +32,22 @@ test('pattern: its message, or Sanity\'s; on a slug\'s current; a warning level'
 })
 
 test('unique: an arrayOf with the same reference or value twice', () => {
-  assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't1'}]}), ["tags error: Can't be a duplicate"])
+  assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't1'}]}), ['tags[_key=="a"] error: Can\'t be a duplicate', 'tags[_key=="b"] error: Can\'t be a duplicate'])
   assert.deepEqual(messages({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't2'}]}), [])
+})
+
+test('unique: each duplicated row is marked, the other row is not', () => {
+  const problems = validate(doc({slug: 'a', tags: [{_key: 'a', _ref: 't1'}, {_key: 'b', _ref: 't1'}, {_key: 'c', _ref: 't2'}]}), schema)
+  assert.deepEqual(problems.map((p) => p.path), ['tags[_key=="a"]', 'tags[_key=="b"]'])
+  assert.ok(problems.every((p) => markedAt(p, 'tags')))
+  assert.ok(!problems.some((p) => markedAt(p, 'tags[_key=="c"]')))
+  // An item without a key is marked by its index.
+  assert.deepEqual(validate(doc({slug: 'a', tags: ['t1', 't2', 't1']}), schema).map((p) => p.path), ['tags[0]', 'tags[2]'])
+})
+
+test('unique: two object items alike but for key order are a duplicate', () => {
+  assert.deepEqual(messages({slug: 'a', pairs: [{_key: 'x', a: '1', b: '2'}, {_key: 'y', b: '2', a: '1'}]}), ['pairs[_key=="x"] error: Can\'t be a duplicate', 'pairs[_key=="y"] error: Can\'t be a duplicate'])
+  assert.deepEqual(messages({slug: 'a', pairs: [{_key: 'x', a: '1', b: '2'}, {_key: 'y', b: '1', a: '2'}]}), [])
 })
 
 
@@ -124,4 +139,20 @@ test('problems sort in the form order, nested fields by their own order', () => 
   ]} as unknown as Schema
   const paths = ['seo.metaDescription', 'tags', 'seo.metaTitle', '', 'excerpt']
   assert.deepEqual([...paths].sort((a, b) => formOrder(schema, a, b)), ['', 'excerpt', 'tags', 'seo.metaTitle', 'seo.metaDescription'])
+})
+
+// Sanity's Rule.min / max holds on an integer or a float field as on a number one.
+test('number bounds: min and max on integer and float fields', () => {
+  const bounded: Schema = {
+    name: 'item',
+    title: 'Item',
+    fields: [
+      {name: 'stars', type: 'integer', validation: {min: 1, max: 5}},
+      {name: 'ratio', type: 'float', validation: {max: 1.5}},
+    ],
+  }
+  const of = (fields: Record<string, unknown>) => validate(doc(fields), bounded).map((p) => `${p.path} ${p.level}: ${p.message}`)
+  assert.deepEqual(of({stars: 9, ratio: 2}), ['stars error: Must be lower than or equal to 5', 'ratio error: Must be lower than or equal to 1.5'])
+  assert.deepEqual(of({stars: 0}), ['stars error: Must be greater than or equal to 1'])
+  assert.deepEqual(of({stars: 3, ratio: 1.5}), [])
 })

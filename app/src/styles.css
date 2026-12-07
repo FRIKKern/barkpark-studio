@@ -1,4 +1,5 @@
 @import '@fontsource-variable/inter';
+@import '@portable-doc/react/paper-surface.css';
 
 /* Sizes and colours measured on reference/sanity (computed styles), not guessed. */
 :root {
@@ -421,7 +422,7 @@ a { color: inherit; text-decoration: none; }
 }
 .pane:last-child { border-right: 0; }
 /* Sanity's widths are inside the 1 px line after each pane (panes start at 0, 321, 642 at 1440): ours is a border, so add it. */
-.pane.list, .pane.types { flex: 1 1 0; min-width: 321px; max-width: 351px; }
+.pane.list, .pane.types, .pane.component { flex: 1 1 0; min-width: 321px; max-width: 351px; }
 .pane.doc { flex: 2.5 1 0; min-width: 320px; container: document-pane / inline-size; }
 /* Long chains can leave a small editor even in a wide window. Keep both
    perspectives readable: the action buttons wrap to a second row only when the
@@ -478,6 +479,8 @@ a { color: inherit; text-decoration: none; }
   font-size: 13px; line-height: 19px; font-weight: 600; color: var(--fg-header);
 }
 .pane-header .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Sanity's pane title is a button: a click folds the pane into a strip. It reads as the title. */
+button.title.pane-fold { appearance: none; background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: start; cursor: pointer; min-width: 0; }
 /* A document's version chips start 12 px in, 8 px left of the title under them (Sanity's, 1440). */
 .pane.doc > .pane-header { padding-left: 12px; }
 @container document-pane (min-width: 401px) { .pane.doc > .pane-header { padding-bottom: 2px; } } /* its buttons at 64, as Sanity's; the title bar stays at 103 */
@@ -677,13 +680,16 @@ textarea.input { resize: vertical; }
 .ref-box { border-radius: 3px; box-shadow: inset 0 0 0 1px var(--line); padding: 4px; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .tag { font-size: 13px; padding: 2px 8px; border-radius: 3px; background: var(--icon-btn-hover); }
-.fieldset, .image-input[data-fields] { border-left: 1px solid var(--border); padding-left: 12px; }
+.fieldset, .image-input[data-fields], .file-frame { border-left: 1px solid var(--border); padding-left: 12px; }
 /* Sanity's object body: 12 px in, a 7 px band above the first field, no margin after the last
    (measured at 1440 on post-01's Call to action). */
 .fieldset:not([style*=grid]) > .field:first-child, .fieldset:not([style*=grid]) > fieldset.object-field:first-child { --band: 7px; padding-top: var(--band); }
 .fieldset > .field:last-child, .fieldset > fieldset.object-field:last-child { margin-bottom: 0; }
 /* An image's own fields (alt text…) under its box: the same 7 px band above each, as Sanity's. */
 .image-input > .field { --band: 7px; padding-top: var(--band); }
+/* J54: a file's own fields (description) under its box, as an image's. */
+.file-frame { display: flex; flex-direction: column; gap: 32px; }
+.file-frame > .field { --band: 7px; padding-top: var(--band); margin-bottom: 0; }
 .rich p, .rich h2 { margin: 0 0 8px; }
 .callout { padding: 8px 12px; border-radius: 3px; background: var(--info-bg); font-size: 14px; }
 .image-empty { height: 43px; display: flex; align-items: center; padding: 0 16px; border-radius: 3px; background: var(--bg-soft); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; color: var(--muted); }
@@ -733,6 +739,7 @@ textarea.input { resize: vertical; }
 .switch span::after { content: ''; position: absolute; top: 5px; left: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--bg); transition: left 0.1s; }
 .switch input:checked + span { background: var(--switch-on); }
 .switch input:checked + span::after { left: 13px; }
+.switch[data-indeterminate] span::after { left: 9px; } /* unset: Sanity's thumb midway, neither off nor on */
 .switch input:focus-visible + span { box-shadow: 0 0 0 2px var(--selected); }
 
 /* Reference input */
@@ -1006,6 +1013,9 @@ a.menu-item { display: block; text-decoration: none; }
 @media (max-width: 768px) {
   .popover.command { max-width: calc(100vw - 48px); } /* each its own width (types 250, filters 300), as Sanity's at 390 */
   .popover.filter-editor { width: min(300px, calc(100vw - 48px)); }
+  /* A reference's 420 px search and picked card keep inside that card. */
+  .filter-editor .ref-search, .filter-ref-picked { max-width: 100%; }
+  .filter-editor .ref-search .combo { min-width: 0; }
 }
 /* 44 px taps on a touch screen; a narrow desktop window keeps Sanity's 25 px. */
 @media (max-width: 768px) and (pointer: coarse) {
@@ -1047,6 +1057,15 @@ a.menu-item { display: block; text-decoration: none; }
 .whats-new a:hover { text-decoration: underline; }
 .whats-new-foot { padding: 12px 20px 16px; }
 .whats-new-foot a { color: var(--fg); text-decoration: none; }
+.dialog.shortcuts-dialog { width: min(480px, calc(100vw - 32px)); }
+.shortcuts-group h3 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.shortcuts-group:first-child h3 { margin-top: 0; }
+.shortcuts { margin: 0; }
+.shortcuts div { display: flex; align-items: center; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.shortcuts div:last-child { border-bottom: 0; }
+.shortcuts dt { flex: 1; }
+.shortcuts dd { margin: 0; display: inline-flex; gap: 2px; }
+.shortcuts kbd { padding: 0 4px; border-radius: 3px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--border); font: inherit; font-size: 10px; font-weight: 600; line-height: 15px; color: var(--muted); }
 .dialog.version-dialog { width: min(320px, calc(100vw - 32px)); }
 .version-body { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 32px 20px 12px; text-align: center; }
 .version-body p { margin: 0; }
@@ -1197,6 +1216,13 @@ button.chip[data-tone=positive]:not([data-active], [data-off]):hover { backgroun
 /* Sanity's boolean card, 51 px: the switch or box 9 px in, its label 8 px after at 500 (post Featured, field-types Agree, 1440). */
 .bool-box { display: flex !important; align-items: center; gap: 8px; padding: 16px 8px 16px 9px; margin: 0 !important; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--line); font-weight: 500 !important; cursor: pointer; }
 .field > label.bool-box { gap: 8px; } /* over .field > label's 4 px */
+/* Sanity's BooleanInput: the description under the title inside the box (13 px, muted, past the switch or
+   checkbox, as the deprecated reason), the validation mark and presence on the box's right. */
+.bool-box:has(> .bool-desc) { flex-wrap: wrap; }
+.bool-box > .bool-desc { order: 10; flex: 0 0 100%; min-width: 0; margin-top: -6px; padding-left: 33px; font-size: 13px; font-weight: 400; line-height: 19px; color: var(--muted); overflow-wrap: anywhere; }
+.bool-box:has(> .checkbox) > .bool-desc { padding-left: 25px; }
+.bool-box > .bool-status { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; cursor: default; }
+.bool-box > .bool-status:empty { display: none; }
 fieldset.object-field { border: 0; padding: 0; margin: -4px 0 59px; min-width: 0; }
 fieldset.object-field > legend { padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; margin-bottom: 11px; }
 
@@ -1349,6 +1375,12 @@ fieldset.object-field[data-collapsible][data-open=true]:not(.fieldset-group) { -
 /* Sanity's Select, measured at 1440 (field-types choice, Vision's selects): the chevron 5 px from the right edge, muted. */
 .select-box select { appearance: none; padding-right: 35px; cursor: pointer; }
 .select-box svg { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
+/* A list entry's icon (its schema `icon`): before a radio's title, and in a dropdown left of the chosen title. */
+.option-icon { display: inline-flex; flex: none; color: var(--fg); }
+.option-icon svg { width: 21px; height: 21px; margin: -2px 0; }
+.select-box .option-icon { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.select-box .option-icon svg { position: static; transform: none; color: inherit; margin: 0; }
+.select-box[data-icon] select { padding-left: 37px; }
 
 /* Date-time (J31): the field with a calendar button, and Sanity's picker popover */
 .datetime { position: relative; }
@@ -1458,7 +1490,7 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 .toast strong { font-weight: 500; }
 .toast[data-tone=default] { background: var(--toast-bg); box-shadow: var(--toast-shadow); color: var(--toast-fg); }
 .toast[data-tone=default][data-timed]::after { background: var(--toast-bar); opacity: 1; }
-/* Sanity's time bar: fills along the bottom while the toast is up. */
+.toast[data-timed][data-paused]::after { animation-play-state: paused; } /* Sanity's time bar (below) fills along the bottom while the toast is up; it stops while the toast is held (lib/toast-timer.ts). */
 .toast[data-timed]::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; border-radius: 0 0 0 6px; background: currentColor; opacity: 0.5; transform-origin: left; animation: toast-time var(--toast-ms) linear forwards; }
 @keyframes toast-time { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) { .toast[data-timed]::after { animation: none; display: none; } }
@@ -1556,6 +1588,7 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 .array-row:has(> .input) { padding: 5px; }
 .array-row:has(> .input) + .array-row { margin-top: 4px; }
 .array-row > .input { margin-right: 8px; }
+.array-row > .input[aria-invalid='true'] { background: var(--danger-bg); } /* a list row with its own error (its member's rule), as a field's */
 .ref-row-preview > .preview { margin-bottom: 0; }
 .array-row[data-moving] { box-shadow: 0 0 0 1px var(--selected), 0 6px 16px var(--shadow); position: relative; z-index: 1; }
 /* Arrays up to 150 items: rows off screen skip style, layout and paint, as list rows do (J41).
@@ -2058,17 +2091,15 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 .body-canvas .bp-canvas-object-more { color: var(--fg-header); }
 .body-canvas .bp-canvas-object-more:hover, .body-canvas .bp-canvas-object-more[aria-expanded='true'] { background: var(--icon-btn-hover); color: var(--fg-header); }
 .body-canvas .ProseMirror-selectednode .bp-canvas-object-more { color: var(--card-selected-icon); }
-/* The body before it wakes (PortableDocView) draws the same card, so nothing moves when it does. */
+/* The resting body adds the editor’s image header and schema object chrome. */
 .pd-image { margin: 18px 0 0; border-radius: 1px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
 .pd-image:hover { box-shadow: 0 0 0 1px var(--tool-disabled); }
 .pd-image-head { display: flex; align-items: flex-start; gap: 8px; height: 33px; box-sizing: border-box; padding: 3px 4px 0 8px; }
 .pd-image-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/19px 'Inter Variable', Inter, -apple-system, system-ui, sans-serif; color: var(--fg); }
 .pd-image-more { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; margin-top: -3px; color: var(--fg-header); }
-.pd-image-more svg { width: 21px; height: 21px; }
 .pd-image img { display: block; width: 100%; height: auto; }
 .pd-object { display: flex; align-items: center; gap: 4px; margin: 18px 0 0; padding: 4px; border-radius: 1px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
 .pd-object:hover { box-shadow: 0 0 0 1px var(--tool-disabled); }
-.pd-object-media { display: flex; flex: none; width: 33px; height: 33px; align-items: center; justify-content: center; border-radius: 1px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); }
 .pd-object-title { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/19px 'Inter Variable', Inter, -apple-system, system-ui, sans-serif; color: var(--fg); }
 .pd-object .pd-image-more { margin-top: 0; height: 33px; }
 /* Its menu (in <body>), as Sanity's menus: 33 px items 4 px apart, icons in the muted grey. */
@@ -2094,6 +2125,10 @@ html[data-theme='dark'] body > .bp-link-pill .bp-link-preview__remove { color: #
 .body-canvas .bp-paper-editor-body, .body-canvas .bp-paper-editor-body * { letter-spacing: normal; font-feature-settings: normal; text-rendering: optimizeLegibility; font-variant-ligatures: none; }
 /* The read-only body wraps as ProseMirror does (a trailing space keeps its width), so a line never reflows on click. */
 .body-static .bp-paper-editor-body :is(p, li, h1, h2, h3, h4, h5, h6, blockquote) { white-space: break-spaces; overflow-wrap: break-word; }
+.body-static .bp-paper-editor-body > .pd-preview { font: inherit; }
+.body-static .bp-wikilink[data-doc-id] { color: var(--primary-icon); text-decoration: underline; text-underline-offset: 2px; }
+.body-static .bp-wikilink[role=link] { cursor: pointer; }
+.body-static .bp-wikilink[role=link]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-radius: 1px; }
 .body-bar { display: flex; align-items: center; justify-content: flex-end; flex: none; height: 33px; padding: 0 5px; box-shadow: inset 0 -1px 0 var(--line); } /* 4 px inside the field's 1 px ring */
 /* J10: Sanity's Portable Text toolbar: style menu, marks, lists, link, inserts; the expand button stays at the right. */
 /* Sanity's spacing (post-01 Body, 1440): tools 4 px apart; style, tools, inserts and Expand split by full-height lines. */
@@ -2134,6 +2169,7 @@ html[data-theme='dark'] body > .bp-link-pill .bp-link-preview__remove { color: #
 .body-doclink { width: 340px; }
 .body-doclink-list { list-style: none; margin: 4px 0 0; padding: 0; max-height: 240px; overflow-y: auto; }
 .body-doclink-list [aria-selected='true'] { background: var(--hover); }
+.body-doclink-empty { margin: 4px 2px 0; font-size: 12px; line-height: 16px; color: var(--muted); }
 .body-link-refused { margin: 4px 2px 0; font-size: 12px; line-height: 16px; color: var(--critical-icon); }
 /* The canvas's + and drag gutter needs 52 px left of the text; the inline field has no
    such room and Sanity's shows none: there it shows only when expanded. A block object
@@ -2165,8 +2201,8 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 .body-canvas .bp-paper-editor-body p { margin: 0 0 8px; }
 /* The same heading gap in both states (the pane canvas gives an h2 32 px), none above the first block. */
 .body-canvas .bp-paper-editor-body > .ProseMirror > :is(h1, h2, h3, h4, h5, h6) { margin-top: 20.5px; }
-.body-canvas .bp-paper-editor-body > :first-child, .body-canvas .bp-paper-editor-body > .ProseMirror > :first-child { margin-top: 0; }
-.body-canvas .bp-paper-editor-body > :is(h1, h2, h3, h4, h5, h6):first-child, .body-canvas .bp-paper-editor-body > .ProseMirror > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 10.5px; }
+.body-canvas .bp-paper-editor-body > :first-child, .body-canvas .bp-paper-editor-body > :is(.pd-preview, .ProseMirror) > :first-child { margin-top: 0; }
+.body-canvas .bp-paper-editor-body > :is(.pd-preview, .ProseMirror) > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 10.5px; }
 .body-canvas .pd-conflict { margin: 8px; }
 
 /* Sanity's style menu: under the button, each style drawn as it looks (measured at 1440). */
@@ -2312,6 +2348,10 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 
 /* Navbar tools (J37) and Vision */
 .navbar .tools { display: flex; gap: 4px; }
+/* The tabs that do not fit sit in a More menu (fitTools); the hidden copy is only measured. */
+.navbar .tools { position: relative; align-items: center; min-width: 0; }
+.navbar .tools-measure { position: absolute; left: 0; top: 0; display: flex; gap: 4px; visibility: hidden; pointer-events: none; white-space: nowrap; }
+.navbar .tools .tool { white-space: nowrap; }
 
 
 /* Sanity's tool tabs (measured light and dark): #383d51 at rest, the open one #232635 on its fill, #242736 on #f6f6f8 under the pointer. */
@@ -2329,10 +2369,10 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 .vision-top .menu-label { padding: 7px 0 10px; color: var(--fg); }
 /* Sanity's custom API version until it reads as one: its critical tone (measured light and dark). */
 .vision-top .input[aria-invalid='true'] { background: var(--input-invalid-bg); box-shadow: inset 0 0 0 1px var(--input-invalid-ring); color: var(--input-invalid-fg); }
-.vision-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 301px) 1fr 275px; grid-template-rows: minmax(0, 1fr); }
+.vision-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, var(--vision-query-w, 301px)) 1fr 275px; grid-template-rows: minmax(0, 1fr); }
 /* Saved queries (Sanity Vision's right-hand panel). */
 .vision-saved { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); }
-.vision-body[data-saved=off] { grid-template-columns: minmax(240px, 301px) 1fr; }
+.vision-body[data-saved=off] { grid-template-columns: minmax(240px, var(--vision-query-w, 301px)) 1fr; }
 /* Sanity's hide toggle: a small square on the result's right edge, half way down. */
 .vision-result { position: relative; }
 .vision-saved-toggle { position: absolute; right: -1px; top: calc(50% - 1px); width: 32px; height: 32px; transform: translateY(-50%); border-radius: 3px 0 0 3px; box-shadow: inset 0 0 0 1px var(--border); background: var(--bg-soft); color: var(--muted); }
@@ -2391,8 +2431,8 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 .vision-share-dialog footer .btn { padding: 3px 8px; line-height: 19px; }
 .vision-share-dialog footer .btn:not(.btn-primary) { color: var(--menu-fg); } /* Sanity's Cancel */
 /* Sanity keeps its three columns (301 | result | 275, rules included) at laptop widths; only a phone or tablet stacks them. */
-@media (max-width: 768px) { .vision-body { grid-template-columns: minmax(240px, 301px) 1fr; } .vision-saved { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); max-height: 40vh; } }
-.vision-query { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg); }
+@media (max-width: 768px) { .vision-body { grid-template-columns: minmax(240px, var(--vision-query-w, 301px)) 1fr; } .vision-saved { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); max-height: 40vh; } }
+.vision-query { position: relative; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg); }
 .vision-result .menu-label { padding: 2px 0 4px; }
 .vision-code { font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg); }
 textarea.vision-code { flex: 1; resize: none; border: 0; outline: none; padding: 32px 4px 4px 33px; background: none; }
@@ -2681,7 +2721,7 @@ hr.desk-divider { margin: 4px 12px; padding: 0; border: 0; border-top: 1px solid
 .releases-actions .menu-wrap { position: relative; display: flex; justify-content: flex-end; }
 .releases-actions .icon-btn { width: 25px; height: 25px; }
 .releases-menu { right: 0; top: 100%; }
-.releases-gone { font-size: 13px; color: var(--muted); padding-left: 8px; }
+.releases-gone { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); padding-left: 8px; } .releases-gone strong { font-weight: 500; color: var(--fg); }
 .releases-none { text-align: center; font-size: 13px; color: var(--muted); }
 /* Archived past the first page (barkpark#23803), as the asset dialogs' Load more. */
 .releases-more { display: block; margin: 16px auto; box-shadow: inset 0 0 0 1px var(--btn-secondary-ring); }
@@ -2704,7 +2744,7 @@ hr.desk-divider { margin: 4px 12px; padding: 0; border: 0; border-top: 1px solid
 .media-folders .type-row[aria-current='true'] { background: var(--selected); color: var(--on-selected); }
 .media-new-folder { display: flex; gap: 4px; margin-top: 8px; align-self: flex-start; }
 .media-empty-note { margin: 4px 8px; font-size: 13px; }
-.media-browse { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
+.media-browse { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: auto; } /* the drop overlay's box */
 .media-bar { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; padding: 12px; background: var(--bg); border-bottom: 1px solid var(--border); }
 .media-bar .search { flex: 1; margin: 0; }
 .media-visibility, .media-sort { width: auto; }
@@ -2914,6 +2954,7 @@ body > .popover.comment-popover { right: auto; z-index: 60; }
 .reaction-menu { flex-direction: row; min-width: 0; }
 .reaction-menu .menu-item { padding: 4px 6px; font-size: 16px; }
 .add-reaction { font-size: 15px; line-height: 1; }
+.comment-thread .comment-more { align-self: flex-start; margin-left: 33px; font-size: 12px; color: var(--muted); }
 .comment-item[data-linked] { border-radius: 4px; box-shadow: 0 0 0 2px var(--selected); }
 .comment-actions .icon-btn { width: 25px; height: 25px; }
 .comment-actions .menu-wrap { position: relative; }
@@ -3251,6 +3292,12 @@ html[data-theme='dark'] body .bp-slash-menu { --paper-ink-faint: #a89d8e; }
 /* Sanity's toggle fills only under the pointer, open or closed. */
 .locations-toggle:hover:not(:disabled) { background: var(--card-hover); }
 .locations-toggle:disabled { cursor: default; }
+/* J59: the resolver's tone, Sanity's tinted card. */
+.locations-banner[data-tone] { border-color: transparent; }
+.locations-banner[data-tone='positive'] { background: var(--positive-chip-on); color: var(--positive-fg); }
+.locations-banner[data-tone='caution'] { background: var(--caution-card-bg); color: var(--caution-card-fg); }
+.locations-banner[data-tone='critical'] { background: var(--danger-bg); color: var(--danger-fg); }
+.locations-banner[data-tone] .locations-toggle, .locations-banner[data-tone] .locations-chevron { color: inherit; }
 .locations-banner ul { list-style: none; margin: 0 0 -1px; padding: 4px 0 0; display: grid; gap: 4px; } /* opened, the fields 1 px nearer, as Sanity's */
 /* Sanity's location card: 50 px, its 21 px icon 6 px in, the title medium over the path. */
 .locations-banner .location { display: flex; gap: 6px; padding: 7px 6px; border-radius: 3px; color: var(--fg); text-decoration: none; line-height: 19px; }
@@ -3335,6 +3382,9 @@ body[data-tasks-open] .panes, body[data-tasks-open] .vision, body[data-tasks-ope
 .task-title { font: inherit; font-weight: 500; text-align: left; padding: 0; border: 0; background: none; color: var(--fg-strong); cursor: pointer; }
 .task-row[data-done] .task-title { color: var(--muted); text-decoration: line-through; }
 .task-meta { display: flex; gap: 8px; font-size: 12px; }
+/* A deadline overdue or due today (never once done): the dashboard's .dash-due tone. */
+.task-due { flex: none; white-space: nowrap; }
+.task-due:is([data-due='overdue'], [data-due='today']) { color: var(--danger-text); font-weight: 500; }
 .task-status { flex: none; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 50%; }
 .task-status:hover { color: var(--fg-strong); }
 .task-status[data-done] { color: var(--positive-fg); }
@@ -3366,6 +3416,8 @@ body[data-tasks-open] .panes, body[data-tasks-open] .vision, body[data-tasks-ope
 .task-title-input { font: inherit; font-size: 19px; font-weight: 600; border: 0; background: none; color: var(--fg-strong); resize: none; padding: 4px 0; field-sizing: content; }
 .task-title-input:focus { outline: none; }
 .task-description { resize: vertical; }
+.task-description-box { position: relative; display: grid; }
+.task-description-box .mention-menu { left: 0; }
 .task-view-title { display: flex; align-items: flex-start; gap: 4px; }
 .task-target { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 8px; border: 1px solid var(--border); border-radius: 3px; }
 .task-target > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3608,6 +3660,10 @@ input.checkbox:disabled { cursor: default; opacity: .5; }
 .pt-placeholder { color: var(--placeholder); } /* the editor puts it at left 0 of the nearest positioned box: its block, so it sits where the text starts */
 .pt-editable .pt-block:has(.pt-placeholder) { position: relative; }
 .pt-remote-selection { position: absolute; background: color-mix(in srgb, var(--who) 25%, transparent); }
+/* J07 in Portable Text, as Sanity's: the people whose caret is in a block, at its right edge, in a gutter the text leaves them while anyone is there. */
+.pt-block-presence { position: absolute; pointer-events: auto; } /* their names on hover */
+.pt-block-presence .p-avatars { padding: 0; }
+.pt-input .pt-editable:has(~ .pt-remote-layer .pt-block-presence) { padding-right: 48px; }
 .pt-toolbar { margin: 0; min-width: 0; border: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 40px 4px 6px; border-bottom: 1px solid var(--line); }
 .pt-toolbar:disabled { opacity: 0.6; }
 /* J35 for Portable Text: Expand at the bar's right end after a rule, as Sanity's; expanded,

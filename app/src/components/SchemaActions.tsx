@@ -3,6 +3,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {docActionsQuery, runDocAction, type ActionPreview, type DocAction} from '../lib/doc-actions'
 import type {Doc} from '../lib/data'
 import {useT} from '../lib/i18n'
+import {actionFailure} from '../lib/plain-reason'
 import {DialogBox} from './FocusScopes'
 import {toast} from './Toasts'
 
@@ -45,13 +46,17 @@ function ActionDialog({action, doc, onClose}: {action: DocAction; doc: Doc; onCl
     setBusy(true)
     try {
       const out = await runDocAction({data: {type: doc._type, id: doc._publishedId, name: action.name, mode}})
-      if (mode === 'dryrun') return setPreview('preview' in out ? out.preview : {kind: 'error', message: 'error' in out ? out.error : t('No preview')})
+      // Barkpark's reason in the studio language, not a status code.
+      const failure = 'error' in out ? actionFailure({error: {code: out.code, message: out.error}}, out.status, t) : undefined
+      if (mode === 'dryrun') return setPreview('preview' in out ? out.preview : {kind: 'error', message: failure ?? t('No preview')})
       onClose()
-      if ('error' in out) toast({tone: 'critical', title: t('{action} failed', {action: action.label}), description: out.error})
+      if (failure !== undefined) toast({tone: 'critical', title: t('{action} failed', {action: action.label}), description: failure})
       else toast({tone: 'positive', title: t('{action} started', {action: action.label})})
-    } catch (e) {
-      if (mode === 'dryrun') setPreview({kind: 'error', message: (e as Error).message})
-      else (onClose(), toast({tone: 'critical', title: t('{action} failed', {action: action.label}), description: (e as Error).message}))
+    } catch {
+      // No answer from Barkpark (the request itself failed): our sentence, not the raw error.
+      const failure = actionFailure({}, 0, t)
+      if (mode === 'dryrun') setPreview({kind: 'error', message: failure})
+      else (onClose(), toast({tone: 'critical', title: t('{action} failed', {action: action.label}), description: failure}))
     } finally {
       setBusy(false)
     }

@@ -6,11 +6,19 @@ import {useTasksView} from '../lib/tasks-ui'
 // page doesn't download or parse them. Hovering or focusing what opens one fetches it,
 // and so does the first idle moment after the page settles. A loaded chunk draws at
 // once: `use` reads a settled promise without suspending (as DocPane.tsx does), so the
-// panel never waits on React's Suspense reveal throttle.
+// panel never waits on React's Suspense reveal throttle. A failed fetch (a deploy
+// replaced the chunk, a flaky network) is not kept: the next hover or click asks again.
 type Loaded<M> = Promise<M> & {status?: string; value?: M}
 const once = <M,>(load: () => Promise<M>) => {
   let p: Loaded<M> | undefined
-  return () => (p ??= load().then((m) => (Object.assign(p!, {status: 'fulfilled', value: m}), m)))
+  return () =>
+    (p ??= load().then(
+      (m) => (Object.assign(p!, {status: 'fulfilled', value: m}), m),
+      (e: unknown) => {
+        p = undefined
+        throw e
+      },
+    ))
 }
 export const loadTasksPanel = once(() => import('./TasksPanel'))
 export const loadDiagnostics = once(() => import('./Diagnostics'))

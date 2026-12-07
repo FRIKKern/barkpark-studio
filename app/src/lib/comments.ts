@@ -32,20 +32,23 @@ async function write(mutations: Json[]) {
 const COMMENTS_PAGE = 500
 const fetchComments = createServerFn({method: 'GET'})
   .validator((d: {documentId: string; target: CommentTarget}) => d)
-  .handler(async ({data}) => {
-    // Page by page: one read of 500 left a doc's later threads out (200 threads of three
-    // comments showed 167). Twenty pages (10,000 comments) at most.
-    const docs: (Comment & {_publishedId: string})[] = []
-    for (let page = 0; page < 20; page++) {
-      const q = `perspective=drafts&limit=${COMMENTS_PAGE}&offset=${page * COMMENTS_PAGE}&order=_createdAt:asc&filter[documentId][eq]=${encodeURIComponent(data.documentId)}`
-      const res = await bpFetch(`/v1/data/query/${dataset()}/${COMMENT_TYPE}?${q}`)
-      if (!res.ok) throw new Error(`Could not load the comments (${res.status})`)
-      const {documents, hasMore} = ((await res.json()) as {result: {documents: (Comment & {_publishedId: string})[]; hasMore?: boolean}}).result
-      docs.push(...documents)
-      if (!hasMore || documents.length < COMMENTS_PAGE) break
-    }
-    return commentsOn(docs, data.target).map(({_publishedId, ...c}) => ({...c, _id: _publishedId})) as unknown as Json
-  })
+  .handler(async ({data}) => commentsOn(await readComments(data.documentId), data.target).map(({_publishedId, ...c}) => ({...c, _id: _publishedId})) as unknown as Json)
+
+/** Every comment on one document (or task), as Barkpark has them. */
+async function readComments(documentId: string) {
+  // Page by page: one read of 500 left a doc's later threads out (200 threads of three
+  // comments showed 167). Twenty pages (10,000 comments) at most.
+  const docs: (Comment & {_publishedId: string})[] = []
+  for (let page = 0; page < 20; page++) {
+    const q = `perspective=drafts&limit=${COMMENTS_PAGE}&offset=${page * COMMENTS_PAGE}&order=_createdAt:asc&filter[documentId][eq]=${encodeURIComponent(documentId)}`
+    const res = await bpFetch(`/v1/data/query/${dataset()}/${COMMENT_TYPE}?${q}`)
+    if (!res.ok) throw new Error(`Could not load the comments (${res.status})`)
+    const {documents, hasMore} = ((await res.json()) as {result: {documents: (Comment & {_publishedId: string})[]; hasMore?: boolean}}).result
+    docs.push(...documents)
+    if (!hasMore || documents.length < COMMENTS_PAGE) break
+  }
+  return docs
+}
 
 const fetchReaderComments = createServerFn({method: 'GET'}).handler(async () => readersMayComment((await readCommentSchema()) as {readerWrites?: unknown} | undefined))
 
@@ -126,12 +129,17 @@ export const editComment = createServerFn({method: 'POST'})
     return {ok: true}
   })
 
-/** Delete one comment; deleting a thread's first comment deletes its replies too (Sanity's "Delete thread"). */
+/**
+ * Delete one comment; deleting a thread's first comment deletes its replies too (Sanity's "Delete thread").
+ * The replies are read here on the server, never taken from the page: a page that sent ids could
+ * otherwise delete anyone's comments under the author's own one.
+ */
 export const deleteComment = createServerFn({method: 'POST'})
-  .validator((d: {id: string; replyIds: string[]}) => d)
+  .validator((d: {id: string}) => d)
   .handler(async ({data}) => {
-    await own(data.id)
-    await write([data.id, ...data.replyIds].map((id) => ({delete: {id, type: COMMENT_TYPE, force: true}})))
+    const c = await own(data.id)
+    const replyIds = c.parentCommentId ? [] : (await readComments(c.documentId)).filter((r) => r.parentCommentId === data.id).map((r) => r._publishedId)
+    await write([data.id, ...replyIds].map((id) => ({delete: {id, type: COMMENT_TYPE, force: true}})))
     return {ok: true}
   })
 
