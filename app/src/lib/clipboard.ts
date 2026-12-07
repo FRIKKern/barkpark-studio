@@ -5,6 +5,7 @@ import {toast} from '../components/Toasts'
 import {t} from './i18n'
 import {fromBase64, toBase64} from './clipboard-base64'
 import {insertItems} from './array-paste'
+import {slugText, slugWrite} from './slug-shape'
 
 // Sanity's copy/paste (J29): "Copy field" / "Paste field" on a field's "…" menu,
 // "Copy document" / "Paste document" on the document's, through the system clipboard
@@ -65,6 +66,8 @@ export function transfer(item: ClipField, f: Field, current: unknown, at?: numbe
   // A field with a list (a select, or a number's options.list) takes only its values, as they are.
   const allowed = hasList(f) ? listValues(f) : []
   if (hasList(f) && value != null && !allowed.includes(value)) return {why: t('Value "{value}" is not allowed in "{list}"', {value: String(value), list: allowed.join(',')})}
+  // A copied plain slug keeps the destination's wrapper when it has one.
+  if (f.type === 'slug' && typeof value === 'string') value = slugWrite(current, value)
   // Sanity's: a reference takes the strength of the field it lands in (lib/refs.ts pastedRef).
   if (f.type === 'reference') value = pastedRef(value, f.weak)
   // A bare id made an object in a list gets a key, as every list item has one.
@@ -98,8 +101,11 @@ function mismatch(sig: string, value: unknown, target: string): string {
 const asText = (v: unknown): string =>
   v == null ? '' : typeof v === 'object' ? (Array.isArray(v) ? v.map(asText).filter(Boolean).join(', ') : Object.entries(v).filter(([k]) => !k.startsWith('_')).map(([, x]) => asText(x)).filter(Boolean).join(', ')) : String(v)
 
-/** Sanity's isEmptyValue: nothing, an empty list, or an object holding only its _key. */
-export const isEmpty = (v: unknown) => v == null || (Array.isArray(v) ? v.length === 0 : typeof v === 'object' && Object.keys(v).join() === '_key')
+/** Sanity's isEmptyValue, plus cleared slugs. */
+export function isEmpty(v: unknown, sig?: string): boolean {
+  if (sig === 'slug') return !slugText(v)
+  return v == null || (Array.isArray(v) ? v.length === 0 : typeof v === 'object' && Object.keys(v).join() === '_key')
+}
 
 // The system clipboard, in Sanity's format (task-11fcedbfe2d62bc8), so a copy pastes in
 // another tab, window or browser and between Sanity and this studio, and copying anything
@@ -140,7 +146,10 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<
  * leaves both clipboards as they were, so a later paste can't wipe a field.
  */
 export async function copy(clip: Clip, doc?: {id?: string; type?: string}) {
-  if (clip.kind === 'field' ? isEmpty(clip.field.append ? (clip.field.value as unknown[])[0] : clip.field.value) : clip.fields.every((f) => isEmpty(f.value))) return void toast({tone: 'caution', title: t('Empty value, nothing to copy')})
+  const empty = clip.kind === 'field'
+    ? isEmpty(clip.field.append ? (clip.field.value as unknown[])[0] : clip.field.value, clip.field.sig)
+    : clip.fields.every((f) => isEmpty(f.value, f.sig))
+  if (empty) return void toast({tone: 'caution', title: t('Empty value, nothing to copy')})
   try {
     localStorage.setItem(KEY, JSON.stringify(clip))
   } catch {

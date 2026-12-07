@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {bulkSlugAsks, slugFieldsOf, slugInQueries, slugQueries, slugSource, slugWrite, takenAmong, takenByOther} from './slug-shape.ts'
+import {bulkSlugAsks, slugFieldsOf, slugInQueries, slugQueries, slugSource, slugText, slugWrite, takenAmong, takenByOther} from './slug-shape.ts'
 
 // A slug is the same slug in either stored shape: Barkpark's plain string and Sanity's
 // {_type: 'slug', current} (imported content). Both are asked for; another document holding
@@ -66,11 +66,17 @@ test('a slug inside an object: source by dotted path, collected, asked and found
 
 // An edit keeps the stored shape: typing or Generate on an imported {_type: 'slug', current}
 // wrote a plain string back, and a site query on slug.current lost the document.
-test('an edited slug keeps the shape it is stored in; empty text unsets', () => {
+test('an edited slug keeps its stored shape, even when cleared', () => {
   assert.deepEqual(slugWrite({_type: 'slug', current: 'a'}, 'b'), {_type: 'slug', current: 'b'})
   assert.deepEqual(slugWrite({current: 'a'}, 'b'), {_type: 'slug', current: 'b'})
   assert.equal(slugWrite('a', 'b'), 'b')
   assert.equal(slugWrite(undefined, 'b'), 'b')
-  assert.equal(slugWrite({current: 'a'}, ''), undefined)
+  assert.deepEqual(slugWrite({current: 'a', extra: 'keep'}, ''), {_type: 'slug', current: '', extra: 'keep'})
   assert.equal(slugWrite('a', ''), undefined)
+})
+
+test('clearing and retyping a slug keeps its object wrapper', () => {
+  const empty = slugWrite({_type: 'slug', current: 'old-slug'}, '')
+  assert.equal(slugText(empty), '')
+  assert.deepEqual(slugWrite(empty, 'new-slug'), {_type: 'slug', current: 'new-slug'})
 })

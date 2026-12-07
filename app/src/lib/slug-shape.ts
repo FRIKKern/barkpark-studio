@@ -40,10 +40,13 @@ export const slugText = (v: unknown) => (typeof v === 'string' ? v : typeof (v a
 /**
  * What an edit stores: the shape the field already has. A Sanity-shaped slug (imported content)
  * stays {_type: 'slug', current}; written back as a plain string, a site query on slug.current
- * lost the document. Empty text unsets the field.
+ * lost the document. A clear keeps the object with empty current so the next edit can still
+ * tell which shape to write, even after a save. Empty text unsets a plain string slug.
  */
-export const slugWrite = (stored: unknown, text: string): unknown =>
-  !text ? undefined : stored && typeof stored === 'object' && !Array.isArray(stored) ? {...stored, _type: 'slug', current: text} : text
+export function slugWrite(stored: unknown, text: string): unknown {
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) return {...stored, _type: 'slug', current: text}
+  return text || undefined
+}
 
 type Found = {_publishedId?: string; _id: string; [field: string]: unknown}
 const idOf = (d: Found) => d._publishedId ?? d._id.replace(/^drafts\./, '')
