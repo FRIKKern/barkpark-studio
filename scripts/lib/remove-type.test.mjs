@@ -5,9 +5,7 @@ import {planRemoveType} from './remove-type.mjs'
 const base = {type: 'scoutThing', dataset: 'e2e-me', docs: [], inFixtures: false, seeded: false, registered: true}
 const docs = [{id: 'a'}, {id: 'b'}]
 
-test('remove-type: refuses production, a type still in the fixtures or the seed, and docs without --with-docs', () => {
-  assert.match(planRemoveType({...base, dataset: 'production'}).refuse, /--production/)
-  assert.equal(planRemoveType({...base, dataset: 'production', production: true}).refuse, undefined)
+test('remove-type: refuses a type still in the fixtures or the seed, and docs without --with-docs', () => {
   assert.match(planRemoveType({...base, inFixtures: true}).refuse, /fixtures\/barkpark-schema/)
   assert.match(planRemoveType({...base, seeded: true}).refuse, /TYPES/)
   assert.match(planRemoveType({...base, docs}).refuse, /2 scoutThing document\(s\).*--with-docs/)

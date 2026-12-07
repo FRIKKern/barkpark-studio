@@ -168,6 +168,18 @@ test('pt: an annotation dialog takes declared fields, else fields read off store
   assert.deepEqual(refTargets('missing', schemas), [{type: 'recipe'}, {type: 'pantry'}])
 })
 
+test('pt: a named annotation dialog gets its fields and readOnly from the object schema', () => {
+  const field = {blocks: {annotations: [{name: 'internalRef'}]}}
+  const fields = [{name: 'ref', title: 'Destination', type: 'reference', to: [{type: 'recipe'}], readOnly: true}, {name: 'label', type: 'string'}]
+  const all = [...schemas, {name: 'internalRef', kind: 'object', fields}]
+  assert.deepEqual(objectFields(field, 'annotation', 'internalRef', [], all), fields)
+})
+
+test('pt: the default link annotation keeps its href when an object schema is also named link', () => {
+  const all = [...schemas, {name: 'link', kind: 'object', fields: [{name: 'target', type: 'reference'}]}]
+  assert.deepEqual(objectFields({}, 'annotation', 'link', [], all), [{name: 'href', title: 'URL', type: 'url'}])
+})
+
 test('pt: the editor schema names every field an annotation holds, so the editor keeps them', () => {
   const schema = editorSchema({}, stored(), schemas)
   assert.deepEqual(schema.annotations.find((a) => a.name === 'internalLink')?.fields, [{name: 'reference', type: 'object'}])

@@ -8,11 +8,11 @@ test('seed plan: --schemas writes schemas only, no files; --verify only reads', 
   assert.deepEqual(seedPlan(['--verify'], 'production'), {schemas: false, reset: false, verify: true, assets: 'find'})
 })
 
-test('seed plan: a reset uploads what it lacks; --data keeps the schemas; production is refused unless named', () => {
+test('seed plan: a reset uploads what it lacks, --data keeps the schemas, and production writes are refused', () => {
   assert.deepEqual(seedPlan([], 'e2e-me'), {schemas: true, reset: true, verify: true, assets: 'upload'})
   assert.equal(seedPlan(['--data'], 'e2e-me').schemas, false)
-  assert.match(seedPlan(['--schemas'], 'production').refuse ?? '', /--production/)
-  assert.equal(seedPlan(['--schemas', '--production'], 'production').refuse, undefined)
+  assert.match(seedPlan(['--schemas', '--production'], 'production').refuse ?? '', /production.*refused/)
+  assert.match(seedPlan(['--verify', '--schemas'], ' ProDuction ').refuse ?? '', /production.*refused/)
 })
 
 test('lane reset (run.mjs reset): e2e lane datasets only; production, shared ones and --production refused', () => {

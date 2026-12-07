@@ -17,6 +17,7 @@
 // seed-barkpark.mjs runs it after every reset (a reset deletes posts that aren't in the seed).
 import {readFileSync} from 'node:fs'
 import {devToken, keepDevToken} from './lib/dev-tokens.mjs'
+import {seedWriteRefusal} from './lib/seed-dataset.mjs'
 
 const ID = 'post-history'
 const env = (k, d) => process.env[k] ?? d ?? fail(`missing env ${k} (see .env.example)`)
@@ -25,6 +26,20 @@ function fail(msg) {
   process.exit(1)
 }
 const pause = (ms = 1200) => new Promise((r) => setTimeout(r, ms)) // distinct timestamps, one entry each
+
+const BARKPARK_ONLY = process.argv.includes('--barkpark-only')
+const SANITY_ONLY = process.argv.includes('--sanity-only')
+if (BARKPARK_ONLY && SANITY_ONLY) fail('--barkpark-only and --sanity-only together leave nothing to do')
+const DATASET = env('BARKPARK_DATASET', 'production')
+const SANITY_DATASET = process.env.SANITY_STUDIO_DATASET || 'production'
+const dryRun = process.argv.includes('--dry-run')
+if (!dryRun) {
+  const refusal = (!SANITY_ONLY && seedWriteRefusal(DATASET)) || (!BARKPARK_ONLY && seedWriteRefusal(SANITY_DATASET, 'SANITY_STUDIO_DATASET'))
+  if (refusal) fail(refusal)
+}
+const BP = SANITY_ONLY ? null : `${env('BARKPARK_URL')}/w/${env('BARKPARK_WORKSPACE')}/p/${env('BARKPARK_PROJECT', 'default')}`
+console.log(`reference-history: ${ID} on ${[BARKPARK_ONLY ? null : `sanity ecu57yeh/${SANITY_DATASET}`, SANITY_ONLY ? null : `barkpark ${BP} dataset ${DATASET}`].filter(Boolean).join(' and ')}`)
+if (dryRun) process.exit(0)
 
 const seed = readFileSync(new URL('../fixtures/seed.ndjson', import.meta.url), 'utf8')
   .split('\n')
@@ -50,11 +65,6 @@ const STEPS = [
 // writes: raw mutations leave a history the Studio can't rebuild ("Since: unknown
 // version", empty revisions, failing restore).
 const SANITY = 'https://ecu57yeh.api.sanity.io/v2025-02-19/data'
-// The reference's test dataset, never its production one (the e2e rig's rule too).
-const SANITY_DATASET = process.env.SANITY_STUDIO_DATASET || 'production'
-const BARKPARK_ONLY = process.argv.includes('--barkpark-only')
-const SANITY_ONLY = process.argv.includes('--sanity-only')
-if (BARKPARK_ONLY && SANITY_ONLY) fail('--barkpark-only and --sanity-only together leave nothing to do')
 async function act(token, actions, okStatuses = []) {
   const res = await fetch(`${SANITY}/actions/${SANITY_DATASET}`, {method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'}, body: JSON.stringify({actions})})
   if (!res.ok && !okStatuses.includes(res.status)) fail(`sanity actions ${res.status} ${await res.text()}`)
@@ -78,8 +88,6 @@ async function sanityHistory() {
 }
 
 // ── Barkpark ────────────────────────────────────────────────────────────────
-const BP = `${env('BARKPARK_URL')}/w/${env('BARKPARK_WORKSPACE')}/p/${env('BARKPARK_PROJECT', 'default')}`
-const DATASET = env('BARKPARK_DATASET', 'production')
 async function bp(token, mutations) {
   const res = await fetch(`${BP}/v1/data/mutate/${DATASET}`, {method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'}, body: JSON.stringify({mutations})})
   if (!res.ok) fail(`barkpark mutate ${res.status} ${await res.text()}`)
@@ -122,7 +130,4 @@ async function barkparkHistory() {
   console.log(`barkpark (${DATASET}): ${ID} has ${STEPS.length + 1} steps of history by two authors`)
 }
 
-if (!BARKPARK_ONLY && SANITY_DATASET === 'production') fail('Sanity writes need SANITY_STUDIO_DATASET=e2e-local (the reference test dataset); or pass --barkpark-only')
-console.log(`reference-history: ${ID} on ${[BARKPARK_ONLY ? null : `sanity ecu57yeh/${SANITY_DATASET}`, SANITY_ONLY ? null : `barkpark ${BP} dataset ${DATASET}`].filter(Boolean).join(' and ')}`)
-if (process.argv.includes('--dry-run')) process.exit(0)
 await Promise.all([BARKPARK_ONLY ? undefined : sanityHistory(), SANITY_ONLY ? undefined : barkparkHistory()])
