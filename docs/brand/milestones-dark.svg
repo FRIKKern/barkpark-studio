@@ -1,0 +1,272 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="246" viewBox="0 0 760 246" role="img" aria-labelledby="bp-title bp-desc">
+  <title id="bp-title">Barkpark Studio · Milestones</title>
+  <desc id="bp-desc">5 of 8 phases complete. 0 Foundation (done), 1 Panes + refs (in motion), 2 Forms (next), 3 Live (done), 4 Arrays (done), 5 Rich text + media (done), 6 History (done), After Plugins + Presentation (upcoming).</desc>
+  <style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+.bp-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.bp-halo { animation: bp-halo-breathe 3.2s steps(1, end) infinite; }
+@keyframes bp-halo-breathe {
+  0%, 100% { opacity: .32; }
+  13%, 86% { opacity: .45; }
+  26%, 73% { opacity: .60; }
+  38%, 63% { opacity: .75; }
+  48% { opacity: .90; }
+}
+
+.frames &gt; g { animation-duration: 3.8s; animation-timing-function: steps(1, end); animation-iteration-count: infinite; }
+    .f0 { animation-name: studio-frame-0; }
+    @keyframes studio-frame-0 { 0% { opacity: 1; } 19%, 100% { opacity: 0; } }
+    .f1 { animation-name: studio-frame-1; }
+    @keyframes studio-frame-1 { 0% { opacity: 0; } 19% { opacity: 1; } 23%, 100% { opacity: 0; } }
+    .f2 { animation-name: studio-frame-2; }
+    @keyframes studio-frame-2 { 0% { opacity: 0; } 23% { opacity: 1; } 29%, 100% { opacity: 0; } }
+    .f3 { animation-name: studio-frame-3; }
+    @keyframes studio-frame-3 { 0% { opacity: 0; } 29% { opacity: 1; } 39%, 100% { opacity: 0; } }
+    .f4 { animation-name: studio-frame-4; }
+    @keyframes studio-frame-4 { 0% { opacity: 0; } 39% { opacity: 1; } 43%, 100% { opacity: 0; } }
+    .f5 { animation-name: studio-frame-5; }
+    @keyframes studio-frame-5 { 0% { opacity: 0; } 43% { opacity: 1; } 49%, 100% { opacity: 0; } }
+    .f6 { animation-name: studio-frame-6; }
+    @keyframes studio-frame-6 { 0% { opacity: 0; } 49% { opacity: 1; } 59%, 100% { opacity: 0; } }
+    .f7 { animation-name: studio-frame-7; }
+    @keyframes studio-frame-7 { 0% { opacity: 0; } 59% { opacity: 1; } 63%, 100% { opacity: 0; } }
+    .f8 { animation-name: studio-frame-8; }
+    @keyframes studio-frame-8 { 0% { opacity: 0; } 63% { opacity: 1; } 69%, 100% { opacity: 0; } }
+    .f9 { animation-name: studio-frame-9; }
+    @keyframes studio-frame-9 { 0% { opacity: 0; } 69% { opacity: 1; } 79%, 100% { opacity: 0; } }
+    .f10 { animation-name: studio-frame-10; }
+    @keyframes studio-frame-10 { 0% { opacity: 0; } 79% { opacity: 1; } 84%, 100% { opacity: 0; } }
+    .f11 { animation-name: studio-frame-11; }
+    @keyframes studio-frame-11 { 0% { opacity: 0; } 84% { opacity: 1; } 100% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .frames &gt; g { animation: none; }
+    }
+@media (prefers-reduced-motion: reduce) {
+  .bp-halo { animation: none; opacity: .55; }
+  [data-emblem] [data-frame] { animation: none; opacity: 0; }
+  [data-emblem] [data-rest] { opacity: 1; }
+}
+</style>
+  <g shape-rendering="crispEdges" aria-hidden="true">
+    <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4z" fill="#141210" />
+    <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4zM6 1h748v2h4v3h1v234h-1v3h-4v2H6v-2H2v-3H1V6h1V3h4z" fill="#2d2824" fill-rule="evenodd" />
+    <rect x="28" y="27" width="6" height="6" fill="#e5577a" />
+    <rect x="78" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="88" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="98" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="108" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="118" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="128" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="138" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="168" y="148" width="21" height="2" fill="#e5577a" />
+    <rect x="195" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="205" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="215" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="225" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="257" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="267" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="277" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="287" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="297" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="307" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="317" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="347" y="148" width="66" height="2" fill="#f3eee4" />
+    <rect x="437" y="148" width="66" height="2" fill="#f3eee4" />
+    <rect x="527" y="148" width="65" height="2" fill="#f3eee4" />
+    <rect x="616" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="626" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="636" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="646" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="656" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="666" y="148" width="4" height="2" fill="#675f57" />
+    <rect x="676" y="148" width="4" height="2" fill="#675f57" />
+    <path d="M60 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
+    <rect x="64" y="147" width="4" height="4" fill="#141210" />
+    <path d="M146 135h20v4h4v20h-4v4h-20v-4h-4v-20h4zM148 137h16v4h4v16h-4v4h-16v-4h-4v-16h4z" fill="#e5577a" class="bp-halo" fill-rule="evenodd" />
+    <path d="M150 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
+    <path d="M152 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#141210" />
+    <rect x="154" y="147" width="4" height="4" fill="#e5577a" />
+    <path d="M239 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#675f57" />
+    <path d="M241 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#141210" />
+    <path d="M329 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
+    <rect x="333" y="147" width="4" height="4" fill="#141210" />
+    <path d="M419 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
+    <rect x="423" y="147" width="4" height="4" fill="#141210" />
+    <path d="M509 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
+    <rect x="513" y="147" width="4" height="4" fill="#141210" />
+    <path d="M598 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
+    <rect x="602" y="147" width="4" height="4" fill="#141210" />
+    <path d="M688 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#675f57" />
+    <path d="M690 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#141210" />
+  </g>
+  <g data-emblem="" shape-rendering="crispEdges" aria-hidden="true" transform="translate(126 73) scale(3)">
+    <g class="desk">
+      <rect x="4" y="5" width="3" height="9" fill="#214536" />
+      <rect x="9" y="5" width="6" height="1" fill="#f3eee4" />
+      <rect x="9" y="6" width="7" height="8" fill="#f3eee4" />
+      <rect x="5" y="12" width="1" height="1" fill="#7fb59d" />
+      <rect x="10" y="12" width="2" height="1" fill="#7fb59d" />
+    </g>
+    <g class="frames">
+      <g class="f0" opacity="1" data-frame="" data-rest="">
+        <rect x="5" y="6" width="1" height="1" fill="#f3eee4" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f1" opacity="0" data-frame="">
+        <rect x="5" y="6" width="2" height="1" fill="#f3eee4" />
+        <rect x="7" y="6" width="3" height="1" fill="#e5577a" />
+        <rect x="10" y="6" width="1" height="1" fill="#12241c" />
+        <rect x="11" y="6" width="1" height="1" fill="#e5577a" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f2" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#f3eee4" />
+        <rect x="9" y="6" width="1" height="1" fill="#e5577a" />
+        <rect x="10" y="6" width="3" height="1" fill="#12241c" />
+        <rect x="13" y="6" width="1" height="1" fill="#e5577a" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f3" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#f3eee4" />
+        <rect x="9" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f4" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="2" height="1" fill="#f3eee4" />
+        <rect x="7" y="8" width="3" height="1" fill="#e5577a" />
+        <rect x="10" y="8" width="1" height="1" fill="#12241c" />
+        <rect x="11" y="8" width="1" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f5" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#f3eee4" />
+        <rect x="9" y="8" width="1" height="1" fill="#e5577a" />
+        <rect x="10" y="8" width="3" height="1" fill="#12241c" />
+        <rect x="13" y="8" width="1" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f6" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#f3eee4" />
+        <rect x="9" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f7" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="2" height="1" fill="#f3eee4" />
+        <rect x="7" y="10" width="3" height="1" fill="#e5577a" />
+        <rect x="10" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="11" y="10" width="1" height="1" fill="#e5577a" />
+      </g>
+      <g class="f8" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#f3eee4" />
+        <rect x="9" y="10" width="1" height="1" fill="#e5577a" />
+        <rect x="10" y="10" width="3" height="1" fill="#7fb59d" />
+        <rect x="13" y="10" width="1" height="1" fill="#e5577a" />
+      </g>
+      <g class="f9" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#f3eee4" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+      <g class="f10" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#f3eee4" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+        <rect x="15" y="10" width="1" height="1" fill="#e5577a" />
+      </g>
+      <g class="f11" opacity="0" data-frame="">
+        <rect x="5" y="6" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="6" width="5" height="1" fill="#12241c" />
+        <rect x="5" y="8" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="8" width="5" height="1" fill="#e5577a" />
+        <rect x="5" y="10" width="1" height="1" fill="#7fb59d" />
+        <rect x="10" y="10" width="5" height="1" fill="#7fb59d" />
+      </g>
+    </g>
+  </g>
+  <text x="42" y="34" fill="#f3eee4" font-size="14" font-weight="700" text-anchor="start">Barkpark Studio · Milestones</text>
+  <text x="42" y="52" fill="#a69e94" font-size="12" font-weight="400" text-anchor="start">51 of 66 journeys signed off</text>
+  <text x="732" y="35" fill="#f3eee4" font-size="18" font-weight="700" text-anchor="end" class="bp-mono">5<tspan fill="#a69e94" font-weight="400"> / 8</tspan>
+  </text>
+  <text x="732" y="52" fill="#a69e94" font-size="11.5" font-weight="400" text-anchor="end">phases complete</text>
+  <g data-milestone-labels="">
+    <g data-milestone="0">
+      <text x="66" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">0</text>
+      <text x="66" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Foundation</text>
+      <text x="66" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
+    </g>
+    <g data-milestone="1">
+      <text x="156" y="180" fill="#e5577a" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">1</text>
+      <text x="156" y="198" fill="#f3eee4" font-size="12.5" font-weight="700" text-anchor="middle">Panes + refs</text>
+      <text x="156" y="229" fill="#e5577a" font-size="10.5" font-weight="600" text-anchor="middle">in motion</text>
+    </g>
+    <g data-milestone="2">
+      <text x="245" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">2</text>
+      <text x="245" y="198" fill="#a69e94" font-size="12.5" font-weight="600" text-anchor="middle">Forms</text>
+      <text x="245" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">next</text>
+    </g>
+    <g data-milestone="3">
+      <text x="335" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">3</text>
+      <text x="335" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Live</text>
+      <text x="335" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
+    </g>
+    <g data-milestone="4">
+      <text x="425" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">4</text>
+      <text x="425" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Arrays</text>
+      <text x="425" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
+    </g>
+    <g data-milestone="5">
+      <text x="515" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">5</text>
+      <text x="515" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Rich text</text>
+      <text x="515" y="212" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">+ media</text>
+      <text x="515" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
+    </g>
+    <g data-milestone="6">
+      <text x="604" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">6</text>
+      <text x="604" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">History</text>
+      <text x="604" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
+    </g>
+    <g data-milestone="After">
+      <text x="694" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">After</text>
+      <text x="694" y="198" fill="#a69e94" font-size="12.5" font-weight="600" text-anchor="middle">Plugins +</text>
+      <text x="694" y="212" fill="#a69e94" font-size="12.5" font-weight="600" text-anchor="middle">Presentation</text>
+    </g>
+  </g>
+</svg>
