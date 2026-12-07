@@ -3,6 +3,7 @@
 // (whatever its local name, path spelling or `.ts` suffix, `import * as`, a dynamic import):
 // - the writers below the save (WRITERS) are imported only by the files ALLOWED names, each
 //   with why; everything else reaches only the checked save;
+// - the save itself calls raw writers and write endpoints only at the listed sites;
 // - a file that imports the checked save (edit, setByAction), draws a field or pastes into
 //   one is a listed SURFACE, and says how it asks the rule;
 // - nothing outside conditions.ts decides a field's hidden or read-only itself;
@@ -26,7 +27,7 @@
 import assert from 'node:assert/strict'
 import {dirname, join, normalize} from 'node:path'
 import {test} from 'node:test'
-import {bound, parse, tree} from './source-tree.fixture.ts'
+import {bound, parse, tree, visit} from './source-tree.fixture.ts'
 /** The code without its comments (a comment may name a writer or an endpoint); `image/*` in a string is no comment. */
 const stripped = new Map<string, string>()
 const code = (text: string) => {
@@ -58,6 +59,50 @@ const PASTE_READS = 'lib/paste-reads.ts'
 const PASTE_READS_EXPORTS = ['pasteDocumentWith', 'pasteFieldWith']
 /** Barkpark's write endpoints, called straight: only where ALLOWED says. */
 const ENDPOINTS = /\/v1\/data\/mutate\b|\/api\/mutate\b|\/ops\b|\}\/actions`/
+
+const SAVE = 'lib/edits.ts'
+const RAW_SAVE_WRITERS = new Set([...WRITERS[SAVE]!, 'write', 'settle'])
+/** Raw calls by enclosing declaration. Each entry allows one call; for a transport, list its endpoint. */
+const SAVE_WRITE_CALLS: Record<string, string[]> = {
+  mutate: ['bpFetch(`/v1/data/mutate/${dataset()}`)'],
+  // The field has passed its gate before write normalizes an empty parent or a value updater.
+  write: ['write(qc, doc, parent, undefined, record)', 'write(qc, held, field, value(getPath(held, field), held), record)'],
+  flushOnUnload: ["navigator.sendBeacon('/api/mutate')"],
+  // Send queued edits, fold in server frames, or restore the root of a keyed path missed on send.
+  send: ['mutate({data: {mutations}})', 'applyServer(qc, saved)', 'applyServer(qc, later)', 'write(qc, now, root, getPath(sentFrom, root), false)', 'applyServer(qc, saved)'],
+  // Document actions have their own entry points.
+  publish: ['mutate({data: {mutations: [...strengthen, {publish: {id, type: doc._type}}]}})', 'applyServer(qc, published)'],
+  deleteDoc: ['mutate({data: {mutations: [{delete: {id, type: doc._type}}]}})'],
+  unpublish: ['mutate({data: {mutations: [{unpublish: {id, type: doc._type}}]}})'],
+  discardDraft: ['mutate({data: {mutations: [{discardDraft: {id, type: doc._type}}]}})'],
+  reapply: ["write(qc, qc.getQueryData<Doc>(['doc', id]) ?? restored, f, v)"],
+  // Taking theirs discards our edit. Keeping mine reaches settle through its gate.
+  settleClash: ["settle(qc, id, field, 'theirs')"],
+  keepMine: ["settle(qc, id, field, 'mine')"],
+}
+
+function saveWriteProblems(text: string): string[] {
+  const {program, errors} = parse(SAVE, text)
+  if (errors.length) return [`${SAVE}: cannot scan raw write calls: ${errors[0]!.message}`]
+  const remaining = new Map(Object.entries(SAVE_WRITE_CALLS).map(([name, calls]) => [name, calls.map(flat)]))
+  const problems: string[] = []
+  const sourceOf = (n: Node) => flat(text.slice(n.start, n.end))
+  visit(program, (n, up) => {
+    if (n.type !== 'CallExpression') return
+    const callee = bare(n.callee)
+    const target = bare(n.arguments[0])
+    const endpoint = target && (target.type === 'Literal' || target.type === 'TemplateLiteral') && ENDPOINTS.test(sourceOf(target))
+    if (!callee || (!endpoint && (callee.type !== 'Identifier' || !RAW_SAVE_WRITERS.has(callee.name)))) return
+    const owner = up.find((p) => p.type === 'FunctionDeclaration' || p.type === 'VariableDeclarator')?.id?.name ?? '<module>'
+    const call = endpoint ? `${sourceOf(callee)}(${sourceOf(target)})` : sourceOf(n)
+    const allowed = remaining.get(owner)
+    const at = allowed?.indexOf(call) ?? -1
+    if (at >= 0) allowed!.splice(at, 1)
+    else problems.push(`${SAVE}:${text.slice(0, n.start).split('\n').length} ${owner} calls ${call}, which is not on its raw write list`)
+  })
+  for (const [owner, calls] of remaining) for (const call of calls) problems.push(`${SAVE} ${owner} no longer calls ${call}: take it off its raw write list`)
+  return problems
+}
 
 /**
  * Who may import a writer below the save (or call a write endpoint), and why; and, for each file that
@@ -308,6 +353,7 @@ function ownProblems(file: string, text: string, listed: boolean): string[] {
   if (own.has(key)) return own.get(key)!
   const problems: string[] = []
   const c = code(text)
+  if (file === SAVE) problems.push(...saveWriteProblems(text))
   if (ENDPOINTS.test(c) && !ALLOWED[file]) problems.push(`${file} calls a Barkpark write endpoint itself: write through the save`)
   if (/<(FieldView|FieldBody|FieldInput|PortableDocEditor)\b/.test(c) && !listed) problems.push(`${file} draws a field and is no listed surface`)
   if (/\bpaste(Field|Document)\(/.test(c) && !listed) problems.push(`${file} pastes into a field and is no listed surface`)
@@ -539,6 +585,9 @@ test('a new writer fails whatever its spelling: a .ts suffix, import * as, a dyn
   assert.deepEqual(judge({...src, 'lib/edits.ts': wrapped}), [])
   // Keep mine sent past its gate: a listed surface that stops asking.
   fails(src, 'lib/edits.ts', src['lib/edits.ts']!.replace(/if \(keep === 'mine'\)\s*keepMine\(qc, id, field\)/, "if (keep === 'mine') settle(qc, id, field, 'mine')"), /lib\/edits\.ts no longer asks the rule: .*keepMine/)
+  // A writer's allowed call does not cover an extra identical call in the same function.
+  const call = 'write(qc, doc, parent, undefined, record)'
+  fails(src, SAVE, src[SAVE]!.replace(`return ${call}`, `return (${call}, ${call})`), /write calls write\(qc, doc, parent, undefined, record\), which is not on its raw write list/)
   // A type-only import of a writer is no write.
   assert.deepEqual(judge({...src, 'lib/types-only.ts': "import type {mutate} from './edits'\nimport {type createDoc} from './edits'\nexport type M = typeof mutate\n"}), [])
 })
