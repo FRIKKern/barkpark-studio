@@ -46,12 +46,19 @@ const schema: Schema = {name: 'side', title: 'Side', fields: [
       {name: 'tittel', title: 'Tittel', type: 'string'},
       {name: 'bilder', title: 'Bilder', type: 'arrayOf', of: {name: 'image', type: 'image', options: {minWidth: 1200, minWidthMessage: 'Bildet er for smalt'}}},
     ]},
+    {name: 'kortblokk', title: 'Kort', fields: [
+      {name: 'tittel', title: 'Tittel', type: 'string'},
+      {name: 'kort', title: 'Kortet', type: 'composite', options: {collapsed: true}, fields: [
+        {name: 'bilde', title: 'Kortbilde', type: 'image', options: {minWidth: 1200, minWidthMessage: 'Kortbildet er for smalt'}},
+      ]},
+    ]},
   ]}},
 ]}
 const image = (_key: string, _ref: string) => ({_key, _type: 'image', asset: {_type: 'reference', _ref}})
 const doc: Doc = {_id: 'drafts.side-1', _publishedId: 'side-1', _type: 'side', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '', innhold: [
   {_key: 'bb', _type: 'bildeblokk', tittel: 'Sibling block', bilder: [image('k2', 'asset-wide')]},
   {_key: 'b', _type: 'bildeblokk', tittel: 'Target block', bilder: [image('k1', 'asset-wide'), image('k2', 'asset-narrow')]},
+  {_key: 'c', _type: 'kortblokk', tittel: 'Card block', kort: {bilde: image('card', 'asset-narrow')}},
 ]}
 const block = 'innhold[_key=="b"]'
 const sibling = 'innhold[_key=="bb"]'
@@ -62,6 +69,11 @@ type Box = ReturnType<typeof win.document.createElement>
 const byId = (box: Box, id: string) => [...box.querySelectorAll('[id]')].find((el) => el.id === id)
 const click = async (el: {dispatchEvent: (event: InstanceType<typeof win.MouseEvent>) => boolean}) =>
   act(async () => { el.dispatchEvent(new win.MouseEvent('click', {bubbles: true})) })
+const editInput = async (input: InstanceType<typeof win.Element>, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new win.Event('input', {bubbles: true}))
+  })
 async function until<T>(read: () => T | undefined, message: string): Promise<T> {
   for (let i = 0; i < 225; i++) {
     const result = read()
@@ -143,10 +155,7 @@ test('copied paths switch same-type blocks, keep pending edits, and an image wid
   try {
     const first = await until(() => byId(pane.box, `${sibling}.tittel`), 'a copied URL opens the sibling block')
     assert.equal(first.getAttribute('value'), 'Sibling block')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(first, 'Edited sibling')
-      first.dispatchEvent(new win.Event('input', {bubbles: true}))
-    })
+    await editInput(first, 'Edited sibling')
     assert.equal(first.getAttribute('value'), 'Edited sibling', 'the input accepts the edit')
     await pane.go(`${block}.tittel`)
     const next = await until(() => byId(pane.box, `${block}.tittel`), 'changing the URL opens the target block')
@@ -163,6 +172,41 @@ test('copied paths switch same-type blocks, keep pending edits, and an image wid
     const image = await until(() => byId(pane.box, target), 'the image width warning opens the second image')
     assert.equal((pane.current() as {path?: string}).path, target)
     assert.ok(image.closest('[role="dialog"]'))
+  } finally {
+    await pane.done()
+  }
+})
+
+test('a validation jump opens a fold in a keyed block dialog and the fold stays closed after collapsing it', {timeout: 5000}, async () => {
+  const card = 'innhold[_key=="c"]'
+  const target = `${card}.kort.bilde`
+  const pane = await mount()
+  try {
+    const row = [...pane.box.querySelectorAll('button.problem')].find((el) => el.textContent?.includes('Kortbildet er for smalt'))
+    assert.ok(row, 'the nested image warning appears')
+    await click(row)
+    assert.equal((pane.current() as {path?: string}).path, target)
+    const image = await until(() => byId(pane.box, target), 'the warning opens the fold and renders the image')
+    const dialog = image.closest('[role="dialog"]')
+    assert.equal(dialog?.id, card)
+    const fold = dialog?.querySelector('button.object-toggle')
+    assert.ok(fold)
+    assert.equal(fold.getAttribute('aria-expanded'), 'true')
+
+    await click(fold)
+    assert.equal(fold.getAttribute('aria-expanded'), 'false', 'the fold stays closed after clicking Collapse')
+    assert.equal(byId(pane.box, target), undefined)
+
+    const titlePath = `${card}.tittel`
+    const title = byId(pane.box, titlePath)
+    assert.ok(title)
+    await editInput(title, 'Edited card')
+    assert.equal(title.getAttribute('value'), 'Edited card')
+    assert.equal(fold.getAttribute('aria-expanded'), 'false', 'editing another field leaves the fold closed')
+
+    await pane.go(titlePath)
+    await pane.go(target)
+    assert.equal(fold.getAttribute('aria-expanded'), 'true', 'a fresh jump to the image opens the fold again')
   } finally {
     await pane.done()
   }

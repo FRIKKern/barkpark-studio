@@ -1708,16 +1708,18 @@ function useOpenObjects(docId: string) {
   const byDoc = useRef<{id: string; open: Map<string, boolean>}>({id: docId, open: new Map()})
   if (byDoc.current.id !== docId) byDoc.current = {id: docId, open: new Map()}
   const state = byDoc.current.open
+  const toggle = useCallback((path: string, value: boolean) => {
+    if (state.get(path) === value) return
+    state.set(path, value)
+    bump((n) => n + 1)
+  }, [state])
+  // Publish a fresh context value when the map changes so fold readers render again.
   return useMemo(
     () => ({
       isOpen: (path: string, byDefault: boolean) => state.get(path) ?? byDefault,
-      toggle: (path: string, value: boolean) => {
-        if (state.get(path) === value) return
-        state.set(path, value)
-        bump((n) => n + 1)
-      },
+      toggle,
     }),
-    [state, version],
+    [state, toggle, version],
   )
 }
 

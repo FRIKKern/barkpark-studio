@@ -1,4 +1,4 @@
-import {useCallback, useContext, useImperativeHandle, useLayoutEffect, useState, type Ref} from 'react'
+import {useCallback, useContext, useEffectEvent, useImperativeHandle, useLayoutEffect, useState, type Ref} from 'react'
 import {DialogBox, PaneOverlay} from './FocusScopes'
 import {EditPathContext, FieldConfigPathContext, FieldView, OpenedByHandContext, OpenObjectsContext, ParentContext, UrlPathContext, type OpenRef} from './Fields'
 import {Close as CloseIcon} from './icons'
@@ -43,11 +43,12 @@ export function BlockObjectDialog({request, path, dialogId, configPath = path, r
   const fromLink = !!(dialogId && urlPath && urlPath !== dialogId && within(urlPath, dialogId))
   const openedByHand = useContext(OpenedByHandContext)
   const opened = useContext(OpenObjectsContext)
-  const toggle = opened?.toggle
+  const openFolds = useEffectEvent((id: string, target: string) => {
+    foldsOnTheWay(request.fields, target.slice(id.length + 1), id).forEach((key) => opened?.toggle(key, true))
+  })
   useLayoutEffect(() => {
-    if (!dialogId || !urlPath?.startsWith(`${dialogId}.`)) return
-    foldsOnTheWay(request.fields, urlPath.slice(dialogId.length + 1), dialogId).forEach((key) => toggle?.(key, true))
-  }, [dialogId, request.fields, urlPath, toggle])
+    if (dialogId && urlPath?.startsWith(`${dialogId}.`)) openFolds(dialogId, urlPath)
+  }, [dialogId, urlPath])
   // Focus on the first field (the one an error names, when asked again), as Sanity's
   // modal does: once the body is in the pane (a portal, a render later), and two
   // frames on, after the dialog's own focus and the canvas taking focus back.
