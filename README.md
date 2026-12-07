@@ -60,7 +60,7 @@ spikes/concurrent-text/  reproducible two-browser concurrency comparison (decisi
 cd reference/sanity && SANITY_STUDIO_DATASET=e2e-local pnpm dev # reference, :3333; use this env for e2e too
 pnpm exec sanity dataset import ../../fixtures/seed.ndjson --dataset e2e-local # seed isolated reference; never reset production
 cp .env.example .env                            # BARKPARK_TOKEN (+ SANITY_TOKEN to verify the reference)
-node --env-file=.env scripts/seed-barkpark.mjs  # seed + verify BARKPARK_DATASET (your e2e-<you>; production refused)
+BARKPARK_DATASET=e2e-local node --env-file=.env scripts/seed-barkpark.mjs # seed + verify an isolated dataset
 node --env-file=.env scripts/seed-bulk.mjs      # optional J41: e2e-local datasets only; see script for overrides
 node --env-file=.env scripts/groq-conformance.mjs # read-only: ~40 Sanity queries, Sanity vs Barkpark e2e-local, pass/fail (--diff)
 node --env-file=.env scripts/client-conformance.mjs # read-only: @sanity/client + image-url calls, Sanity vs Barkpark (--detail)
@@ -69,6 +69,8 @@ pnpm check                                      # typecheck + build; fails if cl
 cd ../e2e && pnpm install && pnpm test          # journeys on both studios; ours on :3100 against dataset e2e-local
 STUDIO_DEV_LOGIN=1 pnpm --dir ../app dev        # sign in as a seated editor (dev only; app/src/server/auth.ts)
 ```
+
+See [seed modes and production safeguards](docs/EXTENDING.md#seeding-fixtures).
 
 `pnpm reference` records Sanity; `pnpm recording` records our built app against
 `e2e-local` (requires Barkpark environment variables). Both reuse J01/J02/J08/J17/

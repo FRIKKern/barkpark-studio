@@ -6,9 +6,9 @@
 //   node --env-file=.env scripts/seed-barkpark.mjs --data    # reset data, leave schemas (CI token can't write schemas)
 //   node --env-file=.env scripts/seed-barkpark.mjs --schemas # schemas only, data untouched (other lanes' datasets)
 //   … --no-history                                          # skip rebuilding post-history after a reset
-//   … --production                                          # required to write the production dataset
 //   … --remove-type <name> [--with-docs] [--yes]            # drop a type whose fixture file is gone (dry run unless --yes)
 //
+// Writes to production are refused. --verify and a --remove-type dry run may read it.
 // With SANITY_TOKEN set, verify also reads the reference Sanity dataset live (the one
 // SANITY_STUDIO_DATASET names, default production) and checks it maps to the same documents.
 //
@@ -24,12 +24,26 @@ import {seedAssets} from './lib/seed-assets.mjs'
 import {toBarkpark} from './lib/seed-map.mjs'
 import {checkJsonSchema} from './lib/json-schema-check.mjs'
 import {planRemoveType} from './lib/remove-type.mjs'
+import {isProductionDataset, seedWriteRefusal} from './lib/seed-dataset.mjs'
 import {seedPlan} from './lib/seed-plan.mjs'
 
 const root = new URL('..', import.meta.url)
 const env = (k, d) => process.env[k] ?? d ?? fail(`missing env ${k} (see .env.example)`)
-const BASE = `${env('BARKPARK_URL')}/w/${env('BARKPARK_WORKSPACE')}/p/${env('BARKPARK_PROJECT', 'default')}`
 const DATASET = env('BARKPARK_DATASET', 'production')
+const SANITY_DATASET = process.env.SANITY_STUDIO_DATASET || 'production'
+const removeAt = process.argv.indexOf('--remove-type')
+const plan = seedPlan(process.argv, DATASET)
+const refusal = removeAt === -1 ? plan.refuse : process.argv.includes('--yes') && seedWriteRefusal(DATASET)
+if (refusal) fail(refusal)
+
+const rebuildHistory = removeAt === -1 && plan.reset && !process.env.CI && !process.argv.includes('--no-history')
+const sanityHistory = rebuildHistory && process.env.SANITY_TOKEN && !isProductionDataset(SANITY_DATASET)
+if (sanityHistory) {
+  const refusal = seedWriteRefusal(SANITY_DATASET, 'SANITY_STUDIO_DATASET')
+  if (refusal) fail(refusal)
+}
+
+const BASE = `${env('BARKPARK_URL')}/w/${env('BARKPARK_WORKSPACE')}/p/${env('BARKPARK_PROJECT', 'default')}`
 const TYPES = ['longform', 'author', 'category', 'post', 'fieldTypes'] // refs point left: posts, then what points at them
 // Barkpark-native types: no Sanity mirror, seeded as written (fixtures/barkpark-only.ndjson).
 // story and note are PortableDoc types (decision 0004; Sanity has no equivalent): story
@@ -120,18 +134,18 @@ async function removeType(type) {
     inFixtures,
     seeded: [...TYPES, ...NATIVE_TYPES].includes(type),
     registered,
-    production: process.argv.includes('--production'),
     withDocs: process.argv.includes('--with-docs'),
   })
   if (plan.refuse) fail(`--remove-type: ${plan.refuse}`)
   if (plan.done) return console.log(`remove-type: ${plan.done}`)
   const what = `${plan.deletes.length} ${type} document(s)${plan.dropSchema ? `, then the ${type} schema` : ''}, from ${DATASET}`
-  if (!process.argv.includes('--yes')) return console.log(`remove-type (dry run): would delete ${what}. Run again with --yes.`)
+  if (!process.argv.includes('--yes')) {
+    return console.log(`remove-type (dry run): would delete ${what}. ${seedWriteRefusal(DATASET) ?? 'Run again with --yes.'}`)
+  }
   if (plan.deletes.length) await mutate(plan.deletes)
   if (plan.dropSchema) await bp('DELETE', `/v1/schemas/${DATASET}/${encodeURIComponent(type)}`)
   console.log(`remove-type: deleted ${what}`)
 }
-const removeAt = process.argv.indexOf('--remove-type')
 if (removeAt !== -1) {
   await removeType(process.argv[removeAt + 1])
   process.exit(0)
@@ -156,8 +170,6 @@ const nativeContent = ({_id, _type, ...content}) =>
   Array.isArray(content.blocks) ? {...Object.fromEntries(content.blocks.filter((b) => b.fieldName && b.fieldName !== 'title').map((b) => [b.fieldName, b.value])), ...content} : content
 // The seed's files (post.attachment, J54) as this dataset's media; uploaded on first use.
 // The plan says whether the seed's files are wanted at all, looked up, or uploaded (lib/seed-plan.mjs).
-const plan = seedPlan(process.argv, DATASET)
-if (plan.refuse) fail(plan.refuse)
 const asset = plan.assets === 'none' ? null : await seedAssets(seed, {base: BASE, dataset: DATASET, token: env('BARKPARK_TOKEN'), upload: plan.assets === 'upload'})
 const expectedDocs = () => new Map([...seed.map((d) => [d._id, {type: d._type, content: toBarkpark(d, asset)}]), ...native.map((d) => [d._id, {type: d._type, content: nativeContent(d)}])])
 
@@ -233,10 +245,9 @@ async function verify() {
 
   if (!process.env.SANITY_TOKEN) return console.log('verify sanity: skipped (no SANITY_TOKEN)')
   // The reference dataset the studio side reads (e2e-local for the lanes), else production.
-  const dataset = process.env.SANITY_STUDIO_DATASET || 'production'
-  console.log(`verify sanity: dataset ${dataset}`)
+  console.log(`verify sanity: dataset ${SANITY_DATASET}`)
   const q = encodeURIComponent(`*[_type in ${JSON.stringify(TYPES)}]`)
-  const res = await fetch(`https://ecu57yeh.api.sanity.io/v2025-02-19/data/query/${dataset}?query=${q}`, {
+  const res = await fetch(`https://ecu57yeh.api.sanity.io/v2025-02-19/data/query/${SANITY_DATASET}?query=${q}`, {
     headers: {authorization: `Bearer ${process.env.SANITY_TOKEN}`},
   })
   if (!res.ok) fail(`sanity query → ${res.status}`)
@@ -259,9 +270,8 @@ async function resetPrefs() {
 // reference Sanity too when SANITY_TOKEN is set and its dataset is a test one. Not in
 // CI (the history journeys are @evidence, and the CI token can't mint editor B).
 function history() {
-  if (process.env.CI || process.argv.includes('--no-history')) return
-  const sanity = process.env.SANITY_TOKEN && process.env.SANITY_STUDIO_DATASET && process.env.SANITY_STUDIO_DATASET !== 'production'
-  const args = [fileURLToPath(new URL('./reference-history.mjs', import.meta.url)), ...(sanity ? [] : ['--barkpark-only'])]
+  if (process.env.SANITY_TOKEN && !sanityHistory) console.log('reference-history: SANITY_STUDIO_DATASET resolves to production; skipping Sanity history writes')
+  const args = [fileURLToPath(new URL('./reference-history.mjs', import.meta.url)), ...(sanityHistory ? [] : ['--barkpark-only'])]
   const run = spawnSync(process.execPath, args, {stdio: 'inherit', env: process.env})
   if (run.status !== 0) console.warn('seed-barkpark: post-history not rebuilt (J15/J16 need it): run scripts/reference-history.mjs by hand')
 }
@@ -270,6 +280,6 @@ if (plan.schemas) await applySchemas()
 if (plan.reset) {
   await reset()
   await resetPrefs()
-  history()
+  if (rebuildHistory) history()
 }
 if (plan.verify) await verify()

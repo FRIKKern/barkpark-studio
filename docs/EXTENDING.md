@@ -146,9 +146,21 @@ shows on each broken item instead; past 50, one "(N more items)" problem on the 
 (Barkpark's contract: `docs/contracts/schema-cross-validations.md`). A rule the
 server can't evaluate (an unknown operator or field) is skipped on both sides.
 
+## Seeding fixtures
+
+Seed writes to `production` fail before any request, including case variants,
+surrounding whitespace, and defaults that resolve to `production`. The old
+`--production` flag cannot authorize a write. `seed-barkpark.mjs --verify` only
+reads, including media lookup and optional Sanity verification. `--schemas`
+selects a schema write even when combined with `--verify`. A Barkpark lane reset
+skips Sanity history writes if `SANITY_STUDIO_DATASET` resolves to production.
+Direct history rebuilds refuse if either selected target resolves to production.
+`reference-history.mjs --dry-run` prints its targets without sending requests.
+
 ## Removing a type
 
 Delete its file in `fixtures/barkpark-schema/`, then
 `BARKPARK_DATASET=e2e-<you> node --env-file=.env scripts/seed-barkpark.mjs --remove-type <type>`.
 It's a dry run until you pass `--yes`. It refuses when documents of the type remain, unless
-you pass `--with-docs`, which deletes them first. Production needs `--production`.
+you pass `--with-docs`, which deletes them first. A dry run can inspect production.
+`--yes` on production fails before any request, even with the old `--production` flag.

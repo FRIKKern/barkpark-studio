@@ -38,9 +38,11 @@ test('bulk fixtures honor separate isolated datasets', () => {
 
 for (const variable of ['BARKPARK_DATASET', 'SANITY_STUDIO_DATASET']) {
   test(`refuse ${variable}=production before any request`, () => {
-    const result = run({[variable]: 'production'})
-    assert.equal(result.status, 1)
-    assert.match(result.stderr, /require an e2e-local dataset/)
-    assert.deepEqual(result.paths, [])
+    for (const dataset of ['production', 'PrOdUcTiOn', ' \tproduction\n']) {
+      const result = run({[variable]: dataset})
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, new RegExp(`${variable}.*production`, 'i'))
+      assert.deepEqual(result.paths, [])
+    }
   })
 }
