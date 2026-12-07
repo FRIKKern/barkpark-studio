@@ -9,10 +9,9 @@
  * `seeded`: the seed writes documents of it (seed-barkpark's TYPES / NATIVE_TYPES).
  * `registered`: the dataset has the schema.
  */
-export function planRemoveType({type, dataset, docs, inFixtures, seeded, registered, production = false, withDocs = false}) {
+export function planRemoveType({type, dataset, docs, inFixtures, seeded, registered, withDocs = false}) {
   const refuse = (why) => ({refuse: why, deletes: [], dropSchema: false})
   if (!type || type.startsWith('-')) return refuse('--remove-type needs a type name')
-  if (dataset === 'production' && !production) return refuse('BARKPARK_DATASET is production, where people edit. Pass --production if that is really meant.')
   if (inFixtures) return refuse(`fixtures/barkpark-schema still declares ${type}: take its file out first, or the next --schemas adds it back.`)
   if (seeded) return refuse(`the seed writes ${type} documents: take it out of seed-barkpark's TYPES / NATIVE_TYPES and the seed files first.`)
   if (docs.length && !withDocs) return refuse(`${dataset} has ${docs.length} ${type} document(s). Pass --with-docs to delete them first.`)

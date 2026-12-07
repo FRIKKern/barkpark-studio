@@ -3,6 +3,7 @@ import {test, type BrowserContext, type Locator, type Page, type TestInfo} from 
 import {sendBatches} from '../../scripts/lib/batches.mjs'
 import {idempotent, isTransient, waitOut429} from '../../scripts/lib/retry.mjs'
 import {sanityAsset} from '../../scripts/lib/seed-assets.mjs'
+import {requireSeedWriteDataset, seedWriteRefusal} from '../../scripts/lib/seed-dataset.mjs'
 import {deleteAsset as deleteMedia, seedRefs} from './seed-asset-cache'
 import {draftOnlyWrite, toBarkpark} from '../../scripts/lib/seed-map.mjs'
 
@@ -210,11 +211,11 @@ async function ok(res: Response) {
 }
 
 const SANITY_DATASET = process.env.SANITY_STUDIO_DATASET || 'production'
-const SANITY_API = `https://ecu57yeh.api.sanity.io/v2025-02-19/data/mutate/${SANITY_DATASET}`
+const SANITY_DATA_API = 'https://ecu57yeh.api.sanity.io/v2025-02-19/data'
+const sanityWriteDataset = () => requireSeedWriteDataset(SANITY_DATASET, 'SANITY_STUDIO_DATASET')
 /** A write to the reference's dataset (never its production one). */
 export const sanityMutate = (mutations: unknown[]) => {
-  if (SANITY_DATASET === 'production') throw new Error('Reference test writes require SANITY_STUDIO_DATASET=e2e-local; start the reference with the same dataset.')
-  return fetch(SANITY_API, {
+  return fetch(`${SANITY_DATA_API}/mutate/${sanityWriteDataset()}`, {
     method: 'POST',
     headers: {authorization: `Bearer ${need('SANITY_TOKEN')}`, 'content-type': 'application/json'},
     body: JSON.stringify({mutations}),
@@ -223,8 +224,7 @@ export const sanityMutate = (mutations: unknown[]) => {
 
 /** Sanity's document actions (edit a draft, publish it), same guard as sanityMutate. */
 const sanityActions = (actions: unknown[]) => {
-  if (SANITY_DATASET === 'production') throw new Error('Reference test writes require SANITY_STUDIO_DATASET=e2e-local; start the reference with the same dataset.')
-  return fetch(SANITY_API.replace('/data/mutate/', '/data/actions/'), {
+  return fetch(`${SANITY_DATA_API}/actions/${sanityWriteDataset()}`, {
     method: 'POST',
     headers: {authorization: `Bearer ${need('SANITY_TOKEN')}`, 'content-type': 'application/json'},
     body: JSON.stringify({actions}),
@@ -237,7 +237,7 @@ const sanity: Target = {
     // Cover UI writes too, including Sanity's newer actions API. A reference
     // accidentally built for production must never mutate it during a test.
     await ctx.route(/\/data\/(?:mutate|actions)\//, (route) => {
-      const allowed = SANITY_DATASET !== 'production' && new URL(route.request().url()).pathname.endsWith(`/${SANITY_DATASET}`)
+      const allowed = !seedWriteRefusal(SANITY_DATASET, 'SANITY_STUDIO_DATASET') && new URL(route.request().url()).pathname.endsWith(`/${SANITY_DATASET}`)
       return allowed ? route.continue() : route.abort('blockedbyclient')
     })
     await ctx.addInitScript((token) => {
@@ -301,6 +301,7 @@ const sanity: Target = {
     return ((await r.json()) as {result: unknown}).result
   },
   resetDoc: async (id) => {
+    sanityWriteDataset()
     // A file the seed carries (`_sanityAsset`) is only resolved by an import: point at the imported asset.
     const seed = Object.fromEntries(Object.entries(seedDoc(id)).map(([k, v]) => [k, v?._sanityAsset ? sanityAsset(v) : v]))
     await sanityMutate([{delete: {id: `drafts.${id}`}}, {createOrReplace: seed}])
@@ -343,12 +344,13 @@ const sanity: Target = {
 
 export const bpBase = () => `${need('BARKPARK_URL')}/w/${need('BARKPARK_WORKSPACE')}/p/${process.env.BARKPARK_PROJECT || 'default'}`
 export const bpDataset = () => process.env.BARKPARK_DATASET || 'production'
+const barkparkWriteDataset = () => requireSeedWriteDataset(bpDataset())
 /** Delete a media asset: the one way specs do it, so a seed file's cached id is forgotten (rig/seed-asset-cache.ts). */
 export const deleteAsset = (id: string) => deleteMedia(id, {base: bpBase(), dataset: bpDataset(), token: need('BARKPARK_TOKEN')})
 // Deletes go in batches under Barkpark's cap (scripts/lib/batches.mjs).
 export const bpMutate = async (mutations: unknown[]): Promise<Response> => ok((await sendBatches(mutations, (part) => bpSend(part)))!)
 const bpSend = (mutations: unknown[]): Promise<Response> =>
-  fetch(`${bpBase()}/v1/data/mutate/${bpDataset()}`, {
+  fetch(`${bpBase()}/v1/data/mutate/${barkparkWriteDataset()}`, {
     method: 'POST',
     headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`, 'content-type': 'application/json'},
     body: JSON.stringify({mutations}),
@@ -425,8 +427,9 @@ const studio: Target = {
     // One write: Barkpark's direct publish (`createOrReplace` + `publish: true`) lands the seed on
     // the published row and deletes a draft the run left (api mutations.ex "Direct publish"),
     // so no discardDraft first. The seed's files come from the worker's cache (seed-asset-cache.ts).
+    const dataset = barkparkWriteDataset()
     const doc = seedDoc(id)
-    const asset = await seedRefs([doc], {base: bpBase(), dataset: bpDataset(), token: need('BARKPARK_TOKEN')})
+    const asset = await seedRefs([doc], {base: bpBase(), dataset, token: need('BARKPARK_TOKEN')})
     await bpMutate([{createOrReplace: {_id: id, _type: type, ...toBarkpark(doc, asset)}, publish: true}])
   },
   publishedTitle: async (id) => {
@@ -451,6 +454,7 @@ const studio: Target = {
  * patch of `body` alone leaves the blocks the canvas wrote).
  */
 export async function resetNative(id: string, type: string) {
+  barkparkWriteDataset()
   const line = readFileSync(new URL('../../fixtures/barkpark-only.ndjson', import.meta.url), 'utf8').split('\n').find((l) => l.includes(`"_id": "${id}"`))
   if (!line) throw new Error(`${id} is not in fixtures/barkpark-only.ndjson`)
   await bpMutate([{discardDraft: {id, type}}]).catch(() => {})

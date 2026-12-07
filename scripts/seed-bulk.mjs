@@ -5,16 +5,21 @@
 //   node --env-file=.env scripts/seed-bulk.mjs     # defaults to e2e-local
 // Both targets must be e2e-local or e2e-local-*; production is never seeded here.
 import {readFileSync} from 'node:fs'
+import {seedWriteRefusal} from './lib/seed-dataset.mjs'
 
 const N = 5000
 const BATCH = 250
 const env = (k, d) => process.env[k] ?? d ?? fail(`missing env ${k}`)
-const BASE = `${env('BARKPARK_URL')}/w/${env('BARKPARK_WORKSPACE')}/p/${env('BARKPARK_PROJECT', 'default')}`
 const DATASET = env('BARKPARK_DATASET', 'e2e-local')
 const SANITY_DATASET = env('SANITY_STUDIO_DATASET', DATASET)
-for (const dataset of [DATASET, ...(process.env.SANITY_TOKEN ? [SANITY_DATASET] : [])]) {
+const targets = [['BARKPARK_DATASET', DATASET]]
+if (process.env.SANITY_TOKEN) targets.push(['SANITY_STUDIO_DATASET', SANITY_DATASET])
+for (const [variable, dataset] of targets) {
+  const refusal = seedWriteRefusal(dataset, variable)
+  if (refusal) fail(refusal)
   if (!/^e2e-local(?:-[a-z0-9-]+)?$/.test(dataset)) fail('bulk fixtures require an e2e-local dataset')
 }
+const BASE = `${env('BARKPARK_URL')}/w/${env('BARKPARK_WORKSPACE')}/p/${env('BARKPARK_PROJECT', 'default')}`
 function fail(msg) {
   console.error(`seed-bulk: ${msg}`)
   process.exit(1)

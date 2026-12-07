@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {basename} from 'node:path'
 import {withRetry} from './retry.mjs'
+import {requireSeedWriteDataset} from './seed-dataset.mjs'
 
 const fixtures = new URL('../../fixtures/', import.meta.url)
 const MIME = {txt: 'text/plain', png: 'image/png', pdf: 'application/pdf'}
@@ -13,6 +14,7 @@ const fileOf = (sanityAsset) => new URL(sanityAsset.replace(/^\w+@file:\/\/\.\//
 
 /** `upload: false` only looks: a file the dataset lacks resolves to `asset-missing:<name>`. */
 export async function seedAssets(docs, {base, dataset, token, upload = true}) {
+  if (upload) requireSeedWriteDataset(dataset)
   const auth = {authorization: `Bearer ${token}`}
   // A field's file or image, and each one in an array (a gallery).
   const wanted = [...new Set(docs.flatMap((d) => Object.values(d).flatMap((v) => (Array.isArray(v) ? v : [v]).flatMap((x) => (x?._sanityAsset ? [x._sanityAsset] : [])))))]
