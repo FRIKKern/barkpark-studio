@@ -10,6 +10,7 @@ import {
   useEditor,
   useEditorSelector,
   type EditorEmittedEvent,
+  type InvalidValueResolution,
   type PortableTextBlock,
   type RegistrableNode,
 } from '@portabletext/editor'
@@ -18,25 +19,40 @@ import {MarkdownShortcutsPlugin} from '@portabletext/plugin-markdown-shortcuts'
 import {PasteLinkPlugin, type LinkMatcher} from '@portabletext/plugin-paste-link'
 import {createDecoratorGuard, TypographyPlugin} from '@portabletext/plugin-typography'
 import {getActiveAnnotations, getActiveStyle, getFocusTextBlock, isActiveAnnotation, isActiveDecorator, isActiveListItem, isSelectionCollapsed, isSelectionExpanded} from '@portabletext/editor/selectors'
-import {useQuery} from '@tanstack/react-query'
+import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {schemasQuery, type Field} from '../lib/data'
 import {imageRef, imageSrc} from '../lib/image'
-import {keyedPath} from '../lib/paths'
+import {getPath, keyedPath} from '../lib/paths'
+import {tableEdits, tablesIn} from '../lib/pt-table'
+import {insertTable, outerBlock, PtTablePlugin} from './PtTable'
 import {uploadFile, uploadReason} from '../lib/upload'
 import {toast} from './Toasts'
 import {useFileInfo} from './FileInput'
 import {useT} from '../lib/i18n'
-import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, spanText, textPatches, withRemote, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOutsideValue, markdownNames, mergeValue, newKey, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
+import {insertItemProps, ptDeprecated} from '../lib/deprecated'
+import {OneLine, oneLineEditable} from '../lib/pt-one-line'
+import {SafeLinks} from '../lib/pt-safe-links'
+import {annotationHref, refusedUrl} from '../lib/link-href'
+import {MINE_WAIT_MS, startsHold, waitsForMine as waitsForMineSince} from '../lib/pt-hold'
+import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, selectedInlineObject, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
 import {parsePatch} from '@sanity/diff-match-patch'
 import {applyText} from '../lib/merge'
+import {mergeBlock} from '../lib/pt-keep'
+import {applyFix} from '../lib/pt-fix'
+import {PtInvalidCard} from './BrokenValues'
 import {BlockObjectDialog, type BlockObjectRequest} from './BlockObjectDialog'
+import {CodeCard, codeCardLine} from './CodeCard'
+import type {CodeOptions} from '../lib/code-input'
 import {EditPathContext, ExpandButton, useExpandArea, type OpenRef} from './Fields'
 import {DocIdContext} from './doc-ids'
-import {onKeyedMiss} from '../lib/edits'
-import {reportSelection, usePresences} from '../lib/presence'
+import {onKeyedMiss, whenSaved} from '../lib/edits'
+import {reportSelection, usePresences, type Presence} from '../lib/presence'
 import {usePersonNamer} from '../lib/person'
+import {byBlock} from '../lib/presence-people'
+import {AvatarStack} from './Presence'
 import {MenuPopover} from './FocusScopes'
-import {BlockIcon, BoldIcon, ChevronDown, CodeIcon, EditIcon, Ellipsis, InlineIcon, ItalicIcon, LinkIcon, OlistIcon, StrikeIcon, Trash, UlistIcon, UnderlineIcon} from './icons'
+import {PtCommentValue, PtInlineComments, type PtCommentBridge} from './PtInlineComments'
+import {BlockIcon, TableIcon, BoldIcon, ChevronDown, CodeIcon, EditIcon, Ellipsis, InlineIcon, ItalicIcon, LinkIcon, OlistIcon, StrikeIcon, Trash, UlistIcon, UnderlineIcon} from './icons'
 
 // S4a (task-7f77f41c95cc6d9f): a richText field holding Portable Text, edited with
 // @portabletext/editor (owner decision D2). Text, styles, lists and decorators edit.
@@ -113,13 +129,14 @@ function preview(node: Obj): string {
  * A custom block: its type's title, a line of its text, and Sanity's "Open menu" (…) with
  * Edit and Remove. A double click edits it too.
  */
-function BlockCard({node, path, title, readOnly, attributes, children}: {node: Obj; path: unknown[]; title: string; readOnly: boolean; attributes: Record<string, unknown>; children: ReactNode}) {
+function BlockCard({node, path, title, code, readOnly, attributes, children}: {node: Obj; path: unknown[]; title: string; code?: CodeOptions | null; readOnly: boolean; attributes: Record<string, unknown>; children: ReactNode}) {
   const t = useT()
   const editor = useEditor()
   const edit = useContext(EditObject)
   const [menu, setMenu] = useState(false)
   const open = () => !readOnly && edit?.({kind: 'block', node, path})
-  const line = preview(node)
+  // A code block (Sanity's code object): its filename and language, and the code itself under them.
+  const line = code ? codeCardLine(node, code) : preview(node)
   // An image block shows its file's name over the image itself, across the card, as Sanity's.
   const image = node._type === 'image' ? imageRef(node) : undefined
   const {data: file} = useFileInfo(image)
@@ -164,6 +181,11 @@ function BlockCard({node, path, title, readOnly, attributes, children}: {node: O
           </span>
         )}
       </span>
+      {code && (
+        <span className="pt-code-view" contentEditable={false}>
+          <CodeCard value={node} options={code} />
+        </span>
+      )}
       {image && (
         <span className="pt-image-view" contentEditable={false} draggable={!readOnly}>
           <img src={imageSrc(image, 1200, 750)} alt="" decoding="async" />
@@ -173,21 +195,21 @@ function BlockCard({node, path, title, readOnly, attributes, children}: {node: O
   )
 }
 
-/** An inline object: its type's title (and a line of its text); a click opens it. */
+/** An inline object: its type's title (and a line of its text); a click selects it, and its popover (InlineObjectPopover) edits or removes it. */
 function InlineChip({node, path, title, readOnly, attributes, children}: {node: Obj; path: unknown[]; title: string; readOnly: boolean; attributes: Record<string, unknown>; children: ReactNode}) {
-  const t = useT()
+  const editor = useEditor()
   const edit = useContext(EditObject)
   const line = preview(node)
+  const select = () => {
+    if (readOnly || !edit) return
+    const point = {path, offset: 0}
+    editor.send({type: 'select', at: {anchor: point, focus: point} as never})
+    editor.send({type: 'focus'})
+  }
   return (
-    <span {...attributes} className="pt-inline-object" data-type={node._type}>
+    <span {...attributes} className="pt-inline-object" data-type={node._type} data-key={node._key}>
       {children}
-      <span
-        contentEditable={false}
-        role={readOnly || !edit ? undefined : 'button'}
-        tabIndex={readOnly || !edit ? undefined : -1}
-        aria-label={readOnly || !edit ? undefined : t('Edit {name}', {name: title})}
-        onClick={() => !readOnly && edit?.({kind: 'inline', node, path})}
-      >
+      <span contentEditable={false} role={readOnly || !edit ? undefined : 'button'} tabIndex={readOnly || !edit ? undefined : -1} onClick={select}>
         {line ? `${title}: ${line}` : title}
       </span>
     </span>
@@ -195,13 +217,14 @@ function InlineChip({node, path, title, readOnly, attributes, children}: {node: 
 }
 
 /** Custom blocks and inline objects: a card and a chip by type, each opening its dialog. */
-function objectNodes(schema: PtSchema, title: (kind: ObjectKind, name: string) => string): RegistrableNode[] {
+function objectNodes(schema: PtSchema, title: (kind: ObjectKind, name: string) => string, tables: boolean, code: (name: string) => CodeOptions | null): RegistrableNode[] {
   return [
-    ...schema.blockObjects.map((o) =>
+    // A table is drawn by its plugin (PtTable), not as a card.
+    ...schema.blockObjects.filter((o) => !(tables && o.name === 'table')).map((o) =>
       defineBlockObject({
         type: o.name as 'x',
         render: ({attributes, children, node, path, readOnly}) => (
-          <BlockCard node={node as Obj} path={path} title={title('block', o.name)} readOnly={readOnly} attributes={attributes}>
+          <BlockCard node={node as Obj} path={path} title={title('block', o.name)} code={code(o.name)} readOnly={readOnly} attributes={attributes}>
             {children}
           </BlockCard>
         ),
@@ -241,23 +264,36 @@ export default function PortableTextInput(props: Props) {
   // The editor's schema names every field an annotation may hold, some of them read off the
   // schemas (a reference's targets): it mounts once they are here (the form has them already).
   const {data: schemas} = useQuery(schemasQuery)
+  // J40: comments on spans of the text, kept while the editor remounts (PtInlineComments).
+  const [comments] = useState<PtCommentBridge>(() => ({}))
   if (!schemas) return null
   // The editor takes readOnly once, when it mounts: a change remounts it.
-  return <Editor key={`${base.n}-${!!props.readOnly}`} {...props} schemas={schemas} stored={base.value} mine={mine} focused={focused} onBlur={() => setBlurs((n) => n + 1)} />
+  return (
+    <>
+      <Editor key={`${base.n}-${!!props.readOnly}`} {...props} schemas={schemas} stored={base.value} mine={mine} focused={focused} onBlur={() => setBlurs((n) => n + 1)} comments={comments} />
+      <PtInlineComments bridge={comments} field={props.id} title={props.field.title ?? props.field.name} />
+    </>
+  )
 }
 
 type Shared = {mine: {current: unknown[]}; focused: {current: boolean}; onBlur: () => void}
 
-function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef, mine, focused, onBlur}: Props & Shared & {stored: PtBlock[]; schemas: SchemaLike[]}) {
+function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef, mine, focused, onBlur, comments}: Props & Shared & {stored: PtBlock[]; schemas: SchemaLike[]; comments: PtCommentBridge}) {
   const t = useT()
   const schema = useMemo(() => editorSchema(field, stored, schemas), [field, stored, schemas])
-  const nodes = useMemo(() => [textBlock, decorators, annotations, ...objectNodes(schema, (kind, name) => objectTitle(field, kind, name, schemas))], [schema, field, schemas])
+  // Tables (lib/pt-table.ts): where the field takes them, or the text holds one already.
+  const tables = useMemo(() => tablesIn(field, stored).on, [field, stored])
+  const nodes = useMemo(() => [textBlock, decorators, annotations, ...objectNodes(schema, (kind, name) => objectTitle(field, kind, name, schemas), tables, (name) => codeBlockOptions(field, name))], [schema, field, schemas, tables])
   const [objectEdit, setObjectEdit] = useState<ObjectEdit | null>(null)
-  // A value the editor can't read: it stays read-only and nothing is saved from it.
-  const [invalid, setInvalid] = useState(false)
+  // A value the editor can't read: it stays read-only and nothing is saved from it. With the
+  // editor's resolution, Sanity's card offers its fix (lib/pt-fix.ts) or Ignore; the fixed value
+  // comes back as another value and remounts the editor (PortableTextInput).
+  const [invalid, setInvalid] = useState<{resolution: InvalidValueResolution | null} | null>(null)
+  const [ignored, setIgnored] = useState(false)
+  const fixed = useMemo(() => (invalid?.resolution ? applyFix(stored, invalid.resolution.patches) : null), [invalid, stored])
   // The toolbar waits for the editor to have read the value (its 'ready').
   const [ready, setReady] = useState(false)
-  const locked = readOnly || invalid
+  const locked = readOnly || !!invalid
   // Writes one path of the doc (lib/edits.ts): none in a dialog, where the whole value goes back.
   const editPath = useContext(EditPathContext)
   const openers = useMemo(() => new Map<string, () => void>(), [])
@@ -277,6 +313,7 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
       data-readonly={locked || undefined}
       data-ready={ready || undefined}
       data-expanded={expanded || undefined}
+      data-one-line={isOneLine(field) || undefined}
       style={expanded ? area : undefined}
       // Cmd/Ctrl+Enter toggles, as Sanity's; Escape in the text collapses. Not from a dialog
       // (its keys come through React's tree too) and not over an open menu.
@@ -288,19 +325,26 @@ function Editor({id, field, value, stored, schemas, onChange, readOnly, openRef,
       }}
     >
       <EditorProvider initialConfig={{schemaDefinition: schema, initialValue: stored as PortableTextBlock[], readOnly: locked}}>
+        <SafeLinks urlFields={(type) => urlFieldNames(field, type, stored, schemas)} />
+        <OneLine field={field} />
         <NodePlugin nodes={nodes} />
+        {tables && <PtTablePlugin />}
         {!locked && <SanityPlugins field={field} stored={stored} />}
-        <Saver id={id} stored={stored} incoming={value} onChange={invalid ? () => {} : onChange} editPath={invalid ? null : editPath} onInvalid={() => setInvalid(true)} onReady={() => setReady(true)} mine={mine} focused={focused} onBlur={onBlur} />
-        {invalid && (
+        <Saver id={id} tables={tables} stored={stored} incoming={value} onChange={invalid ? () => {} : onChange} editPath={invalid ? null : editPath} onInvalid={(resolution) => setInvalid({resolution})} onReady={() => setReady(true)} mine={mine} focused={focused} onBlur={onBlur} />
+        <PtCommentValue bridge={comments} ready={ready} />
+        {invalid?.resolution && !ignored ? (
+          <PtInvalidCard resolution={invalid.resolution} onIgnore={() => setIgnored(true)} onFix={fixed === null || readOnly ? null : () => onChange(fixed)} />
+        ) : invalid && (
           <p className="pt-note" role="status">
             {t('This text holds content the editor cannot read. It is shown read-only and kept as it is.')}
           </p>
         )}
         <EditObject.Provider value={locked ? null : setObjectEdit}>
           <AnnotationOpeners.Provider value={openers}>
-            {!locked && <Toolbar id={id} field={field} stored={stored} schemas={schemas} openRef={openRef} ready={ready} />}
-            <Editable id={id} />
+            {!locked && <Toolbar id={id} field={field} stored={stored} schemas={schemas} openRef={openRef} ready={ready} tables={tables} />}
+            <Editable id={id} oneLine={isOneLine(field)} />
             {!locked && <AnnotationPopover field={field} />}
+            {!locked && <InlineObjectPopover field={field} schemas={schemas} />}
             {!locked && <ImagePaste field={field} />}
           </AnnotationOpeners.Provider>
         </EditObject.Provider>
@@ -350,31 +394,36 @@ function SanityPlugins({field, stored}: {field: Field; stored: PtBlock[]}) {
 
 /** How long after this editor's last keystroke another editor's text waits (a word's letters come faster). */
 const WORD_PAUSE_MS = 500
+/** A text patch's span, as `block/span` (lib/pt-value.ts spanTexts). */
+const spanKeys = (p: RemotePatch) => p.path.flatMap((s) => (typeof s === 'string' ? [] : [(s as {_key: string})._key])).join('/')
 
 /**
  * The text, with the other editors' carets over it where they are, as Sanity's: a line in their
  * presence colour with a dot on top (their name on hover), their selection tinted. From their
  * presence in this field, so a caret goes when its editor leaves the field. Drawn on a layer
  * over the text, never in it (task-5318637e9d1cfc7e): as range decorations they split the text
- * a caret sat in, and this editor's own selection there fell to the block's start.
+ * a caret sat in, and this editor's own selection there fell to the block's start. Their
+ * avatars on the same layer at the right edge of the block their caret is in (J07, Sanity's).
  */
-function Editable({id}: {id: string}) {
+function Editable({id, oneLine}: {id: string; oneLine: boolean}) {
   const docId = useContext(DocIdContext)
   const nameOf = usePersonNamer()
-  const here = usePresences()
-    .filter((p) => p.documentId === docId && p.field === id && p.selection)
-    .map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
+  const present = usePresences().filter((p) => p.documentId === docId && p.field === id && p.selection)
+  const here = present.map((p) => ({...p, name: nameOf(p.name) ?? p.name}))
   const key = JSON.stringify(here.map((p) => [p.sessionId, p.color, p.name, p.selection]))
   // The value only while another editor's caret is here: text moving under a caret moves it.
   const anyone = here.length > 0
   const value = useEditorSelector(useEditor(), (s) => (anyone ? s.context.value : undefined))
   const layer = useRef<HTMLDivElement>(null)
   const [marks, setMarks] = useState<CaretMark[]>([])
+  const [stacks, setStacks] = useState<BlockStack[]>([])
   useLayoutEffect(() => {
     const box = layer.current?.parentElement
     const text = document.getElementById(id)
-    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m))
+    if (!anyone || !box || !text) return setMarks((m) => (m.length ? [] : m)), setStacks((s) => (s.length ? [] : s))
     const carets = remoteCarets(value, here)
+    // AvatarStack names them itself: the people as presence has them.
+    const groups = byBlock(value, present)
     let frame = 0
     const draw = () => {
       cancelAnimationFrame(frame)
@@ -385,6 +434,8 @@ function Editable({id}: {id: string}) {
         Object.assign(layer.current!.style, {left: `${t.left - b.left}px`, top: `${t.top - b.top}px`, width: `${t.width}px`, height: `${t.height}px`})
         const next = caretMarks(text, carets)
         setMarks((m) => (JSON.stringify(m) === JSON.stringify(next) ? m : next))
+        const placed = blockStacks(text, groups)
+        setStacks((s) => (JSON.stringify(s) === JSON.stringify(placed) ? s : placed))
       })
     }
     draw()
@@ -396,7 +447,7 @@ function Editable({id}: {id: string}) {
   }, [id, key, value, anyone])
   return (
     <>
-      <Text id={id} />
+      <Text id={id} oneLine={oneLine} />
       <div ref={layer} className="pt-remote-layer" aria-hidden>
         {marks.map((m) => (
           <Fragment key={m.id}>
@@ -409,6 +460,11 @@ function Editable({id}: {id: string}) {
               </div>
             )}
           </Fragment>
+        ))}
+        {stacks.map((s) => (
+          <span key={s.key} className="pt-block-presence" style={{top: s.y, right: s.right}} data-testid={`pt-block-presence-${s.key}`}>
+            <AvatarStack people={s.people} max={2} />
+          </span>
         ))}
       </div>
     </>
@@ -427,6 +483,19 @@ function domPoint(text: HTMLElement, p: CaretPoint): [Node, number] | null {
   const node = el?.querySelector('[data-pt-text]')?.firstChild ?? el?.querySelector('[data-pt-zero-width]')?.firstChild
   if (!node) return null
   return [node, node.nodeType === Node.TEXT_NODE && el!.querySelector('[data-pt-text]') ? Math.min(p.offset, (node as Text).length) : 0]
+}
+
+type BlockStack = {key: string; y: number; right: number; people: Presence[]}
+
+/** Each block's people at that block's right edge, in the layer's box; a block not drawn has none. */
+function blockStacks(text: HTMLElement, groups: {key: string; people: Presence[]}[]): BlockStack[] {
+  const at = text.getBoundingClientRect()
+  // In the text's right gutter (styles.css), clear of its scrollbar.
+  const right = Math.round(at.width - text.clientLeft - text.clientWidth + 4)
+  return groups.flatMap(({key, people}) => {
+    const el = [...text.children].find((e) => e.getAttribute('data-pt-path') === `[_key=="${key}"]`)
+    return el ? [{key, y: Math.round(el.getBoundingClientRect().top - at.top), right, people}] : []
+  })
 }
 
 /** Where the carets and selections fall, in the layer's box (the text's, as it is scrolled). */
@@ -454,23 +523,29 @@ function caretMarks(text: HTMLElement, carets: ReturnType<typeof remoteCarets<{s
   return [...out.values()]
 }
 
-const Text = memo(function Text({id}: {id: string}) {
+const Text = memo(function Text({id, oneLine}: {id: string; oneLine: boolean}) {
   const t = useT()
   // Empty: Sanity's grey "Empty" on the first line (task-fdcba3b9c695bf15).
   const placeholder = useCallback(() => <span className="pt-placeholder">{t('Empty')}</span>, [t])
-  return <PortableTextEditable id={id} className="pt-editable" aria-labelledby={`${id}-label`} renderPlaceholder={placeholder} />
+  return <PortableTextEditable id={id} className="pt-editable" aria-labelledby={`${id}-label`} renderPlaceholder={placeholder} {...oneLineEditable(oneLine)} />
 })
 
 /** Saves an edit as the merged value; nothing at all when the merge equals what is stored. */
-function Saver({id, stored, incoming, onChange, editPath, onInvalid, onReady, mine, focused, onBlur}: Shared & {id: string; stored: PtBlock[]; incoming: unknown; onChange: (v: unknown) => void; editPath: ((path: string, value: unknown) => void) | null; onInvalid: () => void; onReady: () => void}) {
+function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onReady, mine, focused, onBlur}: Shared & {id: string; tables: boolean; stored: PtBlock[]; incoming: unknown; onChange: (v: unknown) => void; editPath: ((path: string, value: unknown) => void) | null; onInvalid: (resolution: InvalidValueResolution | null) => void; onReady: () => void}) {
   const editor = useEditor()
   const docId = useContext(DocIdContext)
+  const qc = useQueryClient()
   const seen = useRef<PtBlock[] | null>(null)
   const last = useRef<unknown>(stored)
   // The editor's own value at its previous change: a block is this editor's edit when it
   // differs from that, not from the last save (another editor's block it has not drawn yet,
   // its patch deferred while this one types, would read as an edit and go back stale).
   const before = useRef<unknown>(stored)
+  // What the editor holds of the server's: its own changes as emitted, and every patch of
+  // another editor's given to it (their text too). A block both changed merges from this
+  // (lib/pt-merge.ts): their words it has drawn are not theirs to add again, and theirs it
+  // has not drawn yet (held while this editor types) are not this editor's to take out.
+  const drawn = useRef<unknown>(stored)
   // Each block's versions as the server sent them (`incoming`), and when this editor last
   // sent each block: a block that reads as one the server sent since this editor last sent it
   // is theirs (drawn, or not drawn yet), never sent back as this editor's edit.
@@ -478,33 +553,48 @@ function Saver({id, stored, incoming, onChange, editPath, onInvalid, onReady, mi
   const sentAt = useRef(new Map<string, number>())
   const sentWhen = useRef(new Map<string, number>())
   const fromServer = useRef(new Map<string, {block: unknown; at: number}[]>())
-  // The editor's value as the server last sent it, and each span's text (`block/span`) as
+  // The editor's value as the server last sent it, and each span's text (`block/span`, a
+  // table's cell's with its table, row and cell before them) as
   // this editor has accounted for it since: its own typing applied, and others' given to it.
   // Text that comes in different from that is another editor's (remoteBlockPatches). The
   // texts its own typing wrote in the last 10 s: an older echo of those is never theirs.
   const known = useRef<unknown>(stored)
   const text = useRef(new Map<string, string>())
   const wrote = useRef<{at: string; text: string; when: number}[]>([])
-  const remember = (blocks: unknown[]) => {
-    for (const b of blocks as PtBlock[]) for (const c of Array.isArray(b?.children) ? (b.children as {_key?: string; text?: unknown}[]) : []) if (typeof c.text === 'string') text.current.set(`${b._key}/${c._key}`, c.text)
+  // `under`: the path to the list `blocks` are items of, when that is in a table.
+  const remember = (blocks: unknown[], under: unknown[] = []) => {
+    const keys = under.filter((s): s is {_key: string} => typeof s === 'object')
+    for (const [at, t] of spanTexts(blocks, keys.map((k) => `${k._key}/`).join(''), keys.length)) text.current.set(at, t)
   }
   const theirs = (key: string, block: unknown) =>
     (fromServer.current.get(key) ?? []).some((r) => r.at > (sentAt.current.get(key) ?? 0) && equal(asEditorHolds(r.block), asEditorHolds(block)))
+  // The same for one spot of a table (a cell's block, a row's cells: lib/pt-table.ts tableEdits).
+  const theirsIn = (key: string, at: string, path: string, value: unknown) => {
+    const depth = path.split('[_key==').length
+    const held = (v: unknown) => (Array.isArray(v) ? v.map((x) => asEditorHolds(x, depth)) : asEditorHolds(v, depth - 1))
+    return (fromServer.current.get(key) ?? []).some((r) => r.at > (sentAt.current.get(at) ?? 0) && equal(held(getPath({v: r.block}, `v${path}`)), held(value)))
+  }
   const on = (event: EditorEmittedEvent) => {
     if (event.type === 'focused') focused.current = true
     if (event.type === 'blurred') (focused.current = false), onBlur(), docId && reportSelection(docId, null)
     // D11: this editor's caret goes out with its presence, for the others' text.
     if (event.type === 'selection' && focused.current && docId) reportSelection(docId, caretOf(event.selection))
-    if (event.type === 'invalid value') return onInvalid()
+    if (event.type === 'selection') (window as {__ptCarets?: unknown[]}).__ptCarets?.push(event.selection) // e2e probe: the caret as the editor has it
+    if (event.type === 'invalid value') return onInvalid(event.resolution)
     // The editor's own reading of the stored value, before any edit: what an untouched block looks like.
     if (event.type === 'ready') (seen.current = (editor.getSnapshot().context.value ?? []) as PtBlock[]), onReady()
-    if (event.type === 'patch') typing.current = Date.now() // each keystroke as it lands; `mutation` comes batched
+    // Each keystroke as it lands; `mutation` comes batched. A paste or split holds their frames
+    // until it is emitted; typing does not (lib/pt-hold.ts).
+    if (event.type === 'patch') (typing.current = Date.now()), startsHold(event.patch) && (unsent.current ||= Date.now())
     if (event.type !== 'mutation') return
+    unsent.current = 0
     seen.current ??= stored
     const merged = mergeValue(stored, seen.current, (event.value ?? []) as PtBlock[])
     const next = merged.length ? merged : undefined
     const prior = before.current
     before.current = next
+    const base = drawn.current
+    drawn.current = next
     // Typing alone: its diff-match-patch goes onto each span as stored now, so another
     // editor's words in that span stay (two editors in one block, as Sanity's).
     const typed = editPath && textPatches(event.patches)
@@ -512,49 +602,168 @@ function Saver({id, stored, incoming, onChange, editPath, onInvalid, onReady, mi
       last.current = next
       mine.current = [...mine.current.slice(-19), next ?? []]
       for (const t of typed) {
-        const at = `${t.block}/${t.span}`
+        // The span where it is: in a block of the field, or of a table's cell (`t.path`, from the field).
+        const {at} = t
         const own = parsePatch(t.value)
-        const from = text.current.get(at) ?? spanText(known.current, t.block, t.span)
+        const had = getPath({v: known.current}, `v${t.path}`)
+        const from = text.current.get(at) ?? (typeof had === 'string' ? had : '')
         text.current.set(at, applyText(own, from))
         wrote.current = [...wrote.current.filter((w) => Date.now() - w.when < 10_000), {at, text: text.current.get(at)!, when: Date.now()}]
         sentAt.current.set(t.block, ++seq.current)
+        sentAt.current.set(t.inBlock, seq.current)
         sentWhen.current.set(t.block, Date.now())
-        editPath(`${keyedPath(keyedPath(id, t.block) + '.children', t.span)}.text`, (now: unknown) => applyText(own, typeof now === 'string' ? now : ''))
+        editPath(`${id}${t.path}`, (now: unknown) => applyText(own, typeof now === 'string' ? now : ''))
       }
+      release.current()
       return
     }
-    if (equal(next ?? [], last.current ?? [])) return
+    // Nothing new: frames that waited for this emit go now (else they wait for the timer).
+    if (equal(next ?? [], last.current ?? [])) return void release.current()
     // Blocks edited in place go as `field[_key=="…"]` sets, those blocks only (a 300-block
     // body sent 337 KB a keystroke whole); a block that came, went or moved sends the field.
     const parts = editPath && next ? changedBlocks(prior, next)?.filter((p) => !theirs(p.key, p.block)) ?? null : null
     last.current = next
     mine.current = [...mine.current.slice(-19), next ?? []]
-    if (parts && parts.length * 2 <= next!.length)
-      for (const p of parts) {
+    // A table's change goes as the cells, rows and blocks it changed (lib/pt-table.ts), never
+    // the table whole: another editor's words in another cell are not in what is sent.
+    const fine = parts?.map((p) => {
+      const was = Array.isArray(prior) ? (prior as PtBlock[]).find((b) => b?._key === p.key) : undefined
+      return {...p, was, edits: tables ? tableEdits(was, p.block) : null}
+    })
+    // Blocks came or went there since the editor drew them (another editor's paste split one):
+    // the field whole, so a block both changed merges with the blocks around it (lib/pt-merge.ts).
+    const there = docId ? getPath(qc.getQueryData(['doc', docId]), id) : undefined
+    const keys = (v: unknown) => (Array.isArray(v) ? v.map((b) => (b as PtBlock)?._key).join('\u0000') : '')
+    const shifted = Array.isArray(there) && keys(there) !== keys(base)
+    let saved: unknown = next
+    // Their frames that waited for this change are in what the save merges onto (`now`, read
+    // here, after them): for what it merges, made into patches as well, theirs went in twice.
+    // The field whole: all of them. Blocks by their key: those blocks (the rest still come).
+    const took = (keys: string[] | null) => {
+      const w = waitFrom.current
+      if (!w) return
+      const at = (v: unknown, k: string) => (Array.isArray(v) ? (v as PtBlock[]).find((b) => b?._key === k) : undefined)
+      waitFrom.current = keys === null || !Array.isArray(w.value) ? null : {value: (w.value as PtBlock[]).map((b) => (keys.includes(b?._key ?? '') ? (at(known.current, b._key!) ?? b) : b))}
+    }
+    if (fine && !shifted && (fine.length * 2 <= next!.length || fine.every((p) => p.edits))) {
+      took(fine.map((p) => p.key))
+      for (const p of fine) {
         sentAt.current.set(p.key, ++seq.current)
         sentWhen.current.set(p.key, Date.now())
-        editPath!(keyedPath(id, p.key), p.block)
-        remember([p.block])
+        for (const e of p.edits ?? []) {
+          const at = `[_key=="${p.key}"]${e.path}`
+          if (theirsIn(p.key, at, e.path, e.value)) continue
+          sentAt.current.set(at, seq.current)
+          // A list (rows, a row's cells, a cell's blocks): onto the list as it is held now,
+          // so the cells this editor did not touch go as they are there (freshItems).
+          const was = Array.isArray(e.value) ? getPath({v: p.was}, `v${e.path}`) : undefined
+          const list = e.value as unknown[]
+          editPath!(`${id}${at}`, Array.isArray(was) ? (now: unknown) => freshItems(was, list, now, (x) => theirsIn(p.key, `${at}[_key=="${x._key}"]`, `${e.path}[_key=="${x._key}"]`, x)) : e.value)
+        }
+        // Another editor's words in the block meanwhile go into it as text (lib/pt-merge.ts).
+        const from = Array.isArray(base) ? (base as PtBlock[]).find((b) => b?._key === p.key) : undefined
+        let sent: unknown = p.block
+        if (!p.edits) editPath!(keyedPath(id, p.key), from ? (now: unknown) => (sent = mergeBlock(from, p.block, now) ?? p.block) : p.block)
+        if (sent !== p.block) saved = next!.map((b) => (b._key === p.key ? sent : b))
       }
-    else onChange(next), remember(next ?? [])
+    }
+    // The field whole (a block came, went or moved): onto the blocks as they are held now, so
+    // a block this editor did not touch goes as it is there, another editor's newest words in
+    // it (freshItems; sent as this editor last drew it, their keys typed since were undone).
+    else if (editPath && next) {
+      took(null)
+      let sent: unknown = next
+      editPath(id, (now: unknown) => (sent = freshItems(base, next, now, (b) => theirs(b._key as string, b))))
+      saved = sent
+    } else onChange(next)
+    // The span texts this change made are accounted for. Not a span another editor's patch
+    // still waits for (held until this editor's typing pauses): it stays at their text, or
+    // their next patch was made from what the editor draws now and put the waiting one's words in twice.
+    const had = new Map(spanTexts(prior))
+    // Their text held for a span this change rewrote (a paste that split its block): made on
+    // the span as it was, put on it now it lands on the wrong letters. The save merged it in
+    // (from the document as held), and show() puts that on the screen.
+    // Not for a change that goes through onChange (no merge brings their words back there).
+    const rewrote = new Set(editPath ? spanTexts(next).flatMap(([at, t]) => (had.get(at) !== t ? [at] : [])) : [])
+    held.current = held.current.filter((p) => p.type !== 'diffMatchPatch' || !rewrote.has(spanKeys(p)))
+    const waiting = new Set(held.current.flatMap((p) => (p.type === 'diffMatchPatch' ? [spanKeys(p)] : [])))
+    for (const [at, t] of spanTexts(next)) if (had.get(at) !== t && !waiting.has(at)) text.current.set(at, t)
+    // Measured from the texts just accounted for: from older ones, their words went in twice.
+    show(next, saved)
+    release.current()
   }
   const typing = useRef(0)
   const held = useRef<RemotePatch[]>([])
+  // Since when this editor has changes the editor has not emitted yet (its `mutation` comes
+  // up to a second after a paste). Another editor's frames wait for them, not made into
+  // patches yet (`waitFrom`: the value before the first that waited). Given before, the
+  // screen's split block took them on the wrong letters while `drawn` took them as made, and
+  // the save measured from that put back the letters they had taken out (task-ab6d751fa53fbda5).
+  // Made into patches only once it is emitted, against the screen then: made at once and held,
+  // they put in again a block the save's merge had put on the screen (task-30946f2255a30d93).
+  const unsent = useRef(0)
+  const waitFrom = useRef<{value: unknown} | null>(null)
+  const bring = useRef((_from: unknown, _to: unknown) => {})
+  const waitsForMine = () => waitsForMineSince(unsent.current)
+  const releaseTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const release = useRef(() => {})
+  release.current = () => {
+    clearTimeout(releaseTimer.current)
+    if (waitsForMine()) {
+      if (held.current.length || waitFrom.current) releaseTimer.current = setTimeout(() => release.current(), unsent.current + MINE_WAIT_MS - Date.now())
+      return
+    }
+    const waited = waitFrom.current
+    waitFrom.current = null
+    if (waited) bring.current(waited.value, known.current)
+    if (!held.current.length) return
+    // Their text alone waits while this editor is typing a word (flushText); the rest goes now.
+    if (held.current.every((p) => p.type === 'diffMatchPatch')) flushText.current()
+    else give(held.current.splice(0), known.current)
+  }
+  useEffect(() => () => clearTimeout(releaseTimer.current), [])
+  const give = (patches: RemotePatch[], snapshot: unknown) => {
+    editor.send({type: 'patches', patches: patches as never, snapshot: snapshot as never})
+    drawn.current = withRemote(drawn.current, patches, true)
+  }
+  // What a save merged in of another editor's (lib/pt-merge.ts: their words in a block this
+  // editor changed too) goes onto the screen at once, as their live edits do: left for the
+  // answer to bring, a block this editor changed itself kept its own copy until it lost focus.
+  const show = (next: unknown, sent: unknown) => {
+    if (!Array.isArray(sent) || equal(sent, next)) return
+    const patches = remoteBlockPatches(next, sent, editor.getSnapshot().context.value ?? [], [], new Set(), text.current)
+    for (const p of patches) if (typeof p.path.at(-1) === 'object' && (p.type === 'set' || p.type === 'insert')) remember(p.type === 'set' ? [p.value] : p.items, p.path.slice(0, -1))
+    mine.current = [...mine.current.slice(-19), sent]
+    last.current = sent
+    if (!patches.length) return
+    give(patches, sent)
+    before.current = withRemote(before.current, patches, true)
+  }
   const flushText = useRef(() => {})
   flushText.current = () => {
     clearTimeout(flushTimer.current)
     const wait = typing.current + WORD_PAUSE_MS - Date.now()
     if (wait > 0) flushTimer.current = setTimeout(() => flushText.current(), wait)
-    else if (held.current.length) editor.send({type: 'patches', patches: held.current.splice(0) as never, snapshot: known.current as never})
+    else if (held.current.length && !waitsForMine()) give(held.current.splice(0), known.current)
   }
   const flushTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(flushTimer.current), [])
   // A block saved by its key that another editor removed meanwhile (the key found no item):
   // the whole field again, as this editor has it, so no keystroke in it is lost.
+  // Merged onto the field as held now, measured from what this screen's blocks were made on
+  // (keptFrom): sent as it was, another editor's paste that split the block meanwhile was
+  // undone, its first piece lost and the rest twice (task-30946f2255a30d93).
   const resend = useRef(() => {})
+  const keptFrom = useRef<KeptFrom>(new Map())
   resend.current = () => {
-    mine.current = [...mine.current.slice(-19), last.current ?? []]
-    onChange(last.current)
+    const next = last.current
+    mine.current = [...mine.current.slice(-19), next ?? []]
+    if (!editPath || !Array.isArray(next)) return onChange(next)
+    const from = keptBase(known.current, keptFrom.current)
+    let sent: unknown = next
+    editPath(id, (now: unknown) => (sent = freshItems(from, next, now, (b) => theirs(b._key as string, b))))
+    // What the merge took in of theirs goes onto this screen at once, as a save's does.
+    show(next, sent)
   }
   useEffect(() => (docId && editPath ? onKeyedMiss(docId, id, () => resend.current()) : undefined), [docId, editPath, id])
   // Another editor's blocks while this one has the focus (without it the input remounts on
@@ -565,29 +774,49 @@ function Saver({id, stored, incoming, onChange, editPath, onInvalid, onReady, mi
     known.current = incoming
     for (const b of Array.isArray(incoming) ? (incoming as PtBlock[]) : [])
       if (typeof b?._key === 'string') fromServer.current.set(b._key, [...(fromServer.current.get(b._key) ?? []).slice(-7), {block: b, at: ++seq.current}])
-    if (!focused.current || equal(prev ?? [], incoming ?? []) || mine.current.some((v) => equal(v, incoming ?? []))) return
+    if (!focused.current) return void (waitFrom.current = null)
+    if (equal(prev ?? [], incoming ?? []) || mine.current.some((v) => equal(v, incoming ?? []))) return
+    if (waitsForMine()) return void ((waitFrom.current ??= {value: prev}), release.current())
+    const waited = waitFrom.current
+    waitFrom.current = null
+    bring.current(waited ? waited.value : prev, incoming)
+  }, [incoming, editor, focused, mine, stored])
+  // Their change from `prev` to `incoming` (the server's value), onto the screen as it is now.
+  bring.current = (prev: unknown, incoming: unknown) => {
     // Sent in the last 10 s: maybe not landed yet, kept (a removal then answers that save).
     const recent = new Set([...sentWhen.current].filter(([, at]) => Date.now() - at < 10_000).map(([k]) => k))
     const echo = (at: string, t: string) => wrote.current.some((w) => w.at === at && w.text === t && Date.now() - w.when < 10_000)
     const patches = remoteBlockPatches(prev ?? [], incoming ?? [], editor.getSnapshot().context.value ?? [], mine.current, recent, text.current, echo)
-    remember(patches.flatMap((p) => (p.type === 'set' ? [p.value] : p.type === 'insert' ? p.items : [])))
+    noteKept(keptFrom.current, prev, incoming, editor.getSnapshot().context.value ?? [], patches)
+    // A block it kept for a save that has landed since is asked again then (settledRemovals):
+    // kept for good, a join's words showed twice on this screen and went back with its next save.
+    const inList = (l: unknown, k: string) => Array.isArray(l) && l.some((b) => (b as PtBlock)?._key === k)
+    const kept = [...recent].filter((k) => inList(prev, k) && !inList(incoming, k))
+    if (kept.length && docId)
+      void whenSaved(docId).then(() => {
+        const gone = settledRemovals(getPath(qc.getQueryData(['doc', docId]), id), editor.getSnapshot().context.value ?? [], mine.current, kept)
+        if (!gone.length) return
+        give(gone, known.current)
+        last.current = withRemote(last.current, gone)
+      })
+    for (const p of patches) if (typeof p.path.at(-1) === 'object' && (p.type === 'set' || p.type === 'insert')) remember(p.type === 'set' ? [p.value] : p.items, p.path.slice(0, -1))
     if (!patches.length) return
     // Their text alone waits while this editor is typing a word: put in mid-word it splits
     // this editor's undo step there (the editor merges letters into one step only while each
-    // lands right after the last). Anything else goes now, with what waited before it.
+    // lands right after the last). Anything else goes now, with what waited before it, unless
+    // this editor's own change is not emitted yet (release).
     held.current.push(...patches)
-    if (patches.every((p) => p.type === 'diffMatchPatch')) flushText.current()
-    else editor.send({type: 'patches', patches: held.current.splice(0) as never, snapshot: incoming as never})
     // The next save is measured from the last one with their blocks in: they are not sent back
     // as this editor's own, and its typing not emitted yet still goes.
     last.current = withRemote(last.current, patches)
-  }, [incoming, editor, focused, mine, stored])
+    release.current()
+  }
   return <EventListenerPlugin on={on} />
 }
 
-type ToolbarProps = {id: string; field: Field; stored: PtBlock[]; schemas: SchemaLike[]; openRef: OpenRef; ready: boolean}
+type ToolbarProps = {id: string; field: Field; stored: PtBlock[]; schemas: SchemaLike[]; openRef: OpenRef; ready: boolean; tables: boolean}
 
-function Toolbar({id, field, stored, schemas, openRef, ready}: ToolbarProps) {
+function Toolbar({id, field, stored, schemas, openRef, ready, tables}: ToolbarProps) {
   const t = useT()
   const editor = useEditor()
   const vocab = useMemo(() => declaredVocabulary(field), [field])
@@ -645,7 +874,7 @@ function Toolbar({id, field, stored, schemas, openRef, ready}: ToolbarProps) {
       {annotations.map((a) => (
         <AnnotationButton key={a.name} id={id} name={a.name} field={field} stored={stored} schemas={schemas} openRef={openRef} />
       ))}
-      <InsertMenu field={field} schemas={schemas} />
+      <InsertMenu field={field} schemas={schemas} tables={tables} />
     </fieldset>
   )
 }
@@ -693,14 +922,16 @@ type Tool = {name: string; title?: string; kind: ObjectKind}
  * after the caret's block and an inline object at the caret, with its `_type` and a new
  * 12-hex `_key`, and opens it to fill in. An inline object needs the caret in text.
  */
-function InsertMenu({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
+function InsertMenu({field, schemas, tables}: {field: Field; schemas: SchemaLike[]; tables: boolean}) {
   const t = useT()
   const editor = useEditor()
   const edit = useContext(EditObject)
   const inText = !!useEditorSelector(editor, getFocusTextBlock)
   const [open, setOpen] = useState(false)
-  const {blocks, inline} = useMemo(() => insertable(field), [field])
+  const {blocks, inline} = useMemo(() => insertable(field, tables), [field, tables])
   const tools = useMemo<Tool[]>(() => [...blocks.map((b) => ({...b, kind: 'block' as const})), ...inline.map((i) => ({...i, kind: 'inline' as const}))], [blocks, inline])
+  // A table goes in whole and takes the caret (PtTable): it has no dialog.
+  const isTable = (x: {kind: ObjectKind; name: string}) => tables && x.kind === 'block' && x.name === 'table'
   // Sanity's fold: the inserts that don't fit the bar's end go behind Show more. Widths are
   // read with everything shown and kept per insert (as the canvas body's toolbar).
   const group = useRef<HTMLDivElement>(null)
@@ -726,9 +957,11 @@ function InsertMenu({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
   if (!tools.length) return null
   const insert = (kind: ObjectKind, name: string) => {
     setOpen(false)
+    if (isTable({kind, name})) return insertTable(editor)
     const _key = newKey()
     // After the caret's block, never splitting its text.
-    if (kind === 'block') editor.send({type: 'insert.block', block: {_type: name, _key}, placement: 'after', select: 'none'})
+    const outer = outerBlock(editor)
+    if (kind === 'block') editor.send({type: 'insert.block', block: {_type: name, _key}, placement: 'after', select: 'none', ...(outer && {at: outer})})
     else editor.send({type: 'insert.child', child: {_type: name, _key}})
     // Where it landed: by its key.
     for (const b of (editor.getSnapshot().context.value ?? []) as PtBlock[]) {
@@ -737,8 +970,12 @@ function InsertMenu({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
       if (child) return edit?.({kind, node: child, path: [{_key: b._key}, 'children', {_key}]})
     }
   }
-  const title = (kind: ObjectKind, n: {name: string; title?: string}) => n.title ?? objectTitle(field, kind, n.name, schemas)
+  const title = (kind: ObjectKind, n: {name: string; title?: string}) => n.title ?? (isTable({kind, name: n.name}) && !schemas.some((s) => s.name === 'table' && s.kind === 'object') ? t('Table') : objectTitle(field, kind, n.name, schemas))
+  const icon = (x: Tool) => (isTable(x) ? <TableIcon /> : x.kind === 'block' && codeBlockOptions(field, x.name) ? <CodeIcon /> : x.kind === 'block' ? <BlockIcon /> : <InlineIcon />)
   const label = (x: Tool) => t(x.kind === 'block' ? 'Insert {typeName} (block)' : 'Insert {typeName} (inline)', {typeName: title(x.kind, x)})
+  // Sanity's: a deprecated type stays, disabled, its reason the tooltip (lib/deprecated.ts).
+  const reason = (x: Tool) => ptDeprecated(field, x.kind, x.name)
+  const pick = (x: Tool) => reason(x) === undefined && insert(x.kind, x.name)
   const shown = tools.slice(0, tools.length - folded)
   const rest = tools.slice(tools.length - folded)
   return (
@@ -746,8 +983,8 @@ function InsertMenu({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
       <span className="body-toolbar-sep" />
       <div ref={group} className="body-tool-group pt-insert-group">
         {shown.map((x) => (
-          <button key={`${x.kind}:${x.name}`} type="button" className="body-insert" data-tool={`${x.kind}:${x.name}`} aria-label={label(x)} disabled={x.kind === 'inline' && !inText} onClick={() => insert(x.kind, x.name)}>
-            {x.kind === 'block' ? <BlockIcon /> : <InlineIcon />}
+          <button key={`${x.kind}:${x.name}`} type="button" className="body-insert" data-tool={`${x.kind}:${x.name}`} aria-label={label(x)} disabled={x.kind === 'inline' && !inText} {...insertItemProps(reason(x))} onClick={() => pick(x)}>
+            {icon(x)}
             <span>{title(x.kind, x)}</span>
           </button>
         ))}
@@ -760,8 +997,8 @@ function InsertMenu({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
             {open && (
               <MenuPopover centered onClose={() => setOpen(false)}>
                 {rest.map((x) => (
-                  <button key={`${x.kind}:${x.name}`} type="button" role="menuitem" className="menu-item body-more-item" disabled={x.kind === 'inline' && !inText} onClick={() => insert(x.kind, x.name)}>
-                    {x.kind === 'block' ? <BlockIcon /> : <InlineIcon />}
+                  <button key={`${x.kind}:${x.name}`} type="button" role="menuitem" className="menu-item body-more-item" disabled={x.kind === 'inline' && !inText} {...insertItemProps(reason(x))} onClick={() => pick(x)}>
+                    {icon(x)}
                     <span>{title(x.kind, x)}</span>
                   </button>
                 ))}
@@ -776,21 +1013,32 @@ function InsertMenu({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
 
 /** A custom block's or inline object's fields: what changed sets on it, an emptied field goes. */
 function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id: string; edit: ObjectEdit; field: Field; stored: PtBlock[]; schemas: SchemaLike[]; openRef: OpenRef; onClose: () => void}) {
+  const t = useT()
   const editor = useEditor()
   const {kind, node, path} = edit
   const title = objectTitle(field, kind, node._type, schemas)
   // An image block: Sanity's image input on the block itself (upload, select, hotspot and crop).
-  const image = kind === 'block' && node._type === 'image'
-  const fields = useMemo(
-    () => (image ? [{name: 'image', title, type: 'image', options: {hotspot: true}} as Field] : objectFields(field, kind, node._type, stored, schemas)),
-    [image, title, field, kind, node._type, stored, schemas],
-  )
-  const {_key: _k, ...own} = node
-  const request: BlockObjectRequest = {type: node._type, title, inline: kind === 'inline', fields, value: (image ? {type: 'image', image: own} : node) as unknown as BlockObjectRequest['value'], error: null}
+  // A code block: the code editor on the block itself (components/CodeInput.tsx), not its four fields.
+  // Paste walks a block the same way (lib/paste-locked.ts).
+  const {fields, whole} = useMemo(() => dialogFields(field, kind, node._type, stored, schemas, title), [title, field, kind, node._type, stored, schemas])
+  const image = whole === 'image'
+  const isCode = whole === 'code'
+  // Steady while the dialog is open: a new request has the dialog focus its first field again,
+  // which took the caret out of the code editor mid-word whenever this input re-rendered.
+  // An address the link input would refuse: the dialog asked again on what was typed, the field named.
+  const [retry, setRetry] = useState<{value: Record<string, unknown>; field: string} | null>(null)
+  const request = useMemo((): BlockObjectRequest => {
+    const {_key: _k, ...own} = node
+    const value = (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : retry ? {...node, ...retry.value} : node) as unknown as BlockObjectRequest['value']
+    return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
+  }, [node, title, kind, fields, image, isCode, retry, t])
   const done = (value: Record<string, unknown> | null) => {
+    const names = image || isCode ? [] : withNamedTypes(fields, schemas)
+    const refused = value && !image && !isCode ? refusedUrl(value, names) : null
+    if (value && refused !== null) return setRetry({value, field: topField(refused)})
     onClose()
     if (value) {
-      const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : storedShape(fields, value, node)
+      const next = image ? {...(value.image as Obj | undefined), _key: node._key, _type: 'image'} : isCode ? {...(value.code as Obj | undefined), _key: node._key, _type: node._type} : storedShape(fields, annotationHref(value, names) ?? value, node)
       const {set, unset} = objectChanges(node, next)
       const at = path as never
       if (Object.keys(set).length) editor.send(kind === 'block' ? {type: 'block.set', at, props: set} : {type: 'child.set', at, props: set})
@@ -798,7 +1046,34 @@ function ObjectDialog({id, edit, field, stored, schemas, openRef, onClose}: {id:
     }
     editor.send({type: 'focus'})
   }
-  return <BlockObjectDialog key={JSON.stringify(path)} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} />
+  // An inline object's dialog removes it too, as its popover does.
+  const remove = () => {
+    onClose()
+    editor.send({type: 'delete.child', at: path as never})
+    editor.send({type: 'focus'})
+  }
+  return <BlockObjectDialog key={`${JSON.stringify(path)}${retry ? JSON.stringify(retry.value) : ''}`} request={request} path={`${id}.${node._type}`} openRef={openRef} onDone={done} onRemove={kind === 'inline' ? remove : undefined} removeLabel={t('Remove object')} />
+}
+
+/** A dialog's address fields: its url fields (`href` is always one, lib/link-href.ts). */
+/** The dialog field a refused address's path (`cta.link.url`, `links[1]`) sits in: the one its error names. */
+const topField = (path: string) => path.split(/[.[]/)[0]!
+/** The url fields of the annotation, inline or block object type `type` the field has, whatever their names. */
+const urlFieldNames = (field: Field, type: string, stored: PtBlock[], schemas: SchemaLike[]) => {
+  const byName = new Map<string, Field>()
+  for (const kind of ['annotation', 'inline', 'block'] as const) for (const f of objectFields(field, kind, type, stored, schemas)) if (!byName.has(f.name)) byName.set(f.name, f)
+  return withNamedTypes([...byName.values()], schemas)
+}
+/** Fields whose object type is a named schema type (`namedType`, or a member `{type: 'source'}`) with that type's fields filled in, a few levels deep. */
+function withNamedTypes(fields: Field[], schemas: SchemaLike[], depth = 0): Field[] {
+  if (depth > 6) return fields
+  const fill = (f: Field): Field => {
+    const named = !f.fields?.length ? schemas.find((s) => s.kind === 'object' && (s.name === f.namedType || s.name === f.type)) : undefined
+    const own = (named?.fields as Field[] | undefined) ?? f.fields
+    const of = f.of as Field | Field[] | undefined
+    return {...f, ...(own && {fields: withNamedTypes(own, schemas, depth + 1)}), ...(of && {of: (Array.isArray(of) ? withNamedTypes(of, schemas, depth + 1) : withNamedTypes([of], schemas, depth + 1)[0]) as Field})}
+  }
+  return fields.map(fill)
 }
 
 type Selection = NonNullable<ReturnType<ReturnType<typeof useEditor>['getSnapshot']>['context']['selection']>
@@ -836,7 +1111,15 @@ function AnnotationButton({id, name, field, stored, schemas, openRef}: {id: stri
     const e = edit
     setEdit(null)
     if (!e || !value) return editor.send({type: 'focus'})
-    const shaped = storedShape(e.request.fields, value, e.def ?? {})
+    // An address the link input would refuse (javascript:, data:), in href or any url field, is never stored:
+    // the dialog stays open on what was typed, the field named.
+    const names = withNamedTypes(e.request.fields, schemas)
+    const refused = refusedUrl(value, names)
+    const checked = refused === null ? annotationHref(value, names) : null
+    if (!checked) {
+      return setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value'], error: {field: refused && topField(refused), message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')}}})
+    }
+    const shaped = storedShape(e.request.fields, checked, e.def ?? {})
     if (e.def && e.blockPath && e.markDefs) {
       // This markDef only, whole: a field emptied in the dialog goes from it.
       const markDefs = e.markDefs.map((d) => (d._key === e.def!._key ? {...shaped, _key: d._key, _type: d._type} : d))
@@ -939,6 +1222,65 @@ function AnnotationPopover({field}: {field: Field}) {
               </button>
             </span>
           ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * Sanity's popover over an inline object: with it selected (a click on its chip, or the
+ * arrows onto it) and the editor focused, its title, Edit object (its dialog) and Remove
+ * object, centred 4 px above the chip. Which object: lib/pt-value.ts.
+ */
+function InlineObjectPopover({field, schemas}: {field: Field; schemas: SchemaLike[]}) {
+  const t = useT()
+  const editor = useEditor()
+  const edit = useContext(EditObject)
+  const selection = useEditorSelector(editor, (s) => s.context.selection)
+  const value = useEditorSelector(editor, (s) => s.context.value)
+  const picked = useMemo(() => selectedInlineObject(selection, value), [selection, value])
+  const [focused, setFocused] = useState(false)
+  const [at, setAt] = useState<{left: number; top: number} | null>(null)
+  const ref = useRef<HTMLSpanElement>(null)
+  const show = focused && !!picked && !!edit
+  useLayoutEffect(() => {
+    const box = ref.current?.closest('.pt-input')
+    const scroller = box?.querySelector('.pt-editable')
+    if (!show || !picked || !box || !scroller) return setAt(null)
+    const place = () => {
+      const chip = scroller.querySelector(`.pt-inline-object[data-key="${CSS.escape(picked.child)}"]`)
+      if (!chip) return setAt(null)
+      const r = chip.getBoundingClientRect()
+      const view = scroller.getBoundingClientRect()
+      const outer = box.getBoundingClientRect()
+      setAt(r.bottom < view.top || r.top > view.bottom ? null : {left: r.left + r.width / 2 - outer.left, top: r.top - outer.top - 4})
+    }
+    place()
+    scroller.addEventListener('scroll', place)
+    return () => scroller.removeEventListener('scroll', place)
+  }, [show, picked])
+  const remove = () => {
+    if (!picked) return
+    editor.send({type: 'delete.child', at: picked.path as never})
+    editor.send({type: 'focus'})
+  }
+  return (
+    <>
+      <EventListenerPlugin on={(e) => (e.type === 'focused' ? setFocused(true) : e.type === 'blurred' && setFocused(false))} />
+      <span ref={ref} hidden />
+      {show && picked && at && (
+        // Its buttons keep the editor's focus (and so the popover) while clicked.
+        <div className="pt-annotation-pop pt-inline-pop" style={{left: at.left, top: at.top}} onMouseDown={(e) => e.preventDefault()}>
+          <span className="pt-annotation-pop-row">
+            <span className="pt-annotation-pop-title">{objectTitle(field, 'inline', picked.node._type, schemas)}</span>
+            <button type="button" className="icon-btn" aria-label={t('Edit object')} data-tip={t('Edit object')} data-tip-side="top" onClick={() => edit?.({kind: 'inline', node: picked.node, path: picked.path})}>
+              <EditIcon />
+            </button>
+            <button type="button" className="icon-btn" aria-label={t('Remove object')} data-tip={t('Remove object')} data-tip-side="top" onClick={remove}>
+              <Trash />
+            </button>
+          </span>
         </div>
       )}
     </>

@@ -81,3 +81,8 @@ export function toBarkpark(doc, asset = noAssets) {
   }
   return out
 }
+
+// The e2e rig's draftOnly write on Barkpark, after it deleted any leftover: createOrReplace,
+// not create, so the rig's fetch may send it again on a socket the far end closed
+// (retry.mjs idempotent); a plain create failed a spec on "other side closed" once.
+export const draftOnlyWrite = (id, type, set) => [{createOrReplace: {_id: id, _type: type, ...set}}]

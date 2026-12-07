@@ -17,7 +17,9 @@ const fetchCurrent = createServerFn({method: 'GET'}).handler(async () => scope()
 export const currentScopeQuery = queryOptions({queryKey: ['scope'], queryFn: async () => (await fetchCurrent()) as unknown as Scope, staleTime: Infinity})
 
 async function list(path: string, key: string): Promise<Option[]> {
-  const res = await bpRoot(path)
+  // A Barkpark that never answers would hold the whole workspace menu open: after 5 s the
+  // list rejects and its caller falls back to the current scope's own slug.
+  const res = await bpRoot(path, {signal: AbortSignal.timeout(5_000)})
   if (!res.ok) throw new Error(`Barkpark ${res.status} listing ${key}`)
   const rows = ((await res.json()) as Record<string, {slug: string; name?: string; archived_at?: string | null}[]>)[key] ?? []
   return rows.filter((r) => !r.archived_at).map((r) => ({slug: r.slug, name: r.name || r.slug}))
@@ -71,9 +73,16 @@ export const placesQuery = queryOptions({queryKey: ['scope-places'], queryFn: as
 // as many of them, from the left, as the target has too: each list's type in its schema,
 // each document there (draft or published). The rest close; none kept, the root.
 const SLUG = /^[a-z0-9][a-z0-9_-]*$/
+// Each doc pane costs one Barkpark read, one after another, on this editor's token: the
+// check reads at most this many (more than the desk ever opens). The rest close.
+const MAX_PANES = 12
 const fetchKept = createServerFn({method: 'GET'})
   .validator((d: {at: Scope; panes: {type: string; id?: string}[]}) => {
-    if (![d.at.workspace, d.at.project, d.at.dataset].every((x) => SLUG.test(x))) throw new Error('not a scope')
+    if (![d?.at?.workspace, d?.at?.project, d?.at?.dataset].every((x) => typeof x === 'string' && SLUG.test(x))) throw new Error('not a scope')
+    if (!Array.isArray(d.panes) || d.panes.length > MAX_PANES) throw new Error('not a pane list')
+    for (const p of d.panes) {
+      if (typeof p?.type !== 'string' || (p.id !== undefined && typeof p.id !== 'string')) throw new Error('not a pane list')
+    }
     return d
   })
   .handler(async ({data: {at, panes}}) => {
@@ -102,10 +111,17 @@ export async function switchedPath(to: Scope, here: {pathname: string; search: s
   const tool = '/' + (rest.split('/')[1] || 'structure')
   const splat = /^\/structure\/(.+)$/.exec(rest)?.[1]
   if (!splat) return scopedPath(to, tool)
-  const panes = parsePanes(decodeURIComponent(splat))
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(splat)
+  } catch {
+    // A broken escape (a stray '%') names no pane: land at the tool, as with no splat.
+    return scopedPath(to, tool)
+  }
+  const panes = parsePanes(decoded)
   // A desk menu has no type to look for: the panes stop before it.
   const asked: {type: string; id?: string}[] = []
-  for (const p of panes.slice(1)) {
+  for (const p of panes.slice(1, 1 + MAX_PANES)) {
     if (p.kind === 'list') asked.push({type: p.type})
     else if (p.kind === 'doc') asked.push({type: p.type, id: p.id})
     else break

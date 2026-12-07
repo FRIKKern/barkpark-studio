@@ -1,5 +1,7 @@
 import type {Field, Schema} from './data'
 import type {QueryRefFilter} from './ref-filter'
+import {alwaysHidden} from './conditions.ts'
+import {listOptions} from './list-options.ts'
 
 // J38, Sanity's search filters (sanity 6.17 `defineSearchFilter` + operators):
 // every filterable field of the types in play, each with Sanity's operators and
@@ -102,16 +104,15 @@ export const BUILTINS: FilterField[] = [
   {key: '_references', path: '_references', title: 'Contains document, image or file', kind: 'refs', types: [], builtin: true},
 ]
 
-function selectOptions(f: Field) {
-  const raw = (Array.isArray(f.options) ? f.options : (f.options as {list?: unknown[]} | undefined)?.list) ?? []
-  return raw.map((o) => (typeof o === 'object' && o ? {value: String((o as {value: unknown}).value), title: String((o as {title?: unknown}).title ?? (o as {value: unknown}).value)} : {value: String(o), title: String(o)}))
-}
+// The form's titles (list-options.ts): capitalised plain values, legacy {value, label}.
+const selectOptions = (f: Field) => listOptions(f).map((o) => ({value: String(o.value), title: o.title}))
 
 /** One schema's filterable fields, nested object fields included (Sanity: "Seo" › "Meta title"). */
 export function schemaFields(s: Schema): FilterField[] {
   const out: FilterField[] = []
   const walk = (fields: Field[], prefix: string, parent?: string) => {
     for (const f of fields) {
+      if (alwaysHidden(f)) continue // never in the form (a manual order's rank): not a filter either
       if ((f.type === 'composite' || f.type === 'object') && f.fields) {
         walk(f.fields, `${prefix}${f.name}.`, titleOf(f))
         continue
@@ -138,13 +139,24 @@ export const fieldTitle = (f: FilterField, t: Translate = english) => (f.builtin
 
 const byTitle = (a: FilterField, b: FilterField) => a.title.localeCompare(b.title) || (a.parent ?? '').localeCompare(b.parent ?? '') || a.path.localeCompare(b.path)
 
+/** One field several types share: their types and ref targets, and a select's options by value (first title wins). */
+function merge(had: FilterField, f: FilterField, type: string): FilterField {
+  const out: FilterField = {...had, types: [...had.types, type], refTypes: [...new Set([...(had.refTypes ?? []), ...(f.refTypes ?? [])])]}
+  if (had.options || f.options) {
+    const byValue = new Map((had.options ?? []).map((o) => [o.value, o]))
+    for (const o of f.options ?? []) if (!byValue.has(o.value)) byValue.set(o.value, o)
+    out.options = [...byValue.values()]
+  }
+  return out
+}
+
 /** Every field of these schemas once, the types that have it merged (the "All fields" list). */
 export function allFields(schemas: Schema[]): FilterField[] {
   const seen = new Map<string, FilterField>()
   for (const s of schemas)
     for (const f of schemaFields(s)) {
       const had = seen.get(f.key)
-      seen.set(f.key, had ? {...had, types: [...had.types, s.name], refTypes: [...new Set([...(had.refTypes ?? []), ...(f.refTypes ?? [])])]} : f)
+      seen.set(f.key, had ? merge(had, f, s.name) : f)
     }
   return [...seen.values()].sort(byTitle)
 }
@@ -221,20 +233,39 @@ export const labelText = (l: ReturnType<typeof filterLabel>) => [l.field, l.op, 
 const iso = (d: Date) => d.toISOString().replace('.000Z', 'Z')
 /** A local date-time from the picker ("2026-10-08T09:00") as the stored UTC form. */
 const instant = (v: string) => iso(new Date(v))
+/** The editor's local calendar day ("2026-10-08"), not the UTC one toISOString gives. */
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 function ago(n: number, unit: Unit, now: Date) {
   const d = new Date(now)
   if (unit === 'days') d.setDate(d.getDate() - n)
-  else if (unit === 'months') d.setMonth(d.getMonth() - n)
-  else d.setFullYear(d.getFullYear() - n)
+  else {
+    // Like date-fns subMonths (Sanity's): 31 March less a month is 28 February, not 3 March.
+    const day = d.getDate()
+    d.setDate(1)
+    if (unit === 'months') d.setMonth(d.getMonth() - n)
+    else d.setFullYear(d.getFullYear() - n)
+    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
+  }
   return d
 }
 
+const LOWER = new Set(['gt', 'gte', 'countGt', 'countGte'])
+const UPPER = new Set(['lt', 'lte', 'countLt', 'countLte'])
+/** Sanity ANDs every filter, so two limits on one field keep the stricter: the larger floor, the smaller ceiling. */
+function stricter(op: string, was: string, value: string, numeric: boolean) {
+  if (!LOWER.has(op) && !UPPER.has(op)) return value
+  const n = (v: string) => (numeric ? Number(v) : Date.parse(v))
+  const a = n(was), b = n(value)
+  const diff = Number.isNaN(a) || Number.isNaN(b) ? (was < value ? -1 : was > value ? 1 : 0) : a - b
+  return (LOWER.has(op) ? diff >= 0 : diff <= 0) ? was : value
+}
+
+// "In the last N days" counts from the current minute, so the query (and its cache key) holds still between renders.
+const thisMinute = () => new Date(Math.floor(Date.now() / 60_000) * 60_000)
 /**
  * The Barkpark filter for one type, or null when a filter names a field this type
  * lacks (Sanity narrows the types to those holding every filtered field).
  */
-// "In the last N days" counts from the current minute, so the query (and its cache key) holds still between renders.
-const thisMinute = () => new Date(Math.floor(Date.now() / 60_000) * 60_000)
 export function toRefFilter(schema: Schema, filters: SearchFilter[], fields: Map<string, FilterField>, now = thisMinute()): QueryRefFilter | null {
   const out: QueryRefFilter = {}
   const own = new Set(schemaFields(schema).map((f) => f.key))
@@ -243,7 +274,10 @@ export function toRefFilter(schema: Schema, filters: SearchFilter[], fields: Map
     if (!field) continue
     if (!field.builtin && !own.has(f.field)) return null
     if (!isComplete(f)) continue
-    const set = (op: string, value: string) => (out[field.path] = {...out[field.path], [op]: value})
+    const set = (op: string, value: string) => {
+      const was = out[field.path]?.[op]
+      out[field.path] = {...out[field.path], [op]: was === undefined ? value : stricter(op, was, value, field.kind === 'number' || isCount(op as OpName))}
+    }
     const date = field.kind === 'date'
     const at = (v: string) => (date ? v : instant(v))
     switch (f.op) {
@@ -251,7 +285,7 @@ export function toRefFilter(schema: Schema, filters: SearchFilter[], fields: Map
       case 'notDefined': set('is', 'null'); break
       case 'last': {
         const since = ago(Number(f.value), f.unit ?? 'days', now)
-        set('gte', date ? since.toISOString().slice(0, 10) : iso(since))
+        set('gte', date ? localDay(since) : iso(since))
         break
       }
       case 'after': set('gt', at(f.value!)); break

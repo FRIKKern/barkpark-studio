@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import type {Field, Schema} from './data.ts'
-import {isObjectMembers, isReferenceMembers, memberChoices, memberFor, memberName, memberPreview, membersOf, mergedReference, newMemberItem, referenceHeads} from './array-members.ts'
+import {choiceOptions, guessedPreview, isObjectMembers, isReferenceMembers, memberChoices, memberFor, memberName, memberPreview, membersOf, mergedReference, newMemberItem, primitiveEditor, referenceHeads, toggleChoice} from './array-members.ts'
 
 // A made-up page builder: an array whose `of` lists two named object types, as Barkpark
 // serves it (each member expanded, with `namedType`).
@@ -51,6 +51,16 @@ test('page builder: an item reads its member preview, else its named type list p
   assert.deepEqual(memberPreview({...banner, preview: {title: 'headline'}}, schemas), {title: 'headline'})
 })
 
+test('an item with no preview: titled by its title-like string field, its first image as media, as Sanity guesses', () => {
+  const card: Field = {name: 'card', type: 'composite', fields: [{name: 'kicker', type: 'string'}, {name: 'heading', type: 'string'}, {name: 'photo', type: 'image'}]}
+  assert.deepEqual(guessedPreview(card), {title: 'heading', media: 'photo'})
+  assert.deepEqual(guessedPreview({fields: [{name: 'a', type: 'string'}, {name: 'b', type: 'string'}]}), {title: 'a'})
+  assert.deepEqual(guessedPreview({fields: [{name: 'body', type: 'text'}]}), {})
+  // A member with its own preview keeps it; the guess stands in only when there is none.
+  assert.deepEqual(memberPreview({...card, preview: {title: 'kicker'}}, schemas) ?? guessedPreview(card), {title: 'kicker'})
+  assert.equal(memberPreview(card, schemas), undefined)
+})
+
 test('an array of references to several types: one reference member to all of them', () => {
   const toAuthor: Field = {name: 'authorRef', type: 'reference', to: [{type: 'author'}], refType: 'author'}
   const toPost: Field = {type: 'reference', name: 'postRef', to: [{type: 'post'}, {type: 'note'}]}
@@ -79,4 +89,36 @@ test('an item preview reads through a reference field only, not through an objec
   }
   assert.deepEqual(referenceHeads(section, ['styling.theme', 'cta.text', 'tiles.0.image', 'heading']), [])
   assert.deepEqual(referenceHeads(section, ['linkedDocument.title', 'styling.theme', 'linkedDocument']), ['linkedDocument'])
+})
+
+test('array of primitives: each plain member type gets an editor, as strings do', () => {
+  assert.equal(primitiveEditor({type: 'string'}, undefined), 'text')
+  assert.equal(primitiveEditor({type: 'text'}, {}), 'text')
+  assert.equal(primitiveEditor({type: 'string'}, {layout: 'tags'}), 'tags')
+  assert.equal(primitiveEditor({type: 'string'}, {list: ['a', 'b']}), 'checkboxes')
+  // A number list was a read-only row of chips: no Add item, no input.
+  assert.equal(primitiveEditor({type: 'number'}, undefined), 'number')
+  assert.equal(primitiveEditor({type: 'float'}, {}), 'number')
+  assert.equal(primitiveEditor({type: 'integer'}, {}), 'integer')
+  assert.equal(primitiveEditor({type: 'url'}, {}), 'url')
+  assert.equal(primitiveEditor({type: 'email'}, {}), 'email')
+  // A number list with options.list is checkboxes, as a string list is.
+  assert.equal(primitiveEditor({type: 'number'}, {list: [1, 2, 3]}), 'checkboxes')
+  assert.equal(primitiveEditor({type: 'integer'}, {list: [{value: 1, title: 'One'}]}), 'checkboxes')
+  // Not plain: drawn by another input (or none yet).
+  assert.equal(primitiveEditor({type: 'composite'}, {}), undefined)
+  assert.equal(primitiveEditor({type: 'reference'}, {}), undefined)
+  assert.equal(primitiveEditor(undefined, {}), undefined)
+})
+
+test('array of primitives: number checkboxes keep their values numbers, in the list order', () => {
+  const choices = [{value: 1, title: 'One'}, 2, {value: 3}]
+  assert.deepEqual(choiceOptions(choices), [{value: 1, title: 'One'}, {value: 2, title: '2'}, {value: 3, title: '3'}])
+  assert.deepEqual(toggleChoice(choices, [], 3, true), [3])
+  assert.deepEqual(toggleChoice(choices, [3], 1, true), [1, 3])
+  assert.deepEqual(toggleChoice(choices, [1, 3], 3, false), [1])
+  // A number stored as text ("2", another client's) still counts as checked, and goes out as 2.
+  assert.deepEqual(toggleChoice(choices, ['2'], 1, true), [1, 2])
+  // Strings stay strings.
+  assert.deepEqual(toggleChoice(['a', {value: 'b', title: 'B'}], ['b'], 'a', true), ['a', 'b'])
 })

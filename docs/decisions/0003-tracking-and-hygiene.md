@@ -16,10 +16,9 @@
 - **Progress data comes from the mirrored issues**, read with the GitHub API.
   FRIKKern/barkpark is public, so CI needs no Barkpark token. Code:
   `scripts/lib/board.mjs`.
-- **Generated, not hand-kept:** the README timeline (`scripts/readme-timeline.mjs`)
-  and `docs/images/roadmap.svg` (`scripts/generate-roadmap.mjs`). The
-  `housekeeping` Action rebuilds both on push to main and daily, and commits only
-  when the output changed.
+- **Generated, not hand-kept:** `docs/images/roadmap.svg` (`scripts/generate-roadmap.mjs`).
+  The `housekeeping` Action rebuilds it daily, and commits only when the output
+  changed. (The README timeline is retired: [0008](0008-daily-news.md).)
 - **Hygiene:** squash merge only, branch auto-deleted on merge. A weekly job deletes
   merged branches left behind, comments on PRs idle for 7+ days, lists idle branches
   without a PR, and fails if a doc breaks its size cap.
@@ -30,8 +29,9 @@
   rotate, for data the bridge already publishes. The mirror lags the board by
   seconds and only carries open/closed plus a status label. That is all we need.
 - main requires `check`, `unit` and every `studio` shard (ruleset "main:
-  required checks", 2026-10-09). Housekeeping pushes with a deploy key, the
-  ruleset's only bypass (GitHub refuses the Actions app on a user-owned repo).
+  required checks", 2026-10-09). Housekeeping's `push` job pushes the picture
+  with the deploy key ([0010](0010-deploy-key-one-helper.md)), after
+  `scripts/lib/svg-check.py` passes it; the generator's job holds no key.
 - No loop: the commit carries `[skip ci]`, so its push starts no workflow runs.
 
 ## Open

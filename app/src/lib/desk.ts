@@ -3,8 +3,9 @@
 // Sanity Studio gets them from its structure builder: nested lists, titled
 // dividers, filtered and ordered type lists, pinned singletons and a
 // parent-child tree. Without one, nothing here runs and the type list stays.
-import {parseDocSegments, parsePanes, type Pane} from './panes.ts'
-import type {Sort} from './list-prefs.ts'
+import {parseDocSegments, parsePanes, safeDecode, type Pane} from './panes.ts'
+import type {Sort, View} from './list-prefs.ts'
+import type {ComponentType} from 'react'
 
 /**
  * Barkpark's filter shape, as the query API reads it: {field: {op: value}}, plus an optional
@@ -14,8 +15,13 @@ import type {Sort} from './list-prefs.ts'
 export type DeskFilter = {[field: string]: Record<string, unknown> | DeskFilter[]}
 export type DeskNode = {
   id: string
-  type: 'list' | 'divider' | 'document' | 'document_type_list'
+  type: 'list' | 'divider' | 'document' | 'document_type_list' | 'component'
   title?: string
+  /**
+   * component, a studio config item only (Sanity's `S.component(MyPane)`): drawn as a pane of
+   * its own, under the item's title (or `paneTitle`), at its own place in the URL.
+   */
+  component?: ComponentType
   icon?: string
   /** The icon's SVG body, added by the server ('' for an unknown name; server/desk-icons.ts). */
   iconSvg?: string
@@ -34,9 +40,10 @@ export type DeskNode = {
   /**
    * document_type_list (J18, Sanity's `.child((id) => S.documentList()…)`): a row opens the
    * `typeName` docs whose `field` points at it, and that list's "+" starts `template` with
-   * `{[param]: the row's id}`.
+   * `{[param]: the row's id}`. `op: 'has'`: `field` is an array of references (Sanity's
+   * `.filter('$id in categories[]._ref')`), so the list reads `has` instead of `eq`.
    */
-  child?: {typeName: string; title?: string; field: string; template?: {id: string; param: string}}
+  child?: {typeName: string; title?: string; field: string; op?: 'has'; template?: {id: string; param: string}}
   /** A list with a `child`: its own pane's title ("Authors"), when not its row's ("Posts by author"). */
   listTitle?: string
   /**
@@ -49,6 +56,14 @@ export type DeskNode = {
    * Sanity's initialValueTemplates): «Landingssider» → {pageType: 'landingPage'}.
    */
   initialValues?: Record<string, unknown>
+  /**
+   * document_type_list, a studio config item (Sanity's `.initialValueTemplates([...])`): the
+   * template ids its "+" offers, in this order (a type's own id, a language's, a config
+   * template's). `[]`: no "+". Absent: every way to start the type.
+   */
+  templates?: string[]
+  /** document_type_list, a studio config item (Sanity's `.defaultLayout('detail')`): the layout it opens in. */
+  defaultLayout?: 'default' | 'detail'
   items?: DeskNode[]
 }
 
@@ -102,6 +117,17 @@ export function newDocPreset(node: DeskNode | undefined, childTemplate: boolean)
   return node.initialValues
 }
 
+/**
+ * The ways a list's "+" offers to start a document: the ones the node's `templates` names,
+ * in its order (an id with no such choice is skipped), or all of them when it names none.
+ * An empty result hides the "+".
+ */
+export function listChoices<C extends {id: string}>(node: DeskNode | undefined, choices: C[]): C[] {
+  const ids = node?.templates
+  if (!Array.isArray(ids)) return choices
+  return ids.flatMap((id) => choices.find((c) => c.id === id) ?? [])
+}
+
 /** Every desk node by id (ids are unique in Barkpark's tree). */
 export function deskIndex(root: DeskNode): Map<string, DeskNode> {
   const out = new Map<string, DeskNode>()
@@ -111,6 +137,27 @@ export function deskIndex(root: DeskNode): Map<string, DeskNode> {
   }
   walk(root)
   return out
+}
+
+/**
+ * Where an edit intent opens under a declared desk, as Sanity resolves one to the first node
+ * that can show the doc: its pinned singleton, else the first list of its type, in desk order.
+ * A tree or child list is passed over (an id there opens a level, not the doc). Undefined: none.
+ */
+export function intentPanes(root: DeskNode, type: string, id: string): Pane[] | undefined {
+  const chain = new Map<string, Pane[]>()
+  const walk = (n: DeskNode, menus: Pane[]) => {
+    for (const i of n.items ?? []) {
+      chain.set(i.id, menus)
+      if (i.type === 'list') walk(i, [...menus, {kind: 'menu', node: i.id}])
+    }
+  }
+  walk(root, [{kind: 'types'}])
+  const nodes = [...deskIndex(root).values()].filter((n) => chain.has(n.id) && n.typeName === type)
+  const pinned = nodes.find((n) => n.type === 'document' && (n.docId ?? n.id) === id)
+  if (pinned) return [...chain.get(pinned.id)!, {kind: 'doc', id, type, node: pinned.id}]
+  const list = nodes.find((n) => n.type === 'document_type_list' && !n.tree && !n.child)
+  return list && [...chain.get(list.id)!, {kind: 'list', type, node: list.id}, {kind: 'doc', id, type}]
 }
 
 /** A desk filter's operators the query API does not have (the list can't be read until it does). */
@@ -146,10 +193,18 @@ export function deskFilterParams(filter?: DeskFilter, prefix = 'filter'): string
 
 /** What a list pane reads: the node's filter, or one tree level's children. */
 export function listFilter(node: DeskNode | undefined, treeParent?: string): DeskFilter | undefined {
-  if (node?.child && treeParent) return {[node.child.field]: {eq: treeParent}}
+  if (node?.child && treeParent) return {[node.child.field]: {[node.child.op ?? 'eq']: treeParent}}
   if (node?.tree && treeParent) return {...node.tree.filter, [node.tree.parent]: {[node.tree.op ?? 'eq']: treeParent}}
   return node?.filter
 }
+
+/**
+ * What an empty list says, as Sanity's document list pane: a search that found nothing,
+ * a type's own list with no documents, or a filtered list (a desk list's `filter`, a child
+ * list) whose filter leaves none. The type may well have documents then.
+ */
+export const emptyListText = (searching: boolean, filter: DeskFilter | undefined): 'No results found' | 'No documents of this type' | 'No matching documents' =>
+  searching ? 'No results found' : filter && Object.keys(filter).length ? 'No matching documents' : 'No documents of this type'
 
 /** The node's first ordering as a list sort, when the list menu has the same one. */
 export function deskSort(node: DeskNode | undefined): Sort | undefined {
@@ -165,6 +220,32 @@ export function deskSort(node: DeskNode | undefined): Sort | undefined {
 }
 
 /**
+ * J55: the sort the list menu's Default sort returns to (Sanity's defaultOrdering):
+ * the node's declared order, else Last edited ('updated', list-prefs' DEFAULT_SORT;
+ * not imported, as that file pulls in the server functions).
+ */
+export function defaultSortOf(node: DeskNode | undefined): Sort {
+  return deskSort(node) ?? 'updated'
+}
+
+/**
+ * The view a list opens in, and Default view returns to (Sanity's defaultLayout): 'detail'
+ * opens two-line rows, anything else the compact list ('compact', list-prefs' DEFAULT_VIEW).
+ */
+export function defaultViewOf(node: DeskNode | undefined): View {
+  return node?.defaultLayout === 'detail' ? 'detailed' : 'compact'
+}
+
+/** A URL segment's node or doc id. A broken escape (`a%E0`) stays as typed, as in parsePanes. */
+const idOf = (seg = '') => safeDecode(seg.split('|')[0]!.split(',')[0]!)
+
+/** Whether a /structure URL starts at one of these items (the studio config's own, J18). */
+export function startsAt(items: DeskNode[], splat: string | undefined): boolean {
+  const first = idOf((splat ?? '').split(';')[0])
+  return items.some((i) => i.id === first && i.type !== 'divider')
+}
+
+/**
  * A /structure URL read against the desk. Segment by segment: a desk list opens
  * a menu, a type list a list, a singleton its doc; in a tree, an id opens that
  * category's children, and the category's own id again opens the category
@@ -176,7 +257,6 @@ export function parseDeskPanes(splat: string | undefined, root: DeskNode): Pane[
   const segs = (splat ?? '').split(';').filter(Boolean)
   const panes: Pane[] = [{kind: 'types'}]
   if (!segs.length) return panes
-  const idOf = (seg: string) => decodeURIComponent(seg.split('|')[0].split(',')[0])
   if (!root.items?.some((i) => i.id === idOf(segs[0]) && i.type !== 'divider')) return parsePanes(splat)
   let menu: DeskNode | undefined = root
   let list: {node?: DeskNode; type: string; treeParent?: string} | undefined
@@ -189,6 +269,11 @@ export function parseDeskPanes(splat: string | undefined, root: DeskNode): Pane[
         panes.push({kind: 'menu', node: child.id})
         menu = child
         continue
+      }
+      // A custom component pane (Sanity's S.component()) opens nothing further.
+      if (child.type === 'component') {
+        panes.push({kind: 'component', node: child.id})
+        break
       }
       menu = undefined
       if (child.type === 'document') {

@@ -1,8 +1,14 @@
 // Review changes for an array (J15 widen), as Sanity's array diff: each item marked
 // added, removed or moved; unchanged ones kept. Items are matched by `_key` (objects
-// and references) or by value (strings, numbers). Pure: array-diff.test.ts.
+// and references) or by value (strings, numbers). A matched item whose content differs
+// is `changed` (kind 'changed' in place; a moved one keeps 'moved' and gets `changed`).
+// revertItem undoes one item's change and leaves the rest as they are.
+// Pure: array-diff.test.ts, array-item-changed.test.ts, array-item-revert.test.ts.
 
-export type ItemChange<T> = {item: T; kind: 'added' | 'removed' | 'moved' | 'kept'}
+import {equal} from './pt-value.ts'
+
+/** `key`: the item's id in both lists, for revertItem. */
+export type ItemChange<T> = {item: T; key: string; kind: 'added' | 'removed' | 'moved' | 'changed' | 'kept'; changed?: true}
 
 const keysOf = <T,>(items: T[]) => {
   const seen = new Map<string, number>()
@@ -32,8 +38,38 @@ export function arrayDiff<T>(before: T[], after: T[]): ItemChange<T>[] {
     if (kb[i] === ka[j]) (stay.add(kb[i]!), i++, j++)
     else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) i++
     else j++
+  const was = new Map(b.map((k, i) => [k, before[i]]))
   return [
-    ...after.map((item, i): ItemChange<T> => ({item, kind: !inB.has(a[i]!) ? 'added' : stay.has(a[i]!) ? 'kept' : 'moved'})),
-    ...before.flatMap((item, i): ItemChange<T>[] => (inA.has(b[i]!) ? [] : [{item, kind: 'removed'}])),
+    ...after.map((item, i): ItemChange<T> => {
+      const key = a[i]!
+      if (!inB.has(key)) return {item, key, kind: 'added'}
+      const changed = !equal(was.get(key), item)
+      const kind = stay.has(key) ? (changed ? 'changed' : 'kept') : 'moved'
+      return changed ? {item, key, kind, changed} : {item, key, kind}
+    }),
+    ...before.flatMap((item, i): ItemChange<T>[] => (inA.has(b[i]!) ? [] : [{item, key: b[i]!, kind: 'removed'}])),
   ]
+}
+
+/**
+ * Undo one item's change, as Sanity's per-item revert: an added item goes, a removed or
+ * moved one returns right after the item it followed (first if none is left), an edited
+ * one gets its earlier content. Every other item stays as it is in `after`.
+ * `key`: the item's `_key`, or the key arrayDiff gave it.
+ */
+export function revertItem<T>(before: T[], after: T[], key: string): T[] {
+  const b = keysOf(before)
+  const a = keysOf(after)
+  const id = [key, `k:${key}`].find((k) => a.includes(k) || b.includes(k))
+  if (id === undefined) return after
+  const at = a.indexOf(id)
+  const was = b.indexOf(id)
+  if (was < 0) return after.filter((_, i) => i !== at)
+  const moved = arrayDiff(before, after).find((x) => x.key === id)?.kind === 'moved'
+  if (at >= 0 && !moved) return after.map((x, i) => (i === at ? before[was]! : x))
+  const out = after.filter((_, i) => i !== at)
+  const ids = a.filter((_, i) => i !== at)
+  const prev = b.slice(0, was).reverse().find((k) => ids.includes(k))
+  out.splice(prev === undefined ? 0 : ids.indexOf(prev) + 1, 0, before[was]!)
+  return out
 }

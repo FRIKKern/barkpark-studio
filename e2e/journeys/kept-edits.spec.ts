@@ -2,13 +2,15 @@ import {expect, test, type BrowserContext, type Page} from '../rig/test'
 import {readFileSync} from 'node:fs'
 import type {Route} from '../rig/test'
 import {bpMutate, signInIfAsked, target, type Target, closeAndSettle, savesLanded} from '../rig/targets'
+import {stored} from '../rig/kept'
 
 // B11 widen (task-89fecb4915b2f30d): form edits Barkpark never acknowledged survive the
 // tab dying. Saves are cut off (every mutate fails as a network error; a crash sends no
 // unload beacon, so there is none), the excerpt is typed into, the tab is closed without
 // asking; a new tab on the doc then sends them again (rev unchanged), or, when someone saved meanwhile, offers them
 // (Restore merges the text). Ours only: Sanity keeps nothing in the browser. The
-// replay and Discard run @local (CI's 60 s budget); the rules are unit-tested too.
+// replay and Discard run @local (CI's 60 s budget); the rules are unit-tested too. The
+// body's unsaved words: kept-edits-body.spec.
 const ID = 'post-29'
 const EXCERPT = 'Short excerpt for post 29.'
 const TITLE = 'Fixture post 29'
@@ -16,80 +18,17 @@ test.setTimeout(90_000)
 
 test.afterEach(async ({page}, info) => {
   await closeAndSettle(page)
-  if (target(info).name === 'studio') await target(info).restore(ID, {excerpt: EXCERPT, title: TITLE})
+  if (opened && target(info).name === 'studio') await target(info).restore(ID, {excerpt: EXCERPT, title: TITLE})
+  opened = false
 })
-
-// Long-offline run (task-02febe8790364a30): body words typed offline were refused ("Could
-// not save: Failed to fetch") and never sent again; once resent, the field save forking the
-// draft at the same moment made Barkpark refuse them (invalid_op), or its live frame typed
-// over them. Now they wait for the network, then go, with the fields typed meanwhile.
-test('body words typed offline are saved once back, with a field typed meanwhile', async ({page, context}, info) => {
-  const t = target(info)
-  test.skip(t.name !== 'studio', 'ours: the Freeform canvas body')
-  const body = await t.docValue(ID, 'body')
-  try {
-    await page.goto(t.docPath('post', ID))
-    await t.settle(page)
-    await page.locator('.body-canvas').first().click()
-    const para = page.locator('.body-canvas .ProseMirror p').first()
-    await para.waitFor()
-    await context.setOffline(true)
-    await t.field(page, 'title').click()
-    await page.keyboard.press('End')
-    await page.keyboard.type(' off')
-    await para.click()
-    await page.keyboard.press('End')
-    await page.keyboard.type(' kept words')
-    await expect(page.locator('.pd-status')).toHaveText(/^Offline/)
-    await t.field(page, 'title').click()
-    await context.setOffline(false)
-    await savesLanded(page)
-    await expect.poll(async () => JSON.stringify(await t.docValue(ID, 'body')), {timeout: 15_000}).toContain(' kept words')
-    await expect(para).toContainText(' kept words')
-    await expect.poll(() => t.docValue(ID, 'title'), {timeout: 15_000}).toBe(`${TITLE} off`)
-  } finally {
-    await t.restore(ID, {body})
-  }
-})
-
-// Five editors on one post (task-86f75846c256e3b4): a body batch aimed at a draft that a
-// publish removed on its way answered 404, and the canvas said "Could not save: document
-// not found" over words that had only to go again on the published row's rev.
-test('a body batch answered 404 by a publish race goes again', async ({page}, info) => {
-  const t = target(info)
-  test.skip(t.name !== 'studio', 'ours: the Freeform canvas body')
-  const body = await t.docValue(ID, 'body')
-  let raced = false
-  await page.route('**/_serverFn/**', (route) => {
-    if (raced || route.request().method() !== 'POST' || !(route.request().postData() ?? '').includes('ifRev')) return route.continue()
-    raced = true
-    const v = (s: string) => ({t: 1, s})
-    const result = {t: 10, i: 1, p: {k: ['ok', 'status', 'code', 'message', 'rev', 'throttled'], v: [{t: 2, s: 3}, {t: 0, s: 404}, v('not_found'), v('document not found'), v('stale'), {t: 2, s: 3}]}, o: 0}
-    return route.fulfill({status: 200, headers: {'content-type': 'application/json', 'x-tss-serialized': 'true'}, body: JSON.stringify({t: 10, i: 0, p: {k: ['result', 'error', 'context'], v: [result, {t: 2, s: 1}, {t: 11, i: 2, p: {k: [], v: []}, o: 0}]}, o: 0})})
-  })
-  try {
-    await page.goto(t.docPath('post', ID))
-    await t.settle(page)
-    await page.locator('.body-canvas').first().click()
-    const para = page.locator('.body-canvas .ProseMirror p').first()
-    await para.waitFor()
-    await para.click()
-    await page.keyboard.press('End')
-    await page.keyboard.type(' raced words')
-    await savesLanded(page)
-    await expect.poll(async () => JSON.stringify(await t.docValue(ID, 'body')), {timeout: 10_000}).toContain(' raced words')
-    expect(raced, 'the first batch was answered 404').toBe(true)
-    await expect(page.locator('.pd-conflict')).toHaveCount(0)
-  } finally {
-    await page.unrouteAll({behavior: 'ignoreErrors'})
-    await t.restore(ID, {body})
-  }
-})
+// Put back only after a test that opened the doc: set as its path is taken, so before any write (c1df slice 2).
+let opened = false
+const idPath = (t: Target) => ((opened = true), t.docPath('post', ID))
 
 async function typeThenCrash(context: BrowserContext, t: Target, text: string) {
   const page = await context.newPage()
   await page.addInitScript(() => (navigator.sendBeacon = () => true))
-  await page.goto(t.docPath('post', ID))
+  await page.goto(idPath(t))
   await signInIfAsked(page)
   await t.settle(page)
   await page.route('**/_serverFn/**', (route) => (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('mutations') ? route.abort('failed') : route.continue()))
@@ -98,13 +37,13 @@ async function typeThenCrash(context: BrowserContext, t: Target, text: string) {
   await page.keyboard.type(text)
   // The write failed (a network error with the browser online: Not saved — retrying).
   await expect(page.locator('.doc-footer').first()).toContainText(/Not saved|Offline|not saving/i)
-  await page.waitForTimeout(500) // the browser store is written a moment after the last keystroke
+  await stored(page, ID, 'excerpt', await t.field(page, 'excerpt').inputValue())
   await page.close({runBeforeUnload: false})
 }
 
 async function reopen(context: BrowserContext, t: Target): Promise<Page> {
   const page = await context.newPage()
-  await page.goto(t.docPath('post', ID))
+  await page.goto(idPath(t))
   await t.settle(page)
   return page
 }
@@ -156,7 +95,7 @@ test('@local two tabs, same editor: one dies mid-save while the other saves; its
   // Tab A types into the excerpt; its saves never land, then it dies.
   const a = await context.newPage()
   await a.addInitScript(() => (navigator.sendBeacon = () => true))
-  await a.goto(t.docPath('post', ID))
+  await a.goto(idPath(t))
   await t.settle(a)
   await a.route('**/_serverFn/**', (route) => (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('mutations') ? route.abort('failed') : route.continue()))
   await t.field(a, 'excerpt').click()
@@ -227,7 +166,7 @@ test('@local offline, then reload: the edits typed offline are replayed once bac
   const page = await context.newPage()
   // Offline, the unload beacon does not get out; Playwright's offline still lets it.
   await page.addInitScript(() => (navigator.sendBeacon = () => true))
-  await page.goto(t.docPath('post', ID))
+  await page.goto(idPath(t))
   await signInIfAsked(page)
   await t.settle(page)
   page.on('dialog', (d) => void d.accept()) // "leave with unsaved changes?" yes
@@ -248,7 +187,7 @@ test('@local offline, then reload: the edits typed offline are replayed once bac
   // Back online, the same tab opens the doc again: same rev, sent again quietly, and said so.
   await context.setOffline(false)
   await page.unroute('**/_serverFn/**', cut)
-  await page.goto(t.docPath('post', ID))
+  await page.goto(idPath(t))
   await t.settle(page)
   await expect(page.getByText(/Unsaved changes from .* were put back/)).toBeVisible({timeout: 10_000})
   await expect.poll(() => t.docValue(ID, 'excerpt'), {timeout: 15_000}).toBe(`${EXCERPT} offline`)
@@ -265,7 +204,7 @@ test('@local the doc deleted while kept edits are replayed: they come back with 
     const page = await context.newPage()
     const held: Route[] = []
     await page.route('**/_serverFn/**', (route) => (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('mutations') ? void held.push(route) : route.continue()))
-    await page.goto(t.docPath('post', ID))
+    await page.goto(idPath(t))
     await t.settle(page)
     await expect.poll(() => held.length, {intervals: [50], timeout: 10_000}).toBeGreaterThan(0)
     await bpMutate([{delete: {id: ID, type: 'post', force: true}}])
@@ -311,9 +250,11 @@ test('a re-read while typing is unsent keeps the typing', async ({page}, info) =
     await page.keyboard.type(' xy')
     await inFlight // the save of ' xy' is on its way (held): 'z' waits unsent behind it
     await page.keyboard.type('z')
-    await page.evaluate(() => (window as unknown as {__readAll: () => void}).__readAll())
-    await expect(title).toHaveValue('Fixture post 05 xyz')
-    await page.waitForTimeout(500) // the re-read has landed
+    // The re-read has landed: the doc's reads answered and in the cache, and two frames drawn since.
+    await page.evaluate(async () => {
+      await (window as unknown as {__readAll: () => Promise<void>}).__readAll()
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    })
     await expect(title).toHaveValue('Fixture post 05 xyz')
     await page.keyboard.type('Q')
     await expect(title).toHaveValue('Fixture post 05 xyzQ')

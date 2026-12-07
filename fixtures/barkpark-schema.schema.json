@@ -45,19 +45,160 @@
     "initial_values": {
       "description": "initialValues, as Barkpark spells it."
     },
+    "crossValidations": {
+      "description": "Cross-field rules: [{name, title, rule, level, fields}]. The studio shows a broken one under each field it names; Barkpark checks them on write."
+    },
+    "cross_validations": {
+      "description": "crossValidations, as Barkpark spells it."
+    },
     "desk": {
-      "description": "Desk settings: orderings, views; preview, a URL template (:slug, :id) for Presentation; previewView: true or {title} adds a Preview tab; hidden: true keeps the type off Barkpark's desk while its URLs still open (barkpark#22789).",
+      "description": "Desk settings: orderings, views; incoming: lists, in the form, of the documents that reference this one, with Add item (Sanity's incoming references input); preview, a URL template (:slug, :id) for Presentation; previewView: true or {title} adds a Preview tab; hidden: true keeps the type off Barkpark's desk while its URLs still open (barkpark#22789); translations: {languages: [{id, title}], languageField?} makes it a translated type (docs/EXTENDING.md).",
       "type": "object",
       "properties": {
         "hidden": {
           "type": "boolean",
           "description": "Off the desk; the type still opens from a direct URL."
+        },
+        "incoming": {
+          "type": "array",
+          "description": "Lists in the form of the documents that reference this one. It is no field and holds no value.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "types"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Its name, unique in the type."
+              },
+              "title": {
+                "type": "string",
+                "description": "Its label; the name, start-cased, without one."
+              },
+              "description": {
+                "type": "string",
+                "description": "Help text under the label."
+              },
+              "group": {
+                "type": "string",
+                "description": "The field group (tab) it shows on; without one, under all fields only."
+              },
+              "types": {
+                "type": "array",
+                "minItems": 1,
+                "description": "The referring types: {type, by} (by: the reference field, or array of references, that points here), or {view} for the relation a desk.views entry declares.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "type": "string"
+                    },
+                    "view": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "orderings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "field"
+                        ],
+                        "properties": {
+                          "field": {
+                            "type": "string"
+                          },
+                          "direction": {
+                            "enum": [
+                              "asc",
+                              "desc"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "creationAllowed": {
+                "description": "false: no Add item. A list of template ids: only those. Default true.",
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "translations": {
+          "type": "object",
+          "description": "Document translations (Sanity's @sanity/document-internationalization): one document per language, linked in a group.",
+          "required": [
+            "languages"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "languages": {
+              "type": "array",
+              "minItems": 1,
+              "description": "The languages: {id, title}, or the id alone.",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "languageField": {
+              "type": "string",
+              "description": "The field that holds a document's language (default \"language\"); the form hides it."
+            }
+          }
         }
       }
     },
     "singleton": {
       "description": "One document, whose id is the type's name.",
       "type": "boolean"
+    },
+    "fixedDocuments": {
+      "description": "A fixed set of documents: the ids of the type's only documents. Nothing new is created or duplicated, and a listed one is not deleted (Barkpark refuses both).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "layout": {
       "description": "The Expectation for PortableDoc types (decision 0004)."
@@ -84,9 +225,6 @@
     "desk_groups": {
       "description": "Desk groups."
     },
-    "cross_validations": {
-      "description": "Cross-field rules: [{name, title, rule, level, fields}]."
-    },
     "cors_origins": {
       "description": "Origins allowed to read it from a browser."
     },
@@ -104,12 +242,26 @@
           "type": "boolean"
         },
         "min": {
-          "description": "At least this many characters, items, or this number.",
-          "type": "number"
+          "description": "At least this many characters, items, or this number. date, datetime: the earliest date (ISO or \"now\"), studio only.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ]
         },
         "max": {
-          "description": "At most this many characters, items, or this number.",
-          "type": "number"
+          "description": "At most this many characters, items, or this number. date, datetime: the latest date (ISO or \"now\"), studio only.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ]
         },
         "pattern": {
           "description": "A regular expression the text (or a slug's current) must match; Barkpark enforces it on write.",
@@ -132,6 +284,50 @@
         "message": {
           "description": "What to say instead of the default text.",
           "type": "string"
+        },
+        "length": {
+          "description": "Studio only: exactly this many characters, or items (blocks in richText).",
+          "type": "number"
+        },
+        "precision": {
+          "description": "Studio only: number: at most this many decimal places.",
+          "type": "number"
+        },
+        "greaterThan": {
+          "description": "Studio only: number: above this.",
+          "type": "number"
+        },
+        "lessThan": {
+          "description": "Studio only: number: below this.",
+          "type": "number"
+        },
+        "positive": {
+          "description": "Studio only: number: 0 or above (Sanity's positive()).",
+          "type": "boolean"
+        },
+        "negative": {
+          "description": "Studio only: number: below 0 (Sanity's negative()).",
+          "type": "boolean"
+        },
+        "lowercase": {
+          "description": "Studio only: text: all lowercase.",
+          "type": "boolean"
+        },
+        "uppercase": {
+          "description": "Studio only: text: all uppercase.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Studio only: pattern: the name its message uses instead of the regex.",
+          "type": "string"
+        },
+        "invert": {
+          "description": "Studio only: pattern: the text must NOT match. Barkpark still checks the pattern itself on a save (it reads no invert), so a save is refused or warned on the opposite values until it does.",
+          "type": "boolean"
+        },
+        "assetRequired": {
+          "description": "Studio only: image, file: a value must hold an asset (alt text alone is not one).",
+          "type": "boolean"
         }
       }
     },
@@ -209,10 +405,10 @@
           }
         },
         "options": {
-          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), slug's source, image's hotspot, file's accept, reference's filter, …"
+          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), and a number's, integer's or float's the same way (stored as the number), slug's source and slugify (a built-in table's name: \"nb\"), image's hotspot and minWidth (a warning when the image is narrower, in minWidthMessage's words), file's accept, reference's filter, an array's insertMenu ({filter, groups, views: list/grid, showIcons}) and collapseItemsAfter, a Portable Text field's oneLine (its text one block, as Sanity's), …"
         },
         "layout": {
-          "description": "arrayOf: \"grid\" or \"list\"."
+          "description": "arrayOf: \"grid\" or \"list\". select, or a number with a list: \"radio\" draws radio buttons."
         },
         "group": {
           "description": "The field group (tab) it shows in.",
@@ -259,20 +455,36 @@
         "visibleWhen": {
           "description": "Shown only when {field, operator, value, scope?} holds."
         },
+        "hidden": {
+          "description": "true keeps the field out of the form whatever visibleWhen says; its value stays (a manual order's orderRank)."
+        },
         "readOnly": {
           "description": "true, or a condition like visibleWhen."
         },
         "fieldsets": {
-          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}}]."
+          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field's) locks every field in it."
         },
         "fieldset": {
           "description": "The fieldset (of its composite) it shows in."
         },
         "weak": {
-          "description": "reference: Sanity's weak reference; kept, not enforced by Barkpark."
+          "description": "reference: Sanity's weak reference: a pick stores {_ref, _weak: true}, as Sanity's."
+        },
+        "deprecated": {
+          "description": "Sanity's deprecated, {reason}: a \"deprecated\" badge by the title and the reason under it; the field stays editable. On a richText blocks.of / blocks.inline entry: shown disabled in Insert, the reason its tooltip. An array member keeps it (Sanity's array menu offers it as usual).",
+          "type": "object",
+          "required": [
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            }
+          }
         },
         "namedType": {
-          "description": "An array member or composite that is a named object type: Barkpark sets it when it expands the type. Its item row draws that type's icon."
+          "description": "An array member or composite that is a named object type: Barkpark sets it when it expands the type. Its item row draws that type's icon. \"code\" makes it Sanity's code field (options: language, languageAlternatives, withFilename). \"table\" makes it Sanity's table field (options: rowType)."
         },
         "ordered": {
           "description": "arrayOf: adds reordering.",
@@ -390,10 +602,10 @@
           }
         },
         "options": {
-          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), slug's source, image's hotspot, file's accept, reference's filter, …"
+          "description": "Type-specific: select's choices (a list, or {list, direction} as Sanity's), and a number's, integer's or float's the same way (stored as the number), slug's source and slugify (a built-in table's name: \"nb\"), image's hotspot and minWidth (a warning when the image is narrower, in minWidthMessage's words), file's accept, reference's filter, an array's insertMenu ({filter, groups, views: list/grid, showIcons}) and collapseItemsAfter, a Portable Text field's oneLine (its text one block, as Sanity's), …"
         },
         "layout": {
-          "description": "arrayOf: \"grid\" or \"list\"."
+          "description": "arrayOf: \"grid\" or \"list\". select, or a number with a list: \"radio\" draws radio buttons."
         },
         "group": {
           "description": "The field group (tab) it shows in.",
@@ -440,20 +652,36 @@
         "visibleWhen": {
           "description": "Shown only when {field, operator, value, scope?} holds."
         },
+        "hidden": {
+          "description": "true keeps the field out of the form whatever visibleWhen says; its value stays (a manual order's orderRank)."
+        },
         "readOnly": {
           "description": "true, or a condition like visibleWhen."
         },
         "fieldsets": {
-          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}}]."
+          "description": "composite: Sanity's fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field's) locks every field in it."
         },
         "fieldset": {
           "description": "The fieldset (of its composite) it shows in."
         },
         "weak": {
-          "description": "reference: Sanity's weak reference; kept, not enforced by Barkpark."
+          "description": "reference: Sanity's weak reference: a pick stores {_ref, _weak: true}, as Sanity's."
+        },
+        "deprecated": {
+          "description": "Sanity's deprecated, {reason}: a \"deprecated\" badge by the title and the reason under it; the field stays editable. On a richText blocks.of / blocks.inline entry: shown disabled in Insert, the reason its tooltip. An array member keeps it (Sanity's array menu offers it as usual).",
+          "type": "object",
+          "required": [
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            }
+          }
         },
         "namedType": {
-          "description": "An array member or composite that is a named object type: Barkpark sets it when it expands the type. Its item row draws that type's icon."
+          "description": "An array member or composite that is a named object type: Barkpark sets it when it expands the type. Its item row draws that type's icon. \"code\" makes it Sanity's code field (options: language, languageAlternatives, withFilename). \"table\" makes it Sanity's table field (options: rowType)."
         },
         "ordered": {
           "description": "arrayOf: adds reordering.",

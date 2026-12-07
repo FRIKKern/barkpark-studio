@@ -3,7 +3,16 @@ import type {QueryClient} from '@tanstack/react-query'
 import type {ScopeRef} from '../router'
 import {HeadContent, Outlet, Scripts, createRootRouteWithContext} from '@tanstack/react-router'
 import appCss from '../styles.css?url'
-// Preloaded so text doesn't reflow (a layout shift) when the font arrives late.
+import orderCss from '../order-rows.css?url'
+import incomingCss from '../incoming-input.css?url'
+import ptChangesCss from '../pt-changes.css?url'
+import ptOneLineCss from '../pt-one-line.css?url'
+import translationsCss from '../translations.css?url'
+import codeInputCss from '../code-input.css?url'
+import tableInputCss from '../table-input.css?url'
+import dashboardCss from '../dashboard.css?url'
+import bulkCss from '../bulk-actions.css?url'
+import membersCss from '../members.css?url'
 import {IconTips} from '../components/Tip'
 import {ToastHost} from '../components/Toasts'
 import {SessionGate} from '../components/SessionGate'
@@ -17,7 +26,10 @@ import {serverNowQuery} from '../lib/now'
 import {LocaleProvider, localeQuery} from '../lib/i18n'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {withinBudget} from '../lib/ssr-budget'
-import {meQuery} from '../lib/session'
+import {madeBySession, meQuery} from '../lib/session'
+import {asksAgain} from '../lib/me-query'
+import studio from '../studio.config'
+// Preloaded so text doesn't reflow (a layout shift) when the font arrives late.
 import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
 
 export const Route = createRootRouteWithContext<{queryClient: QueryClient; scope: ScopeRef}>()({
@@ -44,6 +56,16 @@ export const Route = createRootRouteWithContext<{queryClient: QueryClient; scope
       {rel: 'icon', href: 'data:,'},
       {rel: 'preload', href: interLatin, as: 'font', type: 'font/woff2', crossOrigin: 'anonymous'},
       {rel: 'stylesheet', href: appCss},
+      {rel: 'stylesheet', href: orderCss},
+      {rel: 'stylesheet', href: incomingCss},
+      {rel: 'stylesheet', href: ptChangesCss},
+      {rel: 'stylesheet', href: ptOneLineCss},
+      {rel: 'stylesheet', href: translationsCss},
+      {rel: 'stylesheet', href: codeInputCss},
+      {rel: 'stylesheet', href: tableInputCss},
+      {rel: 'stylesheet', href: dashboardCss},
+      {rel: 'stylesheet', href: bulkCss},
+      {rel: 'stylesheet', href: membersCss},
     ],
   }),
   component: () => (
@@ -74,7 +96,9 @@ function RootDocument({children}: {children: ReactNode}) {
   const qc = useQueryClient()
   useEffect(() => {
     if (localeData.provisional) void qc.invalidateQueries({queryKey: localeQuery.queryKey})
-    if (qc.getQueryData<{provisional?: boolean}>(meQuery.queryKey)?.provisional) void qc.invalidateQueries({queryKey: meQuery.queryKey})
+    // Or a role rule waits on the person, and the answer came with the server render, not from this
+    // browser's own ask (lib/me-query.ts): one ask, right away. With no role rule, nothing more.
+    if (asksAgain(qc.getQueryData(meQuery.queryKey), madeBySession, studio.form?.conditions)) void qc.invalidateQueries({queryKey: meQuery.queryKey})
   }, [])
   return (
     // data-theme is set by THEME_BOOT before hydration; React must not fight it.

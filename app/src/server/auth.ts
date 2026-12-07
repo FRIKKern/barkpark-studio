@@ -25,12 +25,14 @@
 import '@tanstack/react-start/server-only'
 import {createHash, randomBytes} from 'node:crypto'
 import {devToken, editorPermissions, keepDevToken, sweepDevTokens} from '../../../scripts/lib/dev-tokens.mjs'
-import {getCookie, setCookie, deleteCookie} from '@tanstack/react-start/server'
+import {getCookie, setCookie, deleteCookie, getRequest} from '@tanstack/react-start/server'
 import {scope} from './barkpark'
 import {seal, unseal} from './session-cookie'
-import {tokenSelf, type TokenBody, type TokenSelf} from '../lib/token-self'
+import {heardRefused, oncePerRequest, refusedLately} from '../lib/gate-head-start'
+import {readSelf, type TokenSelf} from '../lib/token-self'
 import {CLOUD_COOKIE, CLOUD_PATH, CLOUD_TTL_SECONDS, cloudConfig, cloudExchange, cloudStart, publicOrigin, ssoConfig, stateMatches, type CloudError, type CloudPending} from '../lib/cloud-signin'
 import {returnPath} from '../lib/return-path'
+import {onRequest, sessionWindow, type SessionClock} from '../lib/session-age'
 export type {TokenSelf} from '../lib/token-self'
 
 export type SignInMode = 'account' | 'dev' | 'sso' | 'shared'
@@ -60,11 +62,12 @@ const COOKIE = 'bp_sid'
 // task-1883ba9b1ace5dcf: the session is the cookie, sealed (server/session-cookie.ts), not
 // an entry in this process's memory: a restart or a deploy signed every editor out. It
 // ends after IDLE_SECONDS without a request; an editor at work past half of that gets a
-// fresh one, so nobody active is signed out by the clock (it was a fixed 12 h).
-const IDLE_SECONDS = 60 * 60 * 12
+// fresh one (it was a fixed 12 h). Work never takes it past the absolute end `abs`
+// (task-4c981126f9255b29): when the instance ends the login session, as Barkpark answers
+// it (lib/session-age.ts). Then the next request signs the editor out, however busy.
 // `session`: an account sign-in's Barkpark login session, kept only to sign it out.
 type Editor = {email: string; token: string; session?: string}
-type Sealed = Editor & {exp: number}
+type Sealed = Editor & SessionClock
 
 // STUDIO_SESSION_SECRET (32+ random characters, e.g. `openssl rand -base64 32`) seals the
 // cookie. Without it each process makes its own, and a restart signs everyone out as before.
@@ -82,11 +85,11 @@ function sessionSecret() {
 const readSession = (): Sealed | undefined => {
   const raw = getCookie(COOKIE)
   const s = raw ? unseal<Sealed>(raw, sessionSecret()) : undefined
-  return s && typeof s.email === 'string' && typeof s.token === 'string' && typeof s.exp === 'number' && s.exp * 1000 > Date.now() ? s : undefined
+  return s && typeof s.email === 'string' && typeof s.token === 'string' && typeof s.exp === 'number' && (s.abs === undefined || typeof s.abs === 'number') ? s : undefined
 }
 
-const writeSession = ({email, token, session}: Editor) =>
-  setCookie(COOKIE, seal({email, token, ...(session && {session}), exp: Math.floor(Date.now() / 1000) + IDLE_SECONDS}, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: IDLE_SECONDS})
+const writeSession = ({email, token, session}: Editor, {exp, abs}: SessionClock) =>
+  setCookie(COOKIE, seal({email, token, ...(session && {session}), exp, ...(abs !== undefined && {abs})}, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: Math.max(0, Math.floor(exp - Date.now() / 1000))})
 
 /**
  * The editor as browser storage keys name them (kept edits and words): an opaque digest of
@@ -106,18 +109,25 @@ export function currentEditor(): Editor | undefined {
   if (!signInRequired()) return undefined
   const s = readSession()
   if (!s) return undefined
+  // The end Barkpark answered last for this token wins over the cookie's: a changed policy.
+  const r = onRequest(s, Date.now() / 1000, knownEnd(s.token))
+  if (!r.open) return undefined
   const editor: Editor = {email: s.email, token: s.token, ...(s.session && {session: s.session})}
-  // Sliding: in use past half its time, sealed again for a full window. A response that
-  // has started (a live stream) can't take a header; the next request renews it.
-  if (s.exp * 1000 - Date.now() < (IDLE_SECONDS * 1000) / 2) {
+  // Sliding: in use past half its time, sealed again for a full window up to the end. A
+  // response that has started (a live stream) can't take a header; the next request renews it.
+  if (r.renew) {
     try {
-      writeSession(editor)
+      writeSession(editor, r.renew)
     } catch {}
   }
   return editor
 }
 
-const startSession = async (editor: Editor) => writeSession(editor)
+// The absolute end comes from the instance, never from here: Barkpark answers it for the token.
+const startSession = async (editor: Editor) => {
+  const abs = (await describeToken(editor.token)).expiresAt ?? undefined
+  writeSession(editor, {exp: sessionWindow(Date.now() / 1000, abs).exp, ...(abs !== undefined && {abs})})
+}
 
 /** Dev sign-in: an email, no password (dev builds only). */
 export async function signIn(email: string) {
@@ -127,11 +137,10 @@ export async function signIn(email: string) {
 
 /** Why an account sign-in was refused, in words for the sign-in screen. */
 export class SignInRefused extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
+  readonly code: string
+  constructor(code: string, message: string) {
     super(message)
+    this.code = code
   }
 }
 
@@ -219,7 +228,11 @@ async function endBarkparkSession(session: string) {
   await fetch(`${process.env.BARKPARK_URL}/v1/auth/logout`, {method: 'DELETE', headers: {authorization: `Bearer ${session}`}, signal: AbortSignal.timeout(5000)}).catch(() => undefined)
 }
 
+// A request signs out once: who-am-I and each content-model read that hears the token
+// refused (server/schemas.ts) ask for it, and one Barkpark logout ends the session.
+const firstSignOut = oncePerRequest<Request>()
 export async function signOut() {
+  if (!firstSignOut(thisRequest())) return
   const editor = readSession()
   deleteCookie(COOKIE, {path: '/'})
   // Dev sign-in keeps its token (other sessions and lanes share it); an account's ends.
@@ -227,7 +240,20 @@ export async function signOut() {
   // A copy of the sealed cookie still unseals until it expires. Its login session ended at
   // Barkpark just now, so forget what we knew of that token: the next request asks again,
   // hears 401, and the copy is signed out at once, not after the minute's cache.
-  if (editor?.session) for (const key of described.keys()) if (key.startsWith(`${editor.session} `)) described.delete(key)
+  if (editor?.session) forgetToken(editor.session)
+}
+
+const thisRequest = (): Request | undefined => {
+  try {
+    return getRequest()
+  } catch {
+    return undefined // outside a request: no one to sign out twice
+  }
+}
+
+/** Forget what a token was described as, in every workspace: the next request asks Barkpark again. */
+export function forgetToken(token: string) {
+  for (const key of described.keys()) if (key.startsWith(`${token} `)) described.delete(key)
 }
 
 const admin = () => {
@@ -269,9 +295,21 @@ async function editorToken(email: string): Promise<string> {
  * What a token may do (J49 and the roles scout: a read-only role sees a locked form,
  * not refused writes): the token describes itself (GET /v1/auth/token, barkpark#22130),
  * its permissions as far as its seat in the workspace allows, and the dataset it is held
- * to when bound (#22393). Kept a minute per token. Unknown: Barkpark judges each write.
+ * to when bound (#22393). Kept a minute per token; one Barkpark did not give (UNKNOWN_SELF), not at all.
  */
 const described = new Map<string, {at: number; self: Promise<TokenSelf>}>()
+// When Barkpark last said each token ends (unix seconds; null, never), for currentEditor.
+const ends = new Map<string, number | null>()
+const knownEnd = (token: string) => ends.get(token)
+// Dead tokens (401) of the last minute: a sign-out forgets describeToken's answer, not this.
+const refused = refusedLately()
+/** What Barkpark said of `token` here within the minute, as describeToken holds it; refused when it answered 401 in the last minute; undefined when not asked lately. Never a Barkpark read. */
+export function knownTokenSelf(token: string): Promise<TokenSelf> | undefined {
+  if (refused.has(`${token} ${scope().workspace}`)) return Promise.resolve({permissions: [], boundDataset: null, refused: true})
+  const held = described.get(`${token} ${scope().workspace}`)
+  return held && Date.now() - held.at < 60_000 ? held.self : undefined
+}
+
 export function describeToken(token: string): Promise<TokenSelf> {
   // A login session holds a seat per workspace: what it may do depends on where it is.
   const key = `${token} ${scope().workspace}`
@@ -279,14 +317,20 @@ export function describeToken(token: string): Promise<TokenSelf> {
   if (held && Date.now() - held.at < 60_000) return held.self
   const workspace = scope().workspace
   const self = (async (): Promise<TokenSelf> => {
-    const res = await fetch(`${process.env.BARKPARK_URL}/v1/auth/token`, {headers: {authorization: `Bearer ${token}`}}).catch(() => undefined)
+    const {status, self: me} = await readSelf((signal) => fetch(`${process.env.BARKPARK_URL}/v1/auth/token`, {headers: {authorization: `Bearer ${token}`}, signal}), workspace)
     // 401: dead (revoked or expired). 403: alive but not allowed here: nothing to write with.
-    if (res?.status === 401) return {permissions: [], boundDataset: null, refused: true}
-    if (res?.status === 403) return {permissions: [], boundDataset: null}
-    if (!res?.ok) return {permissions: ['read', 'write'], boundDataset: null}
-    return tokenSelf((await res.json()) as TokenBody, workspace)
+    if (heardRefused(refused, status, token, workspace)) return {permissions: [], boundDataset: null, refused: true}
+    if (status === 403) return {permissions: [], boundDataset: null}
+    if (me.unknown) return me
+    if (me.expiresAt !== undefined) (ends.delete(token), ends.set(token, me.expiresAt))
+    // Held by insertion: the oldest go first, so a long-running server keeps a bounded few.
+    if (ends.size > 10_000) ends.delete(ends.keys().next().value!)
+    return me
   })()
-  described.set(key, {at: Date.now(), self})
+  const entry = {at: Date.now(), self}
+  described.set(key, entry)
+  // An answer Barkpark did not give is never kept: shared while asked, then the next read asks again.
+  void self.then((s) => s.unknown && described.get(key) === entry && described.delete(key))
   return self
 }
 

@@ -2,7 +2,7 @@ import {useRef, useState} from 'react'
 import {copyItem} from '../lib/clipboard'
 import {Close as CloseIcon} from './icons'
 import {SortableRows} from './SortableRows'
-import {TextInput} from './Fields'
+import {NumberInput, ProblemMark, TextInput, useProblems} from './Fields'
 import {useT} from '../lib/i18n'
 import {sent, settle, shown, type Pending} from '../lib/pending-list'
 
@@ -12,7 +12,7 @@ import {sent, settle, shown, type Pending} from '../lib/pending-list'
 // value, an item "…" menu, and "Add item" below. Strings carry no _key in either
 // studio, so every change writes the whole array.
 
-type Props = {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean}
+type Props = {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; options?: unknown; /** Rule.max(n) (lib/array-max.ts). */ max?: number}
 const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
 
 export function TagsInput({id, value, onChange, readOnly}: Props) {
@@ -55,16 +55,33 @@ export function TagsInput({id, value, onChange, readOnly}: Props) {
   )
 }
 
-export function StringArrayInput({id, value, onChange, readOnly}: Props) {
+export function StringArrayInput(props: Props) {
+  return <PrimitiveArrayInput {...props} input="text" sig="array:string" />
+}
+
+/**
+ * Arrays of plain values (strings, numbers, urls, emails), as Sanity's array of primitives: sortable
+ * rows, each that type's own input. A number row stores a number (6, never "6").
+ */
+export function PrimitiveArrayInput({id, value, onChange, readOnly, options, max, input, sig}: Props & {input: 'text' | 'url' | 'email' | 'number' | 'integer'; sig: string}) {
   const t = useT()
-  const items = list(value)
+  const numeric = input === 'number' || input === 'integer'
+  const items: unknown[] = numeric ? (Array.isArray(value) ? value : []) : list(value)
+  const edit = (i: number) => (x: unknown) => onChange(items.map((y, j) => (j === i ? x : y)))
+  // A row's own error (its member's rule: a max, a pattern, a bad URL) marks that row, as Sanity's,
+  // and the validation panel's jump lands on its input (the row's id is the problem's path).
+  const problems = useProblems()
+  const bad = (i: number) => problems.some((p) => p.path === `${id}[${i}]` && p.level === 'error')
   return (
     <SortableRows
       id={id}
       items={items}
       onChange={onChange}
       readOnly={readOnly}
-      blank={() => ''}
+      options={options}
+      max={max}
+      // A new number row is empty until a number is typed (an empty string is not a number).
+      blank={() => (numeric ? undefined : '')}
       // Sanity's: the caret goes into the new item, so what is typed next lands there (it was
       // left on Add item, and the empty item saved). The row is drawn a frame or two later.
       onAdded={(i) => {
@@ -76,11 +93,20 @@ export function StringArrayInput({id, value, onChange, readOnly}: Props) {
         }
         requestAnimationFrame(focus)
       }}
-      onCopy={(v, i) => copyItem(id, i, 'array:string', v)}
+      onCopy={(v, i) => copyItem(id, i, sig, v)}
       // TextInput keeps what is typed until the list draws it: a bare input bound to the list
       // was put back to its last drawn value after every key (React's controlled input), so
       // keys typed faster than the list redrew were lost ("two-A-yz--23" for "two-by-A-x-y-z-1-2-3").
-      renderItem={(v, i) => <TextInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={v} readOnly={readOnly} onChange={(x) => onChange(items.map((y, j) => (j === i ? x : y)))} />}
+      renderItem={(v, i) => (
+        <>
+          {numeric ? (
+            <NumberInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={typeof v === 'number' ? v : undefined} readOnly={readOnly} integer={input === 'integer'} invalid={bad(i)} onChange={edit(i)} />
+          ) : (
+            <TextInput id={`${id}[${i}]`} label={t('Item {n}', {n: i + 1})} value={String(v)} readOnly={readOnly} kind={input === 'url' || input === 'email' ? input : undefined} invalid={bad(i)} onChange={edit(i)} />
+          )}
+          <ProblemMark path={`${id}[${i}]`} />
+        </>
+      )}
     />
   )
 }

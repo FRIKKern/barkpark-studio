@@ -1,3 +1,5 @@
+import {accepts, mayAccept} from './files.ts'
+
 // An image field's value (schema-v2 "Stored value shapes"): the asset it points
 // at, plus Sanity's hotspot and crop — all 0–1 fractions of the image — and any
 // subfields it declares (alt) beside them.
@@ -10,7 +12,6 @@ export type ImageValue = {_type?: string; asset?: {_ref: string; _type?: string}
 export const NO_HOTSPOT: Hotspot = {x: 0.5, y: 0.5, width: 1, height: 1}
 export const NO_CROP: Crop = {top: 0, bottom: 0, left: 0, right: 0}
 
-/** Where the studio serves an asset's bytes (routes/api/media/$id.ts). */
 /**
  * The image's asset ref, from Sanity's canonical value {_type: 'image', asset: {_type:
  * 'reference', _ref}} (what a new pick stores) or the bare {asset: {_ref}} older content
@@ -57,6 +58,19 @@ export function pickedImage(prev: Record<string, unknown>, ref: string, url?: st
   return {...keep, _type: 'image', asset: {_type: 'reference', _ref: ref}}
 }
 
+/** Where the studio serves an asset's bytes (routes/api/media/$id/index.ts). */
+/** The image field's accept list (the <input accept> grammar): its options.accept, else Sanity's 'image/*'. */
+export const imageAccept = (options: unknown): string => {
+  const accept = (options as {accept?: unknown} | undefined)?.accept
+  return typeof accept === 'string' && accept.trim() ? accept : 'image/*'
+}
+
+/** May this file go up as the field's image? An image, and one its accept list takes (as Sanity refuses the rest). */
+export const takesImage = (accept: string, file: {name: string; type: string}) => file.type.toLowerCase().startsWith('image/') && accepts(accept, file)
+
+/** While it is dragged only the file's type shows (no name): an extension rule can't be judged yet, a maybe. */
+export const mayTakeImage = (accept: string, type: string) => (!type || type.toLowerCase().startsWith('image/')) && mayAccept(accept, type)
+
 export const assetUrl = (ref: string) => `/api/media/${encodeURIComponent(ref.replace(/^asset-/, ''))}`
 
 export type SanityImageId = {sha1: string; width: number; height: number; ext: string}
@@ -64,7 +78,7 @@ const SANITY_IMAGE_ID = /^image-([0-9a-f]{40})-([1-9][0-9]*)x([1-9][0-9]*)-([a-z
 /**
  * A Sanity image id, `image-<sha1>-<w>x<h>-<ext>`, as a value moved over from Sanity holds it.
  * Barkpark serves it from its Sanity image route, which finds the media file by the id or
- * by the sha1 of its bytes (routes/api/media/$id). Null for any other ref.
+ * by the sha1 of its bytes (routes/api/media/$id/index.ts). Null for any other ref.
  */
 export function sanityImageId(ref: unknown): SanityImageId | null {
   const m = typeof ref === 'string' ? SANITY_IMAGE_ID.exec(ref) : null

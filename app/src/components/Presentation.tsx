@@ -3,10 +3,13 @@ import {useNavigate} from '@tanstack/react-router'
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query'
 import {mintPreviewTokens, mintShare, revokeShares, shareState} from '../lib/preview-links'
 import {toast} from './Toasts'
-import {useT} from '../lib/i18n'
+import {intlTag, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
+import {useNow, useZone} from '../lib/now'
+import {linkExpiry} from '../lib/share-expiry'
 import {deskQuery, docQuery, listQuery, previewTitle, schemaOf, schemasQuery} from '../lib/data'
 import type {Pane} from '../lib/panes'
-import type {MainDocument} from '../lib/plugins'
+import {mainDocumentLookup, matchRoute, type MainDocument} from '../lib/presentation-routes'
+import {findMainDocument} from '../lib/presentation-query'
 import {Close, Desktop, Ellipsis, LaunchIcon, Mobile, RefreshIcon, Search, Share, WarningOutline} from './icons'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {InPresentationContext, PaneHrefContext} from './PaneLink'
@@ -14,6 +17,10 @@ import {RefPreview} from './Preview'
 import {iconBody} from './DeskIcon'
 import type {DeskNode} from '../lib/desk'
 import {Structure} from './Structure'
+import {LoadedAtContext} from '../lib/pane-clock'
+import {usePresentationComlink} from '../lib/presentation-channels'
+import {editPane, frameSrc, ownPath, startPath} from '../lib/presentation-comlink'
+import {NARROW_TABS, narrowTabAfter, type NarrowTab} from '../lib/presentation-narrow'
 
 /**
  * J58, Sanity's Presentation tool: the site in an iframe beside the document
@@ -92,33 +99,29 @@ function reduce(s: State, a: Action): State {
 
 type PageDoc = {_id: string; _type: string}
 
-/** J61: the page's main document, from the config's routes (`/posts/:slug` → the post whose slug is that). */
-export function matchRoute(routes: MainDocument[], path: string): {route: MainDocument; value: string} | undefined {
-  for (const route of routes) {
-    const re = new RegExp(`^${route.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z_]+/, '([^/]+)')}/?$`)
-    const m = re.exec(path)
-    if (m) return {route, value: decodeURIComponent(m[1] ?? '')}
-  }
-}
-
 /**
  * The page's state lives in the URL, like Sanity's: `?preview=` is the site's path and
  * `?pane=` the document panel's pane chain (a structure path), so the panel is the
  * same panes as /structure, hosted here (PaneHrefContext maps their hrefs).
  */
-export function Presentation({previewUrl, preview = '/', panes, mainDocuments = [], viewport, perspective}: {previewUrl: string; preview?: string; panes: Pane[] | null; mainDocuments?: MainDocument[]; viewport?: 'mobile'; perspective?: string}) {
+export function Presentation({previewUrl, preview, panes, at, mainDocuments = [], viewport, perspective}: {previewUrl: string; preview?: string; panes: Pane[] | null; at?: number; mainDocuments?: MainDocument[]; viewport?: 'mobile'; perspective?: string}) {
   const t = useT()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const origin = new URL(previewUrl).origin
   const frame = useRef<HTMLIFrameElement>(null)
-  const [src, setSrc] = useState(() => new URL(preview, previewUrl).toString())
+  // `?preview=` is anyone's link: a path on the preview site, or previewUrl's own path (never another site in the frame).
+  if (!ownPath(preview)) preview = startPath(previewUrl)
+  const [src, setSrc] = useState(() => frameSrc(preview, previewUrl))
   const [url, setUrl] = useState(src)
   const [typed, setTyped] = useState<string | null>(null)
   const [docs, setDocs] = useState<PageDoc[]>([])
   // Sanity's "Search list" over the documents on the page: by their preview titles.
   const [docsQuery, setDocsQuery] = useState('')
   const {data: schemas = []} = useQuery(schemasQuery)
+  // The message listener below reads the schema as it is now, not as it was when it was added.
+  const schemasRef = useRef(schemas)
+  schemasRef.current = schemas
   const docData = useQueries({queries: docs.map((d) => docQuery(d._type, d._id))}).map((q) => q.data)
   const docTitles = docData.map((d) => (d ? previewTitle(d, schemaOf(schemas, d._type), t) : ''))
   // Sanity's "…" menu: by appearance on the page (as the site reported them), or last edited first.
@@ -135,9 +138,15 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
   // brings the main document back.
   const keepPane = useRef<string | null>(panes?.some((p) => p.kind === 'doc') ? preview : null)
   const [s, send] = useReducer(reduce, initial)
+  // The site said our bridge's hello: it is spoken to that way, and comlink stays off.
+  const [bridge, setBridge] = useState(false)
+  const bridgeRef = useRef(bridge)
+  bridgeRef.current = bridge
   // The frame mounts after hydration: one rendered on the server can fire its load
   // event before React listens, and the overlay would wait forever.
   const [mounted, setMounted] = useState(false)
+  // J46/J59: the tab shown under 900 px (lib/presentation-narrow.ts).
+  const [narrowTab, setNarrowTab] = useState<NarrowTab>('preview')
   useEffect(() => setMounted(true), [])
   // Overlays only while the page has never connected since it loaded.
   const connecting = s.load === 'loaded' && !s.connected && !s.hadConnection && !s.dismissed
@@ -159,21 +168,26 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
   }, [s.load])
   useEffect(() => {
     if (connecting && s.wait === 'timedOut')
-      console.error(`Unable to connect to the preview at ${origin}. The site has to post {bp: 'preview', type: 'hello'} to its parent (see reference/preview-site/src/barkpark.ts).`)
+      console.error(`Unable to connect to the preview at ${origin}. The site has to answer Sanity's comlink handshake from this origin (<VisualEditing> of @sanity/visual-editing), or post {bp: 'preview', type: 'hello'} to its parent (see reference/preview-site/README.md).`)
   }, [connecting, s.wait])
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== origin || e.source !== frame.current?.contentWindow || e.data?.bp !== 'preview') return
-      if (e.data.type === 'hello') send({type: 'hello'})
+      if (e.data.type === 'hello') (setBridge(true), send({type: 'hello'}))
       // The site asks for single-use preview tokens before each read (lib/preview-links.ts).
       if (e.data.type === 'tokens' && typeof e.data.id === 'string') {
         const reply = (tokens: string[] | null) => frame.current?.contentWindow?.postMessage({bp: 'studio', type: 'tokens', id: e.data.id, tokens}, origin)
         void mintPreviewTokens({data: Number(e.data.n) || 1}).then(reply, (err: Error) => (console.error(`Could not mint a preview token: ${err.message}`), reply(null)))
       }
-      if (e.data.type === 'location' && typeof e.data.url === 'string') onPage(e.data.url)
+      if (e.data.type === 'location' && ownPath(e.data.url)) onPage(e.data.url)
       // J59: a click on an outlined value opens its field in the panel.
-      if (e.data.type === 'edit' && typeof e.data.doc?.type === 'string' && typeof e.data.doc?.id === 'string' && typeof e.data.path === 'string')
-        void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane: `${e.data.doc.type};${e.data.doc.id},path=${e.data.path}`})})
+      // At phone width the document tab follows, or the field opens in a hidden panel.
+      // Checked as a comlink focus is (editPane): the page never puts another pane or a parameter into ?pane=.
+      const pane = e.data.type === 'edit' ? editPane(e.data, (type) => !!schemaOf(schemasRef.current, type)) : null
+      if (pane) {
+        void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, pane})})
+        setNarrowTab((tab) => narrowTabAfter(tab, {type: 'open pane'}))
+      }
       // Sanity's overlay keys while the page has the focus: Cmd/Ctrl+\ and a held Alt.
       if (e.data.type === 'overlays-toggle') setOverlays((o) => !o)
       if (e.data.type === 'alt' && typeof e.data.held === 'boolean') setAltHeld(e.data.held)
@@ -196,13 +210,18 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
       return void navigate({to: '/presentation', search: (prev: Record<string, unknown>) => ({...prev, preview: path}), replace: true})
     }
     keepPane.current = null
-    const hit = matchRoute(mainDocuments, path.split('?')[0]!)
+    const pathname = path.split('?')[0]!
+    const hit = matchRoute(mainDocuments, pathname)
     let pane: string | undefined
-    if (hit) {
-      const id = hit.route.field
-        ? (await qc.fetchQuery(listQuery(hit.route.type, 'updated', 1, {[hit.route.field]: {eq: hit.value}})).catch(() => undefined))?.docs[0]?._publishedId
-        : (await qc.fetchQuery(docQuery(hit.route.type, hit.value)).catch(() => undefined))?._publishedId
-      if (id) pane = `${hit.route.type};${id}`
+    const look = hit && mainDocumentLookup(hit, {path: pathname, origin})
+    if (look) {
+      // lib/presentation-routes.ts: by id, by a field (a plain value, else a slug's current), or by Sanity's filter.
+      const doc =
+        'id' in look
+          ? await qc.fetchQuery(docQuery(look.type, look.id)).catch(() => undefined)
+          : (('field' in look ? (await qc.fetchQuery(listQuery(look.type, 'updated', 1, {[look.field]: {eq: look.value}})).catch(() => undefined))?.docs[0] : undefined) ??
+            (await findMainDocument(look.groq).catch(() => null)))
+      if (doc?._publishedId) pane = `${doc._type};${doc._publishedId}`
     }
     setMissing(hit && !pane ? path : null)
     // As Sanity's: a page no route claims keeps the panel as it is.
@@ -220,7 +239,8 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
     }
     if (target.origin !== origin) return setTyped(null)
     const path = target.pathname + target.search
-    if (s.connected) frame.current?.contentWindow?.postMessage({bp: 'studio', type: 'navigate', url: path}, origin)
+    if (comlink.connected) comlink.go(path)
+    else if (s.connected) frame.current?.contentWindow?.postMessage({bp: 'studio', type: 'navigate', url: path}, origin)
     else {
       setUrl(target.toString())
       send({type: 'reload'})
@@ -250,7 +270,7 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
   // J63: the site shows the perspective the document panel shows (its Published /
   // Draft chips set ?perspective=), told again on every hello.
   const shownPerspective = perspective === 'published' ? 'published' : 'drafts'
-  const tell = useCallback((msg: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({bp: 'studio', ...msg}, origin), [origin])
+  const tell = useCallback((msg: Record<string, unknown>) => bridgeRef.current && frame.current?.contentWindow?.postMessage({bp: 'studio', ...msg}, origin), [origin])
   useEffect(() => {
     if (s.connected) tell({type: 'perspective', perspective: shownPerspective})
   }, [s.connected, s.hellos, shownPerspective, tell])
@@ -316,10 +336,30 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
   const refresh = () => {
     if (!s.connected) return reload()
     send({type: 'refresh'})
-    frame.current?.contentWindow?.postMessage({bp: 'studio', type: 'refresh'}, origin)
+    if (comlink.connected) comlink.refresh()
+    else frame.current?.contentWindow?.postMessage({bp: 'studio', type: 'refresh'}, origin)
   }
 
-  const [narrowTab, setNarrowTab] = useState<'preview' | 'content'>('preview')
+  // A next-sanity site (Sanity's comlink: <VisualEditing>, useLiveMode) beside our bridge:
+  // a site that never says our hello is offered Sanity's handshake once its frame has loaded.
+  const lastDoc = last?.kind === 'doc' ? last : null
+  const comlink = usePresentationComlink({
+    frame,
+    origin,
+    generation,
+    enabled: mounted && !bridge && (s.load === 'loaded' || s.load === 'dismissed'),
+    perspective: shownPerspective,
+    overlays: overlaysOn,
+    panelDoc: lastDoc?.id ?? null,
+    focus: lastDoc?.path ? {id: lastDoc.id, path: lastDoc.path} : null,
+    onConnected: () => send({type: 'hello'}),
+    onFocus: () => setNarrowTab((tab) => narrowTabAfter(tab, {type: 'open pane'})),
+    onPage: (path) => void onPage(path),
+    onDocuments: setDocs,
+    onOverlays: (enabled) => setOverlays(enabled !== altHeld),
+    onReload: reload,
+  })
+
   const busy = s.load === 'loading' || s.refreshing || connecting
   const status = s.load === 'loading' ? t('Loading.') : s.refreshing ? t('Refreshing.') : undefined
   // While an overlay covers the frame it is hidden too (as Sanity's), so a preview site
@@ -330,8 +370,24 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
     <div className="presentation" data-narrow-tab={narrowTab} style={{'--presentation-panel-w': `${panelWidth}px`} as React.CSSProperties}>
       {/* J46: Sanity's narrow tab bar (under 900 px): one panel at a time, the page or the document. */}
       <div className="presentation-narrow-tabs" role="tablist" aria-label={t('Presentation')}>
-        {(['preview', 'content'] as const).map((tab) => (
-          <button key={tab} type="button" role="tab" id={`presentation-narrow-tab-${tab}`} aria-controls={`presentation-narrow-panel-${tab}`} aria-selected={narrowTab === tab} onClick={() => setNarrowTab(tab)}>
+        {NARROW_TABS.map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            id={`presentation-narrow-tab-${tab}`}
+            aria-controls={`presentation-narrow-panel-${tab}`}
+            aria-selected={narrowTab === tab}
+            tabIndex={narrowTab === tab ? 0 : -1}
+            onClick={() => setNarrowTab(narrowTabAfter(narrowTab, {type: 'click', tab}))}
+            onKeyDown={(e) => {
+              const next = narrowTabAfter(narrowTab, {type: 'key', key: e.key})
+              if (next === narrowTab) return
+              e.preventDefault()
+              setNarrowTab(next)
+              document.getElementById(`presentation-narrow-tab-${next}`)?.focus()
+            }}
+          >
             {tab === 'preview' ? t('Presentation') : t('Structure')}
           </button>
         ))}
@@ -353,6 +409,7 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
             <input
               className="input presentation-url"
               aria-label="URL"
+              title={comlink.title || undefined}
               value={typed ?? url}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => {
@@ -419,7 +476,9 @@ export function Presentation({previewUrl, preview = '/', panes, mainDocuments = 
         {docPane ? (
           <aside className="presentation-panel docked" id="presentation-narrow-panel-content" aria-label={t('Document')}>
             <InPresentationContext.Provider value={true}>
-              <Structure panes={panes} widthHint={325} />
+              <LoadedAtContext.Provider value={at}>
+                <Structure panes={panes} widthHint={325} />
+              </LoadedAtContext.Provider>
             </InPresentationContext.Provider>
           </aside>
         ) : (
@@ -478,6 +537,13 @@ function ShareMenu({doc, pageUrl}: {doc: {type: string; id: string} | null; page
   const active = !state?.allowed ? [] : state.listed ? state.active : mine?.expiresAt && Date.parse(mine.expiresAt) > Date.now() ? [{id: mine.id, expiresAt: mine.expiresAt}] : []
   const token = mine && active.some((l) => l.id === mine.id) ? mine.token : null
   const on = active.length > 0
+  // The link this browser made (the QR's), else the one that lasts longest: when it stops working.
+  const until = active.find((l) => l.id === mine?.id)?.expiresAt ?? active.reduce<string | undefined>((last, l) => (!last || l.expiresAt > last ? l.expiresAt : last), undefined)
+  const locale = useLocale()
+  const workspaceZone = useWorkspaceZone()
+  const browserZone = useZone()
+  useNow() // a render every 30 s keeps the time left current
+  const expiry = on && until ? linkExpiry(until, t, intlTag(locale), Date.now(), workspaceZone ?? browserZone) : null
   const url = token ? `${pageUrl}${pageUrl.includes('?') ? '&' : '?'}bp-share=${token}` : null
   useEffect(() => {
     if (!url) return setQr(null)
@@ -526,6 +592,7 @@ function ShareMenu({doc, pageUrl}: {doc: {type: string; id: string} | null; page
               <small>{t('with anyone who has the link')}</small>
             </span>
           </label>
+          {expiry && <p className="share-why share-expiry">{expiry}</p>}
           {(why || error) && (
             <p className="share-why" role={error ? 'alert' : undefined}>
               {error ?? why}

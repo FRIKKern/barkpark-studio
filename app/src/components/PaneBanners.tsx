@@ -4,7 +4,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {docQuery, type Doc} from '../lib/data'
 import {historyQuery, restoreRevision} from '../lib/history'
 import {deletedPoll, deletedState} from '../lib/deleted'
-import {applyServer, reapply, unsavedFor, useSaveState} from '../lib/edits'
+import {applyServer, reapply, reasonOf, unsavedFor, useSaveState} from '../lib/edits'
 import {keptAt} from '../lib/kept-words'
 import {openAfter, type Pane} from '../lib/panes'
 import {toast} from './Toasts'
@@ -68,7 +68,7 @@ export function DeletedBanner({type, id}: {type: string; id: string}) {
       await qc.invalidateQueries({queryKey: ['history', id]})
       await qc.invalidateQueries({queryKey: ['list', type]})
     } catch (e) {
-      toast({tone: 'critical', title: tt('Could not restore the document'), description: (e as Error).message})
+      toast({tone: 'critical', title: tt('Could not restore the document'), description: reasonOf((e as Error).message) ?? (e as Error).message})
     } finally {
       setBusy(false)
     }

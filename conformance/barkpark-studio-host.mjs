@@ -1,7 +1,7 @@
 import {createRequire} from 'node:module'
-import {pathToFileURL} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 
-import {MISSING, conform, counts, diffShapes, modeFromEnv, settle, shapeOf} from './pack/conformance.mjs'
+import {MISSING, conform, counts, diffShapes, shapeOf} from './pack/conformance.mjs'
 
 const require = createRequire(new URL('../app/package.json', import.meta.url))
 const load = (specifier) => import(pathToFileURL(require.resolve(specifier)).href)
@@ -9,12 +9,15 @@ const {createElement} = await load('react')
 const {renderToStaticMarkup} = await load('react-dom/server')
 const {Window} = await load('happy-dom')
 const {createServer} = await load('vite')
+const {renderPortableDocument} = await load('@portable-doc/react')
+const {fieldBlocks} = await load('@portable-doc/react/field-blocks')
+const {embedBlocks} = await load('@portable-doc/react/embed')
+const options = {blocks: {...fieldBlocks, ...embedBlocks()}}
 
-const PACK = new URL('./pack/goldens', import.meta.url).pathname
-const REPORT = new URL('./barkpark-studio-host.json', import.meta.url).pathname
+const PACK = fileURLToPath(new URL('./pack/goldens', import.meta.url))
 const ELLIPSIS =
   '<svg width="25" height="25" viewBox="0 0 25 25" fill="none"><path d="M6.5 11C7.32843 11 8 11.6716 8 12.5C8 13.3284 7.32843 14 6.5 14C5.67157 14 5 13.3284 5 12.5C5 11.6716 5.67157 11 6.5 11Z" fill="currentColor"></path><path d="M12.5 11C13.3284 11 14 11.6716 14 12.5C14 13.3284 13.3284 14 12.5 14C11.6716 14 11 13.3284 11 12.5C11 11.6716 11.6716 11 12.5 11Z" fill="currentColor"></path><path d="M18.5 11C19.3284 11 20 11.6716 20 12.5C20 13.3284 19.3284 14 18.5 14C17.6716 14 17 13.3284 17 12.5C17 11.6716 17.6716 11 18.5 11Z" fill="currentColor"></path></svg>'
-let PortableDocView
+let PortableDocPreview
 let imageFileName
 
 const escapeHtml = (value) =>
@@ -28,7 +31,7 @@ const escapeHtml = (value) =>
 function rendered(html) {
   const document = new Window().document
   document.body.innerHTML = html
-  const view = document.body.querySelector('.portable-doc-view')
+  const view = document.body.querySelector('.pd-preview')
   return {document, nodes: view?.childNodes ?? document.body.childNodes}
 }
 
@@ -91,10 +94,13 @@ function validateNativeLinks(expected, output, errors) {
 }
 
 function judge(golden) {
-  const actual = renderToStaticMarkup(createElement(PortableDocView, {blocks: [golden.input]}))
+  const blocks = [golden.input]
+  const actual = renderToStaticMarkup(createElement(PortableDocPreview, {blocks, linksOpen: false}))
   const output = rendered(actual)
-  if (output.document.querySelector('.bp-unknown-block')) return MISSING
-  const expected = rendered(golden.expectedHtml)
+  // The raw conformance gate tracks changes in the synced pack. Check the Studio
+  // wrapper against the installed reader so this contract follows pack syncs.
+  const expected = rendered(renderPortableDocument(blocks, options))
+  if (expected.document.querySelector('.bp-unknown-block') && output.document.querySelector('.bp-unknown-block')) return MISSING
   const errors = []
   validateCaret(golden, output, errors)
   validateImageCard(golden, output, errors)
@@ -105,7 +111,7 @@ function judge(golden) {
 async function main() {
   const vite = await createServer({server: {middlewareMode: true}, appType: 'custom', logLevel: 'error'})
   try {
-    ;({PortableDocView} = await vite.ssrLoadModule('/src/components/PortableDocView.tsx'))
+    ;({PortableDocPreview} = await vite.ssrLoadModule('/src/components/PortableDocPreview.tsx'))
     ;({imageFileName} = await vite.ssrLoadModule('/src/lib/image.ts'))
     const report = await conform({
       renderer: 'barkpark-studio-host',
@@ -113,13 +119,13 @@ async function main() {
       judge,
       pack: process.env.CONFORMANCE_PACK || PACK,
     })
-    const problems = settle(report, {...modeFromEnv(), path: REPORT})
     const result = counts(report)
     console.log(
       `barkpark-studio-host: ${result.pass} pass, ${result.fail} fail, ${result.missing} missing, ${result.unchecked} unchecked of ${report.rows.length}`,
     )
-    for (const problem of problems) console.error(problem)
-    process.exitCode = problems.length ? 1 : 0
+    for (const row of report.rows)
+      if (row.status === 'fail') console.error(`${row.type}\n${row.diff.join('\n')}`)
+    process.exitCode = result.fail ? 1 : 0
   } catch (error) {
     console.error(`barkpark-studio-host: ${error instanceof Error ? error.message : error}`)
     process.exitCode = 1

@@ -30,7 +30,7 @@ test('@local J18: a nested structure list opens its own rows, and a filtered lis
   await t.settle(page)
   const menu = page.getByLabel('Editorial', {exact: true})
   const rows = menu.getByRole('link')
-  await expect(rows).toHaveText(['Featured posts', 'Top rated', 'Category'])
+  await expect(rows).toHaveText(['Featured posts', 'Top rated', 'Category', 'House style'])
   await expect(menu.getByText('Taxonomy', {exact: true})).toBeVisible()
   // Each row: its icon (FolderIcon, none being named) and the chevron.
   for (const row of await rows.all()) await expect(row.locator('svg')).toHaveCount(2)
@@ -43,6 +43,18 @@ test('@local J18: a nested structure list opens its own rows, and a filtered lis
   await expect(titles).toHaveCount(6)
   // Every fifth post is featured (fixtures/seed.ndjson).
   expect((await titles.allInnerTexts()).map((s) => s.split('\n')[0]!.trim()).sort()).toEqual(['05', '10', '15', '20', '25', '30'].map((n) => `Fixture post ${n}`))
+})
+
+// Both studios: a structure item whose child is a custom component (Sanity's S.component(),
+// "House style" under Editorial) opens as a pane with its title, and its URL reopens it.
+test('@local J18: a component structure item opens its own pane, and its URL reopens it', async ({page}, info) => {
+  const t = target(info)
+  await t.prepare(page.context())
+  await page.goto('/structure/editorial;house-style')
+  await signInIfAsked(page)
+  await t.settle(page)
+  await expect(page.getByText('Headlines in sentence case, under 70 characters.')).toBeVisible()
+  await expect(page.getByText('House style', {exact: true}).last()).toBeVisible()
 })
 
 // task-8bb8557ecfbe625f, both studios: a divider among the studio's own root items is drawn.

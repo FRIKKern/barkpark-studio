@@ -6,9 +6,12 @@
 // `custom` is the schema author's own text: shown as written.
 
 import type {Field, Schema} from './data'
-import type {Level, Problem} from './validation'
+import {movedCrossPath} from './cross-rules.ts'
+import {aboutBlocks, type Level, type Problem} from './validation.ts'
+import {itemPath} from './refs.ts'
 
-export type Finding = {path: string; message: string; code: string; params?: Record<string, unknown>}
+/** `at`: the form's path for it, when the studio named it from the saved document (keyedAt). */
+export type Finding = {path: string; message: string; code: string; params?: Record<string, unknown>; at?: string}
 type Translate = (en: string, vars?: Record<string, string | number>) => string
 
 const SENTENCES: Record<string, string> = {
@@ -85,33 +88,76 @@ export function advisoryFindings(body: unknown): Finding[] {
 export const formPath = (path: string) => path.replace(/^[$/.]+/, '').replace(/\//g, '.')
 
 /**
+ * A finding's path as the form names it in this document: a list index the way the form keys
+ * that item ("/meny/1/side" → `meny[_key=="b"].side`, by index when it has no _key), so an
+ * item rule's finding after a save is the problem the studio already shows.
+ */
+export function formPathIn(path: string, doc: unknown): string {
+  let node = doc
+  let out = ''
+  for (const seg of formPath(path).split('.')) {
+    if (Array.isArray(node) && /^\d+$/.test(seg)) {
+      const i = Number(seg)
+      out = itemPath(out, node[i], i)
+      node = node[i]
+    } else {
+      out = out ? `${out}.${seg}` : seg
+      node = node && typeof node === 'object' && !Array.isArray(node) ? (node as Record<string, unknown>)[seg] : undefined
+    }
+  }
+  return out
+}
+
+/**
+ * Findings on list items, named as the form keys those items in the document they were found in,
+ * so a finding the studio already flags there (a page builder's item, lib/validation) is the same
+ * problem. A cross rule's (lib/cross-rules) past the cap is at the rule's `each` ("/meny/under"):
+ * a label, not a pointer, so it lands on the outer field (`meny`), never resolved.
+ * A plain rule's finding is one step ("/side"), so it is neither.
+ */
+export const keyedAt = (findings: Finding[], saved: unknown): Finding[] =>
+  findings.map((f) => {
+    if (/\/\d+(\/|$)/.test(f.path)) return {...f, at: formPathIn(f.path, saved)}
+    if (f.code !== 'cross_validation') return f
+    const [outer, ...rest] = f.path.replace(/^\/+/, '').split('/')
+    return rest.length ? {...f, at: outer!} : f
+  })
+
+/**
  * Barkpark's advisory findings (#22406) for the rules
  * (array lengths, patterns, allowed values, shapes) that lib/validation.ts does not
  * check itself: one problem each, in the studio's words, at its field's level. A path
  * the studio already flags is left to it.
  */
 export function advisoryProblems(findings: Finding[], schema: Schema, known: Problem[], t: Translate): Problem[] {
-  const flagged = new Set(known.map((p) => p.path))
+  // A minWidth warning on a rich-text field is about an image in a block: the field's own findings still show.
+  const flagged = new Set(known.filter((p) => !aboutBlocks(p)).map((p) => p.path))
+  const moved = new Set(known.map(movedCrossPath))
   return findings.flatMap((f) => {
-    const path = formPath(f.path)
-    if (flagged.has(path)) return []
+    const path = f.at ?? formPath(f.path)
+    if (flagged.has(path) || (f.code === 'cross_validation' && moved.has(path))) return []
     const parents: string[] = []
     let fields: Field[] | undefined = schema.fields
     let field: Field | undefined
     // A field inside a rich-text block (body.1.tone): the block types the field declares
     // (blocks.of {name, fields}) name it, "Body / Callout / Tone", and it shows on the body.
+    // A keyed step (`kort[_key=="k2"]`, keyedAt) names its field as a bare one does.
     let at = path
-    for (const name of path.split('.').filter((p) => p && !/^\d+$|^\[/.test(p))) {
+    const steps = path.split('.')
+    const bare = (p: string) => p.replace(/\[[^\]]*\]$/, '')
+    for (const [i, step] of steps.entries()) {
+      const name = bare(step)
+      if (!name || /^\d+$|^\[/.test(name)) continue
       field = fields?.find((x) => x.name === name)
       if (!field) break
       if (field.type === 'richText') {
         const blocks = ((field as {blocks?: {of?: unknown[]}}).blocks?.of ?? []).filter((o): o is {name: string; title?: string; fields?: Field[]} => !!o && typeof o === 'object' && Array.isArray((o as {fields?: unknown}).fields))
-        const rest = path.split('.').slice(path.split('.').indexOf(name) + 1).filter((p) => p && !/^\d+$/.test(p))
+        const rest = steps.slice(i + 1).map(bare).filter((p) => p && !/^\d+$/.test(p))
         const block = blocks.find((b) => b.fields!.some((x) => x.name === rest[0]))
         const inner = block?.fields!.find((x) => x.name === rest[0])
         if (block && inner) {
           parents.push(field.title ?? field.name, block.title ?? block.name)
-          at = path.split('.').slice(0, path.split('.').indexOf(name) + 1).join('.')
+          at = [...steps.slice(0, i), name].join('.')
           const level = levelOfField(inner)
           return [{path: at, title: inner.title ?? inner.name, message: findingSentence(f, t), level, parents, group: field.group}]
         }

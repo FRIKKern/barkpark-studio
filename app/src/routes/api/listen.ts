@@ -3,8 +3,9 @@ import {requestToken} from '../../server/barkpark'
 import {head, subscribe} from '../../server/listen'
 import {clientGone} from '../../server/client-gone'
 
-// GET /api/listen?ids=post-01,author-ada&types=post[&since=<event id>] → SSE of
-// mutation frames for those docs (drafts included) and every doc of those types.
+// GET /api/listen?ids=post-01,author-ada&types=post[&since=<event id>][&resumed=1] → SSE
+// of mutation frames for those docs (drafts included) and every doc of those types.
+// resumed=1 marks a server-rendered page's first stream: it skips the quiet-upstream refresh.
 export const Route = createFileRoute('/api/listen')({
   server: {
     handlers: {

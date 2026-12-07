@@ -1,7 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {applyPatches, parsePatch} from '@sanity/diff-match-patch'
-import {caretOf, changedBlocks, remoteBlockPatches, remoteCarets, spanTextChanges, textPatches, withRemote, declaredVocabulary, editorSchema, equal, inferFields, insertable, isOutsideValue, isPortableTextField, markdownNames, mergeValue, newKey, objectChanges, objectFields, objectTitle, observedVocabulary, offeredAnnotations, pastesLinks, refTargets, storedShape, type PtBlock} from './pt-value.ts'
+import {mergeList3} from './merge.ts'
+import {caretOf, changedBlocks, remoteBlockPatches, remoteCarets, spanTextChanges, textPatches, withRemote, declaredVocabulary, editorSchema, equal, inferFields, insertable, isOutsideValue, isPortableTextField, markdownNames, mergeValue, newKey, objectChanges, objectFields, objectTitle, observedVocabulary, offeredAnnotations, pastesLinks, refTargets, selectedInlineObject, storedShape, type PtBlock} from './pt-value.ts'
 
 // Made-up content only (the repo is public).
 const stored = (): PtBlock[] => [
@@ -354,7 +355,7 @@ test('pt: an echo of this editor\'s own block, or one it sent a moment ago, is n
 
 test('pt: typing alone goes as span text patches; span texts changed alone come in as text; anything more is the block', () => {
   const dmp = (b: string, s: string, value = '@@ -1,3 +1,4 @@\n one\n+!\n') => ({type: 'diffMatchPatch', path: [{_key: b}, 'children', {_key: s}, 'text'], value, origin: 'local'})
-  assert.deepEqual(textPatches([dmp('b1', 's1'), dmp('b2', 's9')]), [{block: 'b1', span: 's1', value: '@@ -1,3 +1,4 @@\n one\n+!\n'}, {block: 'b2', span: 's9', value: '@@ -1,3 +1,4 @@\n one\n+!\n'}])
+  assert.deepEqual(textPatches([dmp('b1', 's1'), dmp('b2', 's9')])?.map(({block, span, value}) => ({block, span, value})), [{block: 'b1', span: 's1', value: '@@ -1,3 +1,4 @@\n one\n+!\n'}, {block: 'b2', span: 's9', value: '@@ -1,3 +1,4 @@\n one\n+!\n'}])
   assert.equal(textPatches([dmp('b1', 's1'), {type: 'set', path: [{_key: 'b1'}, 'style'], value: 'h2'}]), null)
   assert.equal(textPatches([]), null)
 
@@ -377,9 +378,61 @@ test('pt: a caret goes out as block and span keys; others\' carets land where th
   assert.deepEqual(remoteCarets(value, [person('x', at('b1', 's1', 99))]).map((c) => [c.kind, c.selection]), [['caret', {anchor: {path: [{_key: 'b1'}, 'children', {_key: 's1'}], offset: 7}, focus: {path: [{_key: 'b1'}, 'children', {_key: 's1'}], offset: 7}}]])
   // A block or span this editor does not have: none. No selection: none.
   assert.deepEqual(remoteCarets(value, [person('x', at('b9', 's1', 0)), person('y', at('b1', 's9', 0)), {sessionId: 'z', selection: null}]), [])
+  // A selection with no offset (or one that is not a number): none, never a caret at NaN.
+  assert.deepEqual(remoteCarets(value, [{sessionId: 'x', selection: {anchor: {blockId: 'b1', path: 's1'}, head: {blockId: 'b1', path: 's1'}} as never}, person('y', at('b1', 's1', Number.NaN))]), [])
   // A selection dragged up: tinted, backward, and the caret at its head.
   const up = remoteCarets(value, [person('x', at('b2', 's2', 2), at('b1', 's1', 4))])
   assert.deepEqual(up.map((c) => c.kind), ['selection', 'caret'])
   assert.equal((up[0]!.selection as {backward?: boolean}).backward, true)
   assert.deepEqual(up[1]!.selection.focus, {path: [{_key: 'b1'}, 'children', {_key: 's1'}], offset: 4})
+})
+
+// Another editor's frames that wait while this editor's own change is not emitted yet
+// (components/PortableTextInput.tsx `waitFrom`) are made into patches once it is, against the
+// screen then (task-30946f2255a30d93).
+const pb = (key: string, text: string, span = `${key}s`) => ({_type: 'block', _key: key, style: 'normal', markDefs: [], children: [{_type: 'span', _key: span, text, marks: []}]}) as PtBlock
+const textsOf = (v: PtBlock[]) => v.map((b) => (b.children as {text: string}[]).map((c) => c.text).join(''))
+
+test('their split made into patches before this editor\'s save put it on screen inserts its block twice; made against the screen after, once (task-30946f2255a30d93)', () => {
+  const before = [pb('p1', 'Start text')]
+  const split = [pb('p1', 'Start QQ'), pb('r', 'rr text')]
+  // The screen once this editor's save merged their split with its typing.
+  const shown = [pb('p1', 'Start QQ'), pb('r', 'rr text four')]
+  // Made at once (against the screen before the save) and given after it: the tail twice.
+  const early = remoteBlockPatches(before, split, before, [], new Set(), new Map())
+  assert.equal(textsOf(withRemote(shown, early)).filter((t) => t.startsWith('rr')).length, 2)
+  // Made when given, against the screen as it is then: no block twice, this editor's words kept.
+  assert.deepEqual(textsOf(withRemote(shown, remoteBlockPatches(before, split, shown, [], new Set(), new Map()))), ['Start QQ', 'rr text four'])
+})
+
+test('a frame that came after the save read the document still reaches the screen (task-30946f2255a30d93)', () => {
+  // What the save merged onto (their split), and their next frame: a paragraph pasted below.
+  const read = [pb('p1', 'Start QQ'), pb('r', 'rr text')]
+  const later = [...read, pb('z', 'zz new')]
+  const shown = [pb('p1', 'Start QQ'), pb('r', 'rr text four')]
+  assert.deepEqual(textsOf(withRemote(shown, remoteBlockPatches(read, later, shown, [], new Set(), new Map()))), ['Start QQ', 'rr text four', 'zz new'])
+})
+
+test('their pasted block with the same text as one on screen is still inserted (by key, never by text) (task-30946f2255a30d93)', () => {
+  const was = [pb('p1', 'Start QQ'), pb('r', 'rr text')]
+  const pasted = [...was, pb('n2', 'rr text')]
+  assert.deepEqual(textsOf(withRemote(was, remoteBlockPatches(was, pasted, was, [], new Set(), new Map()))), ['Start QQ', 'rr text', 'rr text'])
+  // And stored: this editor's next save, typing in p1, keeps it.
+  const mine = [pb('p1', 'Start QQ!'), pb('r', 'rr text')]
+  assert.deepEqual(textsOf(mergeList3(was, mine, pasted) as PtBlock[]), ['Start QQ!', 'rr text', 'rr text'])
+})
+
+test('the selection on an inline object names its block, its key and the object; on text, across more or gone, none', () => {
+  const value = stored()
+  const at = (block: string, child: string, offset = 0) => ({path: [{_key: block}, 'children', {_key: child}], offset})
+  const on = (anchor: ReturnType<typeof at>, focus = anchor) => selectedInlineObject({anchor, focus}, value)
+  assert.deepEqual(on(at('b2', 'i1')), {block: 'b2', child: 'i1', node: {_key: 'i1', _type: 'teaChip', label: 'Green', tint: 4}, path: [{_key: 'b2'}, 'children', {_key: 'i1'}]})
+  // A caret in text, a range from text onto the object, no selection, a block object, a child that is gone.
+  assert.equal(on(at('b2', 's2', 3)), null)
+  assert.equal(on(at('b2', 's2', 3), at('b2', 'i1')), null)
+  assert.equal(selectedInlineObject(null, value), null)
+  assert.equal(selectedInlineObject({anchor: {path: [{_key: 'c1'}], offset: 0}, focus: {path: [{_key: 'c1'}], offset: 0}}, value), null)
+  assert.equal(on(at('b2', 'gone')), null)
+  assert.equal(on(at('b1', 'i1')), null)
+  assert.equal(selectedInlineObject({anchor: at('b2', 'i1'), focus: at('b2', 'i1')}, undefined), null)
 })

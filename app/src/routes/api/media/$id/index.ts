@@ -34,7 +34,7 @@ export const Route = createFileRoute('/api/media/$id/')({
         }
         if (query.get('size') === 'thumb') {
           const thumb = await bpRaw(`/media/renditions/${encodeURIComponent(params.id)}/thumb`)
-          return new Response(thumb.body, {status: thumb.status, headers: mediaHeaders(thumb.ok, thumb.headers.get('content-type') ?? 'image/jpeg', dest)})
+          return new Response(thumb.ok ? thumb.body : null, {status: thumb.status, headers: mediaHeaders(thumb.ok, thumb.headers.get('content-type') ?? 'image/jpeg', dest)})
         }
         const accept = {accept: request.headers.get('accept') ?? 'image/*'}
         const {status, file, mimeType} = await readAsset(params.id, mediaPathPrefix(), mediaPaths, transformQuery(query), {
@@ -42,7 +42,7 @@ export const Route = createFileRoute('/api/media/$id/')({
           file: (path) => bpFile(path, accept),
         })
         if (!file) return new Response(null, {status})
-        return new Response(file.body, {
+        return new Response(file.ok ? file.body : null, {
           status: file.status,
           headers: mediaHeaders(file.ok, file.headers.get('content-type') ?? mimeType ?? 'application/octet-stream', dest),
         })

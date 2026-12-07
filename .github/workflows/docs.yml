@@ -8,11 +8,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - name: Doc size caps and links
         run: node scripts/check-docs.mjs
       - name: Generators still run
         env: { GITHUB_TOKEN: '${{ github.token }}' }
-        run: node scripts/readme-timeline.mjs && node scripts/generate-roadmap.mjs && node scripts/check-docs.mjs
+        run: node scripts/generate-roadmap.mjs && node scripts/check-docs.mjs && python3 -I scripts/lib/svg-check.py docs/images/roadmap.svg

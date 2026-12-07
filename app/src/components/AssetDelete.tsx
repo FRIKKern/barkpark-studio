@@ -10,6 +10,10 @@ import {usePrimed} from '../lib/prime'
 
 type Use = {_id: string; _type: string; title?: string}
 
+/** The documents using an asset; a non-ok answer ({error}) throws, so it is a query error, never a list. */
+export const fetchUsage = (id: string): Promise<Use[]> =>
+  fetch(`/api/media/${encodeURIComponent(id)}/usage`).then((r) => (r.ok ? (r.json() as Promise<Use[]>) : Promise.reject(new Error(`usage → ${r.status}`))))
+
 /**
  * J36: Sanity's asset "Delete" dialog. An asset some document uses can't be deleted:
  * it says so and lists them (each opens in the next pane). Otherwise it asks, then
@@ -20,7 +24,7 @@ export function AssetDeleteDialog({kind, asset, path, openRef, onClose, onOpen, 
   const t = useT()
   const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
-  const {data: found, isPending} = useQuery({queryKey: ['media-usage', asset.id], staleTime: 0, queryFn: () => fetch(`/api/media/${encodeURIComponent(asset.id)}/usage`).then((r) => r.json() as Promise<Use[]>)})
+  const {data: found, isPending, isError} = useQuery({queryKey: ['media-usage', asset.id], staleTime: 0, queryFn: () => fetchUsage(asset.id)})
   const [refused, setRefused] = useState<Use[] | null>(null)
   const uses = refused ?? found
   // One read per using document was an N+1 (task-3cd385d88d90944e): read in batches.
@@ -52,6 +56,7 @@ export function AssetDeleteDialog({kind, asset, path, openRef, onClose, onOpen, 
         </header>
         <div className="dialog-body">
           {isPending && <p className="muted">{t('Loading…')}</p>}
+          {isError && !refused && <p role="alert">{t('Could not load the documents')}</p>}
           {!!uses?.length && (
             <>
               <p className="warning" role="alert">

@@ -8,22 +8,23 @@ const require = createRequire(appPackage)
 const load = (name) => import(pathToFileURL(require.resolve(name)).href)
 const {Window} = await load('happy-dom')
 const {createServer} = await load('vite')
-let renderPortableDocView
+let renderPortableDocPreview
 let renderPortableDocument
 let vite
 
 before(async () => {
   vite = await createServer({root: new URL('../app/', import.meta.url).pathname, server: {middlewareMode: true}, appType: 'custom', logLevel: 'error'})
-  ;({renderPortableDocView} = await vite.ssrLoadModule('/src/components/PortableDocView.tsx'))
+  ;({renderPortableDocPreview} = await vite.ssrLoadModule('/src/components/PortableDocPreview.tsx'))
   ;({renderPortableDocument} = await load('@portable-doc/react'))
 })
 
 after(async () => {
-  await vite.close()
+  await vite?.close()
 })
 
 test('the read-only adapter ignores malformed blocks while preserving valid siblings', () => {
-  const html = renderPortableDocView([
+  assert.equal(renderPortableDocPreview({length: 1}, false, [], (value) => value), '')
+  const html = renderPortableDocPreview([
     null,
     3,
     'not a block',
@@ -42,7 +43,7 @@ test('host attributes remain inert and prototype-named registries use own entrie
   const badDoc = 'doc" onmouseover="boom'
   const badSrc = 'https://example.invalid/pic.png" onerror="boom'
   const badAlt = 'alt" autofocus onfocus="boom'
-  const html = renderPortableDocView([
+  const html = renderPortableDocPreview([
     {id: badId, type: 'paragraph', content: [
       {type: 'wikilink', docId: badDoc, children: [{type: 'text', value: 'Go'}]},
       {type: 'constructor', text: 'Ctor'},
@@ -58,13 +59,15 @@ test('host attributes remain inert and prototype-named registries use own entrie
   assert.equal(document.querySelector('.wikilink')?.getAttribute('data-doc-id'), badDoc)
   assert.deepEqual([...document.querySelectorAll('.inline-object')].map((node) => node.getAttribute('data-type')), ['constructor', 'toString', '__proto__'])
   assert.equal(document.querySelector('.pd-object')?.getAttribute('data-object-type'), '__proto__')
+  assert.equal(document.querySelector('.pd-object')?.getAttribute('data-bp-id'), 'object')
+  assert.equal(document.querySelector('.pd-object-title')?.textContent, 'Object proto')
   assert.equal(document.querySelector('.pd-image img')?.getAttribute('src'), badSrc)
   assert.equal(document.querySelector('.pd-image img')?.getAttribute('alt'), badAlt)
   assert.equal(document.querySelectorAll('[data-evil],[onmouseover],[onerror],[onfocus],[autofocus]').length, 0)
 })
 
 test('field and embed opt-ins render while callouts stay canonical and safe external links remain native', () => {
-  const html = renderPortableDocView([
+  const html = renderPortableDocPreview([
     {type: 'field-string', label: 'Title', value: 'Hello'},
     {type: 'embed', target: 'paper-1'},
     {type: 'callout', tone: 'info', content: [{type: 'text', value: 'Notice'}]},
@@ -99,7 +102,7 @@ test('the image card embeds canonical image output while preserving inline and l
   const inline = {id: 'inline', type: 'image', src: 'data:image/png;base64,AA==', alt: 'Inline', width: 2, height: 3}
   const legacy = {id: 'legacy', type: 'image', url: 'https://example.com/legacy.png', alt: 'Legacy', width: 40}
   const document = new Window().document
-  document.body.innerHTML = renderPortableDocView([ordinary, inline, legacy], false, [], (value) => value)
+  document.body.innerHTML = renderPortableDocPreview([ordinary, inline, legacy], false, [], (value) => value)
   const images = [...document.querySelectorAll('.pd-image img')]
   assert.equal(images.length, 3)
   const canonical = new Window().document

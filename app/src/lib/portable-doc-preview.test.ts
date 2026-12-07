@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict'
+import {register} from 'node:module'
+import {after, test, type TestContext} from 'node:test'
+import {PortableDoc, type Block} from '@portable-doc/react'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
+import {Window} from 'happy-dom'
+import {act, createElement as h} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+
+register('./tsx.hooks.mjs', import.meta.url)
+globalThis.fetch = async () => {
+  throw new Error('no network in this test')
+}
+Object.defineProperty(globalThis, 'BroadcastChannel', {configurable: true, value: undefined})
+const interval = globalThis.setInterval
+globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...args).unref()) as typeof interval
+
+const {DocumentPane} = await import('../components/DocumentPane.tsx')
+const {InPresentationContext} = await import('../components/PaneLink.tsx')
+const {anyDocQuery, docQuery, publishedQuery, schemasQuery} = await import('./data.ts')
+const {revisionQuery} = await import('./history.ts')
+const {meQuery} = await import('./session.ts')
+const {meOf} = await import('./me-of.ts')
+
+const win = new Window({url: 'http://localhost/'})
+const globals = globalThis as Record<string, unknown>
+const windowValues = win as unknown as Record<string, unknown>
+for (const name of Object.getOwnPropertyNames(win)) {
+  if (!(name in globals)) globals[name] = windowValues[name]
+}
+for (const name of ['window', 'document', 'location', 'getSelection', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  Object.defineProperty(globalThis, name, {configurable: true, writable: true, value: name === 'window' ? win : windowValues[name]})
+}
+globals.IS_REACT_ACT_ENVIRONMENT = true
+class QuietEventSource extends EventTarget {
+  close() {}
+}
+Object.defineProperty(win, 'EventSource', {value: QuietEventSource})
+globals.EventSource = QuietEventSource
+after(() => win.happyDOM.close())
+
+const {createRoot} = await import('react-dom/client')
+const text = (value: string) => ({type: 'text', value})
+const fixture: Block[] = [
+  {id: 'heading', type: 'heading', level: 2, text: 'Preview heading'},
+  {id: 'list', type: 'list', ordered: true, items: [[text('First item')], [text('Second item')]]},
+  {id: 'code', type: 'code', value: 'echo preview'},
+  {id: 'table', type: 'table', head: ['Column'], rows: [['Cell']]},
+  {id: 'image', type: 'image', src: '/image.png', alt: 'Preview image'},
+  {id: 'callout', type: 'callout', tone: 'warning', title: 'Warning', text: 'Preview callout'},
+]
+const schema = {name: 'post', title: 'Post', fields: [
+  {name: 'body', type: 'richText', title: 'Body', editor: 'blocks', blocks: {
+    of: ['image', {name: 'callout', title: 'Callout', fields: [{name: 'text', type: 'text'}]}],
+  }},
+]}
+const stamp = '2026-01-01T00:00:00Z'
+const id = 'preview'
+const body = (version: string) => ({blocks: [
+  ...fixture.map((block) => block.type === 'image' ? {...block, src: undefined, url: '/image.png'} : block),
+  {id: 'subheading', type: 'heading', level: 5, text: 'Editor subheading'},
+  {id: 'version', type: 'paragraph', content: [
+    text(version + ' '),
+    {type: 'wikilink', target: 'related', docId: 'related', children: [text('Related page')]},
+  ]},
+]})
+
+async function mount(t: TestContext, {search = '', rev, presentation = false}: {search?: string; rev?: string; presentation?: boolean} = {}) {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
+  const published = {_id: id, _publishedId: id, _type: 'post', _rev: 'published', _draft: false, _createdAt: stamp, _updatedAt: stamp, body: body('Published body')}
+  client.setQueryData(schemasQuery.queryKey, [schema])
+  client.setQueryData(publishedQuery('post', id).queryKey, published)
+  client.setQueryData(docQuery('post', id).queryKey, () => ({...published, _id: `drafts.${id}`, _rev: 'draft', _draft: true, _hasPublished: true, body: body('Draft body')}))
+  client.setQueryData(revisionQuery('older').queryKey, () => ({id: 'older', timestamp: stamp, action: 'update', content: {body: body('Revision body')}}))
+  client.setQueryData(anyDocQuery('related').queryKey, () => ({...published, _id: 'related', _publishedId: 'related'}))
+  client.setQueryData(meQuery.queryKey, meOf({mode: 'shared', cloud: false, editor: null, self: undefined, name: null, presenceName: null, editorKey: null}))
+
+  const path = presentation ? '/presentation' : `/structure/post;${id}`
+  const router = createRouter({
+    routeTree: createRootRoute({}),
+    context: {queryClient: client, scope: {current: null}},
+    history: createMemoryHistory({initialEntries: [path + search]}),
+  })
+  await router.load()
+  const pane = h(DocumentPane, {
+    panes: [{kind: 'doc', type: 'post', id, rev}],
+    index: 0,
+    split: false,
+    closeHref: '/structure/post',
+    header: h('span', null, 'Post'),
+    closeIcon: null,
+  })
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const root = createRoot(el)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    client.clear()
+    el.remove()
+  })
+  await act(async () => root.render(h(QueryClientProvider, {client},
+    h(RouterContextProvider, {router} as never, h(InPresentationContext.Provider, {value: presentation}, pane)),
+  )))
+  return {el, router}
+}
+
+function checkPreview(container: ParentNode, version: string, readOnly: boolean) {
+  const field = container.querySelector('.body-static')
+  assert.ok(field)
+  assert.equal(field.hasAttribute('aria-readonly'), readOnly)
+  assert.equal(!!field.querySelector('.body-toolbar'), !readOnly)
+  assert.equal(field.querySelector('[data-bp-id="heading"]')?.textContent, 'Preview heading')
+  assert.equal(field.querySelector('h5[data-bp-id="subheading"]')?.textContent, 'Editor subheading')
+  assert.equal(field.querySelector('[data-bp-id="image"] .pd-image-name')?.textContent, 'image.png')
+  assert.match(field.querySelector('[data-bp-id="version"]')?.textContent ?? '', new RegExp(version))
+  assert.equal(field.querySelector('[data-wikilink][data-doc-id="related"]')?.getAttribute('role'), readOnly ? 'link' : null)
+  const preview = field.querySelector('.bp-paper-surface')
+  assert.ok(preview, 'the document form mounts the published renderer')
+  assert.equal(preview.querySelector('ol > li > span')?.textContent, 'First item')
+  assert.equal(preview.querySelector('.bp-codeblock')?.textContent, 'echo preview')
+  assert.equal(preview.querySelector('.bp-table td')?.textContent, 'Cell')
+  const image = preview.querySelector('img[data-bp-lightboxable]')
+  assert.equal(image?.getAttribute('alt'), 'Preview image')
+  assert.equal(image?.getAttribute('src'), '/image.png')
+  assert.equal(preview.querySelector('.bp-callout--warning > span')?.textContent, 'Preview callout')
+  return field
+}
+
+test('the published PortableDoc component renders the mixed-block fixture', () => {
+  const el = document.createElement('div')
+  el.innerHTML = renderToStaticMarkup(h(PortableDoc, {value: fixture}))
+  assert.equal(el.querySelector('h2')?.textContent, 'Preview heading')
+  assert.deepEqual([...el.querySelectorAll('ol li')].map((li) => li.textContent), ['First item', 'Second item'])
+  assert.equal(el.querySelector('pre.bp-codeblock')?.textContent, 'echo preview')
+  assert.equal(el.querySelector('table.bp-table th')?.textContent, 'Column')
+  assert.equal(el.querySelector('table.bp-table td')?.textContent, 'Cell')
+  assert.equal(el.querySelector('img')?.getAttribute('src'), '/image.png')
+  assert.equal(el.querySelector('.bp-callout--warning strong')?.textContent, 'Warning')
+  assert.equal(el.querySelector('.bp-callout--warning span')?.textContent, 'Preview callout')
+})
+
+for (const [screen, options, version, readOnly] of [
+  ['Classic draft', {}, 'Draft body', false],
+  ['Presentation pane', {presentation: true}, 'Draft body', false],
+  ['Published', {search: '?perspective=published'}, 'Published body', true],
+  ['Revision', {rev: 'older'}, 'Revision body', true],
+] as const) {
+  test(`${screen} renders its body through the published renderer`, async (t) => {
+    const {el} = await mount(t, options)
+    checkPreview(el, version, readOnly)
+  })
+}
+
+test('a read-only wikilink follows the referenced document on click and Enter', async (t) => {
+  const {el, router} = await mount(t, {search: '?perspective=published'})
+  const navigate = t.mock.method(router, 'navigate', async () => {})
+  const link = el.querySelector('.body-static [data-doc-id="related"]')
+  assert.ok(link)
+  assert.equal(link.getAttribute('tabindex'), '0')
+  await act(async () => {
+    const event = new win.KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
+    assert.equal(link.dispatchEvent(event as unknown as Event), false)
+  })
+  await act(async () => {
+    link.dispatchEvent(new win.MouseEvent('click', {bubbles: true}) as unknown as Event)
+  })
+  assert.equal(navigate.mock.callCount(), 2)
+  for (const call of navigate.mock.calls)
+    assert.match(call.arguments[0]?.href ?? '', /;related,type=post\?perspective=published$/)
+})
+
+test('Compare versions renders the published and draft bodies side by side', async (t) => {
+  const query = new URLSearchParams({
+    'structure[diffView]': 'version',
+    'structure[previousDocument]': `post,${id}`,
+    'structure[nextDocument]': `post,drafts.${id}`,
+  })
+  await mount(t, {search: `?${query}`})
+  const compare = document.querySelector('[data-testid="compare-versions"]')
+  assert.ok(compare)
+  for (const [side, version, readOnly] of [['published', 'Published body', true], ['draft', 'Draft body', false]] as const) {
+    const column = compare.querySelector(`[data-side="${side}"]`)
+    assert.ok(column)
+    checkPreview(column, version, readOnly)
+  }
+})

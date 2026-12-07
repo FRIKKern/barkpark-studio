@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {groqKeepPath, isGroqFilter, referencingPath, refFilterOf, refFilterParams} from './ref-filter.ts'
+import {configRefFilter, groqKeepPath, isGroqFilter, referencingPath, refFilterOf, refFilterParams, type RefFilterContext, type ReferenceFilter} from './ref-filter.ts'
 
 test("a reference filter reads in Sanity's GROQ form and in Barkpark's query terms", () => {
   const groq = refFilterOf({filter: ' name != $skip ', filterParams: {skip: 'Alan Turing'}})
@@ -33,4 +33,46 @@ test("global search asks for every doc that references a matching target, in any
   assert.equal(url.searchParams.get('$types'), '["post","article"]')
   assert.equal(url.searchParams.get('$ids'), '["author-ada"]')
   assert.equal(url.searchParams.get('perspective'), 'raw')
+})
+
+test("the config's reference filter follows the open document, as Sanity's filter callback", () => {
+  const asked: RefFilterContext[] = []
+  const byCategory: ReferenceFilter = (c) => (asked.push(c), {filter: 'category._ref == $cat', params: {cat: (c.document.category as {_ref?: string} | undefined)?._ref}})
+  const filters = {'post.author': byCategory}
+  const post = {_type: 'post', title: 'A', category: {_ref: 'cat-news'}}
+  assert.deepEqual(configRefFilter(filters, 'post', 'author', {document: post, value: undefined}), {groq: 'category._ref == $cat', params: {cat: 'cat-news'}})
+  assert.equal(asked[0]!.document, post)
+  assert.equal(asked[0]!.parent, post, "a top-level field's parent is the document")
+  assert.deepEqual(asked[0]!.path, ['author'])
+  // Another category, another filter: the search asks again with it.
+  assert.deepEqual(configRefFilter(filters, 'post', 'author', {document: {...post, category: {_ref: 'cat-sport'}}, value: undefined})?.params, {cat: 'cat-sport'})
+  // None picked yet: the param goes as null, never dropped (JSON has no undefined).
+  assert.deepEqual(configRefFilter(filters, 'post', 'author', {document: {_type: 'post'}, value: undefined})?.params, {cat: null})
+  assert.equal(configRefFilter(filters, 'article', 'author', {document: post, value: undefined}), undefined, 'another type has none')
+  assert.equal(configRefFilter(undefined, 'post', 'author', {document: post, value: undefined}), undefined)
+})
+
+test("an array item's reference is keyed without the item, and gets its own parent and value", () => {
+  const asked: RefFilterContext[] = []
+  const filters: Record<string, ReferenceFilter> = {'post.links.author': (c) => (asked.push(c), {filter: 'role == $role', params: {role: (c.parent as {role?: string}).role}})}
+  const item = {_key: 'a', role: 'editor'}
+  const post = {_type: 'post', links: [item]}
+  const out = configRefFilter(filters, 'post', 'links[_key=="a"].author', {document: post, parent: item, value: {_ref: 'author-ada'}})
+  assert.deepEqual(out, {groq: 'role == $role', params: {role: 'editor'}})
+  assert.equal(asked[0]!.parent, item)
+  assert.deepEqual(asked[0]!.value, {_ref: 'author-ada'})
+  assert.deepEqual(asked[0]!.path, ['links', {_key: 'a'}, 'author'])
+})
+
+test("no answer, a throw or a Promise leaves the schema's filter", () => {
+  const doc = {_type: 'post'}
+  const error = console.error
+  console.error = () => {}
+  try {
+    for (const fn of [() => undefined, () => ({filter: '  '}), () => { throw new Error('boom') }, () => Promise.resolve({filter: 'a == 1'})] as unknown[])
+      assert.equal(configRefFilter({'post.author': fn as ReferenceFilter}, 'post', 'author', {document: doc, value: undefined}), undefined)
+  } finally {
+    console.error = error
+  }
+  assert.deepEqual(configRefFilter({'post.author': () => ({filter: 'a == 1'})}, 'post', 'author', {document: doc, value: undefined}), {groq: 'a == 1', params: {}})
 })

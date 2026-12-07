@@ -36,14 +36,15 @@ export const Route = createFileRoute('/api/presence')({
       DELETE: async ({request}) => {
         const sessionId = new URL(request.url).searchParams.get('sessionId')
         if (!sessionId) return new Response('sessionId required', {status: 400})
-        queues.get(requestToken())?.latest.delete(sessionId) // gone: nothing of it goes again
+        forget(requestToken(), sessionId) // gone: nothing of it goes again
         // 404: already gone (left, or its stream closed): the same outcome.
         const res = await bpFetch(`/v1/data/presence/${dataset()}/leave?sessionId=${encodeURIComponent(sessionId)}`, {method: 'DELETE'}, requestToken(), {retry: false}).catch(() => null)
         return new Response(null, {status: res?.ok || res?.status === 404 ? 204 : (res?.status ?? 502)})
       },
       POST: async ({request}) => {
-        const body = (await request.json()) as {sessionId?: string}
-        if (!body.sessionId) return new Response('sessionId required', {status: 400})
+        // A body that is not JSON (or is JSON null) is a missing sessionId: 400, not a 500.
+        const body = (await request.json().catch(() => ({}))) as {sessionId?: string} | null
+        if (!body?.sessionId) return new Response('sessionId required', {status: 400})
         queueFocus(requestToken(), body.sessionId, JSON.stringify(body))
         return new Response(null, {status: 202})
       },
@@ -74,11 +75,26 @@ function queueFocus(token: string, sessionId: string, body: string, again = fals
       // Over the budget (429): where this tab is now goes once more after a beat (one retry,
       // never a loop), unless it has moved since (that move is sent instead). Else a caret that
       // came to rest stays a step behind for the others until it moves again.
+      // Either way, a tab that has not moved for that beat is dropped from memory: one that
+      // crashed or lost its network never says DELETE. A newer move owns the entry instead.
       void bpFetch(`/v1/data/presence/${dataset()}/focus`, {method: 'POST', headers: {'content-type': 'application/json'}, body: b}, token, {retry: false})
-        .then((r) => r.status === 429 && !again && setTimeout(() => q.latest.get(sid) === b && !q.pending.has(sid) && queueFocus(token, sid, b, true), FOCUS_RETRY_MS))
-        .catch(() => {})
+        .then((r) => r.status === 429 && !again, () => false)
+        .then((retry) =>
+          setTimeout(() => {
+            if (q.latest.get(sid) !== b || q.pending.has(sid)) return
+            if (retry) queueFocus(token, sid, b, true)
+            else forget(token, sid, q)
+          }, FOCUS_RETRY_MS),
+        )
   }
   const wait = q.last + FOCUS_FLUSH_MS - Date.now()
   if (wait <= 0) flush()
   else q.timer = setTimeout(flush, wait)
+}
+
+// Drops a tab's last move, and the token's queue once nothing of it is left or waiting.
+function forget(token: string, sessionId: string, q = queues.get(token)) {
+  if (!q) return
+  q.latest.delete(sessionId)
+  if (!q.latest.size && !q.pending.size && !q.timer && queues.get(token) === q) queues.delete(token)
 }

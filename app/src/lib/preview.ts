@@ -24,6 +24,8 @@
 
 import {unsupportedAsset} from './broken.ts'
 import {imageRef} from './image.ts'
+import {codePreview, isCodeValue} from './code-input.ts'
+import {isTableValue, tablePreview} from './table-input.ts'
 import {matches, type Condition} from './conditions.ts'
 
 type ObjectPart =
@@ -157,7 +159,7 @@ export function formatPreview(spec: PreviewText | undefined, read: (path: string
     const v = read(pathOf(part))
     const mods = part.split('|').slice(1).map((m) => m.trim())
     const textMode = mods.find((m) => m === 'text' || m.startsWith('text:'))
-    const raw = mods.includes('count') ? count(v) : mods.includes('date') ? day(v, opts.zone) : mods.includes('type') && typeof v === 'string' ? (opts.typeTitle?.(v) ?? v) : textMode ? portableText(v, textMode.slice(5)) : typeof v === 'string' || typeof v === 'number' ? String(v) : undefined
+    const raw = mods.includes('count') ? count(v) : mods.includes('date') ? day(v, opts.zone) : mods.includes('type') && typeof v === 'string' ? (opts.typeTitle?.(v) ?? v) : textMode ? portableText(v, textMode.slice(5)) : typeof v === 'string' || typeof v === 'number' ? String(v) : isCodeValue(v) ? codePreview(v).title : isTableValue(v) ? tablePreview(v).text : undefined
     if (!raw?.trim()) return undefined
     const cut = maxCut(raw, mods)
     return mods.includes('lower') ? cut.toLowerCase() : mods.includes('upper') ? cut.toUpperCase() : cut
@@ -167,11 +169,20 @@ export function formatPreview(spec: PreviewText | undefined, read: (path: string
     const text = part.replace(TEMPLATE, (_, path: string) => value(path) ?? ((missing = true), ''))
     return missing ? undefined : text
   }
-  // A `when` condition reads its field through `read`, set into a document of that shape.
+  // A `when` condition reads its field, and its `valueField` when it has one, through `read`,
+  // set into a document of that shape (two paths may share a parent, so parents are kept).
   const holds = (c: Condition) => {
     const doc: Record<string, unknown> = {}
-    const keys = c.field.split('.')
-    keys.reduce<Record<string, unknown>>((o, k, i) => (o[k] = i === keys.length - 1 ? read(c.field) : {}) as Record<string, unknown>, doc)
+    const put = (path: string) => {
+      const keys = path.split('.')
+      keys.reduce<Record<string, unknown>>((o, k, i) => {
+        if (i === keys.length - 1) return (o[k] = read(path)) as Record<string, unknown>
+        if (!Object.hasOwn(o, k) || typeof o[k] !== 'object' || o[k] === null) o[k] = {}
+        return o[k] as Record<string, unknown>
+      }, doc)
+    }
+    put(c.field)
+    if (typeof c.valueField === 'string') put(c.valueField)
     return matches({...c, scope: 'document'}, doc)
   }
   const one = (part: PreviewPart | undefined): string | undefined => {
@@ -185,7 +196,9 @@ export function formatPreview(spec: PreviewText | undefined, read: (path: string
     if ('map' in part && typeof part.path === 'string') {
       const v = read(pathOf(part.path))
       if (typeof v !== 'string' && typeof v !== 'number') return undefined
-      const label = part.map?.[String(v)] ?? String(v)
+      const key = String(v)
+      // Own keys only: a value like 'constructor' must not find Object.prototype's function.
+      const label = part.map && Object.hasOwn(part.map, key) ? part.map[key]! : key
       return label.trim() ? label : undefined
     }
     if ('each' in part && typeof part.each === 'string') {
@@ -232,7 +245,7 @@ export function firstMedia(spec: PreviewMediaSpec | undefined, read: (path: stri
  * task-ec9b4c0c78185fa4), or none. The unsupported one draws a broken-image icon, not
  * an empty box.
  */
-export type PreviewMedia = {kind: 'image'; ref: string} | {kind: 'url'; src: string} | {kind: 'unsupported'; source: string} | {kind: 'icon'; name: string} | {kind: 'none'}
+export type PreviewMedia = {kind: 'image'; ref: string} | {kind: 'url'; src: string} | {kind: 'unsupported'; source: string} | {kind: 'icon'; name: string; svg?: string} | {kind: 'none'}
 
 /** An absolute http(s) URL, trimmed; undefined for anything else (a path, `javascript:`, ''). */
 export function mediaUrl(v: unknown): string | undefined {
@@ -283,6 +296,19 @@ export function readPath(doc: unknown, path: string, deref: (id: string) => unkn
     v = v && typeof v === 'object' ? (v as Record<string, unknown>)[key] : undefined
   }
   return v
+}
+
+/**
+ * A preview's title (J56): list_preview.title as a dotted path inside the document
+ * (`slug.current`), across references through `deref` (`author.name`, Sanity's
+ * select: {title: 'author.name'}). A path that reads nothing falls back to the
+ * document's own title, then its name; an empty or non-text value is no title.
+ */
+export function titleText(doc: unknown, path: string | undefined, deref: (id: string) => unknown = () => undefined): string | undefined {
+  if (!doc || typeof doc !== 'object') return undefined
+  const own = doc as Record<string, unknown>
+  const v = (path ? readPath(doc, path, deref) : undefined) ?? own.title ?? own.name
+  return typeof v === 'string' && v ? v : undefined
 }
 
 /** The documents a row's media paths read through (loaded ones and the ones still to load). */
@@ -338,10 +364,17 @@ export async function loadRefs(refs: () => string[], loaded: (id: string) => boo
  * Every media a row could show, in the spec's order: a path or a list of paths, each
  * dotted inside the document (`onix.thumbnail`), across references through `deref`
  * (`heroImage.asset.url`), and icons picked by a stored value (`{icon: {path, map}}`). A
- * path that holds nothing (an empty URL), or a pick that picks nothing, is skipped. The
- * row draws the first and moves to the next when an image URL fails to load.
+ * path to a select field whose chosen entry names an icon draws that icon: `optionIcon`
+ * gives it (the schema's list entry, lib/list-options.ts). A path that holds nothing (an
+ * empty URL), or a pick that picks nothing, is skipped. The row draws the first and moves
+ * to the next when an image URL fails to load.
  */
-export function rowMedia(spec: PreviewMediaSpec | undefined, doc: unknown, deref: (id: string) => unknown = () => undefined): {path: string; value: unknown; media: PreviewMedia}[] {
+export function rowMedia(
+  spec: PreviewMediaSpec | undefined,
+  doc: unknown,
+  deref: (id: string) => unknown = () => undefined,
+  optionIcon: (path: string, value: unknown) => {name: string; svg?: string} | undefined = () => undefined,
+): {path: string; value: unknown; media: PreviewMedia}[] {
   return alternatives(spec).flatMap((p): {path: string; value: unknown; media: PreviewMedia}[] => {
     if (typeof p !== 'string') {
       const name = iconPick(p, (path) => readPath(doc, path, deref))
@@ -350,6 +383,8 @@ export function rowMedia(spec: PreviewMediaSpec | undefined, doc: unknown, deref
     const path = pathOf(p)
     const value = readPath(doc, path, deref)
     const media = previewMedia(value)
-    return media.kind === 'none' ? [] : [{path, value, media}]
+    if (media.kind !== 'none') return [{path, value, media}]
+    const icon = optionIcon(path, value)
+    return icon ? [{path, value, media: {kind: 'icon', name: icon.name, ...(icon.svg !== undefined && {svg: icon.svg})}}] : []
   })
 }

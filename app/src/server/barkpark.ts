@@ -117,6 +117,9 @@ export const apiBase = () => config().base
  * attached (`token` overrides the request's). A 429
  * waits out Retry-After (capped) and tries again, up to 3 times, rather than
  * failing a pane. Streams (listen) are not retried here.
+ * A read (GET, not a stream) that meets a reset or a 502/503/504, as during a Barkpark
+ * deploy, is asked again with back-off for about BLIP_BUDGET_MS (6 s), even with
+ * `retry: false`, so it can take that much longer than its first try; a write never is.
  */
 export async function bpFetch(path: string, init: RequestInit = {}, token = requestToken(), {retry = true, at, fresh = false}: {retry?: boolean; at?: Scope; fresh?: boolean} = {}): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase()
@@ -161,6 +164,10 @@ const SETTLED_MS = 5_000
 /** Drop the shared reads: none may answer for a point after this one. Writes don't move the settled ones. */
 export const forgetReads = () => {
   for (const key of recent.keys()) if (!SETTLED.test(key.slice(key.indexOf('/v1/')))) recent.delete(key)
+}
+/** A seat changed (J69 Members): the shared roster reads (the people pickers') answer from after it. */
+export const forgetMemberReads = () => {
+  for (const key of recent.keys()) if (key.includes('/v1/members?')) recent.delete(key)
 }
 /**
  * Someone (anyone) wrote this doc: no read of it may answer from before that. Nor may any

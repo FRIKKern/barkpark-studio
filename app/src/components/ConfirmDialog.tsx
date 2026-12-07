@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {reasonOf} from '../lib/edits'
 import {DialogBox} from './FocusScopes'
 import {Close as CloseIcon} from './icons'
 import {useT} from '../lib/i18n'
@@ -6,7 +7,8 @@ import {useT} from '../lib/i18n'
 // A destructive action's confirmation (discard, delete, unpublish). Its own module so the
 // releases page can use it without importing the document pane, which kept the pane and
 // its fields in the chunk every page loads.
-export function ConfirmDialog({title, body, action, run, onClose}: {title: string; body: string; action: string; run: () => Promise<unknown>; onClose: () => void}) {
+// `tone` primary: a change that is not destructive (a member's new role).
+export function ConfirmDialog({title, body, action, cancel, run, onClose, tone = 'danger'}: {title: string; body: string; action: string; cancel?: string; run: () => Promise<unknown>; onClose: () => void; tone?: 'danger' | 'primary'}) {
   const t = useT()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -29,11 +31,11 @@ export function ConfirmDialog({title, body, action, run, onClose}: {title: strin
         </div>
         <footer>
           <button type="button" className="btn" autoFocus onClick={onClose}>
-            {t('Cancel')}
+            {cancel ?? t('Cancel')}
           </button>
           <button
             type="button"
-            className="btn danger"
+            className={tone === 'primary' ? 'btn btn-primary' : 'btn danger'}
             disabled={busy}
             onClick={async () => {
               setBusy(true)
@@ -42,7 +44,7 @@ export function ConfirmDialog({title, body, action, run, onClose}: {title: strin
                 await run()
                 onClose()
               } catch (err) {
-                setError((err as Error).message)
+                setError(reasonOf((err as Error).message) ?? (err as Error).message)
               } finally {
                 setBusy(false)
               }

@@ -1,15 +1,23 @@
-import {memo, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject} from 'react'
+import {memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject} from 'react'
 import {MenuPopover} from './FocusScopes'
 import {useRevealed} from '../lib/reveal'
-import {Add, AddDocument, Copy, DragHandle, Ellipsis, InsertAbove, InsertBelow, Search as SearchIcon, Trash} from './icons'
+import {Add, AddDocument, ChevronDown, ChevronUp, ClipboardIcon, Copy, DragHandle, Ellipsis, InsertAbove, InsertBelow, Trash} from './icons'
 import {DocIdContext, fieldClipboard, UrlPathContext} from './Fields'
 import {FieldPresence} from './Presence'
 import {useT} from '../lib/i18n'
+import {InsertMenu} from './InsertMenu'
+import {menuSetup, type Choice, type MenuSetup} from '../lib/insert-menu'
+import {itemLimit} from '../lib/array-tree'
+import {actions, rowParts, type ItemEntry} from '../lib/array-options'
+import {pasteAt} from '../lib/array-paste'
+import {atMax, MAX_REACHED} from '../lib/array-max'
+import '../array-options.css'
 
 // Sanity's array rows (J34 strings, J33 objects, J09 references): a drag handle
 // (pointer drag; or Space to pick up, arrows, Space to drop, Escape to cancel),
-// the item, an item "…" menu (Remove, Copy, Duplicate, Add item before/after) and
-// "Add item" below. Changes hand the whole array to `onChange`.
+// the item, an item "…" menu (Remove, Copy, Duplicate, Add item before/after, Paste item before/after) and
+// "Add item" below. Changes hand the whole array to `onChange`. The array's options take
+// some away, as Sanity's: disableActions, and sortable: false (no handles) (lib/array-options.ts).
 
 /** An array longer than this draws only the rows near the view, as a long list does (RowWindow). */
 const WINDOW_FROM = 150
@@ -25,7 +33,9 @@ type Props<T> = {
   /** A new empty item (Add item, Add item before/after), of `type` when the array has several. */
   blank: (type?: string) => T
   /** J33: an array of several item types: every add first asks which (Sanity's insert menu). */
-  types?: {value: string; title: string}[]
+  types?: Choice[]
+  /** The array field's options: Sanity's `insertMenu` (search, groups, list/grid) and `collapseItemsAfter`. */
+  options?: unknown
   /** A copy for Duplicate (new _key etc.). */
   duplicate?: (item: T) => T
   onCopy?: (item: T, index: number) => void
@@ -41,26 +51,47 @@ type Props<T> = {
   itemId?: (item: T, index: number) => string
   /** Sanity's `options.layout: 'grid'`: the items as tiles. */
   grid?: boolean
+  /** Rule.max(n) (lib/array-max.ts): at n items or more, nothing adds one; the items stay. */
+  max?: number
 }
 
-export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blank, types, duplicate = (x) => x, onCopy, keyOf: keyOfProp, onAdded, onDuplicated, addLabel = 'Add item', extraActions, itemId, grid}: Props<T>) {
+export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blank, types, options, duplicate = (x) => x, onCopy, keyOf: keyOfProp, onAdded, onDuplicated, addLabel = 'Add item', extraActions, itemId, grid, max}: Props<T>) {
   const t = useT()
+  const menu = types ? menuSetup(options, types.length, t('All')) : undefined
+  // What the rows draw and do (Sanity's disableActions, sortable): one object while the options stay.
+  const parts = useMemo(() => rowParts(options, !!onCopy), [options, !!onCopy])
+  // Sanity's maxReached: Add item, Add item before/after (and ours: Duplicate) say why they are off.
+  const full = atMax(max, items.length) ? t(MAX_REACHED) : undefined
+  // An array that copies its items pastes them at a row too, unless disableActions takes 'add'.
+  const pasteable = !!onCopy && actions(options).paste
   const stable = useStableKeys(items)
   const keyOf = keyOfProp ?? ((_: T, i: number) => stable[i]!)
   // While a row is being moved: which row (original index), and where it is now.
   const [moving, setMoving] = useState<{from: number; to: number} | null>(null)
   const rows = useRef<HTMLDivElement>(null)
   const order = moving ? reorder([...items.keys()], moving.from, moving.to) : [...items.keys()]
+  // Sanity's fold (inputs.array.action.show-all-items): past 4 items (8 in a grid) only the
+  // first ones are drawn, over "Show all N items". It opens by itself, as Sanity's, for a row
+  // that must be seen: the one the URL names (a deep link, a validation jump), one carried
+  // past the fold by keyboard, one added or duplicated there.
+  const limit = itemLimit(options, grid)
+  const collapsible = items.length > limit
+  const [expanded, setExpanded] = useState(false)
+  const urlPath = useContext(UrlPathContext)
+  const pathOf = (orig: number, i: number) => (itemId ? itemId(items[orig]!, orig) : `${id}[${i}]`)
+  const named = collapsible && urlPath?.startsWith(`${id}[`) ? order.findIndex((orig, i) => urlPath === pathOf(orig, i) || urlPath.startsWith(`${pathOf(orig, i)}.`) || urlPath.startsWith(`${pathOf(orig, i)}[`)) : -1
+  const forced = collapsible && (named >= limit || (moving?.to ?? -1) >= limit)
+  const [wasForced, setWasForced] = useState(false)
+  if (forced !== wasForced) (setWasForced(forced), forced && setExpanded(true))
+  const folded = collapsible && !expanded && !forced
   // J44: a long array draws its first rows at once and the rest right after.
-  const revealed = useRevealed(items.length, 50, id)
+  const revealed = useRevealed(folded ? limit : items.length, 50, id)
   // A long array (3,000 items: 70k DOM nodes) draws only the rows near the view, between
   // spacers that keep its height, as Sanity's does. Always drawn too: the row being moved,
   // the row holding focus, and the row the URL names (a deep link, a validation jump).
-  const windowed = !grid && items.length > WINDOW_FROM
+  const windowed = !grid && !folded && items.length > WINDOW_FROM
   const win = useArrayWindow(rows, items.length, windowed)
   const [focusKey, setFocusKey] = useState<string | number | null>(null)
-  const urlPath = useContext(UrlPathContext)
-  const pathOf = (orig: number, i: number) => (itemId ? itemId(items[orig]!, orig) : `${id}[${i}]`)
   const pinned = windowed && urlPath?.startsWith(`${id}[`) ? order.findIndex((orig, i) => urlPath === pathOf(orig, i) || urlPath.startsWith(`${pathOf(orig, i)}.`) || urlPath.startsWith(`${pathOf(orig, i)}[`)) : -1
   // The row the URL last named stays drawn once the URL moves on: closing its item dialog
   // gives that row focus back.
@@ -68,7 +99,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
   const pinnedKey = pinned >= 0 ? keyOf(items[order[pinned]!]!, order[pinned]!) : null
   if (pinnedKey !== null && pinnedKey !== lastPinned) setLastPinned(pinnedKey)
   const at = (key: string | number | null) => (windowed && key !== null ? order.findIndex((orig) => keyOf(items[orig]!, orig) === key) : -1)
-  const shown = windowed ? [...new Set([...Array.from({length: Math.max(0, Math.min(win.end, order.length) - win.start)}, (_, k) => win.start + k), at(focusKey), moving?.to ?? -1, pinned, at(lastPinned)])].filter((i) => i >= 0 && i < order.length).sort((a, b) => a - b) : order.slice(0, revealed).map((_, i) => i)
+  const shown = windowed ? [...new Set([...Array.from({length: Math.max(0, Math.min(win.end, order.length) - win.start)}, (_, k) => win.start + k), at(focusKey), moving?.to ?? -1, pinned, at(lastPinned)])].filter((i) => i >= 0 && i < order.length).sort((a, b) => a - b) : order.slice(0, folded ? Math.min(limit, revealed) : revealed).map((_, i) => i)
   // The row the URL names comes into view once drawn.
   useEffect(() => {
     if (pinned >= 0) requestAnimationFrame(() => rows.current?.querySelector(`:scope > .array-row[data-at="${pinned}"]`)?.scrollIntoView({block: 'nearest'}))
@@ -86,12 +117,22 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
   const onBlur = (e: FocusEvent<HTMLDivElement>) => !e.currentTarget.contains(e.relatedTarget) && setFocusKey(null)
   const [adding, setAdding] = useState(false)
   const insert = (at: number, type?: string) => {
+    if (!parts.add || full) return
+    if (at >= limit) setExpanded(true)
     const next = [...items.slice(0, at), blank(type), ...items.slice(at)]
     onChange(next)
     onAdded?.(at, next)
   }
+  // A row's paste goes through the array field's own (Fields.tsx: the type, the max, locked items), at its place.
+  const paste = (at: number) => {
+    for (let el = rows.current?.parentElement ?? null; el; el = el.parentElement) {
+      const entry = fieldClipboard.get(el)
+      if (entry?.paste && entry.path === id) return entry.paste(at)
+    }
+  }
 
   const onHandleKey = (i: number) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (!parts.handle) return
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault()
       if (!moving) return setMoving({from: i, to: i})
@@ -113,7 +154,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
   // are above the pointer. Listeners sit on the window, so moving the row in the
   // DOM never drops the drag.
   const onPointerDown = (from: number) => (e: PointerEvent<HTMLButtonElement>) => {
-    if (readOnly || e.button !== 0) return
+    if (readOnly || !parts.handle || e.button !== 0) return
     e.preventDefault()
     let to = from
     setMoving({from, to})
@@ -139,28 +180,35 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
 
   // What a row does, read at the moment it does it: rows are memoized (J44: editing
   // one row of 300 re-renders that row), so they never hold a stale `items`.
-  const latest = useRef({items, onChange, insert, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types})
-  latest.current = {items, onChange, insert, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types}
+  const latest = useRef({items, onChange, insert, paste, pasteable, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types, menu, limit, parts, full})
+  latest.current = {items, onChange, insert, paste, pasteable, onHandleKey, onPointerDown, onCopy, duplicate, onDuplicated, extraActions, types, menu, limit, parts, full}
+  // An action the options took away does nothing, whatever reaches it.
+  const may = (entry: ItemEntry) => latest.current.parts.menu.includes(entry)
   const [act] = useState<RowActions<T>>(() => ({
     key: (i) => (e) => latest.current.onHandleKey(i)(e),
     pointer: (i) => (e) => latest.current.onPointerDown(i)(e),
-    remove: (orig) => latest.current.onChange(latest.current.items.filter((_, j) => j !== orig)),
-    copy: (orig) => latest.current.onCopy?.(latest.current.items[orig]!, orig),
-    hasCopy: () => !!latest.current.onCopy,
+    remove: (orig) => may('remove') && latest.current.onChange(latest.current.items.filter((_, j) => j !== orig)),
+    copy: (orig) => latest.current.parts.copy && latest.current.onCopy?.(latest.current.items[orig]!, orig),
+    hasCopy: () => latest.current.parts.copy,
     duplicate: (orig) => {
+      if (!may('duplicate') || latest.current.full) return
       const xs = latest.current.items
       const next = [...xs.slice(0, orig + 1), latest.current.duplicate(xs[orig]!), ...xs.slice(orig + 1)]
+      if (orig + 1 >= latest.current.limit) setExpanded(true)
       latest.current.onChange(next)
       latest.current.onDuplicated?.(orig + 1, next)
     },
     insert: (at, type) => latest.current.insert(at, type),
+    paste: (at) => latest.current.pasteable && latest.current.paste(at),
+    hasPaste: () => latest.current.pasteable,
     types: () => latest.current.types,
+    menu: () => latest.current.menu,
     extra: (item, orig) => latest.current.extraActions?.(item, orig) ?? [],
   }))
 
   return (
     <div className="array-field" id={id}>
-      <div ref={rows} className="array-box" data-layout={grid ? 'grid' : undefined} data-windowed={windowed || undefined} role={items.length ? 'list' : undefined} aria-describedby={`${id}-dnd-help`} onFocus={windowed ? onFocus : undefined} onBlur={windowed ? onBlur : undefined}>
+      <div ref={rows} className="array-box" data-layout={grid ? 'grid' : undefined} data-windowed={windowed || undefined} role={items.length ? 'list' : undefined} aria-describedby={parts.handle ? `${id}-dnd-help` : undefined} onFocus={windowed ? onFocus : undefined} onBlur={windowed ? onBlur : undefined}>
         {items.length === 0 && <div className="array-empty">{t('No items')}</div>}
         {shown.flatMap((i, k) => {
           const orig = order[i]!
@@ -177,25 +225,42 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
               path={pathOf(orig, i)}
               renderItem={renderItem}
               act={act}
+              parts={parts}
+              full={full}
+              pasteable={pasteable}
             />
           )
           return gap > 0 ? [<div key={`gap-${i}`} className="array-gap" aria-hidden="true" style={{height: gap * win.rowH}} />, row] : [row]
         })}
         {windowed && shown.length > 0 && shown.at(-1)! < order.length - 1 && <div key="gap-end" className="array-gap" aria-hidden="true" style={{height: (order.length - 1 - shown.at(-1)!) * win.rowH}} />}
       </div>
-      <p id={`${id}-dnd-help`} hidden>
-        {t('To pick up an item, press Space or Enter on its handle. Use the arrow keys to move it, Space or Enter to drop, Escape to cancel.')}
-      </p>
+      {collapsible && (
+        <div className="array-items-toggle">
+          {/* Not a <button>: a read-only form (Published, a revision) is a disabled fieldset, and looking at every item must still work there. */}
+          <span role="button" tabIndex={0} className="btn" aria-expanded={!folded} aria-controls={id} onClick={() => setExpanded(folded)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setExpanded(folded))}>
+            {folded ? t('Show all {count} items', {count: items.length}) : t('Show fewer items')}
+            {folded ? <ChevronDown /> : <ChevronUp />}
+          </span>
+        </div>
+      )}
+      {parts.handle && (
+        <p id={`${id}-dnd-help`} hidden>
+          {t('To pick up an item, press Space or Enter on its handle. Use the arrow keys to move it, Space or Enter to drop, Escape to cancel.')}
+        </p>
+      )}
+      {parts.add && (
       <div className="menu-wrap add-item-wrap">
-        <button type="button" className="add-item" disabled={readOnly} aria-haspopup={types ? 'menu' : undefined} aria-expanded={types ? adding : undefined} onClick={() => (types ? setAdding((a) => !a) : insert(items.length))}>
+        {/* At the max it stays hoverable (aria-disabled), so its tip says why (Sanity's Tooltip on the disabled button). */}
+        <button type="button" className="add-item" disabled={readOnly} aria-disabled={full ? true : undefined} data-tip={full} aria-haspopup={types && !full ? 'menu' : undefined} aria-expanded={types && !full ? adding : undefined} onClick={() => full || (types ? setAdding((a) => !a) : insert(items.length))}>
           <Add /> {t(addLabel)}
         </button>
-        {adding && types && (
+        {adding && types && !full && (
           <MenuPopover className="popover menu" onClose={() => setAdding(false)} aria-label={t(addLabel)}>
-            <TypeItems types={types} pick={(type) => (setAdding(false), insert(items.length, type))} />
+            <InsertMenu choices={types} setup={menu!} pick={(type) => (setAdding(false), insert(items.length, type))} />
           </MenuPopover>
         )}
       </div>
+      )}
     </div>
   )
 }
@@ -231,15 +296,19 @@ type RowActions<T> = {
   hasCopy: () => boolean
   duplicate: (orig: number) => void
   insert: (at: number, type?: string) => void
-  types: () => {value: string; title: string}[] | undefined
+  /** Paste the copied items in at this index (lib/array-paste.ts). */
+  paste: (at: number) => void
+  hasPaste: () => boolean
+  types: () => Choice[] | undefined
+  menu: () => MenuSetup | undefined
   extra: (item: T, orig: number) => {label: string; run: () => void; last?: boolean; icon?: ReactNode}[]
 }
 
-type RowProps<T> = {rowKey: string | number; item: T; orig: number; at: number; moving: boolean; readOnly?: boolean; path: string; renderItem: (item: T, index: number) => ReactNode; act: RowActions<T>}
+type RowProps<T> = {rowKey: string | number; item: T; orig: number; at: number; moving: boolean; readOnly?: boolean; path: string; renderItem: (item: T, index: number) => ReactNode; act: RowActions<T>; parts: ReturnType<typeof rowParts>; /** Why nothing may be added (the max), else undefined: a prop, so the memoized row redraws when it flips. */ full?: string; pasteable?: boolean}
 
 // One row. Re-renders when its item, place or state changes, or when the caller's
 // renderItem does (callers keep it steady with useCallback where it matters).
-const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path, renderItem, act}: RowProps<T>) {
+const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path, renderItem, act, parts, full, pasteable}: RowProps<T>) {
   const t = useT()
   return (
     // J07: the item's own path, so focus in it shows as presence on this row (Sanity's).
@@ -250,33 +319,40 @@ const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path
       data-at={at}
       data-moving={moving || undefined}
       data-presence-path={path}
-      // J29: Cmd/Ctrl+C on a focused row copies that item.
-      ref={(el) => void (el && act.hasCopy() && fieldClipboard.set(el, {copy: () => act.copy(orig)}))}
+      // J29: Cmd/Ctrl+C on a focused row copies that item; Cmd/Ctrl+V pastes the copy after it.
+      ref={(el) => void (el && (act.hasCopy() || act.hasPaste()) && fieldClipboard.set(el, {copy: () => act.copy(orig), paste: act.hasPaste() ? () => act.paste(pasteAt(orig, true)) : undefined}))}
     >
-      <button
-        type="button"
-        className="icon-btn drag-handle"
-        aria-roledescription={t('sortable')}
-        aria-label={t('Move item {n}', {n: at + 1})}
-        data-tip={t('Drag to re-order')}
-        aria-pressed={moving}
-        disabled={readOnly}
-        onKeyDown={act.key(at)}
-        onPointerDown={act.pointer(at)}
-      >
-        <DragHandle />
-      </button>
+      {parts.handle && (
+        <button
+          type="button"
+          className="icon-btn drag-handle"
+          aria-roledescription={t('sortable')}
+          aria-label={t('Move item {n}', {n: at + 1})}
+          data-tip={t('Drag to re-order')}
+          aria-pressed={moving}
+          disabled={readOnly}
+          onKeyDown={act.key(at)}
+          onPointerDown={act.pointer(at)}
+        >
+          <DragHandle />
+        </button>
+      )}
       {renderItem(item, orig)}
       <ItemPresence path={path} />
       <ItemMenu
         id={`${path}-menuButton`}
         disabled={readOnly}
+        entries={parts.menu}
         onRemove={() => act.remove(orig)}
         extra={act.extra(item, orig)}
-        onCopy={act.hasCopy() ? () => act.copy(orig) : undefined}
+        onCopy={() => act.copy(orig)}
         onDuplicate={() => act.duplicate(orig)}
         types={act.types()}
+        menu={act.menu()}
         onAdd={(after, type) => act.insert(orig + (after ? 1 : 0), type)}
+        paste={pasteable}
+        onPaste={(after) => act.paste(pasteAt(orig, after))}
+        full={full}
       />
     </div>
   )
@@ -348,15 +424,20 @@ export const reorder = <T,>(xs: T[], from: number, to: number) => {
   return out
 }
 
-function ItemMenu(props: {id: string; disabled?: boolean; extra: {label: string; run: () => void; last?: boolean; icon?: ReactNode}[]; onRemove: () => void; onCopy?: () => void; onDuplicate: () => void; types?: {value: string; title: string}[]; onAdd: (after: boolean, type?: string) => void}) {
+function ItemMenu(props: {id: string; disabled?: boolean; full?: string; entries: ItemEntry[]; extra: {label: string; run: () => void; last?: boolean; icon?: ReactNode}[]; onRemove: () => void; onCopy: () => void; onDuplicate: () => void; types?: Choice[]; menu?: MenuSetup; onAdd: (after: boolean, type?: string) => void; paste?: boolean; onPaste: (after: boolean) => void}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   // With several item types, "Add item before…" turns the menu into the type list (Sanity's).
   const [choosing, setChoosing] = useState<'before' | 'after' | null>(null)
   const close = () => (setOpen(false), setChoosing(null))
   const pick = (f: () => void) => () => (close(), f())
-  const add = (after: boolean) => () => (props.types ? setChoosing(after ? 'after' : 'before') : (close(), props.onAdd(after)))
+  const add = (after: boolean) => () => props.full || (props.types ? setChoosing(after ? 'after' : 'before') : (close(), props.onAdd(after)))
+  // At the max: shown, not hoverable-dead: aria-disabled with the reason as its tip (Sanity's disabledReason).
+  const off = props.full ? {'aria-disabled': true as const, 'data-tip': props.full} : {}
   const dots = props.types ? '...' : ''
+  const has = (entry: ItemEntry) => props.entries.includes(entry)
+  // Every action taken away (disableActions) and nothing else to offer: no "…", as Sanity's.
+  if (!props.entries.length && !props.extra.length && !props.paste) return null
   return (
     <div className="menu-wrap item-actions" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && close()}>
       <button id={props.id} type="button" className="icon-btn" aria-label={t('Item actions')} data-tip={t('Show more')} data-tip-side="right" aria-haspopup="menu" aria-expanded={open} disabled={props.disabled} onClick={() => (open ? close() : setOpen(true))}>
@@ -364,17 +445,19 @@ function ItemMenu(props: {id: string; disabled?: boolean; extra: {label: string;
       </button>
       {open && choosing && props.types && (
         <MenuPopover onClose={close} aria-labelledby={props.id}>
-          <TypeItems types={props.types} pick={(type) => (close(), props.onAdd(choosing === 'after', type))} />
+          <InsertMenu choices={props.types} setup={props.menu ?? menuSetup(undefined, props.types.length)} pick={(type) => (close(), props.onAdd(choosing === 'after', type))} />
         </MenuPopover>
       )}
       {/* Sanity's: centred on the ⋯ (to its left where that won't fit), every item with its icon, a rule before the last group (Open in new tab). */}
       {open && !choosing && (
         <MenuPopover centered sideways className="popover menu item-menu" onClose={close} aria-labelledby={props.id}>
-          <button type="button" role="menuitem" className="menu-item danger" autoFocus onClick={pick(props.onRemove)}>
-            <span className="menu-icon-text">
-              <Trash /> {t('Remove')}
-            </span>
-          </button>
+          {has('remove') && (
+            <button type="button" role="menuitem" className="menu-item danger" onClick={pick(props.onRemove)}>
+              <span className="menu-icon-text">
+                <Trash /> {t('Remove')}
+              </span>
+            </button>
+          )}
           {props.extra.filter((a) => !a.last).map((a) => (
             <button key={a.label} type="button" role="menuitem" className="menu-item" onClick={pick(a.run)}>
               <span className="menu-icon-text">
@@ -382,30 +465,44 @@ function ItemMenu(props: {id: string; disabled?: boolean; extra: {label: string;
               </span>
             </button>
           ))}
-          {props.onCopy && (
+          {has('copy') && (
             <button type="button" role="menuitem" className="menu-item" onClick={pick(props.onCopy)}>
               <span className="menu-icon-text">
                 <Copy /> {t('Copy')}
               </span>
             </button>
           )}
-          <button type="button" role="menuitem" className="menu-item" onClick={pick(props.onDuplicate)}>
-            <span className="menu-icon-text">
-              <AddDocument /> {t('Duplicate')}
-            </span>
-          </button>
-          <button type="button" role="menuitem" className="menu-item" onClick={add(false)}>
-            <span className="menu-icon-text">
-              <InsertAbove /> {t('Add item before')}
-              {dots}
-            </span>
-          </button>
-          <button type="button" role="menuitem" className="menu-item" onClick={add(true)}>
-            <span className="menu-icon-text">
-              <InsertBelow /> {t('Add item after')}
-              {dots}
-            </span>
-          </button>
+          {has('duplicate') && (
+            <button type="button" role="menuitem" className="menu-item" {...off} onClick={props.full ? undefined : pick(props.onDuplicate)}>
+              <span className="menu-icon-text">
+                <AddDocument /> {t('Duplicate')}
+              </span>
+            </button>
+          )}
+          {has('addBefore') && (
+            <button type="button" role="menuitem" className="menu-item" {...off} onClick={add(false)}>
+              <span className="menu-icon-text">
+                <InsertAbove /> {t('Add item before')}
+                {dots}
+              </span>
+            </button>
+          )}
+          {has('addAfter') && (
+            <button type="button" role="menuitem" className="menu-item" {...off} onClick={add(true)}>
+              <span className="menu-icon-text">
+                <InsertBelow /> {t('Add item after')}
+                {dots}
+              </span>
+            </button>
+          )}
+          {props.paste &&
+            ([false, true] as const).map((after) => (
+              <button key={String(after)} type="button" role="menuitem" className="menu-item" {...off} onClick={props.full ? undefined : pick(() => props.onPaste(after))}>
+                <span className="menu-icon-text">
+                  <ClipboardIcon /> {after ? t('Paste item after') : t('Paste item before')}
+                </span>
+              </button>
+            ))}
           {props.extra.some((a) => a.last) && <hr />}
           {props.extra.filter((a) => a.last).map((a) => (
             <button key={a.label} type="button" role="menuitem" className="menu-item" onClick={pick(a.run)}>
@@ -417,38 +514,6 @@ function ItemMenu(props: {id: string; disabled?: boolean; extra: {label: string;
         </MenuPopover>
       )}
     </div>
-  )
-}
-
-/** The item types to add, one menu item each (the first takes focus). */
-/** Sanity's insert menu: past five types it gets a search box that narrows them as you type. */
-function TypeItems({types, pick}: {types: {value: string; title: string}[]; pick: (type: string) => void}) {
-  const t = useT()
-  const [q, setQ] = useState('')
-  const searchable = types.length > 5
-  // The menu puts focus on its first item when it opens; the search box takes it after.
-  const box = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!searchable) return
-    const frame = requestAnimationFrame(() => box.current?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [searchable])
-  const shown = q.trim() ? types.filter((x) => x.title.toLowerCase().includes(q.trim().toLowerCase())) : types
-  return (
-    <>
-      {searchable && (
-        <div className="menu-search">
-          <SearchIcon />
-          <input ref={box} type="search" className="input" aria-label={t('Search')} placeholder={t('Search')} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && shown[0] && (e.preventDefault(), pick(shown[0].value))} />
-        </div>
-      )}
-      {shown.map((x, i) => (
-        <button key={x.value} type="button" role="menuitem" className="menu-item" autoFocus={!searchable && i === 0} onClick={() => pick(x.value)}>
-          {x.title}
-        </button>
-      ))}
-      {searchable && !shown.length && <p className="menu-empty muted">{t('No results')}</p>}
-    </>
   )
 }
 

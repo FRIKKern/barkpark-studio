@@ -2,11 +2,15 @@ import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, 
 import {MenuPopover} from './FocusScopes'
 import {BlockIcon, BoldIcon, ChevronDown, CodeIcon, DocLinkIcon, Ellipsis, InlineIcon, ItalicIcon, LinkIcon, OlistIcon, StrikeIcon, UlistIcon, UnderlineIcon} from './icons'
 import {useT} from '../lib/i18n'
+import {insertItemProps, ptDeprecated} from '../lib/deprecated'
+import '../deprecated.css'
 import {loadCanvas} from '../lib/canvas-bundle'
 import {linkHref} from '../lib/link-href'
+import {tipKeys} from '../lib/hotkeys'
 import {useQuery} from '@tanstack/react-query'
 import {DocPreview} from './Preview'
 import {schemaOf, schemasQuery, type Doc} from '../lib/data'
+import {titleOf, toolbarVocabulary} from '../lib/body-vocab'
 
 // J10, Sanity's Portable Text toolbar over the rich text field: block style, marks,
 // link, lists and the field's insertable blocks, from the field's vocabulary (its
@@ -26,17 +30,17 @@ type Canvas = HTMLElement & {
   can?: (command: Command, args?: object) => boolean
   state?: () => ToolbarState
 }
-type Vocabulary = {styles?: string[]; lists?: string[]; marks?: string[]; annotations?: {name: string; fields?: {name: string; to?: {type: string}[]}[]}[]; of?: (string | {name: string; title?: string})[]; inline?: (string | {name: string; title?: string})[]}
+type Vocabulary = {annotations?: {name: string; fields?: {name: string; to?: {type: string}[]}[]}[]; of?: (string | {name: string; title?: string})[]; inline?: (string | {name: string; title?: string})[]}
 
-const STYLES = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote']
 const STYLE_LABEL: Record<string, string> = {normal: 'Normal', h1: 'Heading 1', h2: 'Heading 2', h3: 'Heading 3', h4: 'Heading 4', h5: 'Heading 5', h6: 'Heading 6', blockquote: 'Quote'}
 // The canvas's mark names; the schema says strikethrough where the canvas says strike.
-const MARKS: [mark: string, schema: string, label: string, icon: () => ReactNode][] = [
-  ['strong', 'strong', 'Strong', BoldIcon],
-  ['em', 'em', 'Italic', ItalicIcon],
-  ['code', 'code', 'Code', CodeIcon],
-  ['underline', 'underline', 'Underline', UnderlineIcon],
-  ['strike', 'strikethrough', 'Strike', StrikeIcon],
+// Each hotkey is the one the canvas binds for that mark (its tooltip names it, J57).
+const MARKS: [mark: string, schema: string, label: string, icon: () => ReactNode, hotkey: string][] = [
+  ['strong', 'strong', 'Strong', BoldIcon, 'Mod+B'],
+  ['em', 'em', 'Italic', ItalicIcon, 'Mod+I'],
+  ['code', 'code', 'Code', CodeIcon, 'Mod+E'],
+  ['underline', 'underline', 'Underline', UnderlineIcon, 'Mod+U'],
+  ['strike', 'strikethrough', 'Strike', StrikeIcon, 'Mod+Shift+S'],
 ]
 const LISTS: [kind: string, label: string, icon: () => ReactNode][] = [
   ['bullet', 'Bulleted list', UlistIcon],
@@ -99,10 +103,13 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
     if (canvas?.run?.(command, args)) setState({...EMPTY, ...canvas.state?.()})
   }
   const keepSelection = (e: React.MouseEvent) => e.preventDefault()
-  const styles = (vocab.styles ?? STYLES).filter((s) => STYLES.includes(s))
-  const marks = MARKS.filter(([, schema]) => !vocab.marks || vocab.marks.includes(schema))
-  const lists = LISTS.filter(([kind]) => !vocab.lists || vocab.lists.includes(kind))
-  const link = !vocab.annotations || vocab.annotations.some((a) => a.name === 'link')
+  // Each entry a bare name or Sanity's {title, value}; a declared title is the tool's label.
+  const declared = toolbarVocabulary(vocabulary)
+  const styles = declared.styles.map((s) => s.name)
+  const styleTitle = (style: string) => titleOf(declared.styles, style) ?? t(STYLE_LABEL[style] ?? 'Normal')
+  const marks = MARKS.filter(([, schema]) => declared.marks.some((m) => m.name === schema))
+  const lists = LISTS.filter(([kind]) => declared.lists.some((l) => l.name === kind))
+  const link = declared.link
   // Sanity's internalLink (a link to a document) is the canvas's document link, wikilink
   // (Barkpark 1.7+), declared under either name. A reference's `to` narrows the search.
   const internal = vocab.annotations?.find((a) => a.name === 'internalLink' || a.name === 'wikilink')
@@ -110,7 +117,7 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
   const inserts = (vocab.of ?? ['image', 'callout']).map((o) => (typeof o === 'string' ? {name: o, title: o === 'image' ? 'Image' : o === 'callout' ? 'Callout' : o} : {name: o.name, title: o.title ?? o.name}))
   // Sanity's inline objects (a chip) after the blocks: "Insert Chip (inline)" (Barkpark 1.6+).
   const inlines = (vocab.inline ?? []).map((o) => (typeof o === 'string' ? {name: o, title: o} : {name: o.name, title: o.title ?? o.name})).map((o) => ({...o, title: o.title.charAt(0).toUpperCase() + o.title.slice(1)}))
-  const styleLabel = state.blockStyle ? t(STYLE_LABEL[state.blockStyle] ?? 'Normal') : t('No style')
+  const styleLabel = state.blockStyle ? styleTitle(state.blockStyle) : t('No style')
 
   // J47: one Tab stop, as a WAI-ARIA toolbar: arrow keys, Home and End move along its
   // buttons (a screen reader announces it as a toolbar, so its users press those).
@@ -159,16 +166,16 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
   // Sanity's fold: a narrow field puts the tail of each group (the marks, lists and links;
   // the inserts) behind a "Show more" menu at that group's end, so nothing spills past the
   // field. Widths are read with everything shown and kept per tool.
-  type Tool = {key: string; label: string; icon: ReactNode; pressed?: boolean; disabled: boolean; run: () => void; node: ReactNode; sep?: boolean}
+  type Tool = {key: string; label: string; keys?: string; icon: ReactNode; pressed?: boolean; disabled: boolean; run: () => void; node: ReactNode; sep?: boolean; extra?: ReturnType<typeof insertItemProps>}
   const linkPopover = linking !== null && <LinkInput initial={linking} onDone={(href) => (setLinking(null), href && act('toggleMark', {mark: 'link', href}))} />
   const docPopover = docLinking && canvas?.wikilinkSource && (
     <DocLinkInput search={canvas.wikilinkSource} types={internalTypes} onDone={(hit) => (setDocLinking(false), hit && act('toggleMark', {mark: 'wikilink', docId: hit.id, target: hit.title}))} />
   )
   const actions: Tool[] = [
-    ...marks.map(([mark, , label, Icon]): Tool => ({key: mark, label: t(label), icon: <Icon />, pressed: state.marks.includes(mark), disabled: !can('toggleMark', {mark}), run: () => act('toggleMark', {mark}), node: null})),
-    ...lists.map(([kind, label, Icon], i): Tool => ({key: kind, label: t(label), icon: <Icon />, pressed: state.list === kind, disabled: !can('toggleList', {kind}), run: () => act('toggleList', {kind}), node: null, sep: i === 0 && marks.length > 0})),
+    ...marks.map(([mark, schema, label, Icon, hotkey]): Tool => ({key: mark, label: titleOf(declared.marks, schema) ?? t(label), keys: tipKeys(hotkey), icon: <Icon />, pressed: state.marks.includes(mark), disabled: !can('toggleMark', {mark}), run: () => act('toggleMark', {mark}), node: null})),
+    ...lists.map(([kind, label, Icon], i): Tool => ({key: kind, label: titleOf(declared.lists, kind) ?? t(label), icon: <Icon />, pressed: state.list === kind, disabled: !can('toggleList', {kind}), run: () => act('toggleList', {kind}), node: null, sep: i === 0 && marks.length > 0})),
   ]
-  for (const tool of actions) tool.node = <ToolButton label={tool.label} pressed={!!tool.pressed} disabled={tool.disabled} onClick={tool.run}>{tool.icon}</ToolButton>
+  for (const tool of actions) tool.node = <ToolButton label={tool.label} keys={tool.keys} pressed={!!tool.pressed} disabled={tool.disabled} onClick={tool.run}>{tool.icon}</ToolButton>
   if (link) {
     // A link in place is removed; otherwise the address is asked for (it needs a selection).
     const run = () => (onWake ? onWake() : state.link ? act('toggleMark', {mark: 'link'}) : setLinking(''))
@@ -195,9 +202,12 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
     const label = kind === 'block' ? t('Insert {typeName} (block)', {typeName: t(title)}) : t('Insert {typeName} (inline)', {typeName: t(title)})
     const command = kind === 'block' ? 'insertBlock' : 'insertInline'
     const disabled = !can(command, {type: name})
-    const run = () => act(command, {type: name})
-    return {key: `${kind}:${name}`, label: t(title), icon, disabled, run, node: (
-      <button type="button" className="body-insert" aria-label={label} disabled={disabled} onClick={run}>
+    // Sanity's: a deprecated type stays, disabled, its reason the tooltip (lib/deprecated.ts).
+    const reason = ptDeprecated({blocks: vocab}, kind, name)
+    const extra = insertItemProps(reason)
+    const run = () => void (reason === undefined && act(command, {type: name}))
+    return {key: `${kind}:${name}`, label: t(title), icon, disabled, run, extra, node: (
+      <button type="button" className="body-insert" aria-label={label} disabled={disabled} {...extra} onClick={run}>
         {icon}
         <span>{t(title)}</span>
       </button>
@@ -269,7 +279,7 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
                   <Fragment key={tool.key}>
                     {/* Sanity's: a rule between the groups (lists | links) */}
                     {tool.sep && i > 0 && <hr />}
-                    <button type="button" role={tool.pressed === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={tool.pressed} className="menu-item body-more-item" disabled={tool.disabled} onClick={() => (setMoreMenu(null), tool.run())}>
+                    <button type="button" role={tool.pressed === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={tool.pressed} className="menu-item body-more-item" disabled={tool.disabled} {...tool.extra} onClick={() => (tool.extra?.['aria-disabled'] || setMoreMenu(null), tool.run())}>
                       {tool.icon}
                       <span>{tool.label}</span>
                     </button>
@@ -301,7 +311,7 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
             <MenuPopover onClose={() => setStyleMenu(false)}>
               {styles.map((style) => (
                 <button key={style} type="button" role="menuitemradio" aria-checked={state.blockStyle === style} className={`menu-item body-style-${style}`} disabled={state.blockStyle !== style && !can('setBlockStyle', {style})} onClick={() => (setStyleMenu(false), act('setBlockStyle', {style}))}>
-                  {t(STYLE_LABEL[style]!)}
+                  {styleTitle(style)}
                 </button>
               ))}
             </MenuPopover>
@@ -317,9 +327,9 @@ export function BodyToolbar({host, vocabulary, onWake}: {host: RefObject<HTMLEle
   )
 }
 
-function ToolButton({label, pressed, disabled, onClick, children}: {label: string; pressed: boolean; disabled: boolean; onClick: () => void; children: ReactNode}) {
+function ToolButton({label, keys, pressed, disabled, onClick, children}: {label: string; keys?: string; pressed: boolean; disabled: boolean; onClick: () => void; children: ReactNode}) {
   return (
-    <button type="button" className="icon-btn body-tool" aria-label={label} data-tip={label} data-tip-side="top" aria-pressed={pressed} disabled={disabled} onClick={onClick}>
+    <button type="button" className="icon-btn body-tool" aria-label={label} data-tip={label} data-tip-keys={keys} data-tip-side="top" aria-pressed={pressed} disabled={disabled} onClick={onClick}>
       {children}
     </button>
   )
@@ -334,13 +344,15 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<DocHit[]>([])
   const [active, setActive] = useState(0)
+  // The query the shown hits answer and whether its search failed, so an empty list says why.
+  const [answered, setAnswered] = useState<{query: string; failed: boolean} | null>(null)
   useEffect(() => input.current?.focus(), [])
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
       void search(query)
-        .then((all) => live && (setHits(all.filter((h) => !types.length || types.includes(h.type)).slice(0, 8)), setActive(0)))
-        .catch(() => live && setHits([]))
+        .then((all) => live && (setHits(all.filter((h) => !types.length || types.includes(h.type)).slice(0, 8)), setActive(0), setAnswered({query, failed: false})))
+        .catch(() => live && (setHits([]), setAnswered({query, failed: true})))
     }, 150)
     return () => ((live = false), clearTimeout(timer))
   }, [query])
@@ -374,6 +386,12 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
           </li>
         ))}
       </ul>
+      {answered?.query === query &&
+        (answered.failed ? (
+          <p className="body-link-refused" role="alert">{t('Could not search documents.')}</p>
+        ) : query.trim() && hits.length === 0 ? (
+          <p className="body-doclink-empty" role="status">{t('No results')}</p>
+        ) : null)}
     </div>
   )
 }

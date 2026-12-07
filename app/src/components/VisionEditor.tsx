@@ -30,7 +30,7 @@ const barkparkQuery = StreamLanguage.define<{part: 'type' | 'key' | 'value'}>({
 
 /** GROQ, coloured as Sanity's Vision colours it (measured at 1440, light and dark): fields, strings,
  * constants (`*`, numbers, true, `,` and `:`), operators and `asc`/`desc`, functions, brackets, comments. */
-const groq = StreamLanguage.define<null>({
+export const groq = StreamLanguage.define<null>({
   startState: () => null,
   token(stream) {
     if (stream.eatSpace()) return null
@@ -113,12 +113,13 @@ export const autoClose = [
   ]),
 ]
 
-export default function VisionEditor({id, label, value, language, placeholder, onChange, onRun}: {id: string; label: string; value: string; language: 'query' | 'json'; placeholder?: string; onChange: (v: string) => void; onRun: (text: string) => void}) {
+/** `onPaste`: true when it took the pasted text (Vision reads a pasted Query URL), so it is not inserted. */
+export default function VisionEditor({id, label, value, language, placeholder, onChange, onRun, onPaste}: {id: string; label: string; value: string; language: 'query' | 'json'; placeholder?: string; onChange: (v: string) => void; onRun: (text: string) => void; onPaste?: (text: string) => boolean}) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   // The latest callbacks, read by the editor's handlers (made once).
-  const calls = useRef({onChange, onRun})
-  calls.current = {onChange, onRun}
+  const calls = useRef({onChange, onRun, onPaste})
+  calls.current = {onChange, onRun, onPaste}
   const mode = useRef(new Compartment())
   useEffect(() => {
     view.current = new EditorView({
@@ -137,6 +138,7 @@ export default function VisionEditor({id, label, value, language, placeholder, o
           syntaxHighlighting(colours),
           theme,
           EditorView.contentAttributes.of({id, 'aria-label': label}),
+          EditorView.domEventHandlers({paste: (e) => !!calls.current.onPaste?.(e.clipboardData?.getData('text/plain') ?? '') && (e.preventDefault(), true)}),
           ...(placeholder ? [placeholderText(placeholder)] : []),
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return

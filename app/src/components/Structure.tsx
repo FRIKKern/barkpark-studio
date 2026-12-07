@@ -1,15 +1,15 @@
 import {tabTitle} from '../lib/tab-title'
 import {studioName} from '../lib/studio-name'
-import {Fragment, useCallback, useContext, useDeferredValue, useId, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {createContext, Fragment, useCallback, useContext, useDeferredValue, useId, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {usePrefetchDocEditors} from './DocEditors'
 import {MenuPopover} from './FocusScopes'
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query'
-import {cachedDoc, deskQuery, restQuery, docQuery, docTitle, isSingleton, LIST_MAX, LIST_PAGE, listQuery, listSearchQuery, orderingSort, previewTitle, publishedListQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
+import {cachedDoc, deskQuery, restQuery, docQuery, docTitle, isFixed, isSingleton, LIST_MAX, LIST_PAGE, listQuery, listSearchQuery, orderingSort, previewTitle, publishedListQuery, publishedQuery, refTypesOf, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
 import {historyQuery} from '../lib/history'
-import {deskIndex, deskSort, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
-import {usePublishedPerspective} from '../lib/perspective'
+import {defaultSortOf, defaultViewOf, deskIndex, emptyListText, listChoices, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
+import {newDocHref, usePublishedPerspective} from '../lib/perspective'
 import {announce} from '../lib/announce'
-import {DEFAULT_SORT, DEFAULT_VIEW, ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
+import {ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
 import {collapsed, NARROW, NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {useLive} from '../lib/live'
 import {flushOnUnload} from '../lib/edits'
@@ -23,10 +23,14 @@ import {DocumentPane, usePrefetchDocPane} from './DocPane'
 import {FocusModeContext, useFocusMode} from './FocusMode'
 import {DeskIcon} from './DeskIcon'
 import {Add, ArrowLeft, ChevronRight, Close, Ellipsis, Search, Sort as SortIcon, Stack, StackCompact, WarningOutline} from './icons'
-import {DocPreview, RefsPrimed} from './Preview'
+import {DocPreview, RefsPrimed, useTitleRefs} from './Preview'
 import {usePrimed} from '../lib/prime'
 import {mediaRefs, textRefs} from '../lib/preview'
 import {BulkBar} from './BulkBar'
+import {MissingFixedRows} from './MissingFixedRows'
+import {missingFixed, showsMissing} from '../lib/fixed-documents'
+import {useOrderableRows} from './OrderableRows'
+import {RANK_SORT} from '../lib/order-rank'
 import {MAX_SELECTED} from '../lib/bulk'
 import {AvatarStack} from './Presence'
 import {usePresences, type Presence} from '../lib/presence'
@@ -210,15 +214,35 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
   )
   // Remembering a field in the URL is not pane navigation. Keep an expanded
   // earlier split open while its field path updates, or typing loses its input.
-  const path = panesPath(panes.map((p) => p.kind === 'doc' ? {...p, path: undefined} : p))
+  const flat = panes.map((p) => p.kind === 'doc' ? {...p, path: undefined} : p)
+  const path = panesPath(flat)
   // A clicked strip takes focus until the path changes.
   const [focus, setFocus] = useState<{path: string; index: number} | null>(null)
   const focusIndex = focus?.path === path ? focus.index : panes.length - 1
+  // The panes the editor folded by their title (Sanity's PaneHeader), each by its own path,
+  // so a fold stays while panes open or close after it.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
+  const paneIds = flat.map((_, i) => panesPath(flat.slice(0, i + 1)))
+  const foldedAt = useRef<number | null>(null)
   const isCollapsed = collapsed(
     panes.map((p) => (p.kind === 'doc' && p.inspect && p.inspect !== 'on' ? 'docInspect' : p.kind)),
     width,
     focusIndex,
+    paneIds.map((id) => folded.has(id)),
   )
+  const fold = (i: number) => {
+    setFolded((s) => new Set(s).add(paneIds[i]!))
+    if (focusIndex === i) setFocus(null)
+    foldedAt.current = i
+  }
+  const unfold = (i: number) => {
+    setFolded((s) => {
+      const next = new Set(s)
+      next.delete(paneIds[i]!)
+      return next
+    })
+    setFocus({path, index: i})
+  }
   const chain = useRef({path: '', keys: [] as string[]})
   const opened = useRef(new Set<string>())
   if (chain.current.path !== path) {
@@ -232,6 +256,10 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
     const moved = previousPath.current !== path
     previousPath.current = path
     const area = ref.current
+    // A folded pane's title button is gone: keyboard focus moves to its strip.
+    const strip = foldedAt.current === null ? null : area?.querySelector<HTMLElement>(`[data-pane-collapsed][data-pane-index="${foldedAt.current}"]`)
+    foldedAt.current = null
+    if (strip && document.activeElement === document.body) strip.focus({preventScroll: true})
     const pane = area?.querySelector<HTMLElement>(`[data-pane-index="${focusIndex}"]`)
     if (!area || !pane) return
     // Expanding replaces the strip; following/closing a pane can remove the
@@ -246,7 +274,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
     const target = pane.getBoundingClientRect()
     if (target.right > bounds.right) area.scrollLeft += target.right - bounds.right
     else if (target.left < bounds.left) area.scrollLeft += target.left - bounds.left
-  }, [path, focusIndex, focus, width, ref])
+  }, [path, focusIndex, focus, folded, width, ref])
 
   // J42: a narrow window shows only the last pane; its back link walks the URL back.
   const narrow = width < NARROW
@@ -254,8 +282,11 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
   const [focusMode, setFocusMode] = useState<{path: string; index: number} | null>(null)
   const focused = focusMode?.path === path && panes[focusMode.index]?.kind === 'doc' ? focusMode.index : null
   const focusCtx = useMemo(() => ({focused, toggle: (i: number) => setFocusMode(focused === i ? null : {path, index: i})}), [focused, path])
+  // Every pane but the last folds by its title, where panes sit side by side.
+  const foldCtx = !narrow && focused === null ? {fold, last: panes.length - 1} : null
   return (
     <NarrowContext.Provider value={narrow}>
+      <FoldContext.Provider value={foldCtx}>
       <OpenedPanesContext.Provider value={opened}>
       <FocusModeContext.Provider value={focusCtx}>
       <main className="panes" ref={ref} data-testid="panes" data-narrow={narrow ? '' : undefined} data-focus-mode={focused !== null ? '' : undefined}>
@@ -274,7 +305,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
             <Fragment key={paneKey(pane) + i}>
               {/* Sanity's divider: drag it to widen or narrow the pane on its left. */}
               {open && i > 0 && !isCollapsed[i - 1] && !isCollapsed[i] && <PaneResizer />}
-              {open && isCollapsed[i] ? <Strip pane={pane} index={i} onOpen={() => setFocus({path, index: i})} /> : shown && view}
+              {open && isCollapsed[i] ? <Strip pane={pane} index={i} onOpen={() => unfold(i)} /> : shown && view}
             </Fragment>
           )
         })}
@@ -282,6 +313,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
       </main>
       </FocusModeContext.Provider>
       </OpenedPanesContext.Provider>
+      </FoldContext.Provider>
     </NarrowContext.Provider>
   )
 }
@@ -326,11 +358,13 @@ function usePaneTitle(pane: Pane) {
   const doc = published ? (live === null && draft ? draft : live) : draft
   // J32: a doc someone deleted is "Untitled", as Sanity's (its pane reads this history already).
   const {data: revisions} = useQuery({...historyQuery(type, id), enabled: pane.kind === 'doc' && known && doc === null})
+  // J56: a title path through a reference ("author.name") reads its target.
+  const titleRefs = useTitleRefs(pane.kind === 'doc' ? doc : treeParent)
   if (pane.kind === 'types') return desk?.title ?? t('Content')
-  if (pane.kind === 'menu') return paneTitleOf(node) ?? pane.node
+  if (pane.kind === 'menu' || pane.kind === 'component') return paneTitleOf(node) ?? pane.node
   // J18: a child list is titled by its declaration ("Posts"), its parent list by its own ("Authors").
   if (pane.kind === 'list' && pane.treeParent && node?.child) return node.child.title ?? schemaOf(schemas, pane.type)?.title ?? pane.type
-  if (pane.kind === 'list' && pane.treeParent) return previewTitle(treeParent, schemaOf(schemas, pane.type), t)
+  if (pane.kind === 'list' && pane.treeParent) return previewTitle(treeParent, schemaOf(schemas, pane.type), t, titleRefs)
   if (pane.kind === 'list' && node?.child) return node.listTitle ?? paneTitleOf(node) ?? pane.type
   if (pane.kind === 'list') return paneTitleOf(node) ?? schemaOf(schemas, pane.type)?.title ?? t('Unknown pane type')
   const schema = schemaOf(schemas, pane.type)
@@ -338,7 +372,7 @@ function usePaneTitle(pane: Pane) {
   if (doc === null) return revisions?.[0]?.action === 'delete' && !published ? t('Untitled') : t('The document was not found')
   // A desk singleton is named by its desk row (Sanity's S.document().title()).
   if (pane.node && node?.title) return node.title
-  return doc && schema ? docTitle(doc, schema, t) : previewTitle(doc, schema, t)
+  return doc && schema ? docTitle(doc, schema, t, titleRefs) : previewTitle(doc, schema, t, titleRefs)
 }
 
 /** The last pane owns the tab title, including cached edits and browser history. */
@@ -381,6 +415,7 @@ function PaneView({panes, index}: {panes: Pane[]; index: number}) {
   if ((globalThis as {__crashPane?: string}).__crashPane === paneKey(pane)) throw new Error(`e2e probe: ${paneKey(pane)} crashed`)
   const next = panes[index + 1]
   if (pane.kind === 'types' || pane.kind === 'menu') return <RootPane panes={panes} index={index} />
+  if (pane.kind === 'component') return <ComponentPane panes={panes} index={index} id={pane.node} />
   // J02: Sanity's words. A document of a type the schema lacks, or a list pane of one.
   if (!schemaOf(schemas, pane.type)) return (
     <section className="pane" data-pane-index={index}>
@@ -418,7 +453,7 @@ function PaneView({panes, index}: {panes: Pane[]; index: number}) {
         <span className="title-row">
           {/* Presentation's document pane closes from its header instead, as Sanity's. */}
           {!inPresentation && <BackLink panes={panes} index={index} />}
-          {focused === index ? <FocusCrumbs panes={panes} index={index} /> : <PaneTitle pane={pane} />}
+          {focused === index ? <FocusCrumbs panes={panes} index={index} /> : <PaneTitle pane={pane} index={index} />}
         </span>
       }
       closeIcon={<Close />}
@@ -450,8 +485,34 @@ function FocusCrumbs({panes, index}: {panes: Pane[]; index: number}) {
   )
 }
 
-function PaneTitle({pane}: {pane: Pane}) {
-  return <span className="title">{usePaneTitle(pane)}</span>
+/** Folds a pane into a strip; null where panes don't fold (a narrow window, focus mode). */
+const FoldContext = createContext<{fold: (index: number) => void; last: number} | null>(null)
+
+/** A pane's title; given its index, Sanity's title button that folds the pane into a strip. */
+function PaneTitle({pane, index}: {pane: Pane; index?: number}) {
+  return <FoldTitle index={index}>{usePaneTitle(pane)}</FoldTitle>
+}
+
+/** A title cut short by its pane's width shows in full on hover; one that fits gets no tooltip. */
+const fullTitle = (e: {currentTarget: HTMLElement}, title: string) => {
+  const el = e.currentTarget
+  el.title = el.scrollWidth > el.clientWidth ? title : ''
+}
+
+function FoldTitle({index, children}: {index?: number; children: string}) {
+  const ctx = useContext(FoldContext)
+  const t = useT()
+  if (index === undefined || !ctx || index >= ctx.last)
+    return (
+      <span className="title" onPointerEnter={(e) => fullTitle(e, children)}>
+        {children}
+      </span>
+    )
+  return (
+    <button type="button" className="title pane-fold" aria-label={t('Collapse {title}', {title: children})} onPointerEnter={(e) => fullTitle(e, children)} onClick={() => ctx.fold(index)}>
+      {children}
+    </button>
+  )
 }
 
 /** The first pane, and a nested desk list: the declared desk's items, or the plain type list. */
@@ -474,8 +535,25 @@ function RootPane({panes, index}: {panes: Pane[]; index: number}) {
     )
   // Without a declared desk the first pane is the type list; a nested list of the studio's
   // own structure items (J18, Sanity's S.list() under an S.listItem()) is its own pane.
-  if (!desk && pane.kind !== 'menu') return <TypesPane panes={panes} index={index} selected={next?.kind === 'list' ? next.node ?? next.type : next?.kind === 'menu' ? next.node : next?.kind === 'doc' ? next.id : undefined} />
+  if (!desk && pane.kind !== 'menu') return <TypesPane panes={panes} index={index} selected={next?.kind === 'list' ? next.node ?? next.type : next?.kind === 'menu' || next?.kind === 'component' ? next.node : next?.kind === 'doc' ? next.id : undefined} />
   return <DeskPane panes={panes} index={index} node={pane.kind === 'menu' ? menu : desk ?? undefined} />
+}
+
+/** A studio config item's own pane (Sanity's S.component()): its component, under the item's title. */
+function ComponentPane({panes, index, id}: {panes: Pane[]; index: number; id: string}) {
+  const node = useDeskNode(id)
+  const t = useT()
+  const title = paneTitleOf(node) ?? id
+  const Body = node?.type === 'component' ? node.component : undefined
+  return (
+    <section className="pane component" aria-label={title} data-testid="pane" data-pane={`component:${id}`} data-pane-index={index}>
+      <header className="pane-header">
+        <BackLink panes={panes} index={index} />
+        <FoldTitle index={index}>{title}</FoldTitle>
+      </header>
+      <div className="pane-body">{Body ? <Body /> : <p className="list-empty">{t('Unknown pane type')}</p>}</div>
+    </section>
+  )
 }
 
 /** Barkpark's "…Rest" row for a type with no schema (orphaned): a count, nothing to open. */
@@ -484,6 +562,7 @@ const orphan = (item: DeskNode) => item.type === 'document' && !item.docId && it
 /** The pane a desk node opens: one of its rows. */
 function opens(item: DeskNode): Pane | undefined {
   if (item.type === 'list') return {kind: 'menu', node: item.id}
+  if (item.type === 'component') return {kind: 'component', node: item.id}
   if (orphan(item)) return undefined
   if (item.type === 'document') return {kind: 'doc', id: item.docId ?? item.id, type: item.typeName ?? '', node: item.id}
   if (item.type === 'document_type_list') return {kind: 'list', type: item.typeName ?? '', node: item.id}
@@ -506,14 +585,14 @@ function rowIcon(item: DeskNode, isRoot: boolean, schemas: Schema[]): {name?: st
 function DeskPane({panes, index, node}: {panes: Pane[]; index: number; node: DeskNode | undefined}) {
   const {data: schemas = []} = useQuery(schemasQuery)
   const next = panes[index + 1]
-  const selected = next && (next.kind === 'menu' || next.kind === 'list' || next.kind === 'doc') ? next.node : undefined
+  const selected = next && next.kind !== 'types' ? next.node : undefined
   const isRoot = panes[index].kind === 'types'
   const t = useT()
   return (
     <section className="pane types" aria-label={paneTitleOf(node) ?? (isRoot ? t('Content') : t('List'))} data-testid="pane" data-pane={isRoot ? 'types' : `menu:${node?.id ?? ''}`} data-pane-index={index}>
       <header className="pane-header">
         <BackLink panes={panes} index={index} />
-        <span className="title">{paneTitleOf(node) ?? (isRoot ? t('Content') : '')}</span>
+        <FoldTitle index={index}>{paneTitleOf(node) ?? (isRoot ? t('Content') : '')}</FoldTitle>
       </header>
       <div className="pane-body" onKeyDown={rowKeys}>
         {!node && <p className="list-empty">{t('This list is not in the desk')}</p>}
@@ -591,7 +670,7 @@ function TypesPane({panes, index, selected}: {panes: Pane[]; index: number; sele
   return (
     <section className="pane types" aria-label={t('Content')} data-testid="pane" data-pane="types" data-pane-index={index}>
       <header className="pane-header">
-        <span className="title">{t('Content')}</span>
+        <FoldTitle index={index}>{t('Content')}</FoldTitle>
       </header>
       <div className="pane-body" onKeyDown={rowKeys}>
         {types.map((s) => (
@@ -724,7 +803,7 @@ function leaveList(e: React.KeyboardEvent<HTMLElement>, list: HTMLElement) {
 function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {panes: Pane[]; index: number; type: string; node?: string; treeParent?: string; selected?: string}) {
   const t = useT()
   const locale = useLocale()
-  const {canWrite, createReason} = useCanWrite()
+  const {canWrite, canPublish, createReason} = useCanWrite()
   const {data: schemas = []} = useQuery(schemasQuery)
   const qc = useQueryClient()
   const navigate = usePaneNavigate()
@@ -734,13 +813,19 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   // B12: a desk list reads its own filter (or one tree level) and opens in its own order.
   const filter = listFilter(node, treeParent)
   const missingOps = unsupportedOps(filter)
-  const {sort: prefSort, view, set} = useListPrefs(type)
-  const sort = prefs[type]?.sort ?? deskSort(node) ?? prefSort
+  const {set} = useListPrefs(type)
+  const defaultSort = defaultSortOf(node)
+  const defaultView = defaultViewOf(node)
+  const view = prefs[type]?.view ?? defaultView
+  const sort = prefs[type]?.sort ?? defaultSort
   const tree = !!node?.tree
   const {data: parentDoc} = useQuery({...docQuery(type, treeParent ?? ''), enabled: tree && !!treeParent})
   // J18: a list whose rows open their own child list (Sanity's .child((id) => …)).
   const child = treeParent ? undefined : node?.child
   const childTemplate = treeParent && node?.child?.template ? templateChoice(node.child.template.id, {[node.child.template.param]: treeParent}) : undefined
+  // A structure item's `templates` narrow its own "+" (Sanity's initialValueTemplates), not its child list's.
+  const createChoices = childTemplate ? [childTemplate] : listChoices(treeParent && node?.child ? undefined : node, choicesFor(schemas, type))
+  const declaredOne = !childTemplate && node?.templates && createChoices.length === 1 ? createChoices[0] : undefined
   // J41: the first LIST_PAGE rows; near the end, up to LIST_MAX (Sanity's numbers).
   const [limit, setLimit] = useState(LIST_PAGE)
   const readable = !missingOps.length
@@ -778,14 +863,14 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   useEffect(() => {
     if (enterWhenDrawn.current && shownQuery === query) (enterWhenDrawn.current = false), openLit()
   })
-  // A list with more on the server is searched there too, so search reaches every doc.
+  // A list with more on the server is searched there too, so search reaches every doc (a filtered list's too: the server keeps the hits its filter holds).
   const [q, setQ] = useState('')
   useEffect(() => {
     const t = setTimeout(() => setQ(query.trim()), 150)
     return () => clearTimeout(t)
   }, [query])
-  const needsRemote = !!query.trim() && !published && !filter && !!page?.hasMore
-  const searchQ = useQuery({...listSearchQuery(type, q), enabled: !!q && needsRemote, placeholderData: keepPreviousData, retry: false})
+  const needsRemote = !!query.trim() && !!page?.hasMore
+  const searchQ = useQuery({...listSearchQuery(type, q, filter, published), enabled: !!q && needsRemote, placeholderData: keepPreviousData, retry: false})
   const found = searchQ.data
   const searchOffline = needsRemote && searchQ.fetchStatus === 'paused'
   const searchFailed = needsRemote && searchQ.isError && !searchQ.isFetching
@@ -811,6 +896,8 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
     io.observe(el)
     return () => io.disconnect()
   }, [canGrow])
+  // A manual order is moved in on the whole list: it loads at once, not on scroll.
+  useEffect(() => void (sort === RANK_SORT && canGrow && setLimit(LIST_MAX)), [sort, canGrow])
   // J07: whose doc is open where, as avatars on the rows (only those rows re-render).
   const people = usePresences()
   const open = useMemo(() => {
@@ -843,7 +930,15 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   }, [docs, shownQuery, order, schemas, type, locale])
   // F11: growing to LIST_MAX once mounted ~1,900 rows (a 350 ms frame, then 60 a task
   // apart); a list that long now draws only the rows near the view (RowWindow).
-  const rows = shown
+  // Manual order (Sanity's orderable document list): under the orderRank sort, on the whole
+  // list, a row drags to a new place (OrderableRows). Off when searching, read-only, or in
+  // the Published perspective; the rows are then `shown` as they are.
+  const manual = sort === RANK_SORT && !published
+  const ord = useOrderableRows({on: manual && canWrite && !query.trim() && !shownQuery.trim() && !!page && !page.hasMore && !listQ.isPlaceholderData, capped: manual && canWrite && !!page?.hasMore && limit >= LIST_MAX && !listQ.isPlaceholderData ? LIST_MAX : undefined, type, shown, direct: canPublish})
+  const rows = ord.rows
+  // A fixed type's listed pages with no document yet (task-b3f4ccc4f9cfe129): rows of their own, after
+  // the documents, on the whole plain list only (lib/fixed-documents.ts showsMissing), so "not there" is true.
+  const notCreated = page && showsMissing({canWrite, published, filtered: !!filter, searching: !!query.trim(), tree: tree || !!treeParent, hasMore: !!page.hasMore}) ? missingFixed(schemaOf(schemas, type), page.docs.map((d) => d._publishedId)) : []
   const searching = !!shownQuery.trim() && rows.length > 0 // as drawn: the first key leaves the rows to the deferred redraw
   // B03: rows ticked for a bulk publish / unpublish (LiveView's multi-select), by id.
   const [picked, setPicked] = useState<Map<string, Doc>>(() => new Map())
@@ -894,7 +989,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   const renderRow = useCallback(
     (d: Doc, i: number) => {
         // Drawn a window at a time (RowWindow), a row still says where it is: "3 of 2,000".
-        const lightProps = {id: `${listId}-item-${i}`, 'data-lit': searching && i === lit ? '' : undefined, ...(rows.length > WINDOW_FROM && {'aria-setsize': rows.length, 'aria-posinset': i + 1})}
+        const lightProps = {id: `${listId}-item-${i}`, 'data-lit': searching && i === lit ? '' : undefined, ...(rows.length > WINDOW_FROM && {'aria-setsize': rows.length, 'aria-posinset': i + 1}), ...ord.rowProps(d, i)}
         const row = (
           <DocPreview
             key={d._publishedId}
@@ -906,7 +1001,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
             extra={open.has(d._publishedId) ? <AvatarStack people={open.get(d._publishedId)!} max={2} editing /> : undefined}
           />
         )
-        if (!selectable) return <div key={d._publishedId} role="listitem" className="rows-item" {...lightProps}>{row}</div>
+        if (!selectable) return <div key={d._publishedId} role="listitem" className="rows-item" {...lightProps}>{ord.handle(d, i)}{row}</div>
         return (
           <div
             key={d._publishedId}
@@ -931,6 +1026,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
               lastPick.current = d._publishedId
             }}
           >
+            {ord.handle(d, i)}
             {/* Out of the tab order and the accessibility tree until selecting: hidden ticks read as 31 stray checkboxes. */}
             <label className="bulk-check" inert={!(selecting || picked.size > 0)}>
               <input type="checkbox" aria-label={t('Select {title}', {title: previewTitle(d, schemaOf(schemas, type), t)})} checked={picked.has(d._publishedId)} onChange={() => pick(d)} />
@@ -950,7 +1046,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   // for. The rows see a new answer only when the set of read ids changes (they are memoised).
   const preview = schemaOf(schemas, type)?.listPreview
   const loaded = useMemo(() => cachedDoc(qc), [qc])
-  const refIds = preview?.media || preview?.subtitle ? [...new Set(rows.flatMap((d) => [...mediaRefs(preview.media, d, loaded), ...textRefs(preview.subtitle, d, loaded)]))].filter((id) => loaded(id) === undefined) : []
+  const refIds = preview?.media || preview?.subtitle || preview?.title ? [...new Set(rows.flatMap((d) => [...mediaRefs(preview.media, d, loaded), ...textRefs(preview.subtitle, d, loaded), ...textRefs(preview.title, d, loaded)]))].filter((id) => loaded(id) === undefined) : []
   const primedNow = usePrimed(refIds.map((id) => ({types: null, id})))
   const primedKey = refIds.filter(primedNow).join(' ')
   const refsPrimed = useMemo(() => {
@@ -961,12 +1057,14 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
     <section className="pane list" aria-label={listTitle} aria-busy={!page || sortBusy || undefined} data-testid="pane" data-pane={`list:${type}`} data-desk-node={nodeId} data-pane-index={index}>
       <header className="pane-header">
         <BackLink panes={panes} index={index} />
-        <PaneTitle pane={panes[index]} />
+        <PaneTitle pane={panes[index]} index={index} />
         {/* B13: a singleton type has its one document, never a new one. */}
-        {!isSingleton(schemas, type) && (
+        {/* A fixed set of documents (lib/fixed-documents.ts) is not added to here either. */}
+        {/* An item declaring no templates (`templates: []`) has no "+". */}
+        {!isSingleton(schemas, type) && !isFixed(schemas, type) && createChoices.length > 0 && (
           <NewInList
-            choices={childTemplate ? [childTemplate] : choicesFor(schemas, type)}
-            label={childTemplate ? childTemplate.title : t('Create new {type}', {type: schemaOf(schemas, type)?.title ?? type})}
+            choices={createChoices}
+            label={childTemplate ? childTemplate.title : declaredOne && declaredOne.id !== type ? declaredOne.title : t('Create new {type}', {type: schemaOf(schemas, type)?.title ?? type})}
             disabledReason={canWrite ? undefined : createReason}
             onPick={(choice) => {
               // J18: a new doc opens in the next pane with the chosen template's values;
@@ -975,17 +1073,18 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
               // block list from the schema's layout and fills it from its prefill.
               const id = crypto.randomUUID()
               // A declared list's initialValues go on top (Barkpark's desk initialValues).
-              startNew(qc, schemas, choice, id, newDocPreset(node, !!childTemplate)).catch((err) => toast({tone: 'critical', title: t('Could not create the document'), description: (err as Error).message}))
+              startNew(qc, schemas, choice, id, {...newDocPreset(node, !!childTemplate), ...ord.newDocValues()}).catch((err) => toast({tone: 'critical', title: t('Could not create the document'), description: (err as Error).message}))
               // A child list's template opens the new doc under its type's own list, as Sanity's create intent does.
               // Its URL names the template (and parameters), as Sanity's: a reload before the first edit rebuilds it.
               const made = {kind: 'doc' as const, id, type, template: choice.id, ...(choice.params && {templateParams: choice.params})}
-              void navigate({href: childTemplate ? panesPath([{kind: 'types'}, {kind: 'list', type}, made]) : openAfter(panes, index, made)})
+              // A new document opens in Drafts, never as the Published perspective's read-only stub.
+              void navigate({href: newDocHref(childTemplate ? panesPath([{kind: 'types'}, {kind: 'list', type}, made]) : openAfter(panes, index, made))})
               focusFirstField(id)
             }}
           />
         )}
         {/* J18: a structure's child list is Sanity's S.documentList(): no menu items, so no "…". */}
-        {!childTemplate && !(treeParent && node?.child) && <ListMenu schema={schemaOf(schemas, type)} sort={sort} view={view} set={set} selecting={selectable ? selecting || picked.size > 0 : undefined} onSelecting={(on) => (on ? setSelecting(true) : stopSelecting())} />}
+        {!childTemplate && !(treeParent && node?.child) && <ListMenu schema={schemaOf(schemas, type)} sort={sort} defaultSort={defaultSort} view={view} defaultView={defaultView} set={set} selecting={selectable ? selecting || picked.size > 0 : undefined} onSelecting={(on) => (on ? setSelecting(true) : stopSelecting())} onResetOrder={ord.on ? ord.reset : undefined} />}
       </header>
       <div className="search">
         <span className="search-icon">
@@ -1032,6 +1131,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
           {t('Sorted by relevance')}
         </div>
       )}
+      {ord.notice}
       {query.trim() && filter && page?.hasMore && (
         <p className="list-empty" role="status">
           {t('Search covers the {n} loaded documents in this list. Clear search and scroll to load more.', {n: page.docs.length})}
@@ -1043,7 +1143,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
         data-more={canGrow || (listQ.isPlaceholderData && listQ.isFetching) ? '' : undefined}
         data-windowed={rowEls ? undefined : ''}
         data-selecting={selectable && (selecting || picked.size > 0) ? '' : undefined}
-        onKeyDown={(e) => (e.key === 'Escape' && (selecting || picked.size > 0) ? stopSelecting() : rowKeys(e))}
+        onKeyDown={(e) => (e.key === 'Escape' && (selecting || picked.size > 0) ? stopSelecting() : ord.onKey(e) || rowKeys(e))}
         onFocus={(e) => void (focusedRow.current = (e.target as HTMLElement).closest('[role="listitem"] a[href]')?.getAttribute('href') ?? null)}
       >
         {shownMissing.length > 0 && <p className="list-empty">{t("This list filters with {ops}, which Barkpark's query API does not offer yet", {ops: shownMissing.join(', ')})}</p>}
@@ -1065,12 +1165,14 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
           ) : (
             <ListSkeleton />
           ))}
-        {/* A tree level with no children says nothing; a list for one parent (Posts by author's author) says, as Sanity's. */}
-        {docs && shown.length === 0 && searchComplete && (!(tree && treeParent) || query.trim()) && <p className={`list-empty${query.trim() ? ' list-none' : ''}`}>{query.trim() ? t('No results found') : t('No documents of this type')}</p>}
+        {/* A tree level with no children says nothing; a list for one parent (Posts by author's author) says, as Sanity's.
+            A filtered list says no document matches, as Sanity's when its filter is more than the type: the type has documents, the list's filter leaves none. */}
+        {docs && shown.length === 0 && !notCreated.length && searchComplete && (!(tree && treeParent) || query.trim()) && <p className={`list-empty${query.trim() ? ' list-none' : ''}`}>{t(emptyListText(!!query.trim(), filter))}</p>}
         {/* J47: the rows are a list, so a reader hears "3 of 30" (Sanity: a listbox). display: contents keeps the layout. */}
         {shown.length > 0 && <div role="list" id={listId} aria-label={listTitle} className="rows-list">
         <RefsPrimed.Provider value={refsPrimed}>{rowEls ?? <RowWindow rows={rows} renderRow={renderRow} top={shownQuery} focused={focusedRow} />}</RefsPrimed.Provider>
         </div>}
+        <MissingFixedRows type={type} ids={notCreated} panes={panes} index={index} selected={selected} />
         {canGrow && <div ref={sentinel} className="list-sentinel" />}
         {!query && page?.hasMore && limit >= LIST_MAX && (
           listQ.isPlaceholderData
@@ -1078,7 +1180,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
             : <p className="list-max">{t('Displaying a maximum of {max} documents', {max: LIST_MAX})}</p>
         )}
       </div>
-      {picked.size > 0 && <BulkBar picked={pickedDocs} onClear={stopSelecting} />}
+      {picked.size > 0 && <BulkBar picked={pickedDocs} onClear={stopSelecting} onKeep={(keep) => (keep.length ? setPicked((m) => new Map([...m].filter(([id]) => keep.includes(id)))) : stopSelecting())} />}
     </section>
   )
 }
@@ -1130,7 +1232,7 @@ function byOrder(sort: string, locale: Locale) {
  * J25 + J55: the list's "…" menu, Sanity's: the type's own orderings when it
  * declares any, else "Sort by <title field>"; then last edited, created; layout.
  */
-function ListMenu({schema, sort, view, set, selecting, onSelecting}: {schema: Schema | undefined; sort: Sort; view: View; set: (p: {sort?: Sort; view?: View}) => void; selecting?: boolean; onSelecting?: (on: boolean) => void}) {
+function ListMenu({schema, sort, defaultSort, view, defaultView, set, selecting, onSelecting, onResetOrder}: {schema: Schema | undefined; sort: Sort; /** J55: the list's declared order, else Last edited. */ defaultSort: Sort; view: View; /** The list's declared layout, else compact. */ defaultView: View; set: (p: {sort?: Sort; view?: View}) => void; selecting?: boolean; onSelecting?: (on: boolean) => void; /** Under the manual order: Sanity's "Reset Order". */ onResetOrder?: () => void}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -1141,8 +1243,9 @@ function ListMenu({schema, sort, view, set, selecting, onSelecting}: {schema: Sc
     return () => document.removeEventListener('mousedown', close)
   }, [open])
   // A choice already in use stays hoverable (aria-disabled, not disabled) for Sanity's tooltip saying so.
-  const item = (label: string, checked: boolean, run: () => void, disabled: false | string = false, icon?: ReactNode) => (
-    <button type="button" role="menuitemradio" aria-checked={checked} aria-disabled={disabled ? true : undefined} data-tip={disabled || undefined} className="menu-item check" onClick={() => disabled || (setOpen(false), run())}>
+  // checked null: an action (Default sort, Reset order, Default view), a plain menuitem, not an unchecked radio.
+  const item = (label: string, checked: boolean | null, run: () => void, disabled: false | string = false, icon?: ReactNode) => (
+    <button type="button" role={checked === null ? 'menuitem' : 'menuitemradio'} aria-checked={checked ?? undefined} aria-disabled={disabled ? true : undefined} data-tip={disabled || undefined} className="menu-item check" onClick={() => disabled || (setOpen(false), run())}>
       <span className="menu-item-label">
         {icon}
         {label}
@@ -1154,7 +1257,7 @@ function ListMenu({schema, sort, view, set, selecting, onSelecting}: {schema: Sc
       className="menu-wrap"
       ref={ref}
       onKeyDown={(e) => {
-        const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitemradio]:not(:disabled, [aria-disabled=true])') ?? [])]
+        const items = [...(ref.current?.querySelectorAll<HTMLElement>(':is([role=menuitem], [role=menuitemradio]):not(:disabled, [aria-disabled=true])') ?? [])]
         const i = items.indexOf(document.activeElement as HTMLElement)
         if (e.key === 'Escape') setOpen(false)
         if (e.key === 'ArrowDown' && open) (e.preventDefault(), items[(i + 1) % items.length]?.focus())
@@ -1173,12 +1276,15 @@ function ListMenu({schema, sort, view, set, selecting, onSelecting}: {schema: Sc
             : item(t('Sort by {field}', {field: titleFieldTitle(schema, t)}), sort === 'title', () => set({sort: 'title'}), false, <SortIcon />)}
           {item(t('Sort by Last Edited'), sort === 'updated', () => set({sort: 'updated'}), false, <SortIcon />)}
           {item(t('Sort by Created'), sort === 'created', () => set({sort: 'created'}), false, <SortIcon />)}
-          {item(t('Default sort'), false, () => set({sort: DEFAULT_SORT}), sort === DEFAULT_SORT && t('Already using the default sort order'))}
+          {/* J55: clears the kept sort, so the list opens in its declared order again (Sanity's defaultOrdering). */}
+          {item(t('Default sort'), null, () => set({sort: undefined}), sort === defaultSort && t('Already using the default sort order'))}
+          {onResetOrder && item(t('Reset order'), null, onResetOrder)}
           <hr />
           <div className="menu-label">{t('Layout')}</div>
           {item(t('Compact view'), view === 'compact', () => set({view: 'compact'}), false, <StackCompact />)}
           {item(t('Detailed view'), view === 'detailed', () => set({view: 'detailed'}), false, <Stack />)}
-          {item(t('Default view'), false, () => set({view: DEFAULT_VIEW}), view === DEFAULT_VIEW && t('Already using the default view'))}
+          {/* Clears the kept view, so the list opens in its declared layout again (Sanity's defaultLayout). */}
+          {item(t('Default view'), null, () => set({view: undefined}), view === defaultView && t('Already using the default view'))}
           {selecting !== undefined && onSelecting && (
             <>
               <hr />

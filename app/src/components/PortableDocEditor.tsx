@@ -4,10 +4,11 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {anyDocQuery, docQuery, previewTitle, schemaOf, searchAllDocs, type Doc, type Schema} from '../lib/data'
 import {canvasAtLeast, loadCanvas} from '../lib/canvas-bundle'
 import {applyBlockOps, readBlocks, type Block, type BlockOp, type Blocks, type OpsResult, type Rev} from '../lib/blocks'
+import {canvasLocked, docLocked} from '../lib/doc-lock'
 import {paceMs, paced} from '../lib/write-pace'
 
 import {toast} from './Toasts'
-import {bodyHistory, isNetworkError, OFFLINE_RETRY_MS, registerBody, setCanvasOffline, setCanvasProblem, unsavedElsewhere} from '../lib/edits'
+import {bodyHistory, isNetworkError, OFFLINE_RETRY_MS, registerBody, setCanvasOffline, setCanvasProblem, setCanvasStalled, STALL_MS, unsavedElsewhere} from '../lib/edits'
 import {usePersonNamer} from '../lib/person'
 import {existingAsset} from '../lib/upload'
 import {assetUrl} from '../lib/image'
@@ -34,6 +35,19 @@ import {focusCanvas} from '../lib/canvas-focus'
 // Blocks in; `bp-canvas-ops` batches out, each saved fenced on the doc's rev; the saved
 // doc goes back in as the canvas's own echo, then the batch is acknowledged. A refused
 // batch keeps the edit on screen with Retry / Discard.
+
+// The canvas's one write (a batch, Put the words back, Undo of another's edit), past the lock where
+// edits are written (lib/doc-lock.ts): refused for a doc every pane shows locked, and for a field
+// this person may not change (a field canvas's field; any field of the whole-document canvas), as
+// Barkpark refuses a batch, so its words stay kept on this computer with the reason.
+type OpsArgs = Parameters<typeof applyBlockOps>[0]
+const refusal = (message: string) => ({ok: false, status: 423, message: translate(message), rev: ''}) as OpsResult
+const sendOps = async (args: OpsArgs) => {
+  const {id, field} = args.data
+  if (docLocked(id)) return refusal('This document is read-only here: nothing was saved.')
+  if (canvasLocked(id, field)) return refusal('Part of this document is read-only for you: nothing was saved.')
+  return (await applyBlockOps(args)) as unknown as OpsResult
+}
 
 /** The element's host-facing surface (barkpark api/assets/paper-editor/src/canvas/index.js). */
 type Canvas = HTMLElement & {
@@ -86,7 +100,7 @@ const sameContent = (a: Block[], b: Block[]) => {
 
 /** A rev as the card shows it: a paper's number, or a document rev's first characters. */
 
-type Save = {state: 'saved' | 'saving' | 'error' | 'offline' | 'idle'; message?: string}
+type Save = {state: 'saved' | 'saving' | 'stalled' | 'recovering' | 'error' | 'offline' | 'idle'; message?: string}
 // D20: who wrote the version that won, and when (the card names them, not revision ids).
 type Problem = {message: string; kept?: boolean; conflict?: {mine: Rev; theirs: Rev; blocks: Block[]; who?: string | null; at?: string | null}}
 
@@ -166,7 +180,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   remoteRef.current = remote
   const remoteKey = JSON.stringify(remote)
   useEffect(() => canvas.current?.setRemoteSelections(remoteRef.current), [remoteKey])
-  const loop = useRef<{rev: Rev; saving: number; requests: number; lastSent: number; merge?: boolean}>({rev: '', saving: 0, requests: 0, lastSent: 0})
+  // `back`: the next batch is the first sent again after the network came back (sendAgain).
+  const loop = useRef<{rev: Rev; saving: number; requests: number; lastSent: number; merge?: boolean; back?: boolean}>({rev: '', saving: 0, requests: 0, lastSent: 0})
   const [save, setSave] = useState<Save>({state: 'idle'})
   const [problem, setProblem] = useState<Problem | null>(null)
   // D22: the server's blocks as this canvas last read them, and the other writer's
@@ -233,7 +248,12 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       const requestId = `http-${++l.requests}`
       el.identifyOpsRequest(seq, requestId)
       l.saving++
-      setSave({state: 'saving'})
+      // Back online: "Back online — saving your edits…" until this batch lands, as a field says.
+      const back = !!l.back
+      l.back = false
+      setSave({state: back ? 'recovering' : 'saving'})
+      if (back) setCanvasStalled(id, field ?? '', 'recovering')
+      let stall: ReturnType<typeof setTimeout> | undefined
       try {
         // While Barkpark's write budget runs out, a batch waits its turn (lib/write-pace.ts);
         // the canvas gathers what is typed meanwhile into its next one.
@@ -241,7 +261,9 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         if (hold > 0) await new Promise((done) => setTimeout(done, hold))
         if (gone) return
         l.lastSent = Date.now()
-        let r = (await applyBlockOps({data: {type, id, field, ops: ops as never, ifRev: l.rev}})) as unknown as OpsResult
+        // No answer within STALL_MS (a bad connection): both here and the footer say so.
+        stall = setTimeout(() => !gone && (setSave({state: 'stalled'}), setCanvasStalled(id, field ?? '', 'stalled')), STALL_MS)
+        let r = await sendOps({data: {type, id, field, ops: ops as never, ifRev: l.rev}})
         paced(!!r.throttled || (!r.ok && r.status === 429))
         // Barkpark's write budget ran out (429) on a batch that never landed: it waits its turn
         // and goes again, instead of "Could not save" (five editors on one document,
@@ -250,7 +272,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
           await new Promise((done) => setTimeout(done, Math.max(paceMs(), 500) * (0.5 + Math.random())))
           if (gone) return
           l.lastSent = Date.now()
-          r = (await applyBlockOps({data: {type, id, field, ops: ops as never, ifRev: l.rev}})) as unknown as OpsResult
+          r = await sendOps({data: {type, id, field, ops: ops as never, ifRev: l.rev}})
           paced(!!r.throttled || (!r.ok && r.status === 429))
         }
         // Collaboration hour: the other writer changed a block this batch rewrites (both typed
@@ -280,7 +302,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         }
         for (let tries = 0; !r.ok && r.status === 412 && r.actual !== undefined && r.actual !== null && tries < 3; tries++) {
           l.rev = r.actual
-          r = (await applyBlockOps({data: {type, id, field, ops: ops as never, ifRev: l.rev}})) as unknown as OpsResult
+          r = await sendOps({data: {type, id, field, ops: ops as never, ifRev: l.rev}})
         }
         if (gone) return
         // D20: the resends ran out (another writer kept saving): ask, as Barkdown does.
@@ -318,6 +340,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         offline.current = false
         setCanvasOffline(id, field ?? '', false)
         if (!el.hasPendingChanges()) (setSave({state: 'saved'}), forget(keyRef.current))
+        else setSave({state: 'saving'}) // not still "taking longer" once this batch is answered
       } catch (e) {
         if (gone) return
         // No network (offline, or a connection that died): not a refusal. The batch stays
@@ -341,6 +364,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
 
         setProblem({message: (e as Error).message, kept: keepNow()})
       } finally {
+        clearTimeout(stall)
+        if (!gone) setCanvasStalled(id, field ?? '', null)
         l.saving--
       }
     }
@@ -349,7 +374,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       clearTimeout(offlineRetry)
       removeEventListener('online', sendAgain)
       if (gone) return
-      if (!canvas.current?.resendPendingOps()) (setSave({state: 'saved'}), (offline.current = false), setCanvasOffline(id, field ?? '', false))
+      l.back = true
+      if (!canvas.current?.resendPendingOps()) (setSave({state: 'saved'}), (offline.current = false), (l.back = false), setCanvasOffline(id, field ?? '', false))
     }
     const waitForNetwork = () => {
       clearTimeout(offlineRetry)
@@ -565,6 +591,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       removeEventListener('online', sendAgain)
       removeEventListener('online', mountAgain)
       setCanvasOffline(id, field ?? '', false)
+      setCanvasStalled(id, field ?? '', null)
       if (caret) reportSelection(id, null)
       unregisterBody?.()
       if (field) bodyHistory(id, type, field, 'clear')
@@ -617,7 +644,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   // canvas shows the result; the text it replaced stays in the document's history.
   const [armed, setArmed] = useState(false)
   const putBack = async () => {
-    if (!offer) return
+    if (!offer || !editable) return
     if (!armed) return setArmed(true)
     const l = loop.current
     let held = false
@@ -632,7 +659,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       const fresh = await readBase()
       const ops = putBackOps(fresh.blocks, offer.blocks)
       if (ops.length) {
-        const r = (await applyBlockOps({data: {type, id, field, ops: ops as never, ifRev: fresh.rev}})) as unknown as OpsResult
+        const r = await sendOps({data: {type, id, field, ops: ops as never, ifRev: fresh.rev}})
         if (!r.ok) throw new Error(r.message)
       }
       const now = await readBase()
@@ -724,7 +751,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   // anyone wrote since, nothing is changed and it says so (Barkdown's undoAgentEdit).
   const [undoing, setUndoing] = useState(false)
   const undoOther = async () => {
-    if (!otherEdit) return
+    if (!otherEdit || !editable) return
     const l = loop.current
     setUndoing(true)
     let held = false
@@ -736,7 +763,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       if (fresh.rev !== otherEdit.afterRev) throw new Error(t('The document changed again. Undo was not applied.'))
       const ops = restoreOps(fresh.blocks, otherEdit.before)
       if (ops.length) {
-        const r = (await applyBlockOps({data: {type, id, field, ops: ops as never, ifRev: fresh.rev}})) as unknown as OpsResult
+        const r = await sendOps({data: {type, id, field, ops: ops as never, ifRev: fresh.rev}})
         if (!r.ok) throw new Error(r.status === 412 ? t('The document changed again. Undo was not applied.') : r.message)
       }
       const now = await readBase()
@@ -789,9 +816,10 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         />
       )}
       <div className="pd-status" role="status">
-        {save.state === 'saving' ? t('Saving…') : save.state === 'saved' ? t('Saved') : save.state === 'offline' ? t('Offline — not saving. Your edits are kept here.') : save.state === 'error' ? (problem?.conflict ? t('Conflict') : t('Not saved')) : ''}
+        {save.state === 'saving' ? t('Saving…') : save.state === 'stalled' ? t('Saving is taking longer than usual…') : save.state === 'recovering' ? t('Back online — saving your edits…') : save.state === 'saved' ? t('Saved') : save.state === 'offline' ? t('Offline — not saving. Your edits are kept here.') : save.state === 'error' ? (problem?.conflict ? t('Conflict') : t('Not saved')) : ''}
       </div>
-      {otherEdit && !problem && (
+      {/* A read-only canvas (a locked view) offers no write: the words stay kept for when it is editable. */}
+      {otherEdit && !problem && editable && (
         <div className="pd-other-edit" role="status" data-other-edit>
           <span>{otherEdit.who ? t('Edited by {who}', {who: otherEdit.who}) : t('Edited elsewhere')}</span>
           <button type="button" className="btn-text" disabled={undoing} onClick={() => void undoOther()}>
@@ -828,7 +856,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
           </div>
         </div>
       )}
-      {offer && !problem && (
+      {offer && !problem && editable && (
         <div className="pd-conflict" role="alert" data-kept-words>
           <strong>{t('Words were not saved:')}</strong> {t('the last time this document was open, a save did not reach Barkpark. What you had written is kept on this computer from {date}.', {date: new Date(offer.at).toLocaleString(locale)})}
           <div>

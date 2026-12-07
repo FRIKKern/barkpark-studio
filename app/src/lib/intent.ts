@@ -14,7 +14,7 @@ export function parseIntent(splat: string): Intent | null {
       .filter(Boolean)
       .map((pair) => {
         const at = pair.indexOf('=')
-        return at < 0 ? [pair, ''] : [decodeURIComponent(pair.slice(0, at)), decodeURIComponent(pair.slice(at + 1))]
+        return at < 0 ? [pair, ''] : [decode(pair.slice(0, at)), decode(pair.slice(at + 1))]
       }),
   ) as Record<string, string>
   // `path`: the field a stega edit link (a site's click-to-edit) points at, `links[_key=="l1"].title`.
@@ -23,11 +23,21 @@ export function parseIntent(splat: string): Intent | null {
   return null
 }
 
+/** A broken escape (`post%E0`) stays as typed instead of throwing out of parseIntent. */
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
 /** The template parameters Sanity puts after the intent: base64url JSON. */
 function decodePayload(payload: string): Record<string, string> {
   try {
-    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
-    const value = JSON.parse(json) as unknown
+    // atob gives one char per byte; the JSON is UTF-8, so decode the bytes (`Blåbær` stays `Blåbær`).
+    const bytes = Uint8Array.from(atob(payload.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+    const value = JSON.parse(new TextDecoder().decode(bytes)) as unknown
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : {}
   } catch {
     return {}

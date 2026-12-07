@@ -1,22 +1,25 @@
-import {Fragment, useState, type ClipboardEvent, type DragEvent} from 'react'
+import {useCallback, useRef, Fragment, useEffect, useState, type ClipboardEvent, type DragEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import type {OpenRef} from './Fields'
 import {toast} from './Toasts'
 import {PaneLink} from './PaneLink'
-import {BinaryDocumentIcon, Close as CloseIcon, Copy, DocumentIcon, Download, InfoOutline, Ellipsis, ErrorOutline, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
-import {AssetDeleteDialog} from './AssetDelete'
+import {BinaryDocumentIcon, Close as CloseIcon, Copy, DocumentIcon, Download, InfoOutline, Ellipsis, ErrorOutline, LaunchIcon, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
+import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import type {Field} from '../lib/data'
 import {assetUrl} from '../lib/image'
 import {useLocale, useT} from '../lib/i18n'
-import {accepts, ago, formatBytes, humanBytes, mayAccept, mimeTitle, type FileAsset} from '../lib/files'
+import {accepts, ago, fileMenu, formatBytes, humanBytes, mayAccept, mimeTitle, type FileAsset} from '../lib/files'
 import {uploadFile, uploadReason, UploadError} from '../lib/upload'
 import type {ImageMeta} from '../lib/image-meta'
 import {UploadProgress} from './UploadProgress'
+import {FileBox, carriesFiles} from './FileBox'
+import {useFileInfo} from '../lib/file-info'
+import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
 
 // J54, after Sanity's file input: an empty box ("Drag or paste file here",
 // Upload, Select); a file shows its name and size with an options menu (Upload,
-// Select, Download, Copy URL, Clear field). `options.accept` limits what the
+// Select, Open in new tab, Download, Copy URL, Clear field; lib/files.ts fileMenu). `options.accept` limits what the
 // file chooser, a drop, a paste and Select offer. A failed upload says so and
 // offers Retry (as the image input). The value is Sanity's and Barkpark's canonical one
 // (barkpark#22289): {_type: 'file', asset: {_type: 'reference', _ref: 'asset-<id>'}}.
@@ -29,18 +32,10 @@ const filesOf = (list: FileList | DataTransferItemList | undefined | null): File
     const f = item instanceof File ? item : item.kind === 'file' ? item.getAsFile() : null
     return f ? [f] : []
   })
-const carriesFiles = (e: DragEvent<HTMLElement>) => [...e.dataTransfer.types].includes('Files')
 
-/** An asset's name, size and type; for an image also its pixel size and blur placeholder (lib/image-meta.ts). */
-export const useFileInfo = (ref: string | undefined) =>
-  useQuery({
-    queryKey: ['media-info', ref],
-    enabled: !!ref,
-    staleTime: Infinity,
-    // A 404 is an answer (an image field shows a Sanity image id Barkpark has no file for as unknown): no retries.
-    retry: (count, err) => !err.message.endsWith(' 404') && count < 3,
-    queryFn: () => fetch(`/api/media/${encodeURIComponent(ref!.replace(/^asset-/, ''))}/info`).then((r) => (r.ok ? (r.json() as Promise<FileAsset & ImageMeta>) : Promise.reject(new Error(`file → ${r.status}`)))),
-  })
+export {useFileInfo} from '../lib/file-info'
+
+const MENU_ICON = {upload: <Upload />, select: <SearchIcon />, open: <LaunchIcon />, download: <Download />, copy: <Copy />, clear: <Reset />}
 
 export function FileInput({id, field, value, onChange, readOnly, openRef}: Props) {
   const locale = useLocale()
@@ -55,6 +50,8 @@ export function FileInput({id, field, value, onChange, readOnly, openRef}: Props
   const [menu, setMenu] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   const [chooser, setChooser] = useState<HTMLInputElement | null>(null)
+  const own = useRef<HTMLInputElement | null>(null)
+  const chooserRef = useCallback((el: HTMLInputElement | null) => ((own.current = el), setChooser(el)), [])
   const title = field.title ?? field.name
   const use = (next: string) => onChange({...file, _type: 'file', asset: {_type: 'reference', _ref: next}})
 
@@ -108,92 +105,72 @@ export function FileInput({id, field, value, onChange, readOnly, openRef}: Props
   const pick = () => chooser?.click()
   const url = ref ? assetUrl(ref) : undefined
   const name = info.data?.name
+  const copyUrl = () => void navigator.clipboard.writeText(new URL(url!, location.href).href).then(() => toast({title: t('The URL is copied to the clipboard')}))
+
+  const act = (a: Act) => (a === 'upload' ? pick() : a === 'select' ? setBrowsing(true) : a === 'menu' ? setMenu((m) => !m) : undefined)
+  // task-05dc: as this replaces the box drawn before the chunk, the focus goes to the same button,
+  // and a press held on it is done if the person was still on it (lib/held-act.ts).
+  useEffect(() => {
+    const container = boxOf(own.current)
+    markLive(own.current?.closest('.file-input'))
+    const {act, focus} = container ? takeHeld(container) : {}
+    if (focus && container) actControl(container, focus)?.focus()
+    if (act === 'upload') own.current?.click()
+    else if (act === 'select') setBrowsing(true)
+    else if (act === 'menu') setMenu(true)
+  }, [id])
 
   return (
-    <div className="file-input" id={id}>
-      {/* The chooser's accept is a hint the browser lets the editor override ("All files"): a file it
-          doesn't accept is refused here as a drop is, not uploaded and stored (Sanity's refuses it). */}
-      <input ref={setChooser} type="file" accept={accept} hidden onChange={(e) => (take(filesOf(e.target.files)), (e.target.value = ''))} />
-      {uploading ? (
-        <UploadProgress name={uploading.name} progress={uploading.progress} onCancel={() => uploading.stop.abort()} />
-      ) : !ref ? (
-        // Focusable so a paste has somewhere to land.
-        <div className="file-box empty" tabIndex={readOnly ? undefined : 0} aria-label={t('{title}: drop, paste or upload a file', {title})} {...target}>
-          {overlay}
-          {failed ? (
-            <span className="hint failed" role="alert">
-              <ErrorOutline /> {t('Upload failed')}
-            </span>
-          ) : (
-            <span className="hint">
-              <BinaryDocumentIcon /> {readOnly ? t('Read only') : t('Drag or paste file here')}
-            </span>
-          )}
-          <span className="file-actions">
-            {failed && (
-              <button type="button" className="btn ghost" onClick={() => upload(failed)}>
-                <Undo /> {t('Retry')}
-              </button>
-            )}
-            <button type="button" className="btn ghost" disabled={readOnly} onClick={pick}>
-              <Upload /> {t('Upload')}
-            </button>
-            <button type="button" className="btn ghost" disabled={readOnly} onClick={() => setBrowsing(true)}>
-              <SearchIcon /> {t('Select')}
-            </button>
-          </span>
-        </div>
-      ) : (
-        <div className="file-box" tabIndex={readOnly ? undefined : 0} aria-label={t('{title}: drop or paste a file to replace it', {title})} {...target}>
-          {overlay}
-          <span className="file-icon">
-            <BinaryDocumentIcon />
-          </span>
-          <span className="file-text">
-            {info.isError ? (
-              <span className="file-name">{t('File unavailable')}</span>
-            ) : (
-              <>
-                <span className="file-name">{name ?? '…'}</span>
-                {info.data && <span className="file-size">{formatBytes(info.data.size, locale)}</span>}
-              </>
-            )}
-          </span>
-          <div className="menu-wrap" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setMenu(false)}>
-            <button id={`${id}-menuButton`} type="button" className="icon-btn" aria-label={t('Open file options menu')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
-              <Ellipsis />
-            </button>
-            {menu && (
-              <MenuPopover className="popover menu image-menu file-menu" onClose={() => setMenu(false)} aria-labelledby={`${id}-menuButton`}>
-                <button type="button" role="menuitem" className="menu-item" disabled={readOnly} onClick={() => (setMenu(false), pick())}>
-                  <Upload /> {t('Upload')}
+    <FileBox
+      id={id}
+      field={field}
+      value={value}
+      readOnly={readOnly}
+      live={{
+        target,
+        overlay,
+        chooser: <input ref={chooserRef} type="file" accept={accept} hidden onChange={(e) => (take(filesOf(e.target.files)), (e.target.value = ''))} />,
+        uploading: uploading && <UploadProgress name={uploading.name} progress={uploading.progress} onCancel={() => uploading.stop.abort()} />,
+        failed: !!failed,
+        onRetry: () => failed && void upload(failed),
+        act,
+        menu,
+        onMenuBlur: () => setMenu(false),
+        menuItems: (
+          <MenuPopover className="popover menu image-menu file-menu" onClose={() => setMenu(false)} aria-labelledby={`${id}-menuButton`}>
+            {fileMenu(!!readOnly, !!url).map((item, i) => {
+              if (item.act === 'rule') return <hr key={i} />
+              const label = (
+                <>
+                  {MENU_ICON[item.act]} {t(item.label)}
+                </>
+              )
+              // Open shows the file in a tab of its own (the media proxy is safe to open as a page); Download saves it.
+              if (item.act === 'open')
+                return (
+                  <a key={item.act} role="menuitem" className="menu-item" href={url} target="_blank" rel="noopener noreferrer" onClick={() => setMenu(false)}>
+                    {label}
+                  </a>
+                )
+              if (item.act === 'download')
+                return (
+                  <a key={item.act} role="menuitem" className="menu-item" href={url} download={name ?? true} onClick={() => setMenu(false)}>
+                    {label}
+                  </a>
+                )
+              const run = {upload: pick, select: () => setBrowsing(true), copy: copyUrl, clear: () => onChange(undefined)}[item.act]
+              return (
+                <button key={item.act} type="button" role="menuitem" className={item.danger ? 'menu-item danger' : 'menu-item'} disabled={item.disabled} onClick={() => (setMenu(false), run())}>
+                  {label}
                 </button>
-                <hr />
-                <button type="button" role="menuitem" className="menu-item" disabled={readOnly} onClick={() => (setMenu(false), setBrowsing(true))}>
-                  <SearchIcon /> {t('Select')}
-                </button>
-                <a role="menuitem" className="menu-item" href={url} download={name ?? true} onClick={() => setMenu(false)}>
-                  <Download /> {t('Download')}
-                </a>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item"
-                  onClick={() => (setMenu(false), navigator.clipboard.writeText(new URL(url!, location.href).href).then(() => toast({title: t('The URL is copied to the clipboard')})))}
-                >
-                  <Copy /> {t('Copy URL')}
-                </button>
-                <hr />
-                <button type="button" role="menuitem" className="menu-item danger" disabled={readOnly} onClick={() => (setMenu(false), onChange(undefined))}>
-                  <Reset /> {t('Clear field')}
-                </button>
-              </MenuPopover>
-            )}
-          </div>
-        </div>
-      )}
+              )
+            })}
+          </MenuPopover>
+        ),
+      }}
+    >
       {browsing && <FilePicker title={title} path={id} accept={accept} current={ref} openRef={openRef} onPick={(next) => (setBrowsing(false), use(next))} onClose={() => setBrowsing(false)} />}
-    </div>
+    </FileBox>
   )
 }
 
@@ -308,7 +285,7 @@ function FilePicker({title, path, accept, current, openRef, onPick, onClose}: {t
 
 function FileUsage({file, path, openRef, onClose, onOpen}: {file: FileAsset; path: string; openRef: OpenRef; onClose: () => void; onOpen: () => void}) {
   const t = useT()
-  const {data: uses, isPending} = useQuery({queryKey: ['media-usage', file.id], queryFn: () => fetch(`/api/media/${encodeURIComponent(file.id)}/usage`).then((r) => r.json() as Promise<{_id: string; _type: string; title?: string}[]>)})
+  const {data: uses, isPending, isError} = useQuery({queryKey: ['media-usage', file.id], queryFn: () => fetchUsage(file.id)})
   return (
     <div className="dialog-backdrop nested" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <DialogBox className="dialog usage-dialog" aria-modal="true" aria-label={t('Documents using file')} onClose={onClose}>
@@ -320,6 +297,7 @@ function FileUsage({file, path, openRef, onClose, onOpen}: {file: FileAsset; pat
         </header>
         <div className="dialog-body">
           {isPending && <p className="muted">{t('Looking…')}</p>}
+          {isError && <p role="alert">{t('Could not load the documents')}</p>}
           {uses?.length === 0 && (
             <h3 className="usage-none">
               {t('No documents are using file')} <code>{file.name}</code>

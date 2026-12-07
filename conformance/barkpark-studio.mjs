@@ -1,43 +1,48 @@
 import {createRequire} from 'node:module'
-import {pathToFileURL} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 
 import {MISSING, conform, counts, diffShapes, modeFromEnv, settle, shapeOf} from './pack/conformance.mjs'
+import {readFileSync, writeFileSync} from 'node:fs'
+import {rowsMoved} from '../scripts/lib/pack.mjs'
 
 const require = createRequire(new URL('../app/package.json', import.meta.url))
 const load = (specifier) => import(pathToFileURL(require.resolve(specifier)).href)
-const {createElement} = await load('react')
-const {renderToStaticMarkup} = await load('react-dom/server')
 const {Window} = await load('happy-dom')
-const {createServer} = await load('vite')
+const {renderPortableDocument} = await load('@portable-doc/react')
+const {fieldBlocks} = await load('@portable-doc/react/field-blocks')
+const {embedBlocks} = await load('@portable-doc/react/embed')
+const options = {blocks: {...fieldBlocks, ...embedBlocks()}}
 
-const PACK = new URL('./pack/goldens', import.meta.url).pathname
-const REPORT = new URL('./barkpark-studio.json', import.meta.url).pathname
-let PortableDocView
+const PACK = fileURLToPath(new URL('./pack/goldens', import.meta.url))
+const REPORT = fileURLToPath(new URL('./barkpark-studio.json', import.meta.url))
 
-function rendered(html) {
+function nodesOf(html) {
   const document = new Window().document
   document.body.innerHTML = html
-  const view = document.body.querySelector('.portable-doc-view')
-  return {document, nodes: view?.childNodes ?? document.body.childNodes}
+  return document.body.childNodes
 }
 
 function judge(golden) {
-  const actual = renderToStaticMarkup(createElement(PortableDocView, {blocks: [golden.input]}))
-  const output = rendered(actual)
-  if (output.document.querySelector('.bp-unknown-block')) return MISSING
-  return diffShapes(shapeOf(output.nodes), shapeOf(rendered(golden.expectedHtml).nodes))
+  const actual = nodesOf(renderPortableDocument([golden.input], options))
+  if (actual.length === 1 && actual[0].classList?.contains('bp-unknown-block')) return MISSING
+  return diffShapes(shapeOf(actual), shapeOf(nodesOf(golden.expectedHtml)))
 }
 
 async function main() {
-  const vite = await createServer({server: {middlewareMode: true}, appType: 'custom', logLevel: 'error'})
   try {
-    ;({PortableDocView} = await vite.ssrLoadModule('/src/components/PortableDocView.tsx'))
     const report = await conform({
       renderer: 'barkpark-studio',
       compare: 'dom',
       judge,
       pack: process.env.CONFORMANCE_PACK || PACK,
     })
+    // CONFORMANCE_RESTAMP=1 (scripts/pack-sync.mjs, after a new pack): the report takes the new
+    // pack's stamp only when no row moved; otherwise it stays, and the check below fails.
+    if (process.env.CONFORMANCE_RESTAMP === '1') {
+      const moved = rowsMoved(JSON.parse(readFileSync(REPORT, 'utf8')), report)
+      if (moved.length === 0) writeFileSync(REPORT, JSON.stringify(report, null, 2) + '\n')
+      for (const line of moved) console.log(`moved: ${line}`)
+    }
     const problems = settle(report, {...modeFromEnv(), path: REPORT})
     const result = counts(report)
     console.log(
@@ -48,8 +53,6 @@ async function main() {
   } catch (error) {
     console.error(`barkpark-studio: ${error instanceof Error ? error.message : error}`)
     process.exitCode = 1
-  } finally {
-    await vite.close()
   }
 }
 

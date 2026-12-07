@@ -27,8 +27,8 @@ export const FIELD_KEYS = {
   rows: 'text: the textarea\'s height.',
   of: 'arrayOf: the member field.',
   fields: 'composite, image: the subfields.',
-  options: 'Type-specific: select\'s choices (a list, or {list, direction} as Sanity\'s), slug\'s source, image\'s hotspot, file\'s accept, reference\'s filter, …',
-  layout: 'arrayOf: "grid" or "list".',
+  options: 'Type-specific: select\'s choices (a list, or {list, direction} as Sanity\'s), and a number\'s, integer\'s or float\'s the same way (stored as the number), slug\'s source and slugify (a built-in table\'s name: "nb"), image\'s hotspot and minWidth (a warning when the image is narrower, in minWidthMessage\'s words), file\'s accept, reference\'s filter, an array\'s insertMenu ({filter, groups, views: list/grid, showIcons}) and collapseItemsAfter, a Portable Text field\'s oneLine (its text one block, as Sanity\'s), …',
+  layout: 'arrayOf: "grid" or "list". select, or a number with a list: "radio" draws radio buttons.',
   group: 'The field group (tab) it shows in.',
   validation: 'A rule, or a list of rules.',
   initialValue: 'An array member\'s starting values.',
@@ -40,11 +40,13 @@ export const FIELD_KEYS = {
   codelistId: 'codelist: "<plugin>:<name>".',
   preview: 'An array item\'s row: {title, subtitle} subfield names.',
   visibleWhen: 'Shown only when {field, operator, value, scope?} holds.',
+  hidden: 'true keeps the field out of the form whatever visibleWhen says; its value stays (a manual order\'s orderRank).',
   readOnly: 'true, or a condition like visibleWhen.',
-  fieldsets: 'composite: Sanity\'s fieldsets, [{name, title, options: {collapsible, collapsed, columns}}].',
+  fieldsets: 'composite: Sanity\'s fieldsets, [{name, title, options: {collapsible, collapsed, columns}, readOnly}]; readOnly (true, or a condition like a field\'s) locks every field in it.',
   fieldset: 'The fieldset (of its composite) it shows in.',
-  weak: 'reference: Sanity\'s weak reference; kept, not enforced by Barkpark.',
-  namedType: 'An array member or composite that is a named object type: Barkpark sets it when it expands the type. Its item row draws that type\'s icon.',
+  weak: 'reference: Sanity\'s weak reference: a pick stores {_ref, _weak: true}, as Sanity\'s.',
+  deprecated: 'Sanity\'s deprecated, {reason}: a "deprecated" badge by the title and the reason under it; the field stays editable. On a richText blocks.of / blocks.inline entry: shown disabled in Insert, the reason its tooltip. An array member keeps it (Sanity\'s array menu offers it as usual).',
+  namedType: 'An array member or composite that is a named object type: Barkpark sets it when it expands the type. Its item row draws that type\'s icon. "code" makes it Sanity\'s code field (options: language, languageAlternatives, withFilename). "table" makes it Sanity\'s table field (options: rowType).',
 } satisfies Record<keyof Field, string>
 
 /** Keys Barkpark reads on a field that the studio passes through as they are. */
@@ -67,12 +69,24 @@ export const BARKPARK_FIELD_KEYS = {
 /** A validation rule's keys (lib/validation.ts). */
 export const RULE_KEYS = {
   required: 'The field must have a value.',
-  min: 'At least this many characters, items, or this number.',
-  max: 'At most this many characters, items, or this number.',
+  min: 'At least this many characters, items, or this number. date, datetime: the earliest date (ISO or "now"), studio only.',
+  max: 'At most this many characters, items, or this number. date, datetime: the latest date (ISO or "now"), studio only.',
   pattern: 'A regular expression the text (or a slug\'s current) must match; Barkpark enforces it on write.',
   unique: 'arrayOf: no two items with the same reference or value.',
   level: '"error" (blocks publishing, the default), "warning" or "info".',
   message: 'What to say instead of the default text.',
+  // Sanity's other rule builders (lib/validation-rules.ts): studio only, as Sanity's; Barkpark stores them and never runs them.
+  length: 'Studio only: exactly this many characters, or items (blocks in richText).',
+  precision: 'Studio only: number: at most this many decimal places.',
+  greaterThan: 'Studio only: number: above this.',
+  lessThan: 'Studio only: number: below this.',
+  positive: 'Studio only: number: 0 or above (Sanity\'s positive()).',
+  negative: 'Studio only: number: below 0 (Sanity\'s negative()).',
+  lowercase: 'Studio only: text: all lowercase.',
+  uppercase: 'Studio only: text: all uppercase.',
+  name: 'Studio only: pattern: the name its message uses instead of the regex.',
+  invert: 'Studio only: pattern: the text must NOT match. Barkpark still checks the pattern itself on a save (it reads no invert), so a save is refused or warned on the opposite values until it does.',
+  assetRequired: 'Studio only: image, file: a value must hold an asset (alt text alone is not one).',
 } satisfies Record<keyof Rule, string>
 export const RULE_LEVELS = ['error', 'warning', 'warn', 'info']
 
@@ -88,8 +102,11 @@ export const SCHEMA_KEYS = {
   fieldsets: 'Sanity\'s fieldsets for the document\'s own fields, as a composite\'s.',
   initialValues: 'A new document\'s starting values.',
   initial_values: 'initialValues, as Barkpark spells it.',
-  desk: 'Desk settings: orderings, views; preview, a URL template (:slug, :id) for Presentation; previewView: true or {title} adds a Preview tab; hidden: true keeps the type off Barkpark\'s desk while its URLs still open (barkpark#22789).',
+  crossValidations: 'Cross-field rules: [{name, title, rule, level, fields}]. The studio shows a broken one under each field it names; Barkpark checks them on write.',
+  cross_validations: 'crossValidations, as Barkpark spells it.',
+  desk: 'Desk settings: orderings, views; incoming: lists, in the form, of the documents that reference this one, with Add item (Sanity\'s incoming references input); preview, a URL template (:slug, :id) for Presentation; previewView: true or {title} adds a Preview tab; hidden: true keeps the type off Barkpark\'s desk while its URLs still open (barkpark#22789); translations: {languages: [{id, title}], languageField?} makes it a translated type (docs/EXTENDING.md).',
   singleton: 'One document, whose id is the type\'s name.',
+  fixedDocuments: 'A fixed set of documents: the ids of the type\'s only documents. Nothing new is created or duplicated, and a listed one is not deleted (Barkpark refuses both).',
   layout: 'The Expectation for PortableDoc types (decision 0004).',
   prefill: 'A new PortableDoc document\'s starting blocks.',
   kind: '"document" or "object" (a named type other schemas use as a field type; never offered for creating).',
@@ -99,18 +116,54 @@ export const BARKPARK_SCHEMA_KEYS = {
   actions: 'Barkpark document actions the type declares.',
   owner_scoped: 'Documents scoped to their owner.',
   desk_groups: 'Desk groups.',
-  cross_validations: 'Cross-field rules: [{name, title, rule, level, fields}].',
   cors_origins: 'Origins allowed to read it from a browser.',
   readerWrites: 'What a read seat may write on this type (barkpark#22790): {create, patchFields}; studioComment uses it so Viewers comment (J49).',
 }
 
 type JsonSchema = Record<string, unknown>
+/** `desk.incoming` (lib/incoming-refs.ts): a misspelled key is stored by Barkpark and never read, so the file check names it. */
+const INCOMING: JsonSchema = {
+  type: 'array',
+  description: 'Lists in the form of the documents that reference this one. It is no field and holds no value.',
+  items: {
+    type: 'object',
+    required: ['name', 'types'],
+    additionalProperties: false,
+    properties: {
+      name: {type: 'string', description: 'Its name, unique in the type.'},
+      title: {type: 'string', description: 'Its label; the name, start-cased, without one.'},
+      description: {type: 'string', description: 'Help text under the label.'},
+      group: {type: 'string', description: 'The field group (tab) it shows on; without one, under all fields only.'},
+      types: {
+        type: 'array',
+        minItems: 1,
+        description: 'The referring types: {type, by} (by: the reference field, or array of references, that points here), or {view} for the relation a desk.views entry declares.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {type: {type: 'string'}, by: {type: 'string'}, view: {type: 'string'}, title: {type: 'string'}, orderings: {type: 'array', items: {type: 'object', required: ['field'], properties: {field: {type: 'string'}, direction: {enum: ['asc', 'desc']}}}}},
+        },
+      },
+      creationAllowed: {description: 'false: no Add item. A list of template ids: only those. Default true.', anyOf: [{type: 'boolean'}, {type: 'array', items: {type: 'string'}}]},
+    },
+  },
+}
 const described = (keys: Record<string, string>, extra: Record<string, JsonSchema> = {}) =>
   Object.fromEntries(Object.entries(keys).map(([k, description]) => [k, {description, ...extra[k]}]))
 
 /** The JSON Schema for one file in fixtures/barkpark-schema. */
 export function fixtureJsonSchema(): JsonSchema {
-  const rule = {type: 'object', additionalProperties: false, properties: described(RULE_KEYS, {required: {type: 'boolean'}, min: {type: 'number'}, max: {type: 'number'}, pattern: {type: 'string', format: 'regex'}, unique: {type: 'boolean'}, level: {enum: RULE_LEVELS}, message: {type: 'string'}})}
+  const flag = {type: 'boolean'}
+  const num = {type: 'number'}
+  const bound = {anyOf: [{type: 'number'}, {type: 'string'}]}
+  const rule = {
+    type: 'object',
+    additionalProperties: false,
+    properties: described(RULE_KEYS, {
+      required: flag, min: bound, max: bound, pattern: {type: 'string', format: 'regex'}, unique: flag, level: {enum: RULE_LEVELS}, message: {type: 'string'},
+      length: num, precision: num, greaterThan: num, lessThan: num, positive: flag, negative: flag, lowercase: flag, uppercase: flag, name: {type: 'string'}, invert: flag, assetRequired: flag,
+    }),
+  }
   const field = {
     type: 'object',
     required: ['name', 'type'],
@@ -125,6 +178,7 @@ export function fixtureJsonSchema(): JsonSchema {
         of: {$ref: '#/definitions/member'},
         fields: {type: 'array', items: {$ref: '#/definitions/field'}},
         group: {type: 'string'},
+        deprecated: {type: 'object', required: ['reason'], additionalProperties: false, properties: {reason: {type: 'string'}}},
         validation: {anyOf: [{$ref: '#/definitions/rule'}, {type: 'array', items: {$ref: '#/definitions/rule'}}]},
       }),
       ...described(BARKPARK_FIELD_KEYS, {ordered: {type: 'boolean'}, refTypeTolerant: {type: 'boolean'}}),
@@ -138,7 +192,7 @@ export function fixtureJsonSchema(): JsonSchema {
     required: ['name', 'fields'],
     additionalProperties: false,
     properties: {
-      ...described(SCHEMA_KEYS, {name: {type: 'string'}, title: {type: 'string'}, fields: {type: 'array', items: {$ref: '#/definitions/field'}}, singleton: {type: 'boolean'}, desk: {type: 'object', properties: {hidden: {type: 'boolean', description: 'Off the desk; the type still opens from a direct URL.'}}}}),
+      ...described(SCHEMA_KEYS, {name: {type: 'string'}, title: {type: 'string'}, fields: {type: 'array', items: {$ref: '#/definitions/field'}}, singleton: {type: 'boolean'}, fixedDocuments: {type: 'array', items: {type: 'string'}}, desk: {type: 'object', properties: {hidden: {type: 'boolean', description: 'Off the desk; the type still opens from a direct URL.'}, incoming: INCOMING, translations: {type: 'object', description: 'Document translations (Sanity\'s @sanity/document-internationalization): one document per language, linked in a group.', required: ['languages'], additionalProperties: false, properties: {languages: {type: 'array', minItems: 1, description: 'The languages: {id, title}, or the id alone.', items: {anyOf: [{type: 'string'}, {type: 'object', required: ['id'], additionalProperties: false, properties: {id: {type: 'string'}, title: {type: 'string'}}}]}}, languageField: {type: 'string', description: 'The field that holds a document\'s language (default "language"); the form hides it.'}}}}}}),
       ...described(BARKPARK_SCHEMA_KEYS, {visibility: {enum: ['public', 'private']}, kind: {enum: ['document', 'object']}}),
     },
     definitions: {

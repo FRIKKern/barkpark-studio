@@ -2,7 +2,9 @@ import {useEffect, useRef, useState} from 'react'
 import {DialogBox} from './FocusScopes'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {backlinksQuery, previewTitle, schemaOf, schemasQuery, type Backlink, type Doc} from '../lib/data'
-import {deleteDoc} from '../lib/edits'
+import {deleteTranslated} from '../lib/translations'
+import {reasonOf} from '../lib/edits'
+import {referrersOf} from '../lib/referrers'
 import {Close, DocumentIcon, WarningOutline} from './icons'
 import {DocPreview} from './Preview'
 import {useScopedHref, usePaneNavigate} from './PaneLink'
@@ -30,7 +32,10 @@ export function DeleteDialog({doc, closeHref, onClose}: {doc: Doc; closeHref: st
   // screen and the buttons as they are: a Delete that turned disabled under the caret
   // dropped focus, and the dialog's focus trap handed Enter to Close.
   const checking = isPending || (isFetching && !refs)
-  const used = refs?.length ?? 0
+  // Sanity counts and lists documents, not links: a draft and its published version, or two
+  // fields of one document, are one referrer (lib/referrers.ts).
+  const referrers = refs ? referrersOf(refs, doc._publishedId) : []
+  const used = referrers.length
   // The last answer was a failure, through a re-read too: a live frame refreshes "used in"
   // behind the error, and a Retry unmounted for it dropped the focus it held (Enter then went
   // nowhere: J17 on CI, 2026-10-16). It stays until a read succeeds.
@@ -80,7 +85,7 @@ export function DeleteDialog({doc, closeHref, onClose}: {doc: Doc; closeHref: st
                 {used === 1 ? t('1 document refers to “{title}”', {title}) : t('{n} documents refer to “{title}”', {n: used, title})}
               </p>
               <p>{t('You may not be able to delete “{title}” because the following documents refer to it:', {title})}</p>
-              <UsedInList refs={refs!} />
+              <UsedInList refs={referrers} />
               <p>{t('If you delete this document, documents that refer to it will no longer be able to access it.')}</p>
             </section>
           )}
@@ -104,14 +109,15 @@ export function DeleteDialog({doc, closeHref, onClose}: {doc: Doc; closeHref: st
               setBusy(true)
               setError(undefined)
               try {
-                await deleteDoc(qc, doc)
+                // A translation leaves its group with it (lib/translations.ts).
+                await deleteTranslated(qc, doc, !!schemaOf(schemas, doc._type)?.translations)
                 onClose()
                 void navigate({href: closeHref})
               } catch (err) {
                 const message = (err as Error).message
                 setError(message.includes('document_referenced')
                   ? 'This document is still referenced. Remove those references before deleting it.'
-                  : message)
+                  : message.includes('fixed_document') ? (reasonOf(message) ?? message) : message)
                 void refetch()
               } finally {
                 setBusy(false)

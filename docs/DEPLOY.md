@@ -27,9 +27,9 @@ with, so any change needs a new deployment.
 | `STUDIO_PUBLIC_URL` | no | The studio's public origin for Cloud or SSO sign-in, when the request's own is not it (a proxy) |
 | `STUDIO_SESSION_SECRET` | yes on Vercel | 32+ random characters (`openssl rand -base64 32`) sealing sign-in cookies. Every instance must share it; a Vercel build refuses sign-ins without it |
 | `STUDIO_LOCALE` | no | `nb-NO` or `en` forces the interface language; otherwise the workspace's |
-| `STUDIO_DESK_ID` | no | The published `deskStructure` document this studio's desk is (default `deskStructure`), e.g. `deskStructure.pensum` for a second studio on the same dataset. Letters, digits, `_ . -`, no `drafts.`; another value is refused: every content-model read fails with the reason. A non-default desk needs Barkpark's `/v1/structure?desk=`; without it the desk shows an error, never the other studio's desk |
+| `STUDIO_DESK_ID` | no | The published `deskStructure` document this studio's desk is (default `deskStructure`), e.g. `deskStructure.pensum` for a second studio on the same dataset. Letters, digits, `_ . -`, no `drafts.`; another value is refused: the desk read fails with the reason (the schemas still load). A non-default desk needs Barkpark's `/v1/structure?desk=`; without it the desk shows an error, never the other studio's desk |
 | `VITE_STUDIO_TITLE` | no | The studio's name in the navbar and the browser tab |
-| `VITE_STUDIO_TOOLS` | no | e.g. `structure,vision`: only these tools, in this order |
+| `VITE_STUDIO_TOOLS` | no | e.g. `structure,vision`: only these tools, in this order. Ids: `structure`, `dashboard`, `presentation`, `vision`, `media`, `releases`, a config tool's name. Left out, a tool has no navbar entry; `dashboard` left out also answers `/dashboard` with Not Found |
 | `VITE_PREVIEW_ORIGIN_OVERRIDE` | no | Swaps the origin of every schema's `desk.preview` template |
 | `VITE_FORM_VIEW_TITLE`, `VITE_HIDE_JSON_VIEW=1` | no | The form tab's name; drop the JSON tab |
 
@@ -68,6 +68,10 @@ token, mints `BARKPARK_TOKEN` with `bp instance studio-token --workspace <BARKPA
 (bp 1.26.3 or newer). It prints the `BARKPARK_TOKEN=` line once: a read token with a member seat.
 The instance needs Barkpark from 2026-10-27 (5c9263fa5) or later. An older one answers 404:
 update it first.
+
+Two editors typing in one paragraph merge on Barkpark from 2026-10-29 (beff58bea) or later: the
+studio sends that typing as `diffMatchPatch`. On an older instance, which ignores or refuses the
+patch, the studio saves the text as before (a `set`, rebased here on a 412). Nothing to set.
 
 An owner who signs in only through SSO signs `bp` in with the organization's SSO first
 (bp 1.26.5 or newer, Barkpark from 2026-10-27, ca119030e, or later), then mints the token

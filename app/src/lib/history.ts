@@ -118,6 +118,11 @@ export function useTimeline(type: string, id: string, {live = false}: {live?: bo
     hasMore: deep ? older.hasNextPage || older.isPending : head.data?.next != null,
     loadingMore: deep && older.isFetching,
     loadMore: () => (deep ? void older.fetchNextPage() : setDeep(true)),
+    /** Read the timeline again after a failed read (the panel's Retry). */
+    refetch: () => {
+      void head.refetch()
+      if (older.error) void older.refetch()
+    },
   }
 }
 

@@ -17,11 +17,15 @@ if (!['snapshot', 'compare'].includes(mode) || !file) {
   process.exit(2)
 }
 const env = (k, d) => process.env[k] ?? d
-const BASE = `${env('BARKPARK_URL')}/w/${env('BARKPARK_WORKSPACE', 'studio-parity')}/p/${env('BARKPARK_PROJECT', 'default')}`
+// Both modes read the Barkpark side: name a missing variable before any fetch.
+const need = (k) => process.env[k] || (console.error(`fixture-diff: missing env ${k} (see .env.example)`), process.exit(2))
+const BARKPARK_URL = need('BARKPARK_URL')
+const TOKEN = need('BARKPARK_TOKEN')
+const BASE = `${BARKPARK_URL}/w/${env('BARKPARK_WORKSPACE', 'studio-parity')}/p/${env('BARKPARK_PROJECT', 'default')}`
 const DATASET = env('BARKPARK_DATASET', 'e2e-local')
 const SANITY_DATASET = env('SANITY_STUDIO_DATASET', 'e2e-local')
 // Schemaless types the studio writes too (comments, tasks), and Barkpark-native ones.
-const EXTRA = ['tag', 'paper_master', 'task', 'studioComment', 'studioTask', 'studioVisionQuery']
+const EXTRA = ['tag', 'paper_master', 'task', 'studioComment', 'studioTask', 'studioVisionQuery', 'translation.metadata']
 // `rev` and `body_html_*` are a paper's own server-side render (rebuilt from an unchanged body).
 const BOOKKEEPING = /^(_(rev|createdAt|updatedAt|draft|publishedId|hasPublished|publishedAt|seq|version|system)|rev|body_html_\w+)$/
 
@@ -40,7 +44,7 @@ async function json(url, headers) {
 }
 
 async function barkpark() {
-  const H = {authorization: `Bearer ${env('BARKPARK_TOKEN')}`}
+  const H = {authorization: `Bearer ${TOKEN}`}
   const schemas = await json(`${BASE}/v1/schemas/${DATASET}`, H)
   const types = [...new Set([...(schemas.schemas ?? schemas).map((s) => s.name), ...EXTRA])]
   const docs = {}
@@ -71,7 +75,11 @@ let dirty = 0
 for (const side of ['barkpark', 'sanity']) {
   const a = before[side] && Object.fromEntries(Object.entries(before[side]).map(([id, d]) => [id, tidy(d)]))
   const b = now[side]
-  if (!a || !b) continue
+  // A skipped side is said out loud, so a clean verdict names what it covered.
+  if (!a || !b) {
+    console.log(`${side}: not compared (${[!a && 'not in the snapshot', !b && 'no SANITY_TOKEN now'].filter(Boolean).join(', ')})`)
+    continue
+  }
   for (const id of Object.keys(b)) if (!(id in a)) (dirty++, console.log(`${side}: left behind  ${id} (${b[id]._type})`))
   for (const id of Object.keys(a)) if (!(id in b)) (dirty++, console.log(`${side}: gone          ${id} (${a[id]._type})`))
   for (const id of Object.keys(a))

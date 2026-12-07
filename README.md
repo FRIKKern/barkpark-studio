@@ -15,14 +15,18 @@ Past Sanity, the Freeform track: PortableDoc documents open in Barkpark's shared
 canvas, the editor Barkdown hosts ([0004](docs/decisions/0004-portabledoc-freeform.md)).
 Built with TanStack Start on Barkpark ([0001](docs/decisions/0001-stack-and-backend.md)).
 
-## What happened
+## News
 
-<!-- timeline:start -->
-- **Today** · 3 changes
-  - test: rehearse Studio editor rollback ([#1235](https://github.com/FRIKKern/barkpark-studio/pull/1235))
-- **Last week** · 97 changes
-- **Last month** · 1115 changes, 183 tasks closed
-<!-- timeline:end -->
+<!-- news:start -->
+**Sunday 6 December.** Two pull requests merged on Sunday, between 07:56 and 08:39 Oslo time: Saturday's News and one change to the shared browser test rig. On the desk target (Barkpark's Phoenix desk), a spec holding `**/_serverFn/**` now intercepts the desk's real reference-search GET (/v1/data/search/:dataset) instead of waiting in vain, letting J08's Searching... step run unchanged against the desk. [The full day](docs/news/2026-12-06.md)
+- **Desk test rig:** on desk pages only, page.route translates a `**/_serverFn/**` hold to the desk's reference-search GET (excluding /suggestions), leaving studio pages and spec steps unchanged ([#1505](https://github.com/FRIKKern/barkpark-studio/pull/1505))
+- **News:** the News for 5 December ([#1727](https://github.com/FRIKKern/barkpark-studio/pull/1727))
+
+**Saturday 5 December.** Forty-one pull requests merged, between 12:24 and 19:43 Oslo time. Rich text now refuses a javascript: or data: address in any link or url field, whether typed into a dialog or pasted; Vision's CSV export keeps a cell that starts with = as text; and a preview page can no longer open other panes through Presentation. Review changes can revert one array item and names the item that was edited, and Vision keeps a saved query's params and follows a query whose type comes from a param. 33 of the 41 say no test ran on the build Macs, so CI is their only proof. [The full day](docs/news/2026-12-05.md)
+- **Safe links and inputs:** rich text dialogs and paste refuse a javascript: or data: address in href and in every url field, at any depth; Vision's CSV keeps formula-like cells as text; Presentation opens at previewUrl's path and checks a preview page's edit messages ([#1716](https://github.com/FRIKKern/barkpark-studio/pull/1716), [#1718](https://github.com/FRIKKern/barkpark-studio/pull/1718), [#1719](https://github.com/FRIKKern/barkpark-studio/pull/1719), [#1689](https://github.com/FRIKKern/barkpark-studio/pull/1689), [#1715](https://github.com/FRIKKern/barkpark-studio/pull/1715))
+- **Locks and Review changes:** removing or duplicating a whole item passes, as in Sanity, while a locked value still may not change; a read-only fieldset locks its fields; Review changes reverts one array item, marks an edited item and ignores reordered keys; History folds edits only 5 minutes apart ([#1684](https://github.com/FRIKKern/barkpark-studio/pull/1684), [#1688](https://github.com/FRIKKern/barkpark-studio/pull/1688), [#1721](https://github.com/FRIKKern/barkpark-studio/pull/1721), [#1713](https://github.com/FRIKKern/barkpark-studio/pull/1713), [#1697](https://github.com/FRIKKern/barkpark-studio/pull/1697), [#1687](https://github.com/FRIKKern/barkpark-studio/pull/1687))
+- **Vision, Presentation and fields:** a saved query keeps its params; Listen follows $type and survives a bad event; Presentation routes with a type alone or resolve(ctx) find their document; HH:mm:ss keeps seconds; a text field opens 10 lines high; the image picker obeys options.accept ([#1706](https://github.com/FRIKKern/barkpark-studio/pull/1706), [#1700](https://github.com/FRIKKern/barkpark-studio/pull/1700), [#1710](https://github.com/FRIKKern/barkpark-studio/pull/1710), [#1725](https://github.com/FRIKKern/barkpark-studio/pull/1725), [#1726](https://github.com/FRIKKern/barkpark-studio/pull/1726), [#1703](https://github.com/FRIKKern/barkpark-studio/pull/1703), [#1705](https://github.com/FRIKKern/barkpark-studio/pull/1705), [#1720](https://github.com/FRIKKern/barkpark-studio/pull/1720))
+<!-- news:end -->
 
 ## Where things live (one fact, one home)
 
@@ -46,9 +50,8 @@ reference/sanity/    real Sanity Studio, the bar (project ecu57yeh, dataset prod
 reference/preview-site/  the site its Presentation tool shows (J58–J64; see its README)
 fixtures/            seed data + Barkpark schema, same content on both sides
 e2e/                 Playwright: few, fast specs for what can break silently
-scripts/             seed Barkpark, README timeline, roadmap picture, doc checks
+scripts/             seed Barkpark, roadmap picture, doc checks
 spikes/concurrent-text/  reproducible two-browser concurrency comparison (decision 0002)
-docs/                roadmap, decisions (one page each)
 ```
 
 ## Run it
@@ -64,13 +67,11 @@ node --env-file=.env scripts/client-conformance.mjs # read-only: @sanity/client 
 cd app && pnpm install && pnpm dev              # ours, http://localhost:3000 (/structure, /health)
 pnpm check                                      # typecheck + build; fails if client code imports src/server
 cd ../e2e && pnpm install && pnpm test          # journeys on both studios; ours on :3100 against dataset e2e-local
-pnpm reference                                # P0 crown clips, Sanity only; uses the Sanity CLI login
 STUDIO_DEV_LOGIN=1 pnpm --dir ../app dev        # sign in as a seated editor (dev only; app/src/server/auth.ts)
-pnpm --dir ../app serve                         # production build: editors sign in with their Barkpark account; STUDIO_SIGN_IN=shared = one shared token; put it behind HTTPS with HTTP/2 (plain HTTP/1.1 gives a browser 6 connections, 2 per visible tab)
 ```
 
 `pnpm reference` records Sanity; `pnpm recording` records our built app against
 `e2e-local` (requires Barkpark environment variables). Both reuse J01/J02/J08/J17/
 J19/J21/J22/J23 with two-second holds after content is ready. Reports and WebM clips
 live under `e2e/evidence/{reference,studio}/<run>/`. Install dependencies and `pnpm --dir e2e exec playwright install ffmpeg`. Reference auth uses `pnpm --dir reference/sanity exec sanity login` or `SANITY_TOKEN`; credentials stay in memory. Link reviewed clips to tasks; recording alone is not sign-off.
-Locally with no lane token in `.e2e-lane-tokens.json`, studio and rig share one token: refs.spec skips its live-edit timing budgets (values still checked; `sharedLocalToken`).
+Locally with no lane token in `.e2e-lane-tokens.json`, studio and rig share one token: refs-follow.spec and refs-used-in.spec skip their live-edit timing budgets (values still checked; `sharedLocalToken`).

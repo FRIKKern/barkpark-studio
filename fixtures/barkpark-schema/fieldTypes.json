@@ -65,6 +65,10 @@
       "type": "date",
       "options": {
         "dateFormat": "DD.MM.YYYY"
+      },
+      "validation": {
+        "min": "2020-01-01",
+        "max": "2030-12-31"
       }
     },
     {
@@ -75,6 +79,18 @@
         "dateFormat": "DD.MM.YYYY",
         "timeFormat": "HH:mm",
         "timeStep": 15
+      },
+      "validation": {
+        "min": "2020-01-01T00:00:00Z"
+      }
+    },
+    {
+      "name": "meetsAt",
+      "title": "Meets at",
+      "type": "datetime",
+      "options": {
+        "displayTimeZone": "America/New_York",
+        "allowTimeZoneSwitch": true
       }
     },
     {
@@ -242,27 +258,33 @@
             "options": [
               {
                 "value": "hero",
-                "title": "Hero"
+                "title": "Hero",
+                "icon": "image"
               },
               {
                 "value": "quote",
-                "title": "Quote"
+                "title": "Quote",
+                "icon": "double-quote"
               },
               {
                 "value": "cta",
-                "title": "Call to action"
+                "title": "Call to action",
+                "icon": "rocket"
               },
               {
                 "value": "stat",
-                "title": "Stat"
+                "title": "Stat",
+                "icon": "bar-chart"
               },
               {
                 "value": "faq",
-                "title": "FAQ"
+                "title": "FAQ",
+                "icon": "help-circle"
               },
               {
                 "value": "logo",
-                "title": "Logo strip"
+                "title": "Logo strip",
+                "icon": "star"
               }
             ]
           },
@@ -272,6 +294,38 @@
             "type": "string"
           }
         ]
+      },
+      "options": {
+        "insertMenu": {
+          "groups": [
+            {
+              "name": "content",
+              "title": "Content",
+              "of": [
+                "hero",
+                "quote",
+                "faq"
+              ]
+            },
+            {
+              "name": "marketing",
+              "title": "Marketing",
+              "of": [
+                "cta",
+                "stat",
+                "logo"
+              ]
+            }
+          ],
+          "views": [
+            {
+              "name": "list"
+            },
+            {
+              "name": "grid"
+            }
+          ]
+        }
       }
     },
     {
@@ -305,7 +359,10 @@
         {
           "name": "zip",
           "title": "Zip",
-          "type": "string"
+          "type": "string",
+          "validation": {
+            "length": 4
+          }
         }
       ]
     },
@@ -313,13 +370,21 @@
       "name": "width",
       "title": "Width",
       "type": "number",
-      "fieldset": "size"
+      "fieldset": "size",
+      "validation": {
+        "precision": 2,
+        "positive": true
+      }
     },
     {
       "name": "height",
       "title": "Height",
       "type": "number",
-      "fieldset": "size"
+      "fieldset": "size",
+      "validation": {
+        "greaterThan": 0,
+        "lessThan": 10000
+      }
     },
     {
       "name": "count",
@@ -329,6 +394,15 @@
         "min": 0,
         "max": 10
       }
+    },
+    {
+      "name": "perPage",
+      "title": "Per page",
+      "type": "integer",
+      "options": {
+        "list": [3, 6]
+      },
+      "layout": "radio"
     },
     {
       "name": "hiddenNote",
@@ -376,6 +450,107 @@
         "metadata": [
           "palette",
           "exif"
+        ]
+      },
+      "validation": {
+        "assetRequired": true
+      }
+    },
+    {
+      "name": "snippet",
+      "title": "Snippet",
+      "type": "composite",
+      "namedType": "code",
+      "description": "A code field, as Sanity's @sanity/code-input stores it.",
+      "options": {
+        "language": "typescript",
+        "withFilename": true
+      },
+      "fields": [
+        {
+          "name": "language",
+          "title": "Language",
+          "type": "string"
+        },
+        {
+          "name": "filename",
+          "title": "Filename",
+          "type": "string"
+        },
+        {
+          "name": "code",
+          "title": "Code",
+          "type": "text"
+        },
+        {
+          "name": "highlightedLines",
+          "title": "Highlighted lines",
+          "type": "arrayOf",
+          "of": {
+            "type": "number"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sizeChart",
+      "title": "Size chart",
+      "type": "composite",
+      "namedType": "table",
+      "description": "A table field, as Sanity's @sanity/table stores it.",
+      "fields": [
+        {
+          "name": "rows",
+          "title": "Rows",
+          "type": "arrayOf",
+          "of": {
+            "type": "composite",
+            "namedType": "tableRow",
+            "fields": [
+              {
+                "name": "cells",
+                "title": "Cells",
+                "type": "arrayOf",
+                "of": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "steps",
+      "title": "Steps",
+      "type": "arrayOf",
+      "description": "Fixed steps: none removed or duplicated, kept in order, each edited in a popover by its row.",
+      "options": {
+        "disableActions": [
+          "remove",
+          "duplicate"
+        ],
+        "sortable": false,
+        "modal": {
+          "type": "popover",
+          "width": 1
+        }
+      },
+      "of": {
+        "type": "composite",
+        "name": "step",
+        "fields": [
+          {
+            "name": "label",
+            "title": "Label",
+            "type": "string"
+          },
+          {
+            "name": "note",
+            "title": "Note",
+            "type": "text",
+            "rows": 2
+          }
         ]
       }
     }

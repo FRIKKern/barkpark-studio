@@ -1,6 +1,10 @@
+import {CODE_FIELDS, codeOptions, isCodeBlock, type CodeOptions} from './code-input.ts'
 import type {Field} from './data'
 import {refId} from './refs.ts'
-import {makePatches, stringifyPatches} from '@sanity/diff-match-patch'
+import {applyPatches, DIFF_DELETE, makeDiff, makePatches, parsePatch, stringifyPatches} from '@sanity/diff-match-patch'
+import {isTable, TABLE_FIELDS, tablesIn} from './pt-table.ts'
+import {mergeBlocks} from './pt-keep.ts'
+import {hasTextBlocks} from './pt-merge.ts'
 
 // S4a (task-7f77f41c95cc6d9f): Portable Text in a richText field, edited with
 // @portabletext/editor. S4b: annotations. S4c: custom blocks and inline objects. The jobs
@@ -14,10 +18,10 @@ import {makePatches, stringifyPatches} from '@sanity/diff-match-patch'
 
 type Obj = Record<string, unknown>
 export type PtBlock = Obj & {_type: string; _key?: string}
-type Named = {name: string; title?: string}
+export type Named = {name: string; title?: string}
 /** A field as @portabletext/editor's schema takes it: the editor keeps only the fields it is told. */
 type PtField = {name: string; type: 'string' | 'number' | 'boolean' | 'object'}
-type NamedWithFields = Named & {fields?: PtField[]}
+type NamedWithFields = Named & {fields?: (PtField | (typeof TABLE_FIELDS)[number])[]}
 export type PtVocabulary = {
   styles: Named[]
   lists: Named[]
@@ -49,8 +53,13 @@ function named(entry: unknown, alias: Record<string, string> = {}): Named | null
   return {name: alias[name] ?? name, ...(typeof entry.title === 'string' && {title: entry.title})}
 }
 
-const list = (v: unknown, fallback: string[], alias?: Record<string, string>): Named[] =>
+export const list = (v: unknown, fallback: string[], alias?: Record<string, string>): Named[] =>
   Array.isArray(v) ? v.map((e) => named(e, alias)).filter((n): n is Named => !!n) : fallback.map((name) => ({name}))
+
+// Barkpark's flat form puts the decorators in `marks` (or `decorators`) and the annotations beside
+// them; Sanity nests both: marks: {decorators, annotations}.
+export const declaredDecorators = (b: Obj): unknown => (isObj(b.marks) ? (b.marks.decorators ?? b.decorators) : (b.marks ?? b.decorators))
+export const declaredAnnotations = (b: Obj): unknown => (isObj(b.marks) && Array.isArray(b.marks.annotations) ? b.marks.annotations : b.annotations)
 
 /** The field's declared vocabulary (its `blocks`), Sanity's defaults where it names none. */
 export function declaredVocabulary(field: Pick<Field, 'blocks'>): PtVocabulary {
@@ -58,8 +67,8 @@ export function declaredVocabulary(field: Pick<Field, 'blocks'>): PtVocabulary {
   return {
     styles: list(b.styles, DEFAULT_STYLES),
     lists: list(b.lists, DEFAULT_LISTS),
-    decorators: list(b.marks ?? b.decorators, DEFAULT_DECORATORS, MARK_ALIAS),
-    annotations: list(b.annotations, DEFAULT_ANNOTATIONS),
+    decorators: list(declaredDecorators(b), DEFAULT_DECORATORS, MARK_ALIAS),
+    annotations: list(declaredAnnotations(b), DEFAULT_ANNOTATIONS),
     blockObjects: list(b.of, []),
     inlineObjects: list(b.inline, []),
   }
@@ -68,7 +77,9 @@ export function declaredVocabulary(field: Pick<Field, 'blocks'>): PtVocabulary {
 /** What the stored value holds, by kind: every name the editor must know to keep it. */
 export function observedVocabulary(value: unknown): PtVocabulary {
   const seen = {styles: new Set<string>(), lists: new Set<string>(), decorators: new Set<string>(), annotations: new Set<string>(), blockObjects: new Set<string>(), inlineObjects: new Set<string>()}
-  for (const b of Array.isArray(value) ? value : []) {
+  // A table's cells hold text as the field does: what they use is the field's vocabulary too.
+  const blocks = (list: unknown[], top = true): unknown[] => list.flatMap((b) => (isTable(b) ? [...(top ? [b] : []), ...blocks(b.rows.flatMap((r) => r.cells.flatMap((c) => c.value ?? [])), false)] : [b]))
+  for (const b of blocks(Array.isArray(value) ? value : [])) {
     if (!isObj(b) || typeof b._type !== 'string') continue
     if (b._type !== 'block') {
       seen.blockObjects.add(b._type)
@@ -107,6 +118,7 @@ export function editorSchema(field: Pick<Field, 'blocks'>, value: unknown, schem
   const o = observedVocabulary(value)
   // `normal` is always a style: a new paragraph takes it.
   const styles = union(d.styles.some((s) => s.name === 'normal') ? d.styles : [{name: 'normal'}, ...d.styles], o.styles)
+  const tables = tablesIn(field, value).on
   return {
     block: {name: 'block'},
     styles,
@@ -114,7 +126,14 @@ export function editorSchema(field: Pick<Field, 'blocks'>, value: unknown, schem
     decorators: union(d.decorators, o.decorators),
     // Each with every field it may hold: the editor drops a markDef field it was not told.
     annotations: union(d.annotations, o.annotations).map((a) => ({...a, fields: editorFields(objectFields(field, 'annotation', a.name, value, schemas), storedObjects(value, 'annotation', a.name))})),
-    blockObjects: union(d.blockObjects, o.blockObjects).map((b) => ({...b, fields: editorFields([...(b.name === 'image' ? IMAGE_PARTS : []), ...objectFields(field, 'block', b.name, value, schemas)], storedObjects(value, 'block', b.name))})),
+    // A table (lib/pt-table.ts) is rows of cells of text, told to the editor whole: it edits inside it.
+    blockObjects: union(d.blockObjects, o.blockObjects).map((b) => ({
+      ...b,
+      fields: [
+        ...(b.name === 'table' && tables ? TABLE_FIELDS : []),
+        ...editorFields([...(b.name === 'image' ? IMAGE_PARTS : []), ...objectFields(field, 'block', b.name, value, schemas)], storedObjects(value, 'block', b.name)).filter((f) => !(b.name === 'table' && tables && TABLE_FIELDS.some((t) => t.name === f.name))),
+      ],
+    })),
     inlineObjects: union(d.inlineObjects, o.inlineObjects).map((i) => ({...i, fields: editorFields(objectFields(field, 'inline', i.name, value, schemas), storedObjects(value, 'inline', i.name))})),
   }
 }
@@ -142,12 +161,67 @@ export function equal(a: unknown, b: unknown): boolean {
 }
 
 type Keyed = {_key: string}
-/** A change another editor made, as @portabletext/editor's `patches` event takes it. */
+/** A step into the value, as the editor's paths have them: an item by its key, or a field's name. */
+export type Step = Keyed | string
+/**
+ * A change another editor made, as @portabletext/editor's `patches` event takes it. A path
+ * is a block's key, or goes on into a table (`[{_key}, 'rows', {_key}, 'cells', {_key},
+ * 'value', {_key}]`) to a row, a cell, a block in a cell, or a field of one of them.
+ */
 export type RemotePatch =
-  | {type: 'set'; path: Keyed[]; value: PtBlock; origin: 'remote'}
-  | {type: 'unset'; path: Keyed[]; origin: 'remote'}
-  | {type: 'insert'; path: Keyed[]; position: 'before' | 'after'; items: PtBlock[]; origin: 'remote'}
-  | {type: 'diffMatchPatch'; path: [Keyed, 'children', Keyed, 'text']; value: string; origin: 'remote'}
+  | {type: 'set'; path: Step[]; value: unknown; origin: 'remote'}
+  | {type: 'unset'; path: Step[]; origin: 'remote'}
+  | {type: 'insert'; path: Step[]; position: 'before' | 'after'; items: PtBlock[]; origin: 'remote'}
+  | {type: 'diffMatchPatch'; path: Step[]; value: string; origin: 'remote'}
+
+// Where a table holds its items, level by level (Sanity's table: rows of cells of blocks).
+const NEST = [{type: 'table', field: 'rows'}, {type: 'row', field: 'cells'}, {type: 'cell', field: 'value'}]
+/** The array field all of `nodes` (one item, in several versions) hold their items in, `depth` levels into a table; null when they are not that. */
+const nests = (depth: number, ...nodes: unknown[]): string | null => {
+  const n = NEST[depth]
+  return n && nodes.every((b) => isObj(b) && b._type === n.type && Array.isArray(b[n.field])) ? n.field : null
+}
+const plainKey = (s: unknown): string | null => (isObj(s) && typeof s._key === 'string' && /^[\w-]+$/.test(s._key) ? s._key : null)
+
+/**
+ * A span's text as the editor's patch path names it: in a block of the field (`[{_key},
+ * 'children', {_key}, 'text']`), or in a block of a table's cell (the same after `[{_key},
+ * 'rows', {_key}, 'cells', {_key}, 'value']`). `at` names the span among all the field's
+ * (its keys, outermost first); `path` is the keyed path from the field, as a save names it
+ * (`[_key=="b"].children[_key=="s"].text`), and `inBlock` the one to its block. Null for any other path.
+ */
+export function spanAt(path: unknown[] | undefined): {block: string; span: string; at: string; path: string; inBlock: string} | null {
+  if (!Array.isArray(path) || (path.length !== 4 && path.length !== 10)) return null
+  const names = path.length === 4 ? ['children', 'text'] : ['rows', 'cells', 'value', 'children', 'text']
+  const keys: string[] = []
+  let out = ''
+  let inBlock = ''
+  for (let i = 0; i < path.length; i++) {
+    if (i % 2) {
+      if (path[i] !== names[(i - 1) / 2]) return null
+      if (path[i] === 'children') inBlock = out
+      out += `.${path[i]}`
+    } else {
+      const key = plainKey(path[i])
+      if (!key) return null
+      keys.push(key)
+      out += `[_key=="${key}"]`
+    }
+  }
+  return {block: keys[0]!, span: keys.at(-1)!, at: keys.join('/'), path: out, inBlock}
+}
+
+/** Every span's text in `blocks`, those in a table's cells too, each named as spanAt's `at`. */
+export function spanTexts(blocks: unknown, prefix = '', depth = 0): [at: string, text: string][] {
+  const out: [string, string][] = []
+  for (const b of Array.isArray(blocks) ? (blocks as PtBlock[]) : []) {
+    if (typeof b?._key !== 'string') continue
+    const field = nests(depth, b)
+    if (field) out.push(...spanTexts(b[field], `${prefix}${b._key}/`, depth + 1))
+    else if (isText(b)) for (const c of Array.isArray(b.children) ? (b.children as {_key?: string; text?: unknown}[]) : []) if (typeof c?.text === 'string') out.push([`${prefix}${b._key}/${c._key}`, c.text])
+  }
+  return out
+}
 
 /** A span's text in a Portable Text value, by block and span key ('' when it has none). */
 export function spanText(value: unknown, block: string, span: string): string {
@@ -158,17 +232,17 @@ export function spanText(value: unknown, block: string, span: string): string {
 
 /**
  * The editor's own changes as span text patches (it emits each typed or removed letter as
- * diff-match-patch on `[{_key: block}, 'children', {_key: span}, 'text']`), when that is all
- * the change was: a save applies them onto the span as stored now, as Sanity's server does.
+ * diff-match-patch on `[{_key: block}, 'children', {_key: span}, 'text']`, deeper for a span in
+ * a table's cell), when that is all the change was: a save applies them onto the span as stored now, as Sanity's server does.
  * Null when anything else changed.
  */
-export function textPatches(patches: unknown[]): {block: string; span: string; value: string}[] | null {
-  const out: {block: string; span: string; value: string}[] = []
+export function textPatches(patches: unknown[]): (NonNullable<ReturnType<typeof spanAt>> & {value: string})[] | null {
+  const out: (NonNullable<ReturnType<typeof spanAt>> & {value: string})[] = []
   for (const p of patches as {type?: string; path?: unknown[]; value?: unknown}[]) {
-    const [block, children, span, text] = p.path ?? []
-    const key = (s: unknown) => (isObj(s) && typeof s._key === 'string' && /^[\w-]+$/.test(s._key) ? s._key : null)
-    if (p.type !== 'diffMatchPatch' || p.path!.length !== 4 || children !== 'children' || text !== 'text' || !key(block) || !key(span) || typeof p.value !== 'string') return null
-    out.push({block: key(block)!, span: key(span)!, value: p.value})
+    // A span in a table's cell too (spanAt): its text is patched where it is, as any span's.
+    const at = p.type === 'diffMatchPatch' && typeof p.value === 'string' ? spanAt(p.path) : null
+    if (!at) return null
+    out.push({...at, value: p.value as string})
   }
   return out.length ? out : null
 }
@@ -193,10 +267,69 @@ export function spanTextChanges(prev: unknown, next: unknown): {span: string; te
 }
 
 /** A block as the editor holds it: its defaults filled in (style, markDefs, each span's marks). */
-export function asEditorHolds(b: unknown): unknown {
+export function asEditorHolds(b: unknown, depth = 0): unknown {
+  // A table: every block in its cells, the same way.
+  const field = nests(depth, b)
+  if (field) return {...(b as Obj), [field]: ((b as Obj)[field] as unknown[]).map((x) => asEditorHolds(x, depth + 1))}
   if (!isText(b)) return b
   const children = Array.isArray(b.children) ? b.children.map((c) => (isObj(c) && c._type === 'span' && !('marks' in c) ? {...c, marks: []} : c)) : b.children
   return {style: 'normal', markDefs: [], ...b, children}
+}
+
+/** A block the server changed or removed while this screen kept its own version: the server's before (`after`: the block before it there). */
+export type KeptFrom = Map<string, {block: unknown; after: string | null}>
+
+/**
+ * Notes which blocks this screen kept as they were when the server changed them (`known` →
+ * `incoming`, not in `patches`, still shown), with the server's version they were made on;
+ * forgets one the screen took in or shows as the server has it. keptBase gives the field
+ * as this screen's own edits are measured from.
+ */
+export function noteKept(kept: KeptFrom, known: unknown, incoming: unknown, shown: unknown, patches: RemotePatch[]) {
+  if (!Array.isArray(known) || !Array.isArray(incoming) || !Array.isArray(shown)) return
+  const now = byKey<PtBlock>(incoming)
+  const here = byKey<PtBlock>(shown)
+  // What the screen takes in: the block a patch is at, or the blocks an insert brings (its path is where).
+  const took = new Set(patches.flatMap((p) => (p.type === 'insert' ? p.items.map((b) => b._key) : [p.path[0]].map((s) => (isObj(s) ? s._key : undefined)))).filter((k): k is string => typeof k === 'string'))
+  known.forEach((b, i) => {
+    const k = isObj(b) ? b._key : undefined
+    if (typeof k !== 'string' || took.has(k) || !here.has(k) || kept.has(k) || (now.has(k) && equal(now.get(k), b))) return
+    const prev = known[i - 1]
+    kept.set(k, {block: b, after: isObj(prev) && typeof prev._key === 'string' ? prev._key : null})
+  })
+  for (const k of [...kept.keys()]) if (took.has(k) || !here.has(k) || (now.has(k) && equal(asEditorHolds(now.get(k)), asEditorHolds(here.get(k))))) kept.delete(k)
+}
+
+/** The server's value `server` with each block this screen kept (noteKept) as the server had it before. */
+export function keptBase(server: unknown, kept: KeptFrom): unknown {
+  if (!Array.isArray(server) || !kept.size) return server
+  const out = server.map((b) => (isObj(b) && typeof b._key === 'string' ? (kept.get(b._key)?.block ?? b) : b))
+  for (const [k, {block, after}] of kept) {
+    if (out.some((b) => isObj(b) && b._key === k)) continue
+    const at = after === null ? -1 : out.findIndex((b) => isObj(b) && b._key === after)
+    out.splice(at + 1, 0, block)
+  }
+  return out
+}
+
+/**
+ * Blocks remoteBlockPatches kept on screen though the server removed them (`keep`: this editor
+ * had just sent them), asked again once this editor's saves have landed: one the server's value
+ * (`server`) still lacks, shown as this editor last sent it (`sent`, oldest first), is gone
+ * (another editor's join took its words in). A keyed save that missed it sends the field again,
+ * so the server has it back. Unset patches; a block typed in since stays.
+ */
+export function settledRemovals(server: unknown, shown: unknown, sent: unknown[], keys: Iterable<string>): RemotePatch[] {
+  if (!Array.isArray(server) || !Array.isArray(shown)) return []
+  const has = (l: unknown, k: string) => (Array.isArray(l) ? (l as PtBlock[]).find((b) => isObj(b) && b._key === k) : undefined)
+  const out: RemotePatch[] = []
+  for (const k of keys) {
+    const here = has(shown, k)
+    const last = [...sent].reverse().find((l) => has(l, k))
+    if (has(server, k) || !here || !last || !equal(asEditorHolds(here), asEditorHolds(has(last, k)))) continue
+    out.push({type: 'unset', path: [{_key: k}], origin: 'remote'})
+  }
+  return out
 }
 
 /**
@@ -210,17 +343,21 @@ export function asEditorHolds(b: unknown): unknown {
  * `seen` (by `block/span`) is each span's text as this editor has accounted for it, updated
  * here; `echo` tells a text this editor itself wrote a moment ago (an older echo of its own).
  */
-export function remoteBlockPatches(known: unknown, incoming: unknown, shown: unknown, sent: unknown[] = [], keep: Set<string> = new Set(), seen: Map<string, string> = new Map(), echo: (span: string, text: string) => boolean = () => false): RemotePatch[] {
+export function remoteBlockPatches(known: unknown, incoming: unknown, shown: unknown, sent: unknown[] = [], keep: Set<string> = new Set(), seen: Map<string, string> = new Map(), echo: (span: string, text: string) => boolean = () => false, prefix: Step[] = []): RemotePatch[] {
   if (!Array.isArray(known) || !Array.isArray(incoming) || !Array.isArray(shown)) return []
+  // In a table (`prefix` leads to this list of rows, cells or a cell's blocks) as in the field.
+  const at = (k: string): Step[] => [...prefix, {_key: k}]
+  const depth = prefix.length / 2
+  const name = (k: string, span: string) => [...prefix.flatMap((s) => (typeof s === 'string' ? [] : [s._key])), k, span].join('/')
   const byKey = (list: unknown[]) => new Map(list.filter((b): b is PtBlock => isObj(b) && typeof b._key === 'string').map((b) => [b._key!, b]))
   const was = byKey(known)
   const now = byKey(incoming)
   const here = byKey(shown)
   const mine = sent.filter(Array.isArray).map((v) => byKey(v as unknown[]))
   const ours = (k: string, b: PtBlock) => mine.some((m) => m.has(k) && equal(m.get(k), b))
-  const untouched = (k: string) => here.has(k) && was.has(k) && equal(asEditorHolds(here.get(k)), asEditorHolds(was.get(k)))
+  const untouched = (k: string) => here.has(k) && was.has(k) && equal(asEditorHolds(here.get(k), depth), asEditorHolds(was.get(k), depth))
   const out: RemotePatch[] = []
-  for (const k of was.keys()) if (!now.has(k) && untouched(k) && !keep.has(k)) out.push({type: 'unset', path: [{_key: k}], origin: 'remote'})
+  for (const k of was.keys()) if (!now.has(k) && untouched(k) && !keep.has(k)) out.push({type: 'unset', path: at(k), origin: 'remote'})
   // A block changed there. Span texts alone: diff-match-patch into each span (as Sanity's),
   // so the caret, this editor's own typing and its undo steps stay. Measured from the text
   // this editor has accounted for (`seen`: its own changes and theirs it was given), so its
@@ -228,25 +365,63 @@ export function remoteBlockPatches(known: unknown, incoming: unknown, shown: unk
   for (const [k, b] of now) {
     const old = was.get(k)
     const mine = here.get(k)
-    if (!old || !mine || equal(old, b) || ours(k, b)) continue
-    const theirs = spanTextChanges(old, b)
-    if (theirs && spanTextChanges(old, mine)) {
+    if (!mine || ours(k, b) || (old && equal(old, b))) continue
+    const theirs = old ? spanTextChanges(old, b) : null
+    if (old && theirs && spanTextChanges(old, mine)) {
       for (const {span, text} of theirs) {
-        const from = seen.get(`${k}/${span}`) ?? (((old.children as Obj[]).find((c) => c._key === span)?.text ?? '') as string)
-        if (text === from || echo(`${k}/${span}`, text)) continue
-        out.push({type: 'diffMatchPatch', path: [{_key: k}, 'children', {_key: span}, 'text'], value: stringifyPatches(makePatches(from, text)), origin: 'remote'})
-        seen.set(`${k}/${span}`, text)
+        const from = seen.get(name(k, span)) ?? (((old.children as Obj[]).find((c) => c._key === span)?.text ?? '') as string)
+        if (text === from || echo(name(k, span), text)) continue
+        out.push({type: 'diffMatchPatch', path: [...at(k), 'children', {_key: span}, 'text'], value: stringifyPatches(makePatches(from, text)), origin: 'remote'})
+        seen.set(name(k, span), text)
       }
-    } else if (untouched(k)) out.push({type: 'set', path: [{_key: k}], value: b, origin: 'remote'})
+      continue
+    }
+    // This editor's own block (its spans, as it shows them) back from a save with another
+    // editor's words merged in (lib/pt-merge.ts: a paste and their typing in one block): their
+    // words go in as text. Never a letter of this editor's taken out: an older answer lacks
+    // keys typed since, and the next one has them.
+    const grown = spanTextChanges(mine, b)
+    if (grown && !(old && theirs)) {
+      for (const {span, text} of grown) {
+        const from = seen.get(name(k, span)) ?? (((mine.children as Obj[]).find((c) => c._key === span)?.text ?? '') as string)
+        if (text === from || echo(name(k, span), text) || makeDiff(from, text).some(([op]) => op === DIFF_DELETE)) continue
+        out.push({type: 'diffMatchPatch', path: [...at(k), 'children', {_key: span}, 'text'], value: stringifyPatches(makePatches(from, text)), origin: 'remote'})
+        seen.set(name(k, span), text)
+      }
+      continue
+    }
+    if (!old) continue
+    // A table (a row, a cell): their change goes into the rows, cells and blocks this editor
+    // has not changed, each as a block of the field does (the caret in another cell stays).
+    // A field beside the items (the header row) is theirs where this editor left it alone.
+    const field = depth === 0 && ![old, b, mine].every(isTable) ? null : nests(depth, old, b, mine)
+    if (!field) {
+      if (untouched(k)) out.push({type: 'set', path: at(k), value: b, origin: 'remote'})
+      continue
+    }
+    for (const f of new Set([...Object.keys(old), ...Object.keys(b)])) {
+      if (f === '_key' || f === '_type' || f === field || equal(old[f], b[f]) || !equal(mine[f], old[f])) continue
+      out.push(b[f] === undefined ? {type: 'unset', path: [...at(k), f], origin: 'remote'} : {type: 'set', path: [...at(k), f], value: b[f], origin: 'remote'})
+    }
+    const inside = (v: unknown) => (Array.isArray(v) ? (v as PtBlock[]).find((x) => x?._key === k)?.[field] : undefined)
+    out.push(...remoteBlockPatches(old[field], b[field], mine[field], sent.map(inside), keep, seen, echo, [...at(k), field]))
   }
-  // New blocks, in place: after the block before them that this editor has (or will have).
+  // New blocks, in place: after the block before them that this editor has (or will have),
+  // and after the text blocks this editor made next to it, not saved yet (a paste that split it):
+  // where their save puts them too (lib/merge.ts mergeList3, freshItems).
   const present = new Set([...here.keys()].filter((k) => now.has(k) || !was.has(k)))
+  const shownKeys = [...here.keys()]
+  const past = (k: string) => {
+    let i = shownKeys.indexOf(k)
+    while (i >= 0 && i + 1 < shownKeys.length && !was.has(shownKeys[i + 1]!) && !now.has(shownKeys[i + 1]!) && isText(here.get(shownKeys[i + 1]!))) i++
+    return i >= 0 ? shownKeys[i]! : k
+  }
   let prev: string | undefined
   for (const [k, b] of now) {
     if (!was.has(k) && !here.has(k)) {
       const first = [...here.keys()].find((x) => present.has(x))
-      if (prev) out.push({type: 'insert', path: [{_key: prev}], position: 'after', items: [b], origin: 'remote'})
-      else if (first) out.push({type: 'insert', path: [{_key: first}], position: 'before', items: [b], origin: 'remote'})
+      if (prev) out.push({type: 'insert', path: at(past(prev)), position: 'after', items: [b], origin: 'remote'})
+      else if (first) out.push({type: 'insert', path: at(first), position: 'before', items: [b], origin: 'remote'})
       else continue
       present.add(k)
     }
@@ -258,18 +433,34 @@ export function remoteBlockPatches(known: unknown, incoming: unknown, shown: unk
 /**
  * `value` with another editor's patches applied: what the editor holds after them, minus
  * its own typing not yet emitted (a save is measured from this, so that typing still goes).
+ * Their text too with `text` (what the editor has drawn of theirs: a merge's base).
  */
-export function withRemote(value: unknown, patches: RemotePatch[]): PtBlock[] {
+export function withRemote(value: unknown, patches: RemotePatch[], text = false): PtBlock[] {
   let out = (Array.isArray(value) ? value : []) as PtBlock[]
-  for (const p of patches) {
-    const k = p.path[0]!._key
-    const at = out.findIndex((b) => b._key === k)
-    if (p.type === 'unset') out = out.filter((b) => b._key !== k)
-    else if (p.type === 'diffMatchPatch') continue // the editor's text: its next change is sent as patches, not measured from this
-    else if (p.type === 'set') out = at < 0 ? out : out.map((b, i) => (i === at ? p.value : b))
-    else if (at >= 0) out = [...out.slice(0, p.position === 'after' ? at + 1 : at), ...p.items, ...out.slice(p.position === 'after' ? at + 1 : at)]
-  }
+  // The editor's text: its next change is sent as patches, not measured from this.
+  for (const p of patches) if (text || p.type !== 'diffMatchPatch') out = patched(out, p.path, p)
   return out
+}
+
+/** `list` with one patch applied at `path`: an item of it, or on into that item (a table's rows, cells, blocks, fields). */
+function patched(list: PtBlock[], path: Step[], p: RemotePatch): PtBlock[] {
+  const [head, field, ...rest] = path
+  const at = isObj(head) ? list.findIndex((b) => b?._key === head._key) : -1
+  if (path.length === 1) {
+    if (p.type === 'diffMatchPatch') return list
+    if (p.type === 'unset') return at < 0 ? list : list.filter((_, i) => i !== at)
+    if (p.type === 'set') return at < 0 ? list : list.map((b, i) => (i === at ? (p.value as PtBlock) : b))
+    return at < 0 ? list : [...list.slice(0, p.position === 'after' ? at + 1 : at), ...p.items, ...list.slice(p.position === 'after' ? at + 1 : at)]
+  }
+  if (at < 0 || typeof field !== 'string') return list
+  const node = {...list[at]!}
+  if (rest.length) {
+    if (!Array.isArray(node[field])) return list
+    node[field] = patched(node[field] as PtBlock[], rest, p)
+  } else if (p.type === 'unset') delete node[field]
+  else if (p.type === 'set') node[field] = p.value
+  else if (p.type === 'diffMatchPatch') node[field] = applyPatches(parsePatch(p.value), typeof node[field] === 'string' ? node[field] : '', {allowExceedingIndices: true})[0]
+  return list.map((b, i) => (i === at ? node : b))
 }
 
 /**
@@ -286,6 +477,51 @@ export function changedBlocks(prev: unknown, next: unknown): {key: string; block
     if (!isObj(a) || !isObj(b) || typeof b._key !== 'string' || !/^[\w-]+$/.test(b._key) || a._key !== b._key) return null
     if (!equal(a, b)) out.push({key: b._key, block: b})
   }
+  return out
+}
+
+/**
+ * A list this editor changed (`prior` → `next`: a row, a column, a block came, went or
+ * moved), as it is saved onto the list as this browser holds it `now` (the server's, with
+ * what is on its way): the items this editor did not change go as they are there, another
+ * editor's newest words in them, never this editor's older copy of them over those. An item
+ * this editor changed or added is its own; one it removed goes; `theirs` tells an item that
+ * reads as changed only because the editor has drawn another editor's version since. Items
+ * that came there meanwhile stay, after the item they follow.
+ */
+export function freshItems(prior: unknown, next: unknown[], now: unknown, theirs: (item: Obj) => boolean = () => false): unknown[] {
+  if (!Array.isArray(now)) return next
+  // A text block this editor changed that another editor changed too: their words go into
+  // it as text, never this editor's copy over them; the net then checks no word is lost
+  // (lib/pt-keep.ts).
+  if (Array.isArray(prior) && hasTextBlocks(next)) return mergeBlocks(prior, next, now, (m, consumed, own) => fresh(prior, m, now, theirs, consumed, own))!
+  return fresh(prior, next, now, theirs, new Set(), new Set())
+}
+
+/** freshItems' list merge; `own`: items a text merge made, as they are. */
+function fresh(prior: unknown, next: unknown[], now: unknown[], theirs: (item: Obj) => boolean, consumed: Set<string>, own: Set<string>): unknown[] {
+  const was = byKey<Obj>(prior)
+  const held = byKey<Obj>(now)
+  const mine = byKey<Obj>(next)
+  const out = next
+    // A text block the other editor removed (a join, a delete across blocks) that this one left as it was: gone.
+    .filter((item) => !(isText(item) && typeof item._key === 'string' && !own.has(item._key) && !held.has(item._key) && was.has(item._key) && equal(was.get(item._key), item)))
+    .map((item) => {
+      const fresh = isObj(item) && typeof item._key === 'string' ? held.get(item._key) : undefined
+      if (!fresh || own.has((item as Obj)._key as string)) return item
+      const before = was.get((item as Obj)._key as string)
+      return (before && equal(before, item)) || theirs(item as Obj) ? fresh : item
+    })
+  now.forEach((item, i) => {
+    const key = isObj(item) && typeof item._key === 'string' ? item._key : undefined
+    if (!key || was.has(key) || mine.has(key) || consumed.has(key)) return
+    let at = -1
+    for (let j = i - 1; j >= 0 && at < 0; j--) at = out.findIndex((x) => isObj(x) && isObj(now[j]) && x._key !== undefined && x._key === (now[j] as Obj)._key)
+    // Past the text blocks this editor added right after that one (a paste that split it).
+    const added = (x: unknown) => isText(x) && typeof x._key === 'string' && !was.has(x._key) && !held.has(x._key)
+    if (at >= 0) while (at + 1 < out.length && added(out[at + 1])) at++
+    out.splice(at + 1, 0, item)
+  })
   return out
 }
 
@@ -374,6 +610,29 @@ function mergeText(stored: PtBlock, seen: PtBlock | undefined, next: PtBlock): P
 }
 
 /**
+ * A custom block the author edited: only the keys edited change (editedObject). A table's
+ * rows, cells and the blocks in them are each merged the same way, level by level, so a
+ * cell the author did not touch goes back byte for byte as stored.
+ */
+function mergeNested(stored: Obj, seen: Obj | undefined, next: Obj, depth = 0): Obj {
+  const out = editedObject(stored, seen, next)
+  const field = nests(depth, stored, next)
+  if (!field || (seen && equal(next[field], seen[field]))) return out
+  const was = byKey<Obj>(stored[field])
+  const read = byKey<Obj>(seen?.[field])
+  out[field] = (next[field] as Obj[]).map((item) => {
+    const key = isObj(item) && typeof item._key === 'string' ? item._key : undefined
+    const s = key ? was.get(key) : undefined
+    if (!s) return item
+    const r = read.get(key!)
+    if (r && equal(item, r)) return s
+    if (isText(s) && isText(item)) return mergeText(s, r as PtBlock | undefined, item)
+    return s._type === item._type && s._type !== 'block' ? mergeNested(s, r, item, depth + 1) : item
+  })
+  return out
+}
+
+/**
  * The value to save after an edit. `stored` is the field's value as read, `seen` the
  * editor's own reading of it before any edit (its normalised form), `next` the editor's
  * value now. A block, span, markDef, custom block or inline object the author did not touch
@@ -390,7 +649,7 @@ export function mergeValue(stored: PtBlock[], seen: PtBlock[], next: PtBlock[]):
     if (!was) return b
     if (read && equal(b, read)) return was
     // A custom block the author edited (S4c) changes only the keys edited.
-    if (was._type !== 'block' && b._type !== 'block') return was._type === b._type ? (editedObject(was, read, b) as PtBlock) : was
+    if (was._type !== 'block' && b._type !== 'block') return was._type === b._type ? (mergeNested(was, read, b) as PtBlock) : was
     if (!isText(was) || !isText(b)) return was
     return mergeText(was, read, b)
   })
@@ -425,7 +684,8 @@ const KIND_KEY: Record<PtKind, string> = {annotation: 'annotations', block: 'of'
 /** The annotations the toolbar offers: the declared ones; none declared, those the value uses; none used, Sanity's `link`. */
 export function offeredAnnotations(field: Pick<Field, 'blocks'>, value: unknown): Named[] {
   const b = isObj(field.blocks) ? field.blocks : {}
-  if (Array.isArray(b.annotations)) return list(b.annotations, [])
+  const declared = declaredAnnotations(b)
+  if (Array.isArray(declared)) return list(declared, [])
   const used = observedVocabulary(value).annotations
   return used.length ? used : [{name: 'link'}]
 }
@@ -505,10 +765,19 @@ export function inferFields(objects: Obj[], schemas: SchemaLike[]): Field[] {
 }
 
 /** The raw entry a field's `blocks` declares for one type, if any. */
-function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): Obj | undefined {
+export function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): Obj | undefined {
   const b = isObj(field.blocks) ? field.blocks : {}
-  const entries = b[KIND_KEY[kind]]
+  const entries = kind === 'annotation' ? declaredAnnotations(b) : b[KIND_KEY[kind]]
   return Array.isArray(entries) ? (entries.find((e) => isObj(e) && named(e)?.name === name) as Obj | undefined) : undefined
+}
+
+/**
+ * The options of the code object (Sanity's @sanity/code-input) as a block type of this field,
+ * or null when `name` is not it (another object the schema happens to call `code`).
+ */
+export function codeBlockOptions(field: Pick<Field, 'blocks'>, name: string): CodeOptions | null {
+  const entry = declaredEntry(field, 'block', name)
+  return isCodeBlock(name, Array.isArray(entry?.fields) ? (entry.fields as Field[]) : undefined) ? codeOptions(entry) : null
 }
 
 /** The fields a dialog for one annotation, custom block or inline object shows (see the order above). */
@@ -517,9 +786,30 @@ export function objectFields(field: Pick<Field, 'blocks'>, kind: PtKind, name: s
   if (entry && Array.isArray(entry.fields) && entry.fields.length) return entry.fields as Field[]
   const named = kind !== 'annotation' ? schemas.find((s) => s.name === name && s.kind === 'object') : undefined
   if (named?.fields?.length) return named.fields
+  // Sanity's code object (lib/code-input.ts): its fields are known, so the editor keeps them all.
+  if (kind === 'block' && name === 'code') return CODE_FIELDS
   const inferred = inferFields(storedObjects(value, kind, name), schemas)
   if (kind === 'annotation' && name === 'link' && !inferred.some((f) => f.name === 'href')) return [{name: 'href', title: 'URL', type: 'url'}, ...inferred]
   return inferred
+}
+
+/**
+ * What an object's dialog edits (components/PortableTextInput.tsx ObjectDialog): an image
+ * block is Sanity's image input on the whole block, a code block the code editor on the whole
+ * block, each one field (`whole` names it, its value the block); anything else its fields.
+ */
+export function dialogFields(field: Pick<Field, 'blocks'>, kind: PtKind, name: string, value: unknown, schemas: SchemaLike[], title: string = name): {fields: Field[]; whole: 'image' | 'code' | null} {
+  if (kind === 'block' && name === 'image') return {fields: [{name: 'image', title, type: 'image', options: {hotspot: true}} as Field], whole: 'image'}
+  const code = kind === 'block' ? codeBlockOptions(field, name) : null
+  if (code) return {fields: [{name: 'code', title, type: 'composite', namedType: 'code', options: code} as Field], whole: 'code'}
+  return {fields: objectFields(field, kind, name, value, schemas), whole: null}
+}
+
+/** Do dialogFields' fields for this object come from the schemas (a named object type), with nothing declared or built in? */
+export function usesSchemas(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): boolean {
+  if (kind === 'annotation' || (kind === 'block' && (name === 'image' || codeBlockOptions(field, name)))) return false
+  const entry = declaredEntry(field, kind, name)
+  return !(entry && Array.isArray(entry.fields) && entry.fields.length)
 }
 
 /** The title a dialog, a button or a menu item shows for a type: declared, else the named type's, else its name. */
@@ -530,10 +820,21 @@ export function objectTitle(field: Pick<Field, 'blocks'>, kind: PtKind, name: st
   return named || startCase(name)
 }
 
-/** What Insert offers: the declared custom block and inline object types. An image or file block needs its own input: not yet. */
-export function insertable(field: Pick<Field, 'blocks'>): {blocks: Named[]; inline: Named[]} {
+/**
+ * Sanity's `options.oneLine` (on its block type; on the field here, where Barkpark keeps a field's
+ * options as written): the text stays one block, as a heading or a caption does
+ * (lib/pt-one-line.ts).
+ */
+export const isOneLine = (field: Pick<Field, 'options'>) => !Array.isArray(field.options) && Boolean(field.options?.oneLine)
+
+/** What Insert offers: the declared custom block and inline object types. A file block needs its own input: not yet. */
+export function insertable(field: Pick<Field, 'blocks' | 'options'>, tables = false): {blocks: Named[]; inline: Named[]} {
   const d = declaredVocabulary(field)
-  return {blocks: d.blockObjects.filter((b) => b.name !== 'file'), inline: d.inlineObjects}
+  // One line takes no block: Sanity's toolbar offers them and its one-line plugin drops each insert; none is offered here.
+  if (isOneLine(field)) return {blocks: [], inline: d.inlineObjects}
+  const blocks = d.blockObjects.filter((b) => b.name !== 'file')
+  // A text that holds a table already offers one, declared or not (lib/pt-table.ts tablesIn), as it offers the annotations it uses.
+  return {blocks: tables && !blocks.some((b) => b.name === 'table') ? [...blocks, {name: 'table'}] : blocks, inline: d.inlineObjects}
 }
 
 /**
@@ -621,7 +922,9 @@ export function remoteCarets<P extends {sessionId: string; selection?: {anchor: 
   const at = (p: CaretPoint) => ({path: [{_key: p.blockId}, 'children', {_key: p.path!}], offset: Math.max(0, Math.min(p.offset, text(p)!.length))})
   return people.flatMap((person) => {
     const s = person.selection
-    if (!s || text(s.anchor) === null || text(s.head) === null) return []
+    // An offset that is not a number (left out of their presence) is a caret nowhere: none.
+    const placed = (p: CaretPoint) => Number.isFinite(p.offset) && text(p) !== null
+    if (!s || !placed(s.anchor) || !placed(s.head)) return []
     const head = at(s.head)
     const anchor = at(s.anchor)
     const caret = {person, kind: 'caret' as const, selection: {anchor: head, focus: head}}
@@ -636,4 +939,18 @@ export function remoteCarets<P extends {sessionId: string; selection?: {anchor: 
     const backward = a[0]! > h[0]! || (a[0] === h[0] && (a[1]! > h[1]! || (a[1] === h[1] && a[2]! > h[2]!)))
     return [{person, kind: 'selection' as const, selection: {anchor, focus: head, backward}}, caret]
   })
+}
+
+/**
+ * The inline object a selection is on (Sanity's inline object popover shows over it): its
+ * block's and its own key, the object as the value holds it, and its path for the editor.
+ * Null on text, across more than the one object, or where the value has no such child.
+ */
+export function selectedInlineObject(selection: {anchor: Point; focus: Point} | null | undefined, value: unknown): {block: string; child: string; node: Obj & {_type: string; _key: string}; path: [Keyed, 'children', Keyed]} | null {
+  const at = selection && caretOf(selection)
+  if (!at || at.anchor.blockId !== at.head.blockId || at.anchor.path !== at.head.path) return null
+  const block = Array.isArray(value) ? (value as unknown[]).find((b): b is PtBlock => isText(b) && b._key === at.head.blockId) : undefined
+  const node = (Array.isArray(block?.children) ? (block.children as unknown[]) : []).find((c): c is Obj => isObj(c) && c._key === at.head.path)
+  if (!node || typeof node._type !== 'string' || node._type === 'span') return null
+  return {block: at.head.blockId, child: at.head.path!, node: node as Obj & {_type: string; _key: string}, path: [{_key: at.head.blockId}, 'children', {_key: at.head.path!}]}
 }

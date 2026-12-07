@@ -22,12 +22,16 @@ export function previewOrigin(template: string, origin = (import.meta.env?.VITE_
 /**
  * The preview URL for a doc, or null when the template needs a slug the doc lacks.
  * VITE_PREVIEW_ORIGIN_OVERRIDE swaps the template's origin (the twin's templates say
- * :3102; a local site may run elsewhere).
+ * :3102; a local site may run elsewhere), or gives a relative template ('/posts/:slug')
+ * its origin, so the view never loads the studio's own path.
  */
 export function previewUrlOf(template: string, id: string, slug: string | undefined, origin = (import.meta.env?.VITE_PREVIEW_ORIGIN_OVERRIDE as string | undefined)): string | null {
   if (template.includes(':slug') && !slug) return null
   let url = template.replace(/:slug\b/g, encodeURIComponent(slug ?? '')).replace(/:id\b/g, encodeURIComponent(id))
-  if (origin) url = url.replace(/^https?:\/\/[^/]+/, origin.replace(/\/$/, ''))
+  if (origin) {
+    const base = origin.replace(/\/$/, '')
+    url = /^https?:\/\//.test(url) ? url.replace(/^https?:\/\/[^/]+/, base) : base + (url.startsWith('/') ? '' : '/') + url
+  }
   return url
 }
 

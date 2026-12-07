@@ -1,7 +1,7 @@
 # Our-side journey specs against Barkpark workspace studio-parity. The Sanity
 # side of each spec stays local (needs a Sanity login). Budget: each shard < 60 s
-# (aim for 45 s). Seven shards on seven runners, each on a dataset of its own, leased
-# (ci, ci-2 … ci-7; scripts/ci-lease.mjs): one run at a time, the next waits in its
+# (each plans at or under PLAN_LINE_S, e2e/time-cap.mjs). Eight shards on eight runners, each on a dataset of its own, leased
+# (ci, ci-2 … ci-8; scripts/ci-lease.mjs): one run at a time, the next waits in its
 # jobs for free datasets, and nothing is cancelled (a concurrency group per dataset
 # cancelled the pending run before it). A second pool (ci-b-*) is ready for two runs at
 # once, off until the shards have room under load (CI_LEASE_POOL=wide). Spec files go
@@ -12,6 +12,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The daily pack sync asks for main's run after its merge (sync-pack.yml).
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to the same PR replaces its run (and frees its leases); main's runs, one
@@ -35,7 +37,8 @@ jobs:
           - { shard: 5, dataset: ci-5 }
           - { shard: 6, dataset: ci-6 }
           - { shard: 7, dataset: ci-7 }
-    runs-on: ubuntu-24.04
+          - { shard: 8, dataset: ci-8 }
+    runs-on: ubuntu-latest
     timeout-minutes: 35 # up to 25 waiting for a dataset, then the run itself (about 5)
     env:
       CI: 'true'
@@ -47,20 +50,20 @@ jobs:
       BUDGET_NETWORK_SCALE: '4' # runner is far from guerrilla; see e2e/rig/feel.ts
     steps:
       - uses: actions/checkout@v5
+        with: { persist-credentials: false }
       - uses: pnpm/action-setup@v4
         with: { version: 9.12.0 }
       - uses: actions/setup-node@v5
         with:
-          node-version: 22.22.0
+          node-version: 22
           cache: pnpm
           cache-dependency-path: |
             app/pnpm-lock.yaml
             e2e/pnpm-lock.yaml
-      - run: pnpm --dir app install --frozen-lockfile && pnpm --dir e2e install --frozen-lockfile
-      - uses: ./.github/actions/react-alpha
       # BARKPARK_DATASET: a CI dataset of the pool (GitHub's own; local runs use e2e-*, people use production).
       - name: Lease a CI dataset
         run: node scripts/ci-lease.mjs acquire ${{ matrix.dataset }}
+      - run: pnpm --dir app install --frozen-lockfile && pnpm --dir e2e install --frozen-lockfile
       # The studio reads the schemas from Barkpark, as in production (a member token may,
       # barkpark #22080). A PR that changes the fixture schemas tests them from the
       # checkout instead: the pool's datasets only get them when someone reseeds (--schemas, each of ci-lease.mjs POOL).
@@ -94,11 +97,16 @@ jobs:
           # task-5bc1c714ee502b84: two pages the boot warm-up didn't render, first and second.
           curl -s -o /dev/null -w 'author-ada %{http_code} in %{time_total}s\n' --max-time 30 'http://localhost:3100/structure/author;author-ada' || true
           curl -s -o /dev/null -w 'author-alan %{http_code} in %{time_total}s\n' --max-time 30 'http://localhost:3100/structure/author;author-alan' || true
+          # The pages e2e/rig/warmup.ts would warm inside the cap (it skips them with E2E_WARMED):
+          # /structure/post above, and these two.
+          curl -s -o /dev/null -w 'structure %{http_code} in %{time_total}s\n' --max-time 30 http://localhost:3100/structure || true
+          curl -s -o /dev/null -w 'post-01 author pane %{http_code} in %{time_total}s\n' --max-time 30 'http://localhost:3100/structure/post;post-01;author-alan,type=author,parentRefPath=author' || true
           echo "preview.log lines before the specs: $(wc -l < preview.log)"
       - name: Journeys (ours)
         working-directory: e2e
         timeout-minutes: 4
-        run: node --env-file=../.env node_modules/@playwright/test/cli.js test $(node ../scripts/shard-files.mjs ${{ matrix.shard }} 7) --project=studio
+        env: {E2E_WARMED: '1'} # the step above warmed globalSetup's pages
+        run: node --env-file=../.env node_modules/@playwright/test/cli.js test $(node ../scripts/shard-files.mjs ${{ matrix.shard }} ${{ strategy.job-total }}) --project=studio
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -112,3 +120,26 @@ jobs:
       - name: Free the dataset
         if: always()
         run: node scripts/ci-lease.mjs release
+  # One check whose name never changes, for the ruleset to require in place of each shard's
+  # name (task-1c5694beb2930596). It passes only when every job it needs ended `success`:
+  # a failed, skipped or cancelled one fails it. scripts/lib/e2e-all.test.mjs holds it to that, and to
+  # needing every other job in this file.
+  e2e-all:
+    needs: [studio]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # to list the shards' own results; the verdict reads only `needs`
+    steps:
+      - name: Every e2e job ended success
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("studio (")) | "\(.name): \(.conclusion // .status)"' \
+            || echo 'could not list the shards (the verdict below does not need them)'
+          echo "$NEEDS" | jq -r 'to_entries[] | "needs.\(.key).result: \(.value.result)"'
+          echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null

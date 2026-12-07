@@ -547,6 +547,12 @@ export const BlockIcon = () => (
     <path d="M5 19.5H20M5 5.5H20M6.5 8.5H18.5V16.5H6.5V8.5Z" />
   </svg>
 )
+/** Sanity's ThLargeIcon: a grid of four (a table, Select table). */
+export const TableIcon = () => (
+  <svg {...s}>
+    <path d="M12.5 6.5V18.5M6.5 12.5H18.5M6.5 6.5H18.5V18.5H6.5V6.5Z" />
+  </svg>
+)
 // Sanity's Play and Stop (Vision's Fetch and Listen), filled.
 /** Sanity's PlayIcon: filled and stroked, round corners. */
 export const PlayIcon = () => (
@@ -632,5 +638,17 @@ export const ReleaseIllustration = () => (
     <path opacity="0.2" d="M13.4 110.826V179.174C13.4 184.823 19.3456 188.498 24.3988 185.971L60.3988 167.971C62.9736 166.684 64.6 164.052 64.6 161.174V92.8262C64.6 87.1765 58.6544 83.502 53.6012 86.0286L17.6012 104.029C15.0264 105.316 13.4 107.948 13.4 110.826Z" />
     <path opacity="0.2" d="M29.4 118.826V187.174C29.4 192.823 35.3456 196.498 40.3988 193.971L76.3988 175.971C78.9736 174.684 80.6 172.052 80.6 169.174V100.826C80.6 95.1765 74.6544 91.502 69.6012 94.0286L33.6012 112.029C31.0264 113.316 29.4 115.948 29.4 118.826Z" />
     <path opacity="0.2" d="M33.4 120.826V189.174C33.4 194.823 39.3456 198.498 44.3988 195.971L80.3988 177.971C82.9736 176.684 84.6 174.052 84.6 171.174V102.826C84.6 97.1765 78.6544 93.502 73.6012 96.0286L37.6012 114.029C35.0264 115.316 33.4 117.948 33.4 120.826Z" />
+  </svg>
+)
+
+export const ThLargeIcon = () => (
+  <svg {...s} strokeLinejoin="round">
+    <path d="M12.5 6.5V12.5M12.5 12.5V18.5M12.5 12.5H19.5M12.5 12.5H5.5M19.5 12.5V6.5H5.5V12.5M19.5 12.5V18.5H5.5V12.5" />
+  </svg>
+)
+
+export const PanelLeftIcon = () => (
+  <svg {...s} strokeLinejoin="round">
+    <path d="M10.5 6.5H19.5V18.5H10.5M10.5 6.5H5.5V18.5H10.5M10.5 6.5V18.5" />
   </svg>
 )

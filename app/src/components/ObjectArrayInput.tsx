@@ -6,16 +6,28 @@ import {firstMedia, formatPreview, mediaRefs, previewRefs, readPath, textRefs, t
 import {imageRef, pickedImage, type ImageValue} from '../lib/image'
 import {uploadFile, UploadError} from '../lib/upload'
 import {uploadMeta} from '../lib/image-meta'
+import {useFileInfo} from '../lib/file-info'
 import {toast} from './Toasts'
 import {Thumb, TypeIcon} from './Preview'
 import {copyItem, signature} from '../lib/clipboard'
-import {EditPathContext, FieldView, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
+import '../array-tools.css'
+import {EditPathContext, Fieldset, FieldView, FormDisabledContext, ProblemMark, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
 import {SortableRows} from './SortableRows'
-import {Close as CloseIcon, Upload} from './icons'
+import {Close as CloseIcon, PanelLeftIcon, Upload} from './icons'
 import {translate, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {usePrimed} from '../lib/prime'
 import {withField} from '../lib/with-field'
-import {memberChoices, memberFor, memberName, memberPreview, membersOf, newMemberItem, referenceHeads} from '../lib/array-members'
+import {itemFieldGroups, memberTypes} from '../lib/item-fields'
+import {unknownObjectFields} from '../lib/broken'
+import {UnknownFields} from './BrokenValues'
+import {codeOptions, codePreview, isCodeField} from '../lib/code-input'
+import {isTableField, tablePreview} from '../lib/table-input'
+import {guessedPreview, memberChoices, memberFor, memberName, memberPreview, membersOf, newMemberItem, referenceHeads} from '../lib/array-members'
+import {ArrayTree, isNested, JumpContext, live, newJump, TreeRootContext, useSidebar, useTreeNodes, type Jump, type TreeRoot} from './ArrayTree'
+import type {Titles} from '../lib/array-tree'
+import {actions, modalOf, type Modal} from '../lib/array-options'
+import {MAX_REACHED, maxItems, room} from '../lib/array-max'
+import {dialogWidth, ItemPopover} from './ItemPopover'
 
 // Arrays of objects (J33), after Sanity's: each item a row with a preview (the
 // item's preview title/subtitle; a reference subtitle shows the referenced doc's
@@ -55,7 +67,8 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
   const {data: schemas = []} = useQuery(schemasQuery)
   const memberOf = useCallback((it: Item) => memberFor(members, it) ?? unknownMember(it), [members])
   const typing = multi ? undefined : memberTypes(of)
-  const choices = multi ? memberChoices(members, schemas) : typing?.types
+  // Each member's type icon, for the insert menu's list and grid (Sanity's).
+  const choices = multi ? memberChoices(members, schemas).map((c, i) => ({...c, icon: members[i]!.namedType ? schemaOf(schemas, members[i]!.namedType!) : undefined})) : typing?.types
   const deref = cachedDoc(useQueryClient())
   const primed = usePrimed(
     items.flatMap((it) => [
@@ -91,7 +104,33 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
     setByLink(true)
     // Only when the URL names another item, not on every edit of this one.
   }, [wantKey])
+  // The nested item dialog's tree (ArrayTree): the outermost array of objects holds it, and the
+  // jumps picked in it, which every array on the way follows.
+  const parentRoot = useContext(TreeRootContext)
+  const parentJump = useContext(JumpContext)
+  const [ownJump, setOwnJump] = useState<Jump | null>(null)
+  const jump = parentRoot ? parentJump : ownJump
+  const titles = useTreeTitles()
+  const root = useMemo<TreeRoot | null>(
+    () => (parentRoot ? null : {id, label: field.title ?? field.name, field, items, title: titles, jump: (path) => setOwnJump(newJump(path))}),
+    [parentRoot, id, field, items, titles],
+  )
+  // A jump in the tree: the array whose item is on the way opens it (naming it in the URL);
+  // one with an item open off the way closes it. The array holding the picked item ends it.
+  useEffect(() => {
+    if (!live(jump)) return
+    const own = `${id}[_key=="`
+    if (!jump.target.startsWith(own)) return void (editing && close())
+    const key = jump.target.slice(own.length).split('"]')[0]!
+    if (!items.some((it) => it._key === key)) return
+    const here = jump.target === `${own}${key}"]`
+    if (editing !== key) open(key)
+    else if (here) writePath?.(jump.target)
+    if (here) jump.done.current = true
+    // On a new jump, and when this array is another item's (its dialog now shows the next item).
+  }, [jump, id])
   const set = (next: Item[]) => onChange(next)
+  const modal = modalOf(field.options)
   const t = useT()
   const editPath = useContext(EditPathContext)
   const latest = useRef(items)
@@ -133,9 +172,11 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
     for (let i = 0; i < Math.min(UPLOAD_LANES, queued.length); i++) void lane()
   }
   const dropTarget =
-    !multi && of.type === 'image' && !readOnly
+    // A drop takes only the files that fit; at the max it takes none and says why (Add item is off too).
+    // The target stays at the max, so the browser never opens a dropped file in place of the studio.
+    !multi && of.type === 'image' && !readOnly && actions(field.options).add
       ? {
-          onDragEnter: (e: DragEvent<HTMLElement>) => carriesFiles(e) && (e.preventDefault(), setOver(true)),
+          onDragEnter: (e: DragEvent<HTMLElement>) => carriesFiles(e) && (e.preventDefault(), setOver(room(field, latest.current) > 0)),
           onDragOver: (e: DragEvent<HTMLElement>) => carriesFiles(e) && e.preventDefault(),
           onDragLeave: (e: DragEvent<HTMLElement>) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false),
           onDrop: (e: DragEvent<HTMLElement>) => {
@@ -143,13 +184,15 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
             e.preventDefault()
             setOver(false)
             const files = imageFiles(e.dataTransfer.files)
-            if (files.length) dropImages(files)
+            const fit = files.slice(0, room(field, latest.current))
+            if (fit.length < files.length) toast({tone: 'caution', title: t(MAX_REACHED)})
+            if (fit.length) dropImages(fit)
           },
         }
       : {}
   // Steady, so a row re-renders only when its own item changes (J44: 300 rows).
-  const renderItem = useCallback((it: Item) => <ItemRow item={it} of={memberOf(it)} named={multi} onOpen={() => open(it._key ?? null)} />, [memberOf, multi, open])
-  return (
+  const renderItem = useCallback((it: Item, i: number) => <ItemRow item={it} of={memberOf(it)} named={multi} path={it._key ? `${id}[_key=="${it._key}"]` : `${id}[${i}]`} onOpen={() => open(it._key ?? null)} />, [id, memberOf, multi, open])
+  const out = (
     <PrimedContext.Provider value={primed}>
     <UploadsContext.Provider value={uploads}>
       <div className="array-drop" data-over={over || undefined} {...dropTarget}>
@@ -169,10 +212,12 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
           multi
             ? newMemberItem(members.find((m) => memberName(m) === type) ?? of, newKey())
             : of.type === 'image'
-              ? {_type: 'image', _key: newKey()}
+              ? newMemberItem(of, newKey())
               : {...of.initialValue, ...(typing && type ? {[typing.field]: type} : {}), _key: newKey()}
         }
         types={choices}
+        options={field.options}
+        max={maxItems(field.validation)}
         duplicate={(it) => ({...it, _key: newKey()})}
         onAdded={(i, next) => open(next[i]!._key ?? null)}
         onDuplicated={(i, next) => open(next[i]!._key ?? null)}
@@ -183,6 +228,12 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
       />
       {index >= 0 && (
         <OpenedByHandContext.Provider value={!byLink}>
+        {/* Sanity's options.modal: a popover by the item's row, or the dialog (ItemPopover.tsx). */}
+        {modal.type === 'popover' ? (
+          <ItemPopover key={editing} arrayId={id} itemKey={editing!} typeTitle={memberChoices([memberOf(items[index]!)], schemas)[0]!.title} readOnly={readOnly} width={modal.width} onClose={close}>
+            <ItemFields item={items[index]!} of={memberOf(items[index]!)} named={multi} path={`${id}[_key=="${items[index]!._key}"]`} readOnly={readOnly} openRef={openRef} onChange={(next) => set(items.map((it, i) => (i === index ? next : it)))} />
+          </ItemPopover>
+        ) : (
         <ItemDialog
           parentTitle={field.title ?? field.name}
           position={index + 1}
@@ -192,38 +243,48 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
           path={`${id}[_key=="${items[index]!._key}"]`}
           readOnly={readOnly}
           openRef={openRef}
+          width={modal.width}
           onChange={(next) => set(items.map((it, i) => (i === index ? next : it)))}
           onClose={close}
         />
+        )}
         </OpenedByHandContext.Provider>
       )}
       </div>
     </UploadsContext.Provider>
     </PrimedContext.Provider>
   )
+  return root ? (
+    <TreeRootContext.Provider value={root}>
+      <JumpContext.Provider value={ownJump}>{out}</JumpContext.Provider>
+    </TreeRootContext.Provider>
+  ) : (
+    out
+  )
 }
 
-/**
- * J33 (decision 0005): several item types in one Barkpark arrayOf (it takes one member shape until
- * task-b3ebbd3ab1575e2a). The member says which select names the type and which fields
- * each type has: `options: {typeField: "kind", fieldsByType: {externalLink: ["title", "url"]}}`.
- * Then adding asks the type (Sanity's insert menu) and an item shows its type's fields
- * only. Barkpark's LiveView ignores these options and shows the select and every field.
- */
-type Typing = {field: string; types: {value: string; title: string}[]; fieldsByType: Record<string, string[]>}
-function memberTypes(of: Field): Typing | undefined {
-  const o = (Array.isArray(of.options) ? undefined : of.options) as {typeField?: string; fieldsByType?: Record<string, string[]>} | undefined
-  const select = of.fields?.find((f) => f.name === o?.typeField)
-  const list = select && Array.isArray(select.options) ? (select.options as {value: string; title?: string}[]) : undefined
-  if (!o?.typeField || !o.fieldsByType || !list) return undefined
-  return {field: o.typeField, types: list.map((t) => ({value: t.value, title: t.title ?? t.value})), fieldsByType: o.fieldsByType}
-}
-
-/** The fields an item shows: its type's, without the type select; all of them when it has no type. */
-function fieldsOf(of: Field, item: Item): Field[] {
-  const typing = memberTypes(of)
-  const names = typing && typeof item[typing.field] === 'string' ? typing.fieldsByType[item[typing.field] as string] : undefined
-  return names ? names.map((n) => of.fields?.find((f) => f.name === n)).filter((f): f is Field => !!f) : of.fields ?? []
+/** The tree's item titles, as the rows' previews read them, from what is already loaded (no reads of their own). */
+function useTreeTitles(): Titles {
+  const {data: schemas = []} = useQuery(schemasQuery)
+  const deref = cachedDoc(useQueryClient())
+  const t = useT()
+  const zone = useWorkspaceZone()
+  return useCallback<Titles>(
+    (item, of, named) => {
+      const p = memberPreview(of, schemas) ?? guessedPreview(of)
+      const read = (path: string) => {
+        const [head, ...rest] = path.split('.')
+        if (of.fields?.find((f) => f.name === head)?.type !== 'reference') return readPath(item, path, deref)
+        const target = deref(refId(item[head!]) ?? '') as Record<string, unknown> | undefined
+        if (!target) return undefined
+        return rest.length ? readPath(target, rest.join('.'), deref) : previewTitle(target as never, schemaOf(schemas, target._type as string), t)
+      }
+      const typeTitle = (type: string) => schemaOf(schemas, type)?.title
+      return formatPreview(itemTitleSpec(of, p), read, {typeTitle, zone, deref}) || (named ? memberChoices([of], schemas)[0]!.title : '') || t('Untitled')
+    },
+    // `deref` reads the query cache: the same cache every render.
+    [schemas, t, zone],
+  )
 }
 
 /**
@@ -232,7 +293,7 @@ function fieldsOf(of: Field, item: Item): Field[] {
  * reference ("linkedDocument.title"); a bare reference field reads as the
  * referenced doc's preview title, as Sanity's does.
  */
-const itemTitleSpec = (of: Field, p: Field['preview']): PreviewText | undefined => p?.title ?? of.fields?.find((f) => f.type === 'string')?.name
+const itemTitleSpec = (of: Field, p: Field['preview']): PreviewText | undefined => p?.title ?? guessedPreview(of).title
 
 /** An item whose _type no member names: its fields stay as they are, untouched. */
 const unknownMember = (it: Item): Field => ({name: typeof it._type === 'string' ? it._type : '', type: 'composite', fields: []})
@@ -244,7 +305,7 @@ const unknownMember = (it: Item): Field => ({name: typeof it._type === 'string' 
  * (task-9eac3198549f501b).
  */
 function itemRefs(item: Item, of: Field, schemas: Schema[]) {
-  const p = memberPreview(of, schemas) ?? {}
+  const p = memberPreview(of, schemas) ?? guessedPreview(of)
   const specs = [itemTitleSpec(of, p), p.subtitle, p.media]
   const fieldOf = (name: string) => of.fields?.find((f) => f.name === name)
   const bare = specs.flatMap((s) => (typeof s === 'string' ? [s] : []))
@@ -253,7 +314,7 @@ function itemRefs(item: Item, of: Field, schemas: Schema[]) {
 
 /** The documents an item's preview reads deeper in (a reference inside an object or a list), read as the lists do. */
 function deepRefs(item: Item, of: Field, schemas: Schema[], deref: (id: string) => unknown): string[] {
-  const p = memberPreview(of, schemas) ?? {}
+  const p = memberPreview(of, schemas) ?? guessedPreview(of)
   const own = new Set(itemRefs(item, of, schemas).flatMap((r) => (r.id ? [r.id] : [])))
   const ids = [...textRefs(itemTitleSpec(of, p), item, deref), ...textRefs(p.subtitle, item, deref), ...mediaRefs(p.media, item, deref)]
   return [...new Set(ids)].filter((id) => !own.has(id))
@@ -267,7 +328,7 @@ export function useItemPreview(item: Item, of: Field, named = false) {
   const locale = useLocale()
   const t = useT()
   const {data: schemas = []} = useQuery(schemasQuery)
-  const p = memberPreview(of, schemas) ?? {}
+  const p = memberPreview(of, schemas) ?? guessedPreview(of)
   const titleSpec = itemTitleSpec(of, p)
   const refs = itemRefs(item, of, schemas)
   const primed = useContext(PrimedContext)
@@ -287,21 +348,21 @@ export function useItemPreview(item: Item, of: Field, named = false) {
   const zone = useWorkspaceZone()
   // An array of images: titled by the picture's file name, as Sanity's.
   const picture = of.type === 'image' ? imageRef(item as ImageValue) : undefined
-  const {data: asset} = useQuery({
-    queryKey: ['media-info', picture],
-    enabled: !!picture,
-    staleTime: Infinity,
-    queryFn: () => fetch(`/api/media/${encodeURIComponent(picture!.replace(/^asset-/, ''))}/info`).then((r) => (r.ok ? (r.json() as Promise<{name?: string}>) : null)),
-  })
+  // The one media-info read (lib/file-info): a 404 is an error with no retry, so no name, as before.
+  const {data: asset} = useFileInfo(picture)
+  // A code item (Sanity's code object): its first line, then its filename and language.
+  // A table item (Sanity's table object): its first cells, then its size.
+  const size = isTableField(of) ? tablePreview(item) : undefined
+  const code = isCodeField(of) ? codePreview(item, codeOptions(of)) : size ? {title: size.text || translate(locale, 'Empty Table'), subtitle: size.rows ? translate(locale, '{rows} × {columns} table', {rows: size.rows, columns: size.columns}) : ''} : undefined
   return {
-    title: (of.type === 'image' ? asset?.name : formatPreview(titleSpec, read, {typeTitle, zone, deref})) || (named ? memberChoices([of], schemas)[0]!.title : '') || translate(locale, 'Untitled'),
-    subtitle: formatPreview(p.subtitle, read, {typeTitle, zone, deref}),
+    title: (code ? code.title : of.type === 'image' ? asset?.name : formatPreview(titleSpec, read, {typeTitle, zone, deref})) || (named ? memberChoices([of], schemas)[0]!.title : '') || translate(locale, 'Untitled'),
+    subtitle: code ? code.subtitle : formatPreview(p.subtitle, read, {typeTitle, zone, deref}),
     // An array of images: each item is its own picture.
     media: (of.type === 'image' && imageRef(item) ? item : firstMedia(p.media, read, (v) => !!imageRef(v))) as ImageValue | undefined,
   }
 }
 
-function ItemRow({item, of, named, onOpen}: {item: Item; of: Field; named?: boolean; onOpen: () => void}) {
+function ItemRow({item, of, named, path, onOpen}: {item: Item; of: Field; named?: boolean; path: string; onOpen: () => void}) {
   const {title, subtitle, media} = useItemPreview(item, of, named)
   const {data: schemas = []} = useQuery(schemasQuery)
   // No media: the member's type icon, as Sanity's (a named object type carries one).
@@ -334,35 +395,48 @@ function ItemRow({item, of, named, onOpen}: {item: Item; of: Field; named?: bool
         <span className="title">{title}</span>
         {subtitle && <span className="subtitle">{subtitle}</span>}
       </span>
+      {/* Sanity's: an item with a problem in it (an item rule's, a field's inside) shows its mark on the row. */}
+      <ProblemMark path={path} within />
     </button>
   )
 }
 
-function ItemDialog({parentTitle, position, item, of, named, path, readOnly, openRef, onChange, onClose}: {
-  parentTitle: string
-  position: number
-  item: Item
-  of: Field
-  named?: boolean
-  path: string
-  readOnly?: boolean
-  openRef: OpenRef
-  onChange: (item: Item) => void
-  onClose: () => void
-}) {
+type ItemProps = {item: Item; of: Field; named?: boolean; path: string; readOnly?: boolean; openRef: OpenRef; onChange: (item: Item) => void}
+
+function ItemDialog({parentTitle, position, item, of, named, path, readOnly, openRef, width, onChange, onClose}: ItemProps & {parentTitle: string; position: number; width: Modal['width']; onClose: () => void}) {
   const t = useT()
   const {title} = useItemPreview(item, of, named)
   // An array inside an item: its dialog names the whole way down, as Sanity's
   // ("Sections / #1 Intro / Items / #2 …"); a crumb before ours closes back to it.
   const outer = useContext(DialogCrumbsContext)
   const here: Crumb = {label: parentTitle, position, title, close: onClose}
+  // The sidebar tree of the outermost array (not for an image or a code item, whose dialog is one input).
+  const root = useContext(TreeRootContext)
+  const nodes = useTreeNodes(of.type === 'image' || isCodeField(of) ? null : root)
+  const treeOn = !!root && (nodes.length > 1 || isNested(nodes))
+  const side = useSidebar(isNested(nodes))
+  const sideOpen = treeOn && side.open
   // Over the whole document pane, as the other dialogs (not over the field's box).
   return (
     <DialogCrumbsContext.Provider value={[...outer, here]}>
     <PaneOverlay>
     <div className="dialog-backdrop item-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <DialogBox className="dialog item-dialog" aria-modal="true" aria-label={`${parentTitle} / ${title}`} onClose={onClose}>
+      <DialogBox className="dialog item-dialog" style={dialogWidth(width)} data-tree={sideOpen || undefined} aria-modal="true" aria-label={`${parentTitle} / ${title}`} onClose={onClose}>
+        <span ref={side.measure} hidden />
         <header>
+          {treeOn && (
+            <button
+              type="button"
+              className="icon-btn item-tree-toggle"
+              aria-label={sideOpen ? t('Close sidebar') : t('Open sidebar')}
+              data-tip={sideOpen ? t('Close sidebar') : t('Open sidebar')}
+              aria-expanded={sideOpen}
+              aria-pressed={sideOpen}
+              onClick={() => side.set(!sideOpen)}
+            >
+              <PanelLeftIcon />
+            </button>
+          )}
           <nav className="crumbs" aria-label={t('Breadcrumb')}>
             {outer.map((c, i) => (
               <Fragment key={i}>
@@ -388,23 +462,47 @@ function ItemDialog({parentTitle, position, item, of, named, path, readOnly, ope
             <CloseIcon />
           </button>
         </header>
+        <div className="item-dialog-main">
+        {sideOpen && (
+          <aside className="item-tree-side" data-narrow={side.narrow || undefined}>
+            <ArrayTree root={root!} nodes={nodes} current={path} onPicked={side.narrow ? () => side.set(false) : undefined} />
+          </aside>
+        )}
         <div className={of.type === 'image' ? 'dialog-body item-fields image-item' : 'dialog-body item-fields'}>
-          <fieldset className="form-fields" disabled={readOnly}>
-            <ParentContext.Provider value={item}>
-              {of.type === 'image' ? (
-                // An array of images: the item is the image (upload, select, hotspot and crop, its fields).
-                <FieldView field={{...of, name: 'image', title: t('Image')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _type: named ? memberName(of) : 'image', _key: item._key})} />
-              ) : (
-                fieldsOf(of, item).map((f) => (
-                  <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={item[f.name]} openRef={openRef} onChange={(v) => onChange(withField(item, f.name, v))} />
-                ))
-              )}
-            </ParentContext.Provider>
-          </fieldset>
+          <ItemFields item={item} of={of} named={named} path={path} readOnly={readOnly} openRef={openRef} onChange={onChange} />
+        </div>
         </div>
       </DialogBox>
     </div>
     </PaneOverlay>
     </DialogCrumbsContext.Provider>
+  )
+}
+
+/** An item's fields, in its dialog or its popover. */
+function ItemFields({item, of, named, path, readOnly, openRef, onChange}: ItemProps) {
+  const t = useT()
+  const formDisabled = useContext(FormDisabledContext)
+  const sub = (f: Field) => <FieldView key={f.name} field={f} path={`${path}.${f.name}`} value={item[f.name]} openRef={openRef} onChange={(v) => onChange(withField(item, f.name, v))} />
+  return (
+    // The dialog is drawn outside the form's own disabled fieldset (PaneOverlay), so a read-only form (Published, a revision) locks it here.
+    <fieldset className="form-fields" disabled={readOnly || formDisabled}>
+      <ParentContext.Provider value={item}>
+        {of.type === 'image' ? (
+          // An array of images: the item is the image (upload, select, hotspot and crop, its fields).
+          <FieldView field={{...of, name: 'image', title: t('Image')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _type: named ? memberName(of) : 'image', _key: item._key})} />
+        ) : isCodeField(of) || isTableField(of) ? (
+          // A code item is the code editor itself, not its four subfields; a table item its grid.
+          <FieldView field={{...of, name: memberName(of), title: of.title ?? t(isTableField(of) ? 'Table' : 'Code')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _key: item._key})} />
+        ) : (
+          <>
+            {/* The member's fieldsets, as a plain object field draws them; a fold is keyed by its path, as Fields.tsx's. */}
+            {itemFieldGroups(of, item).map((g) => ('set' in g ? <Fieldset key={`fs:${g.set.name}`} path={`${path}.${g.set.name}`} fieldset={g.set} fields={g.fields} base={`${path}.`} values={item}>{g.fields.map(sub)}</Fieldset> : sub(g)))}
+            {/* B14: keys the item holds that none of its member's fields define (another type's hidden fields are known). */}
+            <UnknownFields doc={item} names={unknownObjectFields(of.fields ?? [], item)} onRemove={(name) => onChange(withField(item, name, undefined))} />
+          </>
+        )}
+      </ParentContext.Provider>
+    </fieldset>
   )
 }
