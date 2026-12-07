@@ -70,13 +70,16 @@ test('draftNew: a new sak from initialValues $today holds today in the workspace
 })
 
 test("a reload before the first edit (template=…): a config template's $today is resolved too", async () => {
-  // DocumentPane's reload effect: draftNew(qc, type, id, own ? {schema: choice.value} : {local: choice.value}).
+  // DocumentPane reopens the template with its local values and the type defaults for its create.
   const qc = page(ZONED)
   const id = newId()
-  const {days} = await today(ZONE, async () => E.draftNew(qc, 'sak', id, {local: {publisert: '$today', kategori: 'nyhet'}}))
+  const local = {publisert: '$today', kategori: 'nyhet'}
+  const templateInitial = {publisert: '$today', oppdatert: '$today'}
+  const {days} = await today(ZONE, async () => E.draftNew(qc, 'sak', id, {local, templateInitial}))
   const sent = await firstCreate(qc, id)
   assert.ok(days.includes(sent.publisert as string))
   assert.equal(sent.kategori, 'nyhet')
+  assert.equal(sent.oppdatert, null)
 })
 
 test("a singleton's first open: its initialValues $today is resolved", async () => {
@@ -99,10 +102,14 @@ test('Duplicate keeps its copy as it is: a "$today" typed into a field stays tex
 test("a reference field's Create: the typed search text stays as typed, even \"$today\"; the template's token is resolved", async () => {
   const qc = page(ZONED)
   const id = newId()
-  const {days} = await today(ZONE, () => E.createDoc(qc, 'sak', id, {local: {publisert: '$today'}, asIs: {title: '$today'}}))
+  const {days} = await today(ZONE, () => E.createDoc(qc, 'sak', id, {
+    local: {publisert: '$today', ingress: ''}, templateInitial: {ingress: 'Type summary', oppdatert: '$today'}, asIs: {title: '$today'},
+  }))
   const sent = creates.find((c) => c._id === id)!
   assert.equal(sent.title, '$today')
   assert.ok(days.includes(sent.publisert as string))
+  assert.equal(sent.ingress, '')
+  assert.equal(sent.oppdatert, null)
 })
 
 test('"Add item" in incoming references: a $today beside the reference, in the same top field, is resolved, not stored as text', async () => {
@@ -231,10 +238,10 @@ test('the one place, by text: draftNew and createDoc call startValues, the only 
   assert.deepEqual(edits.match(/e\.pendingCreate = (?!undefined)\w+/g), ['e.pendingCreate = values', 'e.pendingCreate = fields'])
   assert.equal(edits.match(/createNow\(/g)?.length, 2, 'createNow: defined, and called by createDoc only')
   const pane = src('../components/DocumentPane.tsx')
-  assert.match(pane, /if \(choice\) draftNew\(qcHere, pane\.type, pane\.id, choice\.id === pane\.type \? \{schema: choice\.value\} : \{local: choice\.value\}\)/, 'the template= reload')
+  assert.match(pane, /if \(choice\) draftNew\(qcHere, pane\.type, pane\.id, choice\.id === pane\.type\s+\? \{schema: choice\.value\}\s+: \{local: choice\.value, templateInitial: schemaOf\(schemas, pane\.type\)\?\.initialValues\}\)/, 'the template= reload')
   assert.match(pane, /draftNew\(qc, pane\.type, pane\.id, \{schema: schemaOf\(schemas, pane\.type\)\?\.initialValues \?\? \{\}\}\)/, "the singleton's first open")
   assert.match(pane, /createDoc\(qc, from\._type, id, \{asIs: fields\}\)/, 'Duplicate')
-  assert.match(src('../components/RefInput.tsx'), /createDoc\(qc, refType, newId, \{local: [^\n]*, asIs: q \? \{\[titleField\]: q\} : \{\}\}\)/, "a reference's typed title is asIs")
+  assert.match(src('../components/RefInput.tsx'), /createDoc\(qc, refType, newId, \{\s+local: [^\n]+\s+templateInitial: own \? undefined : schema\?\.initialValues,\s+asIs: q \? \{\[titleField\]: q\} : \{\},\s+\}\)/, "a reference's typed title is asIs")
   const incoming = src('../components/IncomingReferencesInput.tsx')
   assert.match(incoming, /const start = addItemStart\(refSchema, type\.by, id, type\.type, choice\)\n[^\n]*\n(?:[^\n]*\n){0,6} {4}createDoc\(qc, type\.type, newId, start\)/, '"Add item" creates with addItemStart\'s values')
   for (const file of ['./templates.ts', '../components/DocumentPane.tsx', '../components/RefInput.tsx', '../components/IncomingReferencesInput.tsx']) {

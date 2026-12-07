@@ -147,8 +147,8 @@ type DocEdits = Spots & {
   timer?: ReturnType<typeof setTimeout>
   /** A new doc that exists only here: its first write creates it with these values. */
   pendingCreate?: Record<string, unknown>
-  /** The type's own initial values (Start's `schema`): where a cleared field goes as null (lib/create-nulls). */
-  initial?: Record<string, unknown>
+  /** Type defaults for the first create (lib/create-nulls). */
+  initial?: Pick<Start, 'schema' | 'templateInitial'>
   /** Create even without fields; untouched lazy drafts still cost no write. */
   createRequested?: boolean
   /** The server rev our unsent edits are made against (sent as ifRevisionID). */
@@ -1001,7 +1001,7 @@ export function draftNew(qc: QueryClient, type: string, id: string, start: Start
     const e = entry(id, type)
     if (qc.getQueryData(['doc', id])) return
     e.pendingCreate = values
-    e.initial = start.schema
+    e.initial = {schema: start.schema, templateInitial: start.templateInitial}
     qc.setQueryData(['doc', id], {_id: `drafts.${id}`, _publishedId: id, _type: type, _draft: true, _hasPublished: false, _rev: '', _updatedAt: '', ...values} as Doc)
   })
 }
@@ -1013,13 +1013,13 @@ export function draftNew(qc: QueryClient, type: string, id: string, start: Start
  * resolved here (lib/today-start), never in its `asIs` part (typed text, a copy).
  */
 export function createDoc(qc: QueryClient, type: string, id: string, start: Start): Promise<void> {
-  return new Promise((resolve, reject) => startValues(qc, localeQuery, start, (values) => void createNow(qc, type, id, values, start.schema).then(resolve, reject)))
+  return new Promise((resolve, reject) => startValues(qc, localeQuery, start, (values) => void createNow(qc, type, id, values, start).then(resolve, reject)))
 }
 
-async function createNow(qc: QueryClient, type: string, id: string, fields: Record<string, unknown>, initial?: Record<string, unknown>) {
+async function createNow(qc: QueryClient, type: string, id: string, fields: Record<string, unknown>, {schema, templateInitial}: Pick<Start, 'schema' | 'templateInitial'>) {
   const e = entry(id, type)
   e.pendingCreate = fields
-  e.initial = initial
+  e.initial = {schema, templateInitial}
   e.createRequested = true
   e.dirty = new Map(Object.entries(fields))
   writeCache(qc, id, type, {_id: `drafts.${id}`, _publishedId: id, _type: type, _draft: true, _hasPublished: false, _rev: '', _updatedAt: '', ...fields} as Doc)

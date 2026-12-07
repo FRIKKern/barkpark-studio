@@ -133,7 +133,9 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     // A type with a fixed set of documents opens no new one, from a link either (lib/fixed-documents.ts).
     if (!pane.template || draftQ.data !== null || !schemas.length || isFixed(schemas, pane.type)) return
     const choice = choiceById(schemas, pane.type, pane.template, pane.templateParams)
-    if (choice) draftNew(qcHere, pane.type, pane.id, choice.id === pane.type ? {schema: choice.value} : {local: choice.value})
+    if (choice) draftNew(qcHere, pane.type, pane.id, choice.id === pane.type
+      ? {schema: choice.value}
+      : {local: choice.value, templateInitial: schemaOf(schemas, pane.type)?.initialValues})
   }, [pane.template, pane.templateParams, pane.type, pane.id, draftQ.data, schemas, qcHere])
   // The published version: for its perspective, and (J15) to see what the draft changed.
   const publishedQ = useQuery({...publishedQuery(pane.type, pane.id), enabled: viewingPublished || (!!draftQ.data?._draft && draftQ.data?._hasPublished !== false)})

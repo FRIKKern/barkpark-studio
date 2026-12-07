@@ -1,4 +1,5 @@
 import {applyPaths, getPath, segments, setPath} from './paths.ts'
+import type {Start} from './today-start.ts'
 
 // task-d5f5a94e2e1690be, the Studio half. Barkpark fills a create from the type's initial
 // values where the create leaves a key out, and leaves a path empty where it sends `null`
@@ -21,11 +22,15 @@ const join = (at: string, key: string) => (at ? `${at}.${key}` : key)
  * - an object an edit wrote whole goes with a null for each initial-value child it dropped
  *   that the start showed (cleared, then one child set: the others stay cleared).
  * `title` stays as the edit has it: Barkpark keeps it as a row column.
+ * A template start sends null wherever the final body lacks a type default. Its explicit
+ * values, including empty strings, go as supplied.
  */
-export function createBody<T extends Record<string, unknown>>(start: T, edits: Iterable<[string, unknown]>, initial?: Record<string, unknown>): T {
+export function createBody<T extends Record<string, unknown>>(start: T, edits: Iterable<[string, unknown]>, initial?: Pick<Start, 'schema' | 'templateInitial'>): T {
   const list = [...edits]
   let body = applyPaths(start, list)
-  if (!initial) return body
+  if (initial?.templateInitial) return withInitialNulls(initial.templateInitial, body, (value) => value === undefined)
+  const schema = initial?.schema
+  if (!schema) return body
   const dropped = (iv: unknown, value: Record<string, unknown>, at: string) => {
     if (!isObj(iv)) return
     for (const key of Object.keys(iv)) {
@@ -35,9 +40,9 @@ export function createBody<T extends Record<string, unknown>>(start: T, edits: I
     }
   }
   for (const [path, value] of list) {
-    if (path === 'title' || !plain(path) || getPath(initial, path) === undefined) continue
+    if (path === 'title' || !plain(path) || getPath(schema, path) === undefined) continue
     if (empty(value)) body = setPath(body, path, null)
-    else if (isObj(value)) dropped(getPath(initial, path), value, path)
+    else if (isObj(value)) dropped(getPath(schema, path), value, path)
   }
   return body
 }
@@ -49,14 +54,18 @@ export function createBody<T extends Record<string, unknown>>(start: T, edits: I
  * `meta.dato: null`. A value the copy holds is never replaced, whatever its shape.
  */
 export function withCopyNulls<T extends Record<string, unknown>>(initial: Record<string, unknown> | undefined, copy: T): T {
-  let out = copy
+  return initial ? withInitialNulls(initial, copy, empty) : copy
+}
+
+function withInitialNulls<T extends Record<string, unknown>>(initial: Record<string, unknown>, body: T, missing: (value: unknown) => boolean): T {
+  let out = body
   const walk = (iv: Record<string, unknown>, have: Record<string, unknown>, at: string) => {
     for (const [key, value] of Object.entries(iv)) {
       const held = have[key]
-      if (empty(held)) out = setPath(out, join(at, key), null)
+      if (missing(held)) out = setPath(out, join(at, key), null)
       else if (isObj(value) && isObj(held)) walk(value, held, join(at, key))
     }
   }
-  walk(initial ?? {}, copy, '')
+  walk(initial, body, '')
   return out
 }

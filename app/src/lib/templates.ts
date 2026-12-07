@@ -53,10 +53,12 @@ export function choiceById(schemas: Schema[], type: string, id: string, params?:
  * values are the schema's, Barkpark's too; a template's and `extra` exist only here.
  */
 export function startNew(qc: QueryClient, schemas: Schema[], choice: Choice, id: string, extra: Record<string, unknown> = {}): Promise<void> {
+  const schema = schemaOf(schemas, choice.type)
   const own = choice.id === choice.type
   const local = {...(own ? {} : choice.value), ...extra}
-  if (editorMode(choice.type, schemaOf(schemas, choice.type)) !== 'none') return createDoc(qc, choice.type, id, {local})
-  draftNew(qc, choice.type, id, {schema: own ? choice.value : {}, local})
+  const templateInitial = own ? undefined : schema?.initialValues
+  if (editorMode(choice.type, schema) !== 'none') return createDoc(qc, choice.type, id, {local, templateInitial})
+  draftNew(qc, choice.type, id, {schema: own ? choice.value : undefined, local, templateInitial})
   return Promise.resolve()
 }
 

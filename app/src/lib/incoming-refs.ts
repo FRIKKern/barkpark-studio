@@ -231,9 +231,10 @@ export function referencePreset(schema: Pick<Schema, 'fields'> | undefined, by: 
  * type) adds only the preset; Barkpark fills the rest from the same initial values. Null when
  * `by` is no reference field of the type.
  */
-export function addItemStart(schema: Pick<Schema, 'fields'> | undefined, by: string, id: string, type: string, choice: {id: string; value: Record<string, unknown>}): Start | null {
+export function addItemStart(schema: Pick<Schema, 'fields' | 'initialValues'> | undefined, by: string, id: string, type: string, choice: {id: string; value: Record<string, unknown>}): Start | null {
   const preset = referencePreset(schema, by, id, choice.value)
-  return preset && {local: {...(choice.id === type ? {} : choice.value), ...preset}}
+  const own = choice.id === type
+  return preset && {local: {...(own ? {} : choice.value), ...preset}, templateInitial: own ? undefined : schema?.initialValues}
 }
 
 /** "Add item"'s choices: every way to start the type, or only the templates `creationAllowed` names; none when it is false. */
