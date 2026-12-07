@@ -693,6 +693,46 @@ test('a cannot-tell card kept with a refused field: Discard drops only what the 
   server.gone.add('?page=mixDiscard3')
 })
 
+test('undo passes a refused step on the next press and can still undo it once the field is editable', async (t) => {
+  server = new Server({title: 'Original title', subtitle: 'Original subtitle', stage: 'draft'})
+  const page = await open('undoReadOnly')
+  const {showDoc, hideDoc}: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${page.name}`)
+  const holder = {}
+  const refused: string[] = []
+  showDoc(ID, holder, false, {
+    readOnly: (path) => path === 'title' && page.held().stage === 'done',
+    canvas: false,
+    refused: (path) => refused.push(path),
+  })
+  t.after(() => {
+    hideDoc(ID, holder)
+    page.E.forgetEdits()
+  })
+  const undo = () => page.E.undo(page.qc, ID)
+
+  page.E.edit(page.qc, page.held() as never, 'subtitle', 'My subtitle')
+  page.E.edit(page.qc, page.held() as never, 'title', 'My title')
+  await page.drain()
+  page.frame(server.theirs('stage', () => 'done'))
+
+  assert.equal(undo(), undefined, 'the newest edit is refused')
+  assert.deepEqual(refused, ['title'], 'the pane was told which field was refused')
+  assert.equal(page.held().title, 'My title')
+  assert.equal(page.held().subtitle, 'My subtitle', 'the first press only reports the refusal')
+
+  assert.equal(undo(), 'subtitle', 'the next press undoes the earlier edit')
+  await page.drain()
+  assert.equal(server.doc.subtitle, 'Original subtitle')
+  assert.equal(server.doc.title, 'My title', 'the read-only field was never written by undo')
+  assert.equal(undo(), undefined, 'there are no older edits left')
+  assert.deepEqual(refused, ['title'], 'passing the retained step does not repeat the refusal')
+
+  page.frame(server.theirs('stage', () => 'draft'))
+  assert.equal(undo(), 'title', 'the refused step was kept')
+  await page.drain()
+  assert.equal(server.doc.title, 'Original title')
+})
+
 test('Keep mine leaves a newly read-only field clashed and saves it once editable', async () => {
   const mine = 'My new headline'
   const theirs = 'An entirely different story'

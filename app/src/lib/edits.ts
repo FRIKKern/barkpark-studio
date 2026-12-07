@@ -197,6 +197,8 @@ type DocEdits = Spots & {
  */
 type Change = {field: string; steps: {before: unknown; after: unknown}[]; at: number; body?: true}
 const UNDO_GROUP_MS = 600
+// Once a refusal has been shown, later presses can pass the step while the write is still locked.
+const refusedHistory = new WeakSet<Change>()
 
 /**
  * A body field's canvas, for the document's undo (Sanity's walks from the form into its
@@ -531,28 +533,34 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
   if (!writeAllowed('hand', id)) return // the step stays where it is, for when the doc is editable again
   const e = docs.get(id)
   const doc = qc.getQueryData<Doc>(['doc', id])
-  const list = back ? e?.undo : e?.redo
-  // A body step: the canvas takes it (its history report moves the marker) and the caret
-  // goes into it; one whose canvas is gone, or has nothing left, is passed over.
-  const top = list?.at(-1)
-  if (top?.body) {
-    const body = bodies.get(id)?.get(top.field)
-    if (body && (back ? body.undo() : body.redo())) return void body.focus()
-    if (list!.at(-1) === top) list!.pop()
-    return undo(qc, id, back)
+  if (!e) return
+  const list = back ? e.undo : e.redo
+  for (let at = list.length - 1; at >= 0; at--) {
+    const change = list[at]!
+    // The canvas takes its own step and moves the marker in its history report.
+    if (change.body) {
+      const body = bodies.get(id)?.get(change.field)
+      if (body && (back ? body.undo() : body.redo())) return void body.focus()
+      if (list[at] === change) list.splice(at, 1)
+      continue
+    }
+    if (!doc) return
+    const steps = back ? [...change.steps].reverse().map((x) => [x.after, x.before] as const) : change.steps.map((x) => [x.before, x.after] as const)
+    const was = getPath(doc, change.field)
+    const now = revertSteps(steps, was)
+    if (refusedHistory.has(change) && !writeAllowed('hand', id, change.field, {value: now}, {announce: false})) continue
+    // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
+    if (same(now, was)) return void list.splice(at, 1)
+    // edit tells the pane why it refused. Keep the step in place so it can be retried when editable.
+    const took = edit(qc, doc, change.field, now, false)
+    if (took === false) {
+      refusedHistory.add(change)
+      return
+    }
+    list.splice(at, 1)
+    ;(back ? e.redo : e.undo).push({...change, at: 0})
+    return change.field
   }
-  const change = list?.pop()
-  if (!e || !doc || !change) return
-  const steps = back ? [...change.steps].reverse().map((x) => [x.after, x.before] as const) : change.steps.map((x) => [x.before, x.after] as const)
-  const was = getPath(doc, change.field)
-  const now = revertSteps(steps, was)
-  // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
-  if (same(now, was)) return
-  // Refused (it would change a value this person may not change now): the step stays where it was.
-  const took = edit(qc, doc, change.field, now, false)
-  if (took === false) return void list!.push(change)
-  ;(back ? e.redo : e.undo).push({...change, at: 0})
-  return change.field
 }
 
 /** Send whatever is waiting right away (field blur, pane close). */
