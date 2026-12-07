@@ -668,13 +668,10 @@ export function mergeValue(stored: PtBlock[], seen: PtBlock[], next: PtBlock[]):
 // from, in order:
 // 1. the field's declaration, `blocks.annotations`, `blocks.of` or `blocks.inline` entries
 //    with `fields` (barkpark S1 and the twin's S5 add these for annotations);
-// 2. for a custom block or inline object, the named object type (gyl's `blocks.of` names
-//    quote, mediaModule and the rest, each a schema of kind object);
+// 2. the named object type, except for the default link annotation;
 // 3. what the stored objects of that type hold (gyl today: linkAnnotation is declared
 //    nowhere, so its url, internalLink, linkType and the rest are read off the value);
 // 4. Sanity's default for `link`: one `href`.
-// An annotation never takes a named object type: gyl's `link` object (a link field's type)
-// is not the `link` annotation, which stores `href`.
 
 /** The schemas this module reads: a type's name, its kind and its fields. */
 export type SchemaLike = {name: string; kind?: string; fields?: Field[]}
@@ -771,6 +768,9 @@ export function declaredEntry(field: Pick<Field, 'blocks'>, kind: PtKind, name: 
   return Array.isArray(entries) ? (entries.find((e) => isObj(e) && named(e)?.name === name) as Obj | undefined) : undefined
 }
 
+// The default link annotation (including a bare `link` entry) stores href even when an object schema is named link.
+const isDefaultLink = (kind: PtKind, name: string, entry: Obj | undefined): boolean => kind === 'annotation' && name === 'link' && !entry
+
 /**
  * The options of the code object (Sanity's @sanity/code-input) as a block type of this field,
  * or null when `name` is not it (another object the schema happens to call `code`).
@@ -784,7 +784,7 @@ export function codeBlockOptions(field: Pick<Field, 'blocks'>, name: string): Co
 export function objectFields(field: Pick<Field, 'blocks'>, kind: PtKind, name: string, value: unknown, schemas: SchemaLike[]): Field[] {
   const entry = declaredEntry(field, kind, name)
   if (entry && Array.isArray(entry.fields) && entry.fields.length) return entry.fields as Field[]
-  const named = kind !== 'annotation' ? schemas.find((s) => s.name === name && s.kind === 'object') : undefined
+  const named = isDefaultLink(kind, name, entry) ? undefined : schemas.find((s) => s.name === name && s.kind === 'object')
   if (named?.fields?.length) return named.fields
   // Sanity's code object (lib/code-input.ts): its fields are known, so the editor keeps them all.
   if (kind === 'block' && name === 'code') return CODE_FIELDS
@@ -805,11 +805,11 @@ export function dialogFields(field: Pick<Field, 'blocks'>, kind: PtKind, name: s
   return {fields: objectFields(field, kind, name, value, schemas), whole: null}
 }
 
-/** Do dialogFields' fields for this object come from the schemas (a named object type), with nothing declared or built in? */
+/** Can dialogFields' fields come from a named object schema, with nothing declared or built in? */
 export function usesSchemas(field: Pick<Field, 'blocks'>, kind: PtKind, name: string): boolean {
-  if (kind === 'annotation' || (kind === 'block' && (name === 'image' || codeBlockOptions(field, name)))) return false
+  if (kind === 'block' && (name === 'image' || codeBlockOptions(field, name))) return false
   const entry = declaredEntry(field, kind, name)
-  return !(entry && Array.isArray(entry.fields) && entry.fields.length)
+  return !isDefaultLink(kind, name, entry) && !(entry && Array.isArray(entry.fields) && entry.fields.length)
 }
 
 /** The title a dialog, a button or a menu item shows for a type: declared, else the named type's, else its name. */
