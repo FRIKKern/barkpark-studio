@@ -225,15 +225,15 @@ export function referencePreset(schema: Pick<Schema, 'fields'> | undefined, by: 
 }
 
 /**
- * "Add item"'s create, from the chosen way to start the type: the reference preset over the
- * template's values, all as the Studio's own (`local`), so a `$today` beside the reference in
- * its top field is resolved too, never stored as text. The type's own start (`choice.id` is the
- * type) adds only the preset; Barkpark fills the rest from the same initial values. Null when
- * `by` is no reference field of the type.
+ * "Add item"'s create uses the reference preset over the template's values. For the type's
+ * own start, send only the preset so Barkpark fills the rest from the schema. If the zone is
+ * unknown, Barkpark also fills any schema `$today` siblings left out of that preset. Null
+ * when `by` is no reference field of the type.
  */
 export function addItemStart(schema: Pick<Schema, 'fields'> | undefined, by: string, id: string, type: string, choice: {id: string; value: Record<string, unknown>}): Start | null {
   const preset = referencePreset(schema, by, id, choice.value)
-  return preset && {local: {...(choice.id === type ? {} : choice.value), ...preset}}
+  if (!preset) return null
+  return choice.id === type ? {schemaPreset: {values: preset, path: fieldPathOf(by)}} : {local: {...choice.value, ...preset}}
 }
 
 /** "Add item"'s choices: every way to start the type, or only the templates `creationAllowed` names; none when it is false. */
