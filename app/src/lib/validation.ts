@@ -160,8 +160,12 @@ function blockMembers(field: Field): Field[] {
  */
 function checkItems(members: Field[], typed: boolean, value: unknown[], path: string, parents: string[], title: string, group: string | undefined, out: Problem[], target: RefTarget | undefined, t: T, at: Scope) {
   const shut = at.shut
-  // Several reference members (Sanity's `of: [{type: 'reference', to: a}, …]`) are one reference to all their types.
-  const refMember = !typed && isReferenceMembers(members) ? mergedReference(members) : undefined
+  // Reference members of the same strength share a target list. With mixed strengths, the
+  // item's _type selects the member that controls its publish check.
+  const firstWeak = !!members[0]?.weak
+  const refMember = !typed && isReferenceMembers(members) && members.every((m) => !!m.weak === firstWeak)
+    ? mergedReference(members)
+    : undefined
   if (members.length)
     value.forEach((it, i) => {
       const type = it && typeof it === 'object' ? (it as {_type?: unknown})._type : undefined

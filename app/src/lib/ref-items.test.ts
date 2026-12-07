@@ -76,6 +76,24 @@ test('what is read is what is judged: each strong item\'s target once per draft,
   assert.deepEqual(flere.map((x) => x.field.to), [[{type: 'medlem'}, {type: 'sak'}]])
 })
 
+test('mixed strong and weak reference members: each item is judged by its own member\'s weak (task-0493a8b3ecdf8a56)', async (t) => {
+  const strong = {...ref, name: 'strongMember'}
+  const weak = {type: 'reference', name: 'weakMember', to: [{type: 'sak'}], weak: true}
+  const doc = draft({refs: [
+    {...r('strong', 'ny'), _type: strong.name, _weak: true, _strengthenOnPublish: {type: 'medlem'}},
+    {...r('weak', 'borte'), _type: weak.name},
+  ]})
+
+  for (const members of [[weak, strong], [strong, weak]]) {
+    await t.test(`${members[0]!.name} first`, () => {
+      const mixed = {name: 'sak', title: 'Sak', fields: [{name: 'refs', title: 'Members', type: 'arrayOf', of: members}]} as never
+      const problems = validate(doc, mixed, target).map(({path, message}) => ({path, message}))
+      assert.deepEqual(problems, [{path: 'refs[_key=="strong"]', message: MUST}])
+      assert.deepEqual(refsToRead(mixed, doc), [{id: 'ny', field: strong}])
+    })
+  }
+})
+
 // An empty row of a reference array (RefArrayInput) honours its member's options.disableNew and
 // the array's read-only, as a reference field and Sanity's array do (refRowOptions).
 test('an empty reference row offers Create unless its member says disableNew', () => {
