@@ -57,13 +57,14 @@ export function useSlugInUse(doc: Doc | null | undefined, schema: Schema | undef
  * Before a publish, Sanity's way: the slug fields another document of this type has, asked
  * fresh. The form's answer is kept 10 s, and someone may have taken the slug since; a
  * publish inside that window made a duplicate. Each answer goes to the form too (the mark).
- * `unknown`: the fields Barkpark could not answer for (a refused query); a publish waits.
+ * `unknown`: the fields with a refused or failed query; a publish waits.
  */
 export async function slugsTakenNow(qc: QueryClient, doc: Doc, schema: Schema | undefined): Promise<{taken: string[]; unknown: string[]}> {
   const answers = await Promise.all(
     slugsIn(doc, schema).map(async (f) => {
       const value = slugText(getPath(doc, f.path))
       const yes = await fetchTaken({data: {type: doc._type, field: f.path, value, id: doc._publishedId, fresh: true}})
+        .catch(() => null)
       qc.setQueryData(['slug-in-use', doc._type, f.path, value, doc._publishedId], yes)
       return [named(f), yes] as const
     }),
