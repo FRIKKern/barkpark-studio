@@ -1,5 +1,5 @@
 import type {Field, Group} from './data'
-import {getPath, segments, setPath} from './paths.ts'
+import {getPath, keyedPath, segments, setPath} from './paths.ts'
 import {memberFor, membersOf} from './array-members.ts'
 import {declaredEntry, dialogFields, objectFields, usesSchemas, type PtKind, type SchemaLike} from './pt-value.ts'
 
@@ -349,6 +349,79 @@ export function fieldState(type: string, f: Field, doc: Record<string, unknown>,
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** PortableDoc objects have `type` and keep their fields directly on the object. */
+function canvasObjectEntries(field: Field): Record<string, unknown>[] {
+  const blocks = field.blocks
+  const marks = blocks?.marks
+  return [blocks?.of, blocks?.inline, blocks?.annotations, isObj(marks) ? marks.annotations : undefined]
+    .flatMap((entries) => Array.isArray(entries) ? entries.filter(isObj) : [])
+}
+
+const canvasRule = (rule: unknown) => rule === true || typeof rule === 'function'
+
+function canvasSchemaRule(f: Record<string, unknown>): boolean {
+  return !!(f.readOnly || f.hidden)
+    || (Array.isArray(f.fields) && f.fields.some((child) => isObj(child) && canvasSchemaRule(child)))
+    || (Array.isArray(f.of) ? f.of.some((child) => isObj(child) && canvasSchemaRule(child)) : isObj(f.of) && canvasSchemaRule(f.of))
+}
+
+/** A canvas field may need its objects checked, even when it's empty (a batch can add one). */
+export function hasCanvasObjectRules(type: string, field: Field, rules: Record<string, FieldConditions> | undefined): boolean {
+  return field.type === 'richText' && (canvasObjectEntries(field).some(canvasSchemaRule)
+    || Object.entries(rules ?? {}).some(([key, rule]) => key.startsWith(`${type}.${field.name}.`) && (canvasRule(rule.readOnly) || canvasRule(rule.hidden))))
+}
+
+/**
+ * The field canvas cannot protect individual objects. Check PortableDoc blocks, inline objects and
+ * annotations at `<field>.<type>`, using the same parent as the object dialog.
+ */
+export function canvasObjectsReadOnly(type: string, field: Field, doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined): boolean {
+  if (!hasCanvasObjectRules(type, field, rules)) return false
+  const entries = canvasObjectEntries(field)
+  const rulePaths = Object.keys(rules ?? {})
+  const locked = (f: Field, path: string, value: unknown, parent: Record<string, unknown>) => {
+    // Schema visibleWhen controls what the dialog shows. The canvas still checks edit locks.
+    const state = fieldState(type, {...f, visibleWhen: undefined}, doc, who, rules, {path, value, parent})
+    return state.readOnly || state.hidden
+  }
+  const fieldsLocked = (value: Record<string, unknown>, fields: Field[], path: string): boolean => {
+    const prefix = `${conditionKey(type, path)}.`
+    const names = new Set([...fields.map((f) => f.name), ...rulePaths.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length).split('.')[0]!)])
+    return [...names].some((name) => {
+      const f = fields.find((child) => child.name === name) ?? {name, type: 'unknown'}
+      const child = value[name]
+      const at = `${path}.${name}`
+      if (locked(f, at, child, value)) return true
+      if (isObj(child)) return fieldsLocked(child, f.fields ?? [], at)
+      return Array.isArray(child) && child.some((item) => {
+        if (!isObj(item)) return false
+        const key = item._key
+        // The path grammar cannot read an item key containing a double quote.
+        if (typeof key === 'string' && key.includes('"')) return true
+        const members = membersOf(f)
+        const member = memberFor(members, item)
+        const judged = member ? [member] : members
+        return judged.some((m) => isReadOnly(m, doc, value) || alwaysHidden(m))
+          || fieldsLocked(item, judged.flatMap((m) => m.fields ?? []), typeof key === 'string' ? keyedPath(at, key) : at)
+      })
+    })
+  }
+  const walk = (value: unknown): boolean => {
+    if (Array.isArray(value)) return value.some(walk)
+    if (!isObj(value)) return false
+    const name = value.type
+    if (typeof name === 'string') {
+      const path = `${field.name}.${name}`
+      const candidates = entries.filter((entry) => entry.name === name || entry.type === name) as Field[]
+      if (!candidates.length) candidates.push({name, type: 'composite'})
+      if (candidates.some((f) => locked(f, path, value, doc) || fieldsLocked(value, f.fields ?? [], path))) return true
+    }
+    return Object.values(value).some(walk)
+  }
+  const value = doc[field.name]
+  return isObj(value) && walk(value.blocks)
+}
+
 /** What a step into `f` reaches: an object's fields, or an array's members and every field they have. */
 const inside = (f: Field): {fields: Field[]; members: Field[]} => {
   if (f.fields) return {fields: f.fields, members: []}

@@ -15,6 +15,7 @@
 // Pause to edit, Duplicate and Delete do not come here. Nor do the server's own frames (another
 // editor's write, a rebase onto it): only this person's edits are judged.
 
+import type {BlockOp} from './blocks.ts'
 import {mayWrite, type WriteBy} from './conditions.ts'
 
 /** What a pane says of the fields of the doc it shows, for this person, read when a write is made. */
@@ -27,11 +28,15 @@ export type FieldLock = {
   readOnly: (path: string, next?: Next) => boolean
   /** The whole-document canvas may not be written: one of its fields is read-only or hidden for this person (form-lock.ts canvasAccess). */
   canvas: boolean
+  /** A field canvas with nested rules judges a batch on its exact server revision. */
+  checksCanvasBatch?: (path: string) => boolean
+  canvasBatchReadOnly?: (path: string, batch: CanvasBatch) => boolean
   /** Told when a write to `path` is refused here, to say so. */
   refused: (path: string) => void
 }
 /** The value a write puts at its path: as given, or a function of the value there now (edits.ts edit). */
 export type Next = {value: unknown}
+type CanvasBatch = {doc: Record<string, unknown>; ops: BlockOp[]}
 type Shown = {locked: boolean; fields?: FieldLock}
 
 const shown = new Map<string, Map<object, Shown>>()
@@ -59,7 +64,12 @@ export const docLocked = (id: string): boolean => every(id, (s) => s.locked)
 export const fieldLocked = (id: string, path: string, next?: Next): boolean => every(id, (s) => s.locked || !!s.fields?.readOnly(path, next))
 
 /** A canvas batch on `id`: a field canvas's (`field`) as a write to that field, the whole-document canvas's as its fields say. */
-export const canvasLocked = (id: string, field?: string): boolean => (field ? fieldLocked(id, field) : every(id, (s) => s.locked || !!s.fields?.canvas))
+export const canvasLocked = (id: string, field?: string, batch?: CanvasBatch): boolean => every(id, (s) =>
+  s.locked || (field ? !!(s.fields?.readOnly(field) || (batch && s.fields?.canvasBatchReadOnly?.(field, batch))) : !!s.fields?.canvas),
+)
+
+export const checksCanvasBatch = (id: string, field: string): boolean =>
+  [...(shown.get(id)?.values() ?? [])].some((s) => s.fields?.checksCanvasBatch?.(field))
 
 /**
  * Whether a write `by` someone to `path` in `id` may go ahead now: conditions.ts mayWrite, the one

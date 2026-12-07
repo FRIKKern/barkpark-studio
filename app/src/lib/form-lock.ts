@@ -5,8 +5,9 @@
 // writes a draft from a read-only view. Publish, Discard and Restore are document actions, not
 // form edits: they don't pass here.
 import type {Field, Schema} from './data'
-import {fieldState, pathReadOnly, writeChangesLocked, type FieldConditions, type Person} from './conditions.ts'
-import {getPath} from './paths.ts'
+import {previewCanvasOps} from './canvas-ops.ts'
+import {canvasObjectsReadOnly, fieldState, hasCanvasObjectRules, pathReadOnly, writeChangesLocked, type FieldConditions, type Person} from './conditions.ts'
+import {getPath, setPath} from './paths.ts'
 import type {SchemaLike} from './pt-value.ts'
 import type {FieldLock} from './doc-lock.ts'
 
@@ -36,8 +37,13 @@ export function canvasFields(schema: Schema): Field[] {
  */
 export function canvasAccess(user: Person, {schema, doc, rules}: CanvasBody): 'hidden' | 'readOnly' | 'editable' {
   if (!schema || !doc) return 'readOnly'
-  const states = canvasFields(schema).map((f) => fieldState(schema.name, f, doc, user, rules))
-  return states.some((s) => s.hidden) ? 'hidden' : states.some((s) => s.readOnly) ? 'readOnly' : 'editable'
+  const fields = canvasFields(schema)
+  const states = fields.map((f) => fieldState(schema.name, f, doc, user, rules))
+  if (states.some((s) => s.hidden)) return 'hidden'
+  // Whole-document ops project back into the body's blocks. Reserve fields with nested
+  // object rules for their field canvas, where we can judge the exact field value.
+  const hasObjectRules = schema.fields.some((f) => (f.name === 'body' || fields.includes(f)) && hasCanvasObjectRules(schema.name, f, rules))
+  return states.some((s) => s.readOnly) || hasObjectRules ? 'readOnly' : 'editable'
 }
 
 /** The whole-document Freeform canvas holds the draft. It is not drawn where the pane shows another
@@ -63,6 +69,23 @@ export const paneFieldLock = (now: () => CanvasBody & {canvas: ReturnType<typeof
     if (!next) return false
     const value = typeof next.value === 'function' ? (next.value as (v: unknown, d: unknown) => unknown)(getPath(doc, path), doc) : next.value
     return writeChangesLocked(schema.name, schema.fields, doc, user, rules, path, value, schemas)
+  },
+  checksCanvasBatch: (path) => {
+    const {schema, rules} = now()
+    const field = schema?.fields.find((f) => f.name === path)
+    return !!(schema && field && hasCanvasObjectRules(schema.name, field, rules))
+  },
+  canvasBatchReadOnly: (path, {doc, ops}) => {
+    const {schema, rules, schemas} = now()
+    const field = schema?.fields.find((f) => f.name === path)
+    if (!schema || !field) return true
+    if (!hasCanvasObjectRules(schema.name, field, rules)) return false
+    if (pathReadOnly(schema.name, schema.fields, doc, user, rules, path, schemas)) return true
+    if (canvasObjectsReadOnly(schema.name, field, doc, user, rules)) return true
+    const blocks = previewCanvasOps(doc[path], ops)
+    if (!blocks) return true
+    const next = setPath(doc, `${path}.blocks`, blocks)
+    return canvasObjectsReadOnly(schema.name, field, next, user, rules)
   },
   get canvas() {
     return now().canvas !== 'editable'

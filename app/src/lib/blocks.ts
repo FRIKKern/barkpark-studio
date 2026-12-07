@@ -16,24 +16,24 @@ const docPath = (type: string, id: string) => `/v1/data/doc/${dataset()}/${encod
 
 // `field`: a richText field's own block list (J10: `doc[field].blocks`) instead of the doc's.
 const fetchBlocks = createServerFn({method: 'GET'})
-  .validator((d: {type: string; id: string; field?: string}) => d)
+  .validator((d: {type: string; id: string; field?: string; withDoc?: boolean}) => d)
   .handler(async ({data}) => {
-    const res = await bpFetch(`${docPath(data.type, data.id)}?perspective=drafts`)
+    const res = await bpFetch(`${docPath(data.type, data.id)}?perspective=drafts`, {}, undefined, {fresh: data.withDoc})
     if (!res.ok) throw new Error(`Barkpark ${res.status} reading ${data.id}`)
     const doc = ((await res.json()) as {result: {_rev: string; _updatedAt?: string; blocks?: Json[]} & Record<string, Json>}).result
     const blocks = data.field ? ((doc[data.field] as {blocks?: Json[]} | null)?.blocks ?? []) : (doc.blocks ?? [])
     // A Bulldocs paper's ops fence on its own integer `rev` (Barkpark #22149), not `_rev`.
     const rev = data.type === 'paper' && !data.field ? ((doc.rev as number | undefined) ?? 0) : doc._rev
     // `docRev`: the document's `_rev` either way, what its history rows name (D22).
-    return {rev, docRev: doc._rev, updatedAt: doc._updatedAt ?? null, blocks} as Json
+    return {rev, docRev: doc._rev, updatedAt: doc._updatedAt ?? null, blocks, ...(data.withDoc && {doc})} as Json
   })
 
 /** `rev`: the doc's `_rev`, or a paper's integer rev (what its ops fence on). */
 export type Rev = string | number
-export type Blocks = {rev: Rev; docRev?: string; updatedAt?: string | null; blocks: Block[]}
+export type Blocks = {rev: Rev; docRev?: string; updatedAt?: string | null; blocks: Block[]; doc?: Record<string, unknown>}
 export const blocksQuery = (type: string, id: string, field?: string) =>
   queryOptions({queryKey: ['blocks', id, field ?? ''], staleTime: 0, queryFn: async () => (await fetchBlocks({data: {type, id, field}})) as unknown as Blocks})
-export const readBlocks = async (type: string, id: string, field?: string) => (await fetchBlocks({data: {type, id, field}})) as unknown as Blocks
+export const readBlocks = async (type: string, id: string, field?: string, withDoc?: boolean) => (await fetchBlocks({data: {type, id, field, withDoc}})) as unknown as Blocks
 
 /**
  * Apply a canvas batch as ONE atomic write (Barkpark #21895 / #21900): all ops land
@@ -42,7 +42,7 @@ export const readBlocks = async (type: string, id: string, field?: string) => (a
  */
 export type OpsResult = ({ok: true; rev: Rev} | {ok: false; status: number; code?: string; message: string; rev: Rev; actual?: Rev}) & {throttled?: boolean}
 export const applyBlockOps = createServerFn({method: 'POST'})
-  .validator((d: {type: string; id: string; field?: string; ops: Json[]; ifRev: Rev}) => d)
+  .validator((d: {type: string; id: string; field?: string; ops: Json[]; ifRev: Rev; strictRev?: boolean}) => d)
   .handler(async ({data}) => {
     // A Bulldocs paper's own list goes to its member-token route (Barkpark #22149): the
     // document route refuses papers. Same body, same 412 envelope.
@@ -55,8 +55,9 @@ export const applyBlockOps = createServerFn({method: 'POST'})
       method: 'POST',
       headers: {'content-type': 'application/json'},
       // A field's batch is fenced on the blocks it names, not the whole doc (Barkpark
-      // #23350): another editor's paragraph or field no longer refuses it. Ignored before.
-      body: JSON.stringify({ops: data.ops, ifRev: data.ifRev, ...(data.field ? {fence: 'blocks'} : {})}),
+      // #23350): another editor's paragraph or field no longer refuses it. When studio
+      // object conditions were checked, the whole revision must still be the one judged.
+      body: JSON.stringify({ops: data.ops, ifRev: data.ifRev, ...(data.field && !data.strictRev ? {fence: 'blocks'} : {})}),
     })
     const body = (await res.json().catch(() => ({}))) as {result?: {rev: string}; rev?: number; error?: {code?: string; message?: string; details?: {actual?: Rev}}}
     // A 412 names the doc's current rev (`details.actual`): the batch goes again on it.
