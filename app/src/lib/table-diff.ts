@@ -32,8 +32,10 @@ export function tableDiff(before: unknown, after: unknown): TableDiff {
   const nowKeys = new Set(now.rows.map((r) => r.key))
   const wasKeys = new Set(was.rows.map((r) => r.key))
   const shared = was.rows.filter((r) => nowKeys.has(r.key)).map((r): [string[], string[]] => [r.cells, now.rows.find((n) => n.key === r.key)!.cells])
-  const map = alignColumns(shared, was.columns, now.columns)
-  const cols = woven(Array.from({length: was.columns}, (_, i) => i), Array.from({length: now.columns}, (_, j) => j), (i) => map[i]! < 0, (i, j) => map[i] === j)
+  const beforeColumns = Array.from({length: was.columns}, (_, i) => i)
+  // At the same width the review shows the changed cells at each column number.
+  const map = was.columns === now.columns ? beforeColumns : alignColumns(shared, was.columns, now.columns)
+  const cols = woven(beforeColumns, Array.from({length: now.columns}, (_, j) => j), (i) => map[i]! < 0, (i, j) => map[i] === j)
   const columns = cols.map((c) => ({change: c.a === undefined ? ('removed' as const) : c.b === undefined ? ('added' as const) : ('same' as const), before: (c.b ?? -1) + 1, after: (c.a ?? -1) + 1}))
   const rows = woven(was.rows, now.rows, (r) => !nowKeys.has(r.key), (b, a) => b.key === a.key).map(({b, a}) => {
     const change = !a ? ('removed' as const) : !b || !wasKeys.has(a.key) ? ('added' as const) : undefined

@@ -52,3 +52,10 @@ test('a cell typed in while its rows were on their way keeps every letter after 
   a.frame(doc(3, row('r0', 'S by B', 'M', ''), row('r1', '', '', '')))
   assert.deepEqual(a.cache.t.rows.map((r) => r.cells), [['S by B', 'M', ''], ['', '', 'abc']])
 })
+
+test('pending typing in a blank row follows a move named by another row', () => {
+  const a = editor(doc(1, row('r0', 'a', 'b', 'c'), row('r1', '', '', '')))
+  a.edit(CELLS, ['typed', '', ''])
+  a.frame(doc(2, row('r0', 'b', 'c', 'a'), row('r1', '', '', '')))
+  assert.deepEqual(a.cache.t.rows[1]!.cells, ['', '', 'typed'])
+})

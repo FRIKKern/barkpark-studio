@@ -4,7 +4,7 @@ import {mergeBlock} from './pt-keep.ts'
 import {answeredInto, anyInside, applyPaths, getPath, mergePending, setInside, within} from './paths.ts'
 import {SPAN_TEXT} from './pt-dmp.ts'
 import {spanRoot, spansLifted} from './pt-span.ts'
-import {columnsOf, mergeTablePart, waitsWithTable} from './table-merge.ts'
+import {columnsOf, mergeTablePart, tableColumnsMoved, waitsWithTable} from './table-merge.ts'
 import {keepCell, keepOnShapeChange, type TableKept} from './table-keep.ts'
 
 // What lib/edits.ts keeps for a document's unsent edits, and how it changes with a server
@@ -64,7 +64,7 @@ export function rebase(e: Spots, d: Doc, was?: Doc | null): string[] {
   keepOnShapeChange(e, d, before)
   for (const [f, base] of e.base) {
     const theirs = getPath(d, f)
-    if (same(theirs, base)) continue
+    if (same(theirs, base) && (!Array.isArray(base) || !tableColumnsMoved(f, before, d))) continue
     // Our own write coming back is not someone else's change.
     if (e.inflight?.has(f) && same(theirs, e.inflight.get(f))) {
       e.base.set(f, theirs)

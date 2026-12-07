@@ -1,7 +1,7 @@
 import type {Field} from './data'
 import {mergeText} from './merge.ts'
 import {getPath, keyedPath, setPath} from './paths.ts'
-import {alignColumns, placeColumns, stillStands, sureColumn, withColumns} from './table-merge.ts'
+import {columnMove, placeColumns, stillStands, sureColumn, withColumns} from './table-merge.ts'
 
 // The table field (Sanity's @sanity/table 3.1): an object `{_type: 'table', rows: [{_type:
 // 'tableRow', _key, cells: string[]}]}` edited as a grid of text inputs. The stored shape is
@@ -101,18 +101,25 @@ export function withCell(cells: unknown, column: number, value: string): unknown
 
 /**
  * Where the cell drawn at `column` of `drawn` (a row as the grid drew it, `width` wide) is in
- * the row's cells `now`, when the write is made: -1 when its column is gone. The same count
- * as drawn: the same place (a short row of an import grows, up to the grid's width). Another
- * count: another editor's column came in after the grid was drawn and before this key (the
- * key comes from the old grid's input). The column is followed as the caret follows it, so
+ * the row's cells `now`, when the write is made: -1 when its column is gone or ambiguous.
+ * The column is followed when another editor moved, added or removed a column after the
+ * grid was drawn and before this key (the key comes from the old grid's input), so
  * the key lands in its own column, never in a neighbour, and never grows the row back. A
  * column past the table's edge (an input of a grid older still): only the one cell `text`
  * was typed on from can be it.
  */
-export function columnNow(drawn: unknown[], width: number, now: unknown[], column: number, text: string, was?: string, others: [unknown[], unknown[]][] = []): number {
+export function columnNow(drawn: unknown[], width: number, now: unknown[], column: number, text: string, was?: string, others: [unknown[], unknown[]][] = [], tableWidth = now.length): number {
   if (column >= width) {
     const from = now.flatMap((c, j) => (typeof c === 'string' && c !== '' && text.startsWith(c) ? [j] : []))
     return from.length === 1 ? from[0]! : -1
+  }
+  if (tableWidth === width && (now !== drawn || others.length)) {
+    let move = columnMove([[drawn, now], ...others], width)
+    // A key from this input can already be in the moved column before the grid redraws.
+    if (!move && was !== undefined && was !== (drawn[column] ?? '')) {
+      move = columnMove([[withCell(drawn, column, was), now], ...others], width)
+    }
+    if (move) return move.uncertain.has(column) ? -1 : move.map[column]!
   }
   if (now.length === drawn.length) return column
   // The row's own cells, as wide as it was (narrower than the table while my write to it was
@@ -139,12 +146,16 @@ export function columnNow(drawn: unknown[], width: number, now: unknown[], colum
  * key: what columnNow reads with a row. As stored, not padded: a row drawn at the new width
  * already (the drawing uneven while a row of mine is on its way) says nothing of the change.
  */
-const otherRows = (drawn: TableRow[], now: unknown, row: string | undefined): [unknown[], unknown[]][] => {
+const otherRows = (drawn: TableRow[], now: unknown, row: string | undefined, sameWidth: boolean): [unknown[], unknown[]][] => {
   const by = new Map(rowsOf(now).map((r) => [r._key, cellsOf(r)]))
-  // Only a row whose drawn text still stands (stillStands) is read. One whose text is gone or cut
+  // For a width change, only a row whose drawn text still stands (stillStands) is read. One whose text is gone or cut
   // (my unsent text taken to the card, seed 41009 #1350: it read as a column kept, and my key went
   // into the other editor's word; a removed column's), or grew beside a lookalike, is left out.
-  return drawn.flatMap((r) => (r._key !== row && by.has(r._key) && stillStands(cellsOf(r), by.get(r._key)!) ? [[cellsOf(r), by.get(r._key)!] as [unknown[], unknown[]]] : []))
+  return drawn.flatMap((r) => {
+    const cells = by.get(r._key)
+    if (r._key === row || !cells || (!sameWidth && !stillStands(cellsOf(r), cells))) return []
+    return [[cellsOf(r), cells] as [unknown[], unknown[]]]
+  })
 }
 
 /**
@@ -184,14 +195,14 @@ export function setCell(value: unknown, row: number, column: number, cell: strin
         // whole, where it was typed; the rebase keeps it for the editor (lib/table-keep.ts).
         if (!Array.isArray(now)) return withCell(drawn, column, cell)
         const cells = now
-        // The other rows are read only when the row's width changed (columnNow reads them then only):
-        // a key in a long table costs no pass over every row.
-        const at = columnNow(drawn, widthOf(rows), cells, column, cell, was, cells.length === drawn.length ? [] : otherRows(rows, table, target._key))
+        const width = widthOf(rows)
+        const wide = table === undefined ? Infinity : widthOf(rowsOf(table))
+        const others = table === value ? [] : otherRows(rows, table, target._key, width === wide)
+        const at = columnNow(drawn, width, cells, column, cell, was, others, table === undefined ? cells.length : wide)
         // A short row's padding grows it only as wide as the table is now (the grid was drawn
         // wider by a row of mine at the old width, and the table has narrowed since), and to that
         // width whole: a key in a padded cell stores rows as even as @sanity/table's. A key inside
         // the row leaves its length (a row of mine on its way at the old width: the merge widens it).
-        const wide = table === undefined ? Infinity : widthOf(rowsOf(table))
         if (at < 0 || (at >= cells.length && at >= wide)) return refused?.(cell), cells
         return withCell(at >= cells.length && wide < Infinity ? padded(cells, wide) : cells, at, keyOnto(was, cell, text(cells[at])))
       },
@@ -223,7 +234,6 @@ const rowsWrite = (key: () => string, change: (rows: TableRow[]) => TableRow[], 
 function pressed(value: unknown, rows: TableRow[], at: number): number {
   const drawn = rowsOf(value)
   const [was, now] = [widthOf(drawn), widthOf(rows)]
-  if (was === now) return at
   if (at >= was) return now
   return placeColumns(drawn, rows, (i) => i === at)[at] ?? -1
 }
@@ -232,7 +242,7 @@ const indexOfKey = (rows: TableRow[], k: string | undefined, otherwise: number) 
   return at < 0 ? otherwise : at
 }
 /**
- * Where the caret's column went when the grid's width changed (TableInput's caret follow): its
+ * Where the caret's column went after a column change (TableInput's caret follow): its
  * column now, -1 when it was removed, undefined past the last. `rows`: each row as drawn (the
  * caret's own cell as its input holds it) and as it is now; `mine`: the caret's row among them.
  * Every row is read at once (sureColumn): a column added or removed and the cells read the same
@@ -244,8 +254,13 @@ const indexOfKey = (rows: TableRow[], k: string | undefined, otherwise: number) 
  * drawing's other cells may hold text of mine kept since, read as saved).
  */
 export function caretColumn(rows: [string[], string[]][], from: number, to: number, column: number, mine = -1, input?: string): number | undefined {
+  const asDrawn = rows
   const keys = input !== undefined && rows[mine] !== undefined && input !== (rows[mine]![0][column] ?? '')
   if (keys) rows = rows.map((r, i) => (i === mine ? [r[0].map((c, j) => (j === column ? input! : c)), r[1]] : r))
+  if (from === to) {
+    const move = columnMove(rows, from) ?? (keys ? columnMove(asDrawn, from) : undefined)
+    return move?.uncertain.has(column) ? -1 : move?.map[column] ?? column
+  }
   const [drawn, now] = rows[mine] ?? [[], []]
   const text = drawn[column] ?? ''
   const at = (f: (c: string) => boolean) => now.flatMap((c, j) => (f(c) ? [j] : []))
@@ -263,7 +278,7 @@ export function caretColumn(rows: [string[], string[]][], from: number, to: numb
 }
 
 /**
- * The rows the caret's column is followed by when the grid's width changed (TableInput's layout
+ * The rows the caret's column is followed by after a column change (TableInput's layout
  * effect): each as last drawn and as it is now, and the width it goes to; null: the caret stays.
  * A grid not settled (rows of two widths: a write of mine on its way keeps some at the old one)
  * waits, unless the caret's own row has another width already: its input shows another cell
@@ -271,10 +286,10 @@ export function caretColumn(rows: [string[], string[]][], from: number, to: numb
  */
 export function caretRows(was: {rows: [string, string[]][]; columns: number} | null, settled: boolean, value: unknown, grid: {rows: {key: string; cells: string[]}[]; columns: number}, held: {key: string; width?: number}): {rows: [string, string[], string[]][]; columns: number} | null {
   if (!was) return null
-  const stored = new Map(rowsOf(value).map((r) => [r._key, cellsOf(r).map((c) => text(c))]))
-  const columns = settled ? grid.columns : (stored.get(held.key)?.length ?? was.columns)
-  if (was.columns === columns || held.width === columns) return null
-  const now = new Map(settled ? grid.rows.map((r) => [r.key, r.cells]) : [...stored].filter(([, cells]) => cells.length === columns))
+  const stored = settled ? [] : rowsOf(value).map((r): [string | undefined, string[]] => [r._key, cellsOf(r).map(text)])
+  const columns = settled ? grid.columns : (stored.find(([k]) => k === held.key)?.[1].length ?? was.columns)
+  if (was.columns === columns ? !settled : held.width === columns) return null
+  const now = new Map(settled ? grid.rows.map((r) => [r.key, r.cells]) : stored.filter(([, cells]) => cells.length === columns))
   return {rows: was.rows.flatMap(([k, cells]): [string, string[], string[]][] => (now.has(k) ? [[k, cells, now.get(k)!]] : [])), columns}
 }
 
@@ -379,11 +394,12 @@ export function pasteCells(value: unknown, row: number, column: number, block: s
         (now: unknown, table?: unknown) => {
           const drawn = cellsOf(stored[row])
           const cells = Array.isArray(now) ? now : drawn
+          const width = widthOf(stored)
           const wide = table === undefined ? Infinity : widthOf(rowsOf(table))
           // A cell whose column the row cannot tell (or past the table's width now): to the card, as a key (setCell).
-          const others = cells.length === drawn.length ? [] : otherRows(stored, table, stored[row]!._key)
+          const others = table === value ? [] : otherRows(stored, table, stored[row]!._key, width === wide)
           return block[0]!.reduce<unknown[]>((out, c, j) => {
-            const at = columnNow(drawn, widthOf(stored), cells, column + j, c, undefined, others)
+            const at = columnNow(drawn, width, cells, column + j, c, undefined, others, table === undefined ? cells.length : wide)
             return at < 0 || (at >= out.length && at >= wide) ? (refused?.(column + j, c), out) : withCell(out, at, c)
           }, cells)
         },
