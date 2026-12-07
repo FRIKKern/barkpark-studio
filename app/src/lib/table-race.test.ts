@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {addColumns, moveColumn, removeColumn} from './table-input.ts'
+import {addColumns, caretColumn, caretRows, moveColumn, removeColumn, setCell, tableGrid, withWrites} from './table-input.ts'
 import {columnsOf, mergeCells3, mergeRows3} from './table-merge.ts'
 
 // Two editors in one @sanity/table, one inserting or removing a column while the other types:
@@ -72,6 +72,88 @@ test('fuzz: a column inserted or removed while the other editor types: rows even
               runs++
             }
   assert.equal(runs, 1116, "every case ran")
+})
+
+test('A moves column 1 to the end while B types "a" → "a typed"', () => {
+  const base = rowsOf([['a', 'b', 'c']])
+  const typed = rowsOf([['a typed', 'b', 'c']])
+  const moved = rowsOf([['b', 'c', 'a']])
+  const want = [['b', 'c', 'a typed']]
+  assert.deepEqual(mergeCells3(base[0]!.cells, typed[0]!.cells, moved[0]!.cells, base, moved), want[0])
+  assert.deepEqual(grid(mergeRows3(base, typed, moved)), want)
+})
+
+test('fuzz: a column moved by either editor while the other types keeps the word in its own column', () => {
+  const move = (cells: string[], from: number, to: number) => {
+    const order = cells.filter((_, i) => i !== from)
+    return [...order.slice(0, to), cells[from]!, ...order.slice(to)]
+  }
+  let runs = 0
+  for (const w of [2, 3, 5])
+    for (let sample = 0; sample < 8; sample++) {
+      // The first row identifies the columns. The others contain blanks, duplicates and lookalikes.
+      const t = [Array.from({length: w}, (_, c) => `id${c}`), ...[0, 1].map(() =>
+        Array.from({length: w}, () => ['', 'word', 'word t', 'word text'][Math.floor(rnd() * 4)]!))]
+      for (let from = 0; from < w; from++)
+        for (let to = 0; to < w; to++) {
+          if (from === to) continue
+          for (let r = 0; r < t.length; r++)
+            for (let c = 0; c < w; c++)
+              for (const saved of [false, true]) {
+                const was = t[r]![c]!
+                const word = `${was} typed-${r}-${c}`.trimStart()
+                const edit = (text: string) => t.map((cells, i) => cells.map((v, j) => i === r && j === c ? text : v))
+                const base = rowsOf(saved ? edit(word.slice(0, -2)) : t)
+                const typed = rowsOf(edit(word))
+                const want = grid(typed).map((cells) => move(cells, from, to))
+                const [[, write]] = moveColumn({rows: base}, from, to, key) as [[string, (now: unknown) => unknown[]]]
+                const written = write(base)
+                const moved = structuredClone(written) as ReturnType<typeof rowsOf>
+                const name = `${JSON.stringify(grid(base))}, move ${from} to ${to}, type in (${r}, ${c})`
+                const cells = mergeCells3(base[r]!.cells, typed[r]!.cells, moved[r]!.cells, base, moved)
+                assert.deepEqual(cells, want[r], `typing editor, cells: ${name}`)
+                assert.deepEqual(grid(mergeRows3(base, typed, moved)), want, `typing editor, rows: ${name}`)
+                assert.deepEqual(grid(mergeRows3(base, written, typed, [columnsOf(written)])), want, `moving editor: ${name}`)
+                assert.deepEqual(grid(mergeRows3(base, moved, typed)), want, `moving editor, reloaded: ${name}`)
+                runs++
+              }
+        }
+    }
+  assert.equal(runs, 5856)
+})
+
+test("the edited row's newer base can name a move after its first keys were saved", () => {
+  const before = rowsOf([['a', 'b', 'c'], ['', '', '']])
+  const moved = rowsOf([['b', 'c', 'a'], ['', '', 'typ']])
+  assert.deepEqual(mergeCells3(['typ', '', ''], ['typed', '', ''], moved[1]!.cells, before, moved), ['', '', 'typed'])
+})
+
+test('a move among matching columns keeps unsaved text when its destination is ambiguous', () => {
+  const base = rowsOf([['a', 'a', 'b', 'c']])
+  const moved = rowsOf([['a', 'b', 'a', 'c']])
+  const typed = rowsOf([['a typed', 'a', 'b typed', 'c']])
+  const kept: unknown[] = []
+  const cells = mergeCells3(base[0]!.cells, typed[0]!.cells, moved[0]!.cells, base, moved, (column, text) => kept.push([column, text]))
+  assert.deepEqual(cells, ['a', 'b typed', 'a', 'c'])
+  assert.deepEqual(kept, [[0, 'a typed']])
+  const keptRows: unknown[] = []
+  const rows = mergeRows3(base, typed, moved, undefined, (row, column, text) => keptRows.push([row, column, text]))
+  assert.deepEqual(grid(rows), [['a', 'b typed', 'a', 'c']])
+  assert.deepEqual(keptRows, [['r1', 0, 'a typed']])
+})
+
+test('keys from the old grid follow a moved column before redraw, and the caret follows on redraw', () => {
+  const before = {rows: rowsOf([['a', 'b', 'c'], ['', '', '']])}
+  const after = {rows: rowsOf([['b', 'c', 'a'], ['', '', '']])}
+  const first = withWrites(after, setCell(before, 1, 0, 'typ', key, ''))
+  const typed = withWrites(first, setCell(before, 1, 0, 'typed', key, 'typ')) as typeof after
+  assert.deepEqual(grid(typed.rows), [['b', 'c', 'a'], ['', '', 'typed']])
+  const gridBefore = tableGrid(before)
+  const gridAfter = tableGrid(typed)
+  const was = {columns: gridBefore.columns, rows: gridBefore.rows.map((r): [string, string[]] => [r.key, r.cells])}
+  const follow = caretRows(was, true, typed, gridAfter, {key: 'r2', width: 3})
+  assert.ok(follow)
+  assert.equal(caretColumn(follow.rows.map(([, a, b]) => [a, b]), was.columns, follow.columns, 0, 1, 'typed'), 2)
 })
 
 // The review of ee5540c7 (both failed there): an empty 2 x 2, A removes column 1, B types in column 2.

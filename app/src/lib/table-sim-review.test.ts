@@ -1,6 +1,152 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {Client, Server, leftover, playAt, simGate} from './table-sim.ts'
+import {moveColumn} from './table-input.ts'
+
+const table = (cells: string[][]) => ({_type: 'table', rows: cells.map((cells, i) => ({_type: 'tableRow', _key: `r${i}`, cells}))})
+
+function movingTable(cells: string[][] | null) {
+  const server = new Server(cells && table(cells))
+  const ids = (width: number) => Array.from({length: width}, (_, i) => i)
+  const typer = new Client('T', server.doc, [], ids)
+  const mover = new Client('P', server.doc, [], ids)
+  const deliver = (client: Client) => {
+    const request = client.request!
+    client.request = null
+    client.answer = server.mutate(request.rev, request.set, request.unset)
+  }
+  const move = (from = 0, to?: number) => {
+    mover.applyServer(server.doc)
+    mover.render()
+    mover.write(moveColumn(mover.view.t, from, to ?? mover.drawn!.columns - 1, () => 'unused'))
+    mover.send()
+    deliver(mover)
+    assert.equal(mover.answer?.ok, true)
+    typer.applyServer(server.doc)
+  }
+  return {server, typer, deliver, move}
+}
+
+test('the caret follows its column when a move renders before an in-flight row is refused', () => {
+  const {server, typer, deliver, move} = movingTable([['a', 'b', 'c'], ['', '', '']])
+  assert.ok(typer.click('r1', 0))
+  for (const ch of 'typ') typer.key(ch)
+  typer.render()
+  typer.send()
+  move()
+  typer.render()
+  // Keep typing while the row is still in the old order.
+  typer.key('e')
+  typer.render()
+  deliver(typer)
+  assert.equal(typer.answer?.ok, false)
+  typer.onAnswer(server)
+  typer.render()
+  typer.key('d')
+  typer.send()
+  deliver(typer)
+  assert.equal(typer.answer?.ok, true)
+  typer.onAnswer(server)
+  assert.deepEqual(server.doc.t.rows.map((r: {cells: string[]}) => r.cells), [['b', 'c', 'a'], ['', '', 'typed']])
+  assert.equal(typer.caret?.column, 2)
+  assert.deepEqual(typer.kept, [])
+})
+
+test('a move delivered before an earlier successful row save rebases the rest of that word', () => {
+  const {server, typer, deliver, move} = movingTable([['a', 'b'], ['', '']])
+  assert.ok(typer.click('r1', 0))
+  for (const ch of 'typ') typer.key(ch)
+  typer.render()
+  typer.send()
+  deliver(typer)
+  assert.equal(typer.answer?.ok, true)
+  move()
+  typer.render()
+  typer.key('e')
+  typer.onAnswer(server)
+  // The final key comes from the old input before the rebased grid is drawn again.
+  typer.key('d')
+  typer.render()
+  typer.send()
+  deliver(typer)
+  assert.equal(typer.answer?.ok, true)
+  typer.onAnswer(server)
+  assert.deepEqual(server.doc.t.rows.map((r: {cells: string[]}) => r.cells), [['b', 'a'], ['', 'typed']])
+  assert.equal(typer.caret?.column, 1)
+  assert.deepEqual(typer.kept, [])
+})
+
+const threeColumns = [['a', 'b', 'c'], ['', '', '']]
+const movedTable = () => table([['c', 'a', 'b'], ['', '', '']])
+
+for (const {name, start, write, from, to, expected} of [
+  {
+    name: 'moving a column',
+    start: threeColumns,
+    write: (client: Client) => client.write(moveColumn(client.view.t, 2, 0, () => 'unused')),
+    from: 0,
+    to: 2,
+    expected: [['a', 'b', 'c'], ['', '', 'hello']],
+  },
+  {
+    name: 'inserting a column',
+    start: [['a', 'b'], ['', '']],
+    write: (client: Client) => client.press({kind: 'inscol', at: 0}),
+    from: 2,
+    to: 0,
+    expected: [['b', '', 'a'], ['hello', '', '']],
+  },
+  ...[null, threeColumns].map((start) => ({
+    name: start ? 'replacing a table' : 'creating a table',
+    start,
+    write: (client: Client) => client.write([['', movedTable()]]),
+    from: 0,
+    to: 2,
+    expected: [['a', 'b', 'c'], ['', '', 'hello']],
+  })),
+]) {
+  test(`after ${name}, typing follows a move that arrives before the save answer`, () => {
+    const {server, typer, deliver, move} = movingTable(start)
+    write(typer)
+    typer.render()
+    typer.send()
+    deliver(typer)
+    assert.equal(typer.answer?.ok, true)
+
+    assert.ok(typer.click('r1', from))
+    for (const ch of 'hello') typer.key(ch)
+    move(from, to)
+
+    typer.onAnswer(server)
+    typer.send()
+    deliver(typer)
+    assert.equal(typer.answer?.ok, true)
+    typer.onAnswer(server)
+    assert.deepEqual(server.doc.t.rows.map((r: {cells: string[]}) => r.cells), expected)
+    assert.deepEqual(typer.kept, [])
+  })
+}
+
+for (const start of [['', '', ''], ['left', 'center', 'right']])
+  test(`a late row save supplies column evidence for another pending row starting with ${JSON.stringify(start)}`, () => {
+    const {server, typer, deliver, move} = movingTable([['a', 'b', 'c'], ['', '', ''], start])
+    assert.ok(typer.click('r1', 0))
+    for (const ch of 'typ') typer.key(ch)
+    typer.send()
+    deliver(typer)
+    assert.equal(typer.answer?.ok, true)
+    typer.render()
+    assert.ok(typer.click('r2', 0))
+    for (const ch of 'hello') typer.key(ch)
+    move()
+    typer.onAnswer(server)
+    typer.send()
+    deliver(typer)
+    assert.equal(typer.answer?.ok, true)
+    typer.onAnswer(server)
+    assert.deepEqual(server.doc.t.rows.map((r: {cells: string[]}) => r.cells), [['b', 'c', 'a'], ['', '', 'typ'], [start[1], start[2], `${start[0]}hello`]])
+    assert.deepEqual(typer.kept, [])
+  })
 
 // Review 7's seeds (lib/table-sim.ts simGate): 63018 (#136, a key from the old grid into the other
 // editor's saved cell: LOST and DOUBLED on a7fc7a1c) and 96019 (#208, the other editor's first key

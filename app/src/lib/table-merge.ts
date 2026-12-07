@@ -47,10 +47,54 @@ function alike(a: unknown, b: unknown): number {
 }
 
 /**
+ * A single column move rotates a contiguous range. Read it only when every shared row
+ * matches exactly under the move, so ordinary typing at the same width stays positional.
+ * Repeated columns can explain the same change in different ways. Record which positions
+ * those moves disagree on so unsaved text can go to the kept card.
+ */
+export function columnMove(rows: [unknown[], unknown[]][], width: number): {map: number[]; uncertain: Set<number>} | undefined {
+  const same = (i: number, j: number) => rows.every(([a, b]) => at(a, i) === at(b, j))
+  let first = 0
+  while (first < width && same(first, first)) first++
+  if (first >= width - 1) return undefined
+  let last = width - 1
+  while (last > first && same(last, last)) last--
+  if (first === last) return undefined
+
+  let map: number[] | undefined
+  const uncertain = new Set<number>()
+  const record = (from: number, to: number, step: number) => {
+    const [left, right] = [Math.min(from, to), Math.max(from, to)]
+    const next = Array.from({length: width}, (_, i) => i === from ? to : i >= left && i <= right ? i - step : i)
+    if (!map) {
+      map = next
+      return
+    }
+    for (let i = 0; i < width; i++) if (next[i] !== map[i]) uncertain.add(i)
+  }
+  const tryMove = (from: number, to: number, step: number) => {
+    if (!same(from, to)) return
+    for (let i = from; i !== to; i += step) if (!same(i + step, i)) return
+    record(from, to, step)
+    // Either end can extend through adjacent copies of the moved column. The widest
+    // move and the shortest one disagree wherever such an extension can change a place.
+    const inRange = (i: number) => i >= 0 && i < width
+    let start = from
+    let end = to
+    while (inRange(start - step) && same(from, start - step)) start -= step
+    while (inRange(end + step) && same(from, end + step)) end += step
+    if (start !== from || end !== to) record(start, end, step)
+  }
+  tryMove(first, last, 1)
+  tryMove(last, first, -1)
+  return map && {map, uncertain}
+}
+
+/**
  * Where each of `from`'s columns sits among `to`'s (-1: removed), read from rows both hold
- * (`rows`: their cells before and after). Columns were added or removed, never both at once:
- * with as many columns as before each stays where it was. The places are the ones under
- * which the most cells still read alike (`alike`). Between equal answers (cells that read
+ * (`rows`: their cells before and after). At the same width, a single move can explain
+ * a change in order. For added or removed columns, the places are the ones under which the
+ * most cells still read alike (`alike`). Between equal answers (cells that read
  * alike: an empty table), what changed decides, not the place: a column `kept` (one with
  * text typed since, by either editor) is never the removed one, and a column added beside it
  * goes before it (an insert to its left never lands right of a word being typed). Only then
@@ -58,7 +102,7 @@ function alike(a: unknown, b: unknown): number {
  * (text typed since, in an old column or a new one).
  */
 export function alignColumns(rows: [from: unknown[], to: unknown[]][], from: number, to: number, kept?: (i: number) => boolean, loose = false, apart?: (i: number, j: number) => boolean): number[] {
-  if (from === to) return Array.from({length: from}, (_, i) => i)
+  if (from === to) return columnMove(rows, from)?.map ?? Array.from({length: from}, (_, i) => i)
   // Column `i` onto `j` would put my words in a cell theirs changed (`apart`): that weighs as much
   // as a cell that reads the same (two editors type in two cells far more often than in one, and a
   // word may begin as another's text did).
@@ -92,8 +136,11 @@ export function stillStands(drawn: unknown[], now: unknown[]): boolean {
  * side reads as alike to text (text typed since; or text gone since, as my own unsaved text taken to the card).
  */
 export function sureColumn(rows: [from: unknown[], to: unknown[]][], from: number, to: number, i: number, loose = false): number | undefined {
-  if (from === to) return i
   if (i < 0 || i >= from) return undefined
+  if (from === to) {
+    const move = columnMove(rows, from)
+    return move?.uncertain.has(i) ? undefined : move?.map[i] ?? i
+  }
   // The same best alignment, tie-broken once to put column i as far right as it can go and once as far left (or out).
   const place = (high: boolean) => {
     if (from < to) return align(rows, from, to, (c, j) => (c === i ? (high ? j + 1 : to - j) : 0), loose && 'both')[i]!
@@ -232,7 +279,12 @@ export function mergeCells3(base: unknown[], mine: unknown[], theirs: unknown[],
   // A cell I typed in is kept between equal answers (an empty table): its column is not the removed one.
   const rows: [unknown[], unknown[]][] = [...known, [base, theirs]]
   const changed = (i: number) => at(mine, i) !== at(base, i)
-  const map = alignColumns(rows, from, to, changed, false, (i, j) => changed(i) && at(theirs, j) !== at(base, i))
+  // For a move, replace the old snapshot of this row with its own edit base: an earlier
+  // save may have landed before the move and supplied the first keys of the pending word.
+  const move = from === to ? columnMove([...known.filter(([, now]) => now !== theirs), [base, theirs]], from) : undefined
+  const map = from === to
+    ? move?.map ?? Array.from({length: from}, (_, i) => i)
+    : alignColumns(rows, from, to, changed, false, (i, j) => changed(i) && at(theirs, j) !== at(base, i))
   const out = [...theirs]
   const kept: [number, unknown][] = []
   for (let i = 0; i < Math.max(mine.length, base.length); i++) {
@@ -244,7 +296,7 @@ export function mergeCells3(base: unknown[], mine: unknown[], theirs: unknown[],
     // changed that one.
     // Kept, not guessed (lib/table-keep.ts): my text where nothing says its place, or in a cell
     // theirs changed too, goes to the kept list; theirs stays.
-    if (keep && (j < 0 || (at(theirs, j) !== at(base, i) && at(theirs, j) !== at(mine, i)))) {
+    if (keep && (j < 0 || move?.uncertain.has(i) || (at(theirs, j) !== at(base, i) && at(theirs, j) !== at(mine, i)))) {
       keep(i, at(mine, i))
       continue
     }
@@ -279,16 +331,18 @@ export function mergeRows3(base: unknown[], mine: unknown[], theirs: unknown[], 
   const [baseBy, mineBy, theirsBy] = [by(base), by(mine), by(theirs)]
   const [wb, wm, wt] = [width(base), width(mine), width(theirs)]
   // Nothing to read the columns from (no row all hold): they stay where they are.
-  const place = (rows: unknown[], w: number, kept: (i: number) => boolean, loose = false) =>
-    pairs(base, rows).length ? alignColumns(pairs(base, rows), wb, w, kept, loose) : Array.from({length: wb}, (_, i) => (i < w ? i : -1))
+  const place = (shared: [unknown[], unknown[]][], w: number, kept: (i: number) => boolean, loose = false) =>
+    shared.length ? alignColumns(shared, wb, w, kept, loose) : Array.from({length: wb}, (_, i) => (i < w ? i : -1))
   // A column someone typed in since base: in theirs where they changed no columns; in mine through my columns.
   const typed = (rowsBy: Map<string, Obj>, col: (i: number) => number) => (i: number) =>
     col(i) >= 0 && [...baseBy].some(([k, b]) => rowsBy.has(k) && at(cellsOf(rowsBy.get(k)), col(i)) !== at(cellsOf(b), i))
   // My own columns are known (my notes, `own`): the column I pressed, never guessed. Without
   // them (a reload), read from the cells: text I typed since says nothing of whether its column
   // is new or old (loose), so where theirs typed decides: that column is kept, a new one before it.
-  const cm = ownColumns(own, wb, wm) ?? place(mine, wm, typed(theirsBy, (i) => (wt === wb ? i : -1)), true)
-  const ct = place(theirs, wt, typed(mineBy, (i) => cm[i]!))
+  const cm = ownColumns(own, wb, wm) ?? place(pairs(base, mine), wm, typed(theirsBy, (i) => (wt === wb ? i : -1)), true)
+  const remote = pairs(base, theirs)
+  const move = wb === wt ? columnMove(remote, wb) : undefined
+  const ct = wb === wt ? move?.map ?? Array.from({length: wb}, (_, i) => i) : place(remote, wt, typed(mineBy, (i) => cm[i]!))
   // The columns of the result: theirs, without the ones I removed, with the ones I added.
   const slots: Slot[] = []
   for (let j = 0; j < wt; j++) {
@@ -338,8 +392,9 @@ export function mergeRows3(base: unknown[], mine: unknown[], theirs: unknown[], 
       const tv = t && s.t >= 0 ? at(tc, s.t) : undefined
       if (mv === undefined || tv === undefined) return mv ?? tv ?? ''
       // A row new to both is my own come back: mine is the newer. In a column new to both, the one with text.
-      // Both changed one cell (kept mode): theirs stays, mine is kept.
-      if (keep && b && s.b >= 0 && mv !== at(bc, s.b) && tv !== at(bc, s.b) && mv !== tv) return keep(k, s.m, mv), tv
+      // Keep the edit if its column is ambiguous or both editors changed the cell.
+      if (keep && b && s.b >= 0 && mv !== at(bc, s.b) && (move?.uncertain.has(s.b) || (tv !== at(bc, s.b) && mv !== tv)))
+        return keep(k, s.m, mv), tv
       return b && s.b >= 0 ? cell3(at(bc, s.b), mv, tv) : b && mv === '' ? tv : mv
     })
     // A row of theirs I changed nothing in stays as stored (a short row of an import too).
@@ -357,6 +412,17 @@ const plain = (cells: unknown[]) => cells.every((c) => c === null || typeof c !=
 const plainRows = (rows: unknown[]) => rows.every((r) => plain(cellsOf(r)))
 export const isTable = (v: unknown): v is Obj => isObj(v) && v._type === 'table' && Array.isArray(v.rows) && plainRows(v.rows)
 const ROW_CELLS = /^(.+)\.rows\[_key=="([^"]*)"\]\.cells$/
+
+/** A row can read the same after a column move, with its pending edits still in the old order. */
+export function tableColumnsMoved(path: string, before: unknown, after: unknown): boolean {
+  const table = ROW_CELLS.exec(path)?.[1]
+  if (!table) return false
+  const [was, now] = [getPath(before, table), getPath(after, table)]
+  if (!isTable(was) || !isTable(now)) return false
+  const [from, to] = [was.rows as unknown[], now.rows as unknown[]]
+  const columns = width(from)
+  return columns === width(to) && !!columnMove(pairs(from, to), columns)
+}
 
 /**
  * A row's cells (`path`) wait with another spot of their table that is on its way (another

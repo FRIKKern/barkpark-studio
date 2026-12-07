@@ -220,6 +220,7 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
   // and a drawing of that moment would say the caret's column stayed). A table drawn uneven
   // from the start (an import's short row) is read from its first drawing, and from each one
   // after with the same row widths, until a column change makes it even.
+  // The save queue holds a column move until its pending rows can be drawn in the new order together.
   // A row or column another editor removed takes its cells with it: the caret then rests on the grid, in
   // no cell, so the next keys do not land in a neighbour's text (the form would hand the focus
   // to the nearest control: lib/focus-rescue.ts).

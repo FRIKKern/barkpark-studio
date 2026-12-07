@@ -5,10 +5,10 @@
 // importable in a unit test), and so is Barkpark's field fence: a write on a stale rev passes
 // when the fields it writes are unchanged since. Random interleavings of keys, the press,
 // sends, the server taking a write, answers, live frames and late renders; then everything
-// drains and the outcome is checked. Column moves are left out (task-e9f5222ecfda4f25).
+// drains and the outcome is checked. The review tests drive column moves with scripted timings.
 import assert from 'node:assert/strict'
-import {answered, rebase, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases.ts'
-import {applyPaths, getPath, setInside, setPath, within} from './paths.ts'
+import {answered, overlaySpots, rebase, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases.ts'
+import {getPath, setInside, setPath, within} from './paths.ts'
 import {mapCaret} from './merge.ts'
 import {addKept, typedSince} from './table-keep.ts'
 import {addColumns, addRows, caretColumn, caretRows, removeColumn, removeRow, setCell, tableGrid} from './table-input.ts'
@@ -81,7 +81,7 @@ export class Client {
     this.view = this.cache
     this.render()
   }
-  overlay = (d: Doc): Doc => applyPaths(applyPaths(d as any, this.e.inflight ?? []), this.e.dirty) as Doc
+  overlay = (d: Doc): Doc => overlaySpots(this.e, d)
   // lib/edits.ts edit(), its save-queue part.
   edit(field: string, value: unknown) {
     const e = this.e
