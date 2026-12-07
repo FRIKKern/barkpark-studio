@@ -10,9 +10,10 @@ import type {ComponentType} from 'react'
 /**
  * Barkpark's filter shape, as the query API reads it: {field: {op: value}}, plus an optional
  * `$or` group (Barkpark #23981): a list of such maps, the row matching any one, as Sanity's
- * `(!defined(x) || x == "")` desk filters.
+ * `(!defined(x) || x == "")` desk filters. A bare null on a field is shorthand for
+ * `{is: "null"}`, which matches a missing field or an explicit JSON null.
  */
-export type DeskFilter = {[field: string]: Record<string, unknown> | DeskFilter[]}
+export type DeskFilter = {[field: string]: Record<string, unknown> | DeskFilter[] | null}
 export type DeskNode = {
   id: string
   type: 'list' | 'divider' | 'document' | 'document_type_list' | 'component'
@@ -162,12 +163,13 @@ export function intentPanes(root: DeskNode, type: string, id: string): Pane[] | 
 
 /** A desk filter's operators the query API does not have (the list can't be read until it does). */
 export function unsupportedOps(filter: DeskFilter | undefined): string[] {
-  return Object.entries(filter ?? {}).flatMap(([field, ops]) =>
-    field === '$or' && Array.isArray(ops) ? ops.flatMap((branch) => unsupportedOps(branch)) : Array.isArray(ops) ? [field] : Object.keys(ops).filter((op) => !QUERY_OPS.has(op)),
-  )
+  return Object.entries(filter ?? {}).flatMap(([field, ops]) => {
+    if (field === '$or') return Array.isArray(ops) ? ops.flatMap(unsupportedOps) : [field]
+    if (Array.isArray(ops)) return [field]
+    return Object.keys(ops ?? {}).filter((op) => !QUERY_OPS.has(op))
+  })
 }
 
-/** A desk list's filter as query parameters: ops pass through as Barkpark reads them, an `$or` group as filter[$or][i][field][op]. */
 /**
  * Whether Barkpark refused a list read because it does not take `$or` groups: a
  * server older than Barkpark #23981 answers 400 naming `$or`. The list then shows the
@@ -179,15 +181,14 @@ export function orGroupRefused(filter: DeskFilter | undefined, status: number, b
   return JSON.stringify([error?.message, error?.details]).includes('$or')
 }
 
+/** A desk list's filter as query parameters, with `$or` branches indexed as Barkpark reads them. */
 export function deskFilterParams(filter?: DeskFilter, prefix = 'filter'): string {
   return Object.entries(filter ?? {})
-    .flatMap(([field, ops]) =>
-      field === '$or' && Array.isArray(ops)
-        ? ops.map((branch, i) => deskFilterParams(branch, `${prefix}[$or][${i}]`))
-        : Array.isArray(ops)
-          ? []
-          : Object.entries(ops).map(([op, v]) => `&${prefix}[${encodeURIComponent(field)}][${encodeURIComponent(op)}]=${encodeURIComponent(String(v))}`),
-    )
+    .flatMap(([field, ops]) => {
+      if (field === '$or' && Array.isArray(ops)) return ops.map((branch, i) => deskFilterParams(branch, `${prefix}[$or][${i}]`))
+      if (Array.isArray(ops)) return []
+      return Object.entries(ops ?? {is: 'null'}).map(([op, v]) => `&${prefix}[${encodeURIComponent(field)}][${encodeURIComponent(op)}]=${encodeURIComponent(String(v))}`)
+    })
     .join('')
 }
 

@@ -38,6 +38,25 @@ no desk is declared; a declared desk still requires the existing service access.
 `node e2e/account-schema-contract.mjs` (after building the app) checks these two
 paths with a loopback backend and synthetic sessions; it is not live login evidence.
 
+## Desk list date fallback
+
+For `coalesce(sluttdato, dato) >= $today`, give the declared list this `filter`.
+
+```json
+{
+  "$or": [
+    {"content.sluttdato": {"gte": "$today"}},
+    {"content.sluttdato": {"is": "null"}, "content.dato": {"gte": "$today"}}
+  ]
+}
+```
+
+Use `lt` in both branches for completed events. The first branch compares the end date.
+The second compares the start date only when the end date is missing or null.
+Events with both dates missing or null match neither list.
+Studio also accepts a bare `"content.sluttdato": null` and sends it as `{"is": "null"}`.
+Barkpark resolves `$today` in the workspace time zone when it reads the list.
+
 ## The Dashboard
 
 `dashboard` in `app/src/studio.config.tsx` turns the Dashboard tool on (`/dashboard`, after
