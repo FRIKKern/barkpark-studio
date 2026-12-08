@@ -51,10 +51,7 @@ const lines = (editor: Locator) => editor.innerText().then((t) => t.split('\n').
 /** Each word once in `lines` (a word typed or pasted, or a block's text). */
 const once = (lines: string[], words: string[]) => words.filter((w) => lines.join('\n').split(w).length !== 2)
 
-/**
- * `want`: the stored blocks, or the words each stored once (where a caret goes after the other
- * editor's split is not this test's: task-ff8c87d24c11050c). Both screens show what is stored.
- */
+/** Both screens show the stored blocks. Check their exact text or that each word appears once. */
 async function twoEditors(page: Page, browser: import('@playwright/test').Browser, info: import('@playwright/test').TestInfo, run: (a: Page, b: Page, edA: Locator, edB: Locator) => Promise<void>, want: string[] | {words: string[]}) {
   const ctxB = await browser.newContext()
   await target(info).prepare(ctxB)
@@ -104,4 +101,17 @@ test("Portable Text: letters deleted at a block's end while another editor's pas
       await a.keyboard.press('Backspace')
     },
     ['Kettle on.', 'Start QQ', 'rrt', 'Cups out.'],
+  ))
+
+test("Portable Text: the next words follow the caret into the block split by another editor's paste", async ({page, browser}, info) =>
+  twoEditors(
+    page,
+    browser,
+    info,
+    async (a, _b, edA, edB) => {
+      await paste(edB, 'QQ\n\nrr')
+      await expect.poll(() => lines(edA), {timeout: 15_000}).toEqual(['Kettle on.', 'Start QQ', 'rrtext', 'Cups out.'])
+      await a.keyboard.type(' six')
+    },
+    ['Kettle on.', 'Start QQ', 'rrtext six', 'Cups out.'],
   ))
