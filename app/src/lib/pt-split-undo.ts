@@ -1,38 +1,60 @@
-import type {Editor, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
+import type {Editor, EditorSelection, EditorSelectionPoint, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
 import {defineBehavior, effect, forward} from '@portabletext/editor/behaviors'
-import {isText, keyOf} from './pt-merge.ts'
+import {getSelectionEndPoint, getSelectionStartPoint} from '@portabletext/editor/utils'
+import {isText, keyOf, rebaseTextPaste, textOf} from './pt-merge.ts'
 import {equal, freshItems, spanTextChanges} from './pt-value.ts'
 
 type Paste = {from: PortableTextBlock[]; to: PortableTextBlock[]; added: string[]; removed: string[]}
-type Step = {before: PortableTextBlock[]; value: PortableTextBlock[]; paste: Paste; undoing: boolean}
-type Edit = {from: unknown[]; to: unknown[]; keepTail: boolean}
+type ClipboardEdit = {from: PortableTextBlock[]; to: PortableTextBlock[]; selection: NonNullable<EditorSelection>}
+type Step = {before: PortableTextBlock[]; value: PortableTextBlock[]; paste: Paste; undoing: boolean; following: ClipboardEdit[]}
+type Edit = {from: unknown[]; to: unknown[]; selection?: NonNullable<EditorSelection>}
 
-// An edit after undo can end exactly where the undo recovered another editor's text.
-// Keep that text after the edit, including after any punctuation the edit adds.
-function applyEdit({from, to, keepTail}: Edit, onto: unknown[]) {
-  if (!keepTail) return freshItems(from, to, onto)
-  const before = new Map(from.map((block) => [keyOf(block), block]))
-  const held = new Map(onto.map((block) => [keyOf(block), block]))
-  const rebased = new Map<string, unknown>()
-  const next = to.map((block) => {
-    const key = keyOf(block)
-    const old = before.get(key)
-    const now = held.get(key)
-    if (!key || !isText(old) || !isText(block) || !isText(now) ||
-      !spanTextChanges(old, block)?.length || !spanTextChanges(old, now)?.length) return block
-    const children = now.children.map((child, i) => {
-      const was = old.children[i]?.text
-      const edit = block.children[i]?.text
-      if (was === edit || child.text === edit) return child
-      if (typeof was !== 'string' || typeof edit !== 'string' ||
-        typeof child.text !== 'string' || !child.text.startsWith(was)) return undefined
-      return {...child, text: edit + child.text.slice(was.length)}
-    })
-    if (children.includes(undefined)) return block
-    rebased.set(key, now)
-    return {...block, children}
-  })
-  return freshItems(from.map((block) => rebased.get(keyOf(block) ?? '') ?? block), next, onto)
+function pointIn(blocks: unknown[], point: EditorSelectionPoint) {
+  if (point.path.length !== 3 || point.path[1] !== 'children') return
+  const blockKey = keyOf(point.path[0])
+  const childKey = keyOf(point.path[2])
+  if (!blockKey || !childKey) return
+  const index = blocks.findIndex((b) => keyOf(b) === blockKey)
+  const block = blocks[index]
+  if (!isText(block)) return
+  const child = block.children.findIndex((c) => keyOf(c) === childKey)
+  const text = block.children[child]?.text
+  if (typeof text !== 'string' || point.offset < 0 || point.offset > text.length) return
+  return {index, offset: textOf({children: block.children.slice(0, child)}).length + point.offset}
+}
+
+function applyEdit({from, to, selection}: Edit, onto: unknown[]) {
+  if (!selection) return freshItems(from, to, onto)
+  const start = pointIn(from, getSelectionStartPoint(selection))
+  const end = pointIn(from, getSelectionEndPoint(selection))
+  if (!start || !end || start.index > end.index) return freshItems(from, to, onto)
+
+  // The blocks just outside the selection still bound the paste, even when it adds
+  // paragraphs or removes the keys of paragraphs inside the selection.
+  const left = keyOf(from[start.index - 1])
+  const right = keyOf(from[end.index + 1])
+  const between = (blocks: unknown[]) => {
+    const first = left ? blocks.findIndex((b) => keyOf(b) === left) + 1 : 0
+    const last = right ? blocks.findIndex((b) => keyOf(b) === right) : blocks.length
+    if ((!left || first > 0) && last > first) return {first, blocks: blocks.slice(first, last)}
+  }
+  const before = from.slice(start.index, end.index + 1)
+  const restored = between(onto)?.blocks
+  const pasted = between(to)
+  if (!restored || !pasted || restored.length !== before.length ||
+    !before.every(isText) || !restored.every(isText) || !pasted.blocks.every(isText)) return freshItems(from, to, onto)
+  const changes = before.map((b, i) => equal(b, restored[i]) ? [] : spanTextChanges(b, restored[i]))
+  if (changes.some((change) => change === null) || !changes.some((change) => change?.length)) return freshItems(from, to, onto)
+
+  const endOffset = before.slice(0, -1).reduce((offset, b) => offset + textOf(b).length + 1, end.offset)
+  const rebased = rebaseTextPaste(before, pasted.blocks, restored, start.offset, endOffset)
+  if (!rebased) return freshItems(from, to, onto)
+  // The paste now includes the restored text. Only merge other changes from storage.
+  return freshItems(
+    [...from.slice(0, start.index), ...restored, ...from.slice(end.index + 1)],
+    [...to.slice(0, pasted.first), ...rebased, ...to.slice(pasted.first + pasted.blocks.length)],
+    onto,
+  )
 }
 
 function newKeys(from: PortableTextBlock[], to: PortableTextBlock[]): string[] {
@@ -60,6 +82,8 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         pasting = false
         const from = snapshot.context.value ?? []
         const to = value()
+        const selection = snapshot.context.selection
+        if (selection) pending.at(-1)?.following.push({from, to, selection})
         const added = newKeys(from, to)
         if (!added.length) return
         const removed = newKeys(to, from)
@@ -93,7 +117,7 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         const undoing = type === 'history.undo'
         const [unsplit, split] = undoing ? [to, from] : [from, to]
         const paste = pastes.get(JSON.stringify([newKeys(unsplit, split), newKeys(split, unsplit)]))
-        if (paste) pending.push({before: from, value: to, paste, undoing})
+        if (paste) pending.push({before: from, value: to, paste, undoing, following: []})
       }),
     ]],
   })
@@ -119,8 +143,8 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
       }
 
       const edits: Edit[] = []
-      const add = (from: unknown[], to: unknown[], keepTail: boolean) => {
-        if (!equal(from, to)) edits.push({from, to, keepTail})
+      const add = (from: unknown[], to: unknown[], selection?: NonNullable<EditorSelection>) => {
+        if (!equal(from, to)) edits.push({from, to, selection})
       }
       const touched = new Set<string>()
       let before = prior
@@ -133,20 +157,30 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         // Leave its net effect in the ordinary edits around the saved paste.
         if (inserted.some((key) => had.has(key)) || deleted.some((key) => !had.has(key))) continue
 
-        add(before, asStored(start), touched.size > 0)
+        add(before, asStored(start))
         for (const key of [...inserted, ...deleted]) touched.add(key)
         if (paired === undefined) {
           for (const key of inserted) had.add(key)
           for (const key of deleted) had.delete(key)
           const {from, to} = paste
-          add(asStored(undoing ? to : from), asStored(undoing ? from : to), false)
+          add(asStored(undoing ? to : from), asStored(undoing ? from : to))
         }
         // Undo and redo cancel, including the history between them. Measure later edits
         // from what the editor actually showed, which may have lost another editor's text.
-        before = asStored(steps[i]!.value)
+        const step = steps[i]!
+        before = asStored(step.value)
+        for (const paste of step.following) {
+          for (const key of newKeys(paste.from, paste.to)) had.add(key)
+          for (const key of newKeys(paste.to, paste.from)) had.delete(key)
+          const from = asStored(paste.from)
+          const to = asStored(paste.to)
+          add(before, from)
+          add(from, to, paste.selection)
+          before = to
+        }
       }
       if (!touched.size || [...touched].some((key) => had.has(key) !== has.has(key))) return
-      add(before, asStored(next ?? []), true)
+      add(before, asStored(next ?? []))
 
       return {
         changed: edits.length > 0,

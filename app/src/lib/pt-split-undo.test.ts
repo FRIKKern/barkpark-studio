@@ -49,8 +49,8 @@ async function until(check: () => void) {
 
 const initial = [block('p0', 'Kettle on.'), block('p1', 'Start text'), block('p2', 'Cups out.')]
 
-function setup(t: TestContext) {
-  let stored: {body: PtBlock[]} = {body: initial}
+function setup(t: TestContext, body = initial) {
+  let stored: {body: PtBlock[]} = {body}
   let writes = 0
   const mount = async () => {
     const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
@@ -103,11 +103,11 @@ function setup(t: TestContext) {
     const shown = () => [...(editable()?.children ?? [])].map((el) => el.textContent)
     return {draw, hear, select, caret, paste, history, shown}
   }
-  const addWords = (index: number) => {
+  const addWords = (index: number, {prefix = '', suffix = ' one two three'} = {}) => {
     const item = stored.body[index]!
     const span = (item.children as {_key: string; text: string}[]).at(-1)!
     const path = `body[_key=="${item._key}"].children[_key=="${span._key}"].text`
-    stored = setPath(stored, path, span.text + ' one two three')
+    stored = setPath(stored, path, prefix + span.text + suffix)
   }
   const storedText = () => texts(stored.body)
   const expectText = (editor: Awaited<ReturnType<typeof mount>>, want: string[]) => until(() => {
@@ -193,7 +193,7 @@ test('undo a split and an earlier edit before the split undo is saved', async (t
   assert.equal(writes(), before + 1)
 })
 
-test('undo and redo a split before either is saved', async (t) => {
+for (const actions of [2, 4]) test(`undo and redo a split ${actions === 2 ? 'once' : 'twice'} before saving`, async (t) => {
   const {mount, addWords, expectText, writes} = setup(t)
   const editor = await mount()
   await editor.caret('Start text', 0)
@@ -205,9 +205,11 @@ test('undo and redo a split before either is saved', async (t) => {
   await expectText(editor, split)
 
   const before = writes()
-  await editor.history()
-  await act(async () => { await tick(100) })
-  await editor.history(true)
+  for (let i = 0; i < actions; i++) {
+    if (i > 0) await act(async () => { await tick(100) })
+    await editor.history(i % 2 === 1)
+  }
+  assert.equal(writes(), before, 'all history actions are waiting for the same save')
   await act(async () => { await tick(1100) })
   assert.equal(writes(), before, 'the split stayed in place')
   await expectText(editor, split)
@@ -234,24 +236,52 @@ test('undo, redo and undo a split before saving any of them', async (t) => {
   assert.equal(writes(), before + 1)
 })
 
-test('undo a split paste over a selection across two paragraphs', async (t) => {
-  const {mount, addWords, expectText, keys} = setup(t)
+for (const {middle, prefix} of [
+  {middle: [], prefix: ''},
+  {middle: [], prefix: 'Fresh '},
+  {middle: [block('middle', 'Glasses out.')], prefix: 'Fresh '},
+]) test(`undo a split paste across ${middle.length ? 'three' : 'two'} paragraphs with words added at ${prefix ? 'both ends' : 'the end'}`, async (t) => {
+  const body = [...initial.slice(0, 2), ...middle, initial[2]!]
+  const {mount, addWords, expectText, keys} = setup(t, body)
   const editor = await mount()
   await editor.select('Start text', 5, 'Cups out.', 4)
   await editor.paste('x\n\ny\n\nz')
   await expectText(editor, ['Kettle on.', 'Startx', 'y', 'z out.'])
   const splitKeys = keys()
+  if (prefix) addWords(1, {prefix, suffix: ''})
   addWords(3)
   await editor.draw()
-  const split = ['Kettle on.', 'Startx', 'y', 'z out. one two three']
+  const split = ['Kettle on.', prefix + 'Startx', 'y', 'z out. one two three']
   await expectText(editor, split)
 
   await editor.history()
-  await expectText(editor, ['Kettle on.', 'Start text', 'Cups out. one two three'])
-  assert.deepEqual(keys(), ['p0', 'p1', 'p2'])
+  await expectText(editor, ['Kettle on.', prefix + 'Start text', ...texts(middle), 'Cups out. one two three'])
+  assert.deepEqual(keys(), body.map((b) => b._key))
   await editor.history(true)
   await expectText(editor, split)
   assert.deepEqual(keys(), splitKeys)
+})
+
+test('undo two nested split pastes before either is saved', async (t) => {
+  const {mount, addWords, expectText, writes} = setup(t)
+  const editor = await mount()
+  await editor.caret('Start text', 0)
+  await editor.paste('x\n\ny\n\nz')
+  await expectText(editor, ['Kettle on.', 'x', 'y', 'zStart text', 'Cups out.'])
+  await editor.caret('zStart text', 0)
+  await editor.paste('l\n\nm')
+  await expectText(editor, ['Kettle on.', 'x', 'y', 'l', 'mzStart text', 'Cups out.'])
+  addWords(4)
+  await editor.draw()
+  await expectText(editor, ['Kettle on.', 'x', 'y', 'l', 'mzStart text one two three', 'Cups out.'])
+
+  const before = writes()
+  await editor.history()
+  await act(async () => { await tick(100) })
+  await editor.history()
+  assert.equal(writes(), before, 'both undos are waiting for the same save')
+  await expectText(editor, ['Kettle on.', 'Start text one two three', 'Cups out.'])
+  assert.equal(writes(), before + 1)
 })
 
 for (const wait of [false, true]) test(`replace text ${wait ? 'after' : 'before'} the split undo saves`, async (t) => {
@@ -272,6 +302,56 @@ for (const wait of [false, true]) test(`replace text ${wait ? 'after' : 'before'
   assert.equal(writes(), before, 'the replacement is waiting to save')
   await expectText(editor, ['Kettle on.', 'Replacement. one two three', 'Cups out.'])
   assert.equal(writes(), before + 1)
+})
+
+for (const {name, replacement, prefix, expected} of [
+  {name: 'with two paragraphs', replacement: 'First.\n\nReplacement.', prefix: '', expected: ['First.', 'Replacement. one two three']},
+  {name: 'with words that also came from another editor', replacement: 'Start text one two three', prefix: '', expected: ['Start text one two three one two three']},
+  {name: 'with words added before and after the selection', replacement: 'Replacement.', prefix: 'Fresh ', expected: ['Fresh Replacement. one two three']},
+]) {
+  for (const wait of [true, false]) test(`paste a replacement ${name} ${wait ? 'after' : 'before'} undo saves`, async (t) => {
+    const {mount, addWords, expectText, writes} = setup(t, [block('p1', 'Start text')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste('x\n\ny\n\nz')
+    await expectText(editor, ['x', 'y', 'zStart text'])
+    if (prefix) addWords(0, {prefix, suffix: ''})
+    addWords(2)
+    await editor.draw()
+    await expectText(editor, [prefix + 'x', 'y', 'zStart text one two three'])
+
+    const before = writes()
+    await editor.history()
+    const restored = prefix + 'Start text one two three'
+    if (wait) await expectText(editor, [restored])
+    const text = wait ? restored : 'Start text'
+    const offset = wait ? prefix.length : 0
+    await editor.caret(text, offset, offset + 'Start text'.length)
+    await editor.paste(replacement)
+    assert.equal(writes(), before + Number(wait), 'the replacement is waiting to save')
+    await expectText(editor, expected)
+    assert.equal(writes(), before + Number(wait) + 1)
+  })
+}
+
+test('a replacement can remove a restored paragraph before undo saves', async (t) => {
+  const {mount, addWords, expectText, writes, keys} = setup(t)
+  const editor = await mount()
+  await editor.select('Start text', 5, 'Cups out.', 4)
+  await editor.paste('x\n\ny\n\nz')
+  await expectText(editor, ['Kettle on.', 'Startx', 'y', 'z out.'])
+  addWords(3)
+  await editor.draw()
+  await expectText(editor, ['Kettle on.', 'Startx', 'y', 'z out. one two three'])
+
+  const before = writes()
+  await editor.history()
+  await editor.select('Start text', 0, 'Cups out.', 'Cups out.'.length)
+  await editor.paste('Replacement.')
+  assert.equal(writes(), before, 'both edits are waiting for the same save')
+  await expectText(editor, ['Kettle on.', 'Replacement. one two three'])
+  assert.equal(writes(), before + 1)
+  assert.deepEqual(keys(), ['p0', 'p1'])
 })
 
 for (const {name, end, tail} of [
