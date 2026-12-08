@@ -33,6 +33,7 @@ import {insertItemProps, ptDeprecated} from '../lib/deprecated'
 import {OneLine, oneLineEditable} from '../lib/pt-one-line'
 import {SafeLinks} from '../lib/pt-safe-links'
 import {annotationHref, refusedUrl} from '../lib/link-href'
+import {splitPasteHistory} from '../lib/pt-split-undo'
 import {MINE_WAIT_MS, startsHold, waitsForMine as waitsForMineSince} from '../lib/pt-hold'
 import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, selectedInlineObject, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
 import {parsePatch} from '@sanity/diff-match-patch'
@@ -569,6 +570,9 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
   const editor = useEditor()
   const docId = useContext(DocIdContext)
   const qc = useQueryClient()
+  const pasteHistory = useMemo(() => splitPasteHistory(editor), [editor])
+  const savesByPath = !!editPath
+  useEffect(() => (savesByPath ? pasteHistory.listen() : undefined), [pasteHistory, savesByPath])
   const seen = useRef<PtBlock[] | null>(null)
   const last = useRef<unknown>(stored)
   // The editor's own value at its previous change: a block is this editor's edit when it
@@ -622,8 +626,9 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     if (event.type === 'patch') (typing.current = Date.now()), startsHold(event.patch) && (unsent.current ||= Date.now())
     if (event.type !== 'mutation') return
     unsent.current = 0
-    seen.current ??= stored
-    const merged = mergeValue(stored, seen.current, (event.value ?? []) as PtBlock[])
+    const initial = (seen.current ??= stored)
+    const asStored = (value: PortableTextBlock[]) => mergeValue(stored, initial, value as PtBlock[])
+    const merged = asStored(event.value ?? [])
     const next = merged.length ? merged : undefined
     const prior = before.current
     before.current = next
@@ -631,7 +636,8 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     drawn.current = next
     // Typing alone: its diff-match-patch goes onto each span as stored now, so another
     // editor's words in that span stay (two editors in one block, as Sanity's).
-    const typed = editPath && textPatches(event.patches)
+    const history = editPath && pasteHistory.take(event.value)
+    const typed = !history && editPath && textPatches(event.patches)
     if (typed) {
       last.current = next
       mine.current = [...mine.current.slice(-19), next ?? []]
@@ -652,10 +658,10 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
       return
     }
     // Nothing new: frames that waited for this emit go now (else they wait for the timer).
-    if (equal(next ?? [], last.current ?? [])) return void release.current()
+    if (!history && equal(next ?? [], last.current ?? [])) return void release.current()
     // Blocks edited in place go as `field[_key=="…"]` sets, those blocks only (a 300-block
     // body sent 337 KB a keystroke whole); a block that came, went or moved sends the field.
-    const parts = editPath && next ? changedBlocks(prior, next)?.filter((p) => !theirs(p.key, p.block)) ?? null : null
+    const parts = !history && editPath && next ? changedBlocks(prior, next)?.filter((p) => !theirs(p.key, p.block)) ?? null : null
     last.current = next
     mine.current = [...mine.current.slice(-19), next ?? []]
     // A table's change goes as the cells, rows and blocks it changed (lib/pt-table.ts), never
@@ -704,11 +710,15 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     // The field whole (a block came, went or moved): onto the blocks as they are held now, so
     // a block this editor did not touch goes as it is there, another editor's newest words in
     // it (freshItems; sent as this editor last drew it, their keys typed since were undone).
-    else if (editPath && next) {
+    else if (editPath && (next || history)) {
       took(null)
-      let sent: unknown = next
-      editPath(id, (now: unknown) => (sent = freshItems(base, next, now, (b) => theirs(b._key as string, b))))
-      saved = sent
+      if (history) held.current = [] // The whole field merge will bring in these edits.
+      editPath(id, (now: unknown) => {
+        // The inverse of the paste is measured from the paste itself. The editor's own
+        // undo value can already have lost words that landed in a block it removed.
+        saved = history ? freshItems(asStored(history.from), asStored(history.to), now) : freshItems(base, next ?? [], now, (b) => theirs(b._key as string, b))
+        return saved
+      })
     } else onChange(next)
     // The span texts this change made are accounted for. Not a span another editor's patch
     // still waits for (held until this editor's typing pauses): it stays at their text, or
@@ -723,7 +733,7 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     const waiting = new Set(held.current.flatMap((p) => (p.type === 'diffMatchPatch' ? [spanKeys(p)] : [])))
     for (const [at, t] of spanTexts(next)) if (had.get(at) !== t && !waiting.has(at)) text.current.set(at, t)
     // Measured from the texts just accounted for: from older ones, their words went in twice.
-    show(next, saved)
+    show(next, saved, history ? new Map(spanTexts(next)) : text.current)
     release.current()
   }
   const typing = useRef(0)
@@ -763,9 +773,10 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
   // What a save merged in of another editor's (lib/pt-merge.ts: their words in a block this
   // editor changed too) goes onto the screen at once, as their live edits do: left for the
   // answer to bring, a block this editor changed itself kept its own copy until it lost focus.
-  const show = (next: unknown, sent: unknown) => {
+  const show = (next: unknown, sent: unknown, seen = text.current) => {
     if (!Array.isArray(sent) || equal(sent, next)) return
-    const patches = remoteBlockPatches(next, sent, editor.getSnapshot().context.value ?? [], [], new Set(), text.current)
+    const patches = remoteBlockPatches(next, sent, editor.getSnapshot().context.value ?? [], [], new Set(), seen)
+    if (seen !== text.current) for (const [at, t] of seen) text.current.set(at, t)
     for (const p of patches) if (typeof p.path.at(-1) === 'object' && (p.type === 'set' || p.type === 'insert')) remember(p.type === 'set' ? [p.value] : p.items, p.path.slice(0, -1))
     mine.current = [...mine.current.slice(-19), sent]
     last.current = sent

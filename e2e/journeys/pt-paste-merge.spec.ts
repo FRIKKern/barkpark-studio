@@ -68,6 +68,29 @@ for (const apart of [0, 1000])
     }
   })
 
+test('Portable Text: undoing a split paste keeps the other editor’s words', async ({page, browser}, info) => {
+  const ctxB = await browser.newContext()
+  await target(info).prepare(ctxB)
+  const b = await ctxB.newPage()
+  try {
+    const [edA, edB] = await Promise.all([open(page, info, true), open(b, info, false)])
+    await paste(edA, ' one two three')
+    await paste(edB, 'x\n\ny\n\nz ')
+    await expect.poll(stored, {timeout: 15_000}).toEqual(WANT)
+    await expect.poll(() => lines(edB), {timeout: 15_000}).toEqual(WANT)
+    await expect(edB).toBeFocused()
+
+    await b.keyboard.press('ControlOrMeta+z')
+    const undone = ['Kettle on.', 'Start textone two three', 'Cups out.']
+    await expect.poll(stored, {timeout: 15_000}).toEqual(undone)
+    await expect.poll(() => lines(edB)).toEqual(undone)
+  } finally {
+    await closeAndSettle(b)
+    await ctxB.close()
+    await closeAndSettle(page)
+  }
+})
+
 // task-2c01c385ce7b51d0: the same two pastes, while A's save is out (held) and A reloads before
 // it lands, its unload beacon failing too: the edits kept in this browser are all that is left.
 // Restored over B's paste (B's paragraphs at the block's start: its key stays on "x"), A's line
