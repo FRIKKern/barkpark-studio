@@ -7,7 +7,10 @@
    Vigelandsparken at dusk or at night (assets/vigeland-*.svg, drawn by scripts/vigeland-scene.mjs),
    anchored bottom centre like preserveAspectRatio="xMidYMax slice", with the Monolith kept in
    view; the card sits beside it on a wide screen and under it on a narrow one. */
-.sign-in-page {
+/* The colours, on the page and again on a card held light (data-light-card, below): a light-dark()
+   in a custom property is settled where the property is declared, and a production build lowers
+   light-dark() to switches set by color-scheme, so the card declares them anew under its own. */
+.sign-in-page, .sign-in-page[data-light-card] .sign-in-card {
   --si-ground: light-dark(hsl(0 0% 97.11%), hsl(0 0% 2.49%)); /* --bark-base-depth-m1 */
   --si-card: light-dark(var(--brand-paper, hsl(0 0% 100%)), var(--brand-paper-dark, hsl(0 0% 7.69%))); /* --bark-base-depth-1 */
   --si-fg: light-dark(var(--brand-ink, hsl(0 0% 3.9%)), var(--brand-ink-dark, hsl(0 0% 95%))); /* --bark-base-foreground */
@@ -21,6 +24,8 @@
   --si-ring: var(--si-fg); /* --bark-base-ring-border */
   --si-danger-text: light-dark(hsl(0 68% 42%), hsl(0.13 85.59% 67.28%)); /* --bark-base-danger-text */
   --si-danger-soft: light-dark(hsl(7.2 100% 96.62%), hsl(359.24 63.28% 11.35%)); /* --bark-base-danger-soft */
+}
+.sign-in-page {
   --si-corner: 4px;
   --si-step: 2px;
   --si-stair: polygon(
@@ -48,7 +53,7 @@
 /* A deployment's brand (lib/brand.ts): its ink and paper give the muted words, edges and button
    states as mixes of the two, its fonts the card's words. A logo with no dark version keeps the
    card light (data-light-card), so the logo shows as supplied. */
-.sign-in-page[data-brand] {
+.sign-in-page[data-brand], .sign-in-page[data-brand][data-light-card] .sign-in-card {
   --si-muted: color-mix(in srgb, var(--si-fg) 72%, var(--si-card));
   --si-edge: color-mix(in srgb, var(--si-fg) 16%, var(--si-card));
   --si-input: color-mix(in srgb, var(--si-fg) 55%, var(--si-card));
