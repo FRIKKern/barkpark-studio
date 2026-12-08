@@ -1,0 +1,213 @@
+/* BarkUI base tokens from api/priv/barkui/tokens.css. Moss uses Evergreen and Tide uses Fjord.
+   light-dark() follows the color-scheme set by Studio’s existing appearance. */
+:root:not([data-bp-theme]) :where(.barkifacts, .navbar a[data-barkifacts]),
+[data-bp-theme="neutral"] :where(.barkifacts, .navbar a[data-barkifacts]) {
+  --bark-base-background: light-dark(hsl(0 0% 100%), hsl(0 0% 3.9%));
+  --bark-base-foreground: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%));
+  --bark-base-muted: light-dark(hsl(0 0% 95.54%), hsl(0 0% 5.34%));
+  --bark-base-input: light-dark(hsl(0 0% 44.47%), hsl(0 0% 50.79%));
+  --bark-base-ring-border: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%));
+  --bark-base-selected: light-dark(hsl(0 0% 91.63%), hsl(0 0% 5.68%));
+  --bark-base-highlight: light-dark(hsl(0 0% 85.49%), hsl(0 0% 14.51%));
+  --bark-base-muted-hover: light-dark(hsl(0 0% 90.59%), hsl(0 0% 10.59%));
+}
+
+[data-bp-theme="moss"] :where(.barkifacts, .navbar a[data-barkifacts]) {
+  --bark-base-background: light-dark(hsl(0 0% 100%), hsl(240 10% 3.9%));
+  --bark-base-foreground: light-dark(hsl(240 10% 3.9%), hsl(0 0% 95%));
+  --bark-base-muted: light-dark(hsl(240 4.8% 95.9%), hsl(240 3.7% 12%));
+  --bark-base-input: light-dark(hsl(240 4% 47%), hsl(240 5% 51%));
+  --bark-base-ring-border: light-dark(hsl(151.96 71.81% 29.22%), hsl(152.92 60% 52.94%));
+  --bark-base-selected: light-dark(hsl(240 4.8% 92%), hsl(240 3.7% 13%));
+  --bark-base-highlight: light-dark(hsl(140.45 47.83% 81.96%), hsl(152.09 60.56% 13.92%));
+  --bark-base-muted-hover: light-dark(hsl(240 2.13% 90.78%), hsl(240 3.7% 15.88%));
+}
+
+[data-bp-theme="ember"] :where(.barkifacts, .navbar a[data-barkifacts]) {
+  --bark-base-background: light-dark(hsl(30 40% 99%), hsl(24 22% 8%));
+  --bark-base-foreground: light-dark(hsl(22 24% 11%), hsl(32 24% 92%));
+  --bark-base-muted: light-dark(hsl(16.91 26.32% 95.67%), hsl(18.11 8.58% 11.07%));
+  --bark-base-input: light-dark(hsl(16.96 3.53% 44.65%), hsl(18.06 4.14% 50.97%));
+  --bark-base-ring-border: light-dark(hsl(19.33 71.29% 40.98%), hsl(19.01 78.89% 64.71%));
+  --bark-base-selected: light-dark(hsl(16.92 16.51% 91.79%), hsl(18.16 15.24% 5.74%));
+  --bark-base-highlight: light-dark(hsl(17.27 97.06% 86.67%), hsl(18.82 56.04% 17.84%));
+  --bark-base-muted-hover: light-dark(hsl(20 12.5% 90.59%), hsl(12 6.49% 15.1%));
+}
+
+[data-bp-theme="tide"] :where(.barkifacts, .navbar a[data-barkifacts]) {
+  --bark-base-background: light-dark(hsl(210 36% 99%), hsl(220 28% 8%));
+  --bark-base-foreground: light-dark(hsl(220 30% 11%), hsl(212 26% 92%));
+  --bark-base-muted: light-dark(hsl(195.16 24.3% 95.35%), hsl(194.27 10.37% 8.98%));
+  --bark-base-input: light-dark(hsl(195.12 3.58% 44.2%), hsl(194.33 4.06% 50.41%));
+  --bark-base-ring-border: light-dark(hsl(191.6 80.95% 28.82%), hsl(193.27 62.43% 64.51%));
+  --bark-base-selected: light-dark(hsl(195.15 15.67% 91.41%), hsl(194.23 16.15% 5.49%));
+  --bark-base-highlight: light-dark(hsl(195 81.82% 82.75%), hsl(191 100% 11.76%));
+  --bark-base-muted-hover: light-dark(hsl(190 12% 90.2%), hsl(192 7.46% 13.14%));
+}
+
+[data-bp-theme="charple"] :where(.barkifacts, .navbar a[data-barkifacts]) {
+  --bark-base-background: light-dark(hsl(250 42% 98%), hsl(249 10% 14%));
+  --bark-base-foreground: light-dark(hsl(249 10% 14%), hsl(249 15% 93%));
+  --bark-base-muted: light-dark(hsl(279.9 15.77% 95.84%), hsl(281.55 2.76% 21.63%));
+  --bark-base-input: light-dark(hsl(279.98 2.03% 44.89%), hsl(235.39 2.93% 56%));
+  --bark-base-ring-border: light-dark(hsl(282.39 44.23% 40.78%), hsl(282.76 81.31% 79.02%));
+  --bark-base-selected: light-dark(hsl(279.91 9.75% 92%), hsl(281.67 8.5% 5.9%));
+  --bark-base-highlight: light-dark(hsl(280 70.91% 89.22%), hsl(281.25 20.78% 30.2%));
+  --bark-base-muted-hover: light-dark(hsl(280 6.38% 90.78%), hsl(280 2.36% 24.9%));
+}
+
+.barkifacts, .navbar a[data-barkifacts] {
+  --bp-step: var(--bark-knit, 3px);
+  --bp-stair: polygon(0 var(--bp-step), var(--bp-step) var(--bp-step), var(--bp-step) 0, calc(100% - var(--bp-step)) 0, calc(100% - var(--bp-step)) var(--bp-step), 100% var(--bp-step), 100% calc(100% - var(--bp-step)), calc(100% - var(--bp-step)) calc(100% - var(--bp-step)), calc(100% - var(--bp-step)) 100%, var(--bp-step) 100%, var(--bp-step) calc(100% - var(--bp-step)), 0 calc(100% - var(--bp-step)));
+  --bp-frame-width: 1px;
+  --bp-focus-width: 2px;
+  --bp-edge: var(--bark-base-input);
+  --bp-focus: var(--bark-base-ring-border);
+}
+.barkifacts {
+  background: var(--bark-base-background);
+  color: var(--bark-base-foreground);
+  padding: clamp(1rem, 3vw, 2rem);
+  height: calc(100dvh - var(--nav-h));
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.barkifacts :is(h1, h2, h3, p) { margin: 0; }
+.barkifacts h1 { font-size: 1.5rem; }
+.barkifacts h2 { font-size: 1.25rem; }
+.barkifacts h3 { font-size: 1rem; }
+.barkifacts ul { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
+.barkifacts header, .barkifacts-actions, .barkifacts-meta { display: flex; flex-wrap: wrap; align-items: start; gap: .625rem 1rem; }
+.barkifacts header { justify-content: space-between; }
+.barkifacts-header { margin-bottom: 1.5rem; }
+.barkifacts-layout { display: grid; grid-template-columns: minmax(13rem, 20rem) minmax(0, 1fr); gap: clamp(1.25rem, 3vw, 2rem); }
+.barkifacts :is(.barkifacts-list, .barkifacts-detail, .barkifacts-history, .barkifacts-form, .barkifacts-diff, .barkifacts-message) {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: .875rem;
+  min-width: 0;
+}
+.barkifacts :is(.barkifacts-list, .barkifacts-history) ul, .barkifacts-detail > *, .barkifacts-form > label { width: 100%; }
+.barkifacts-detail header > div { display: grid; gap: .375rem; min-width: 0; flex: 1 1 14rem; }
+.barkifacts-header .barkifacts-actions { align-items: center; }
+.barkifacts-meta { font-size: .8125rem; line-height: 1.45; }
+.barkifacts-meta time { white-space: nowrap; }
+
+.barkifacts :is(button, .barkifacts-knit), .navbar a[data-barkifacts] {
+  --bp-fill: var(--bark-base-background);
+  position: relative;
+  isolation: isolate;
+}
+.barkifacts :is(button, .barkifacts-knit)::before,
+.navbar a[data-barkifacts]::before,
+.barkifacts :is(button, .barkifacts-knit)::after,
+.navbar a[data-barkifacts]::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset: 0;
+  clip-path: var(--bp-stair);
+  background: var(--bp-edge);
+}
+.barkifacts :is(button, .barkifacts-knit)::after, .navbar a[data-barkifacts]::after {
+  inset: var(--bp-frame-width);
+  background: var(--bp-fill);
+}
+.barkifacts button {
+  display: inline-grid;
+  gap: .35rem;
+  min-height: 2.75rem;
+  padding: .5rem .75rem;
+  align-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+:root .navbar a[data-barkifacts][href]:is(.tool, .menu-item, .drawer-item) {
+  border-radius: 0;
+  background: transparent;
+  color: var(--bark-base-foreground);
+  text-decoration: none;
+}
+.barkifacts button:hover:enabled, .navbar a[data-barkifacts]:hover { --bp-fill: var(--bark-base-muted-hover); }
+.barkifacts button:is([aria-current], [aria-pressed="true"]), .navbar a[data-barkifacts][aria-current="page"] {
+  --bp-fill: var(--bark-base-selected);
+  --bp-edge: var(--bark-base-ring-border);
+}
+.barkifacts button:is([aria-current], [aria-pressed="true"]) { font-weight: 600; }
+.barkifacts button:is([aria-current], [aria-pressed="true"])::after,
+.navbar a[data-barkifacts][aria-current="page"]::after { inset: calc(var(--bp-frame-width) + 1px); }
+.barkifacts button:disabled { cursor: default; }
+.barkifacts li button { width: 100%; }
+.barkifacts :is(button, pre):focus-visible,
+.barkifacts-knit:has(> :focus-visible),
+.navbar a[data-barkifacts]:focus-visible {
+  outline: var(--bp-focus-width) solid var(--bp-focus);
+  outline-offset: 3px;
+}
+.barkifacts-knit > :focus-visible { outline: none; }
+
+.barkifacts-preview {
+  width: 100%;
+  padding: var(--bp-frame-width);
+}
+.barkifacts iframe {
+  display: block;
+  width: 100%;
+  height: clamp(24rem, 65dvh, 56rem);
+  border: 0;
+  clip-path: var(--bp-stair);
+  background: Canvas;
+}
+.barkifacts-form { max-width: 52rem; }
+.barkifacts-form label { display: grid; gap: .375rem; font-weight: 600; }
+.barkifacts-theme { display: flex; align-items: center; gap: .5rem; }
+.barkifacts-knit > :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .625rem .75rem;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  background-color: transparent;
+  font: inherit;
+}
+.barkifacts-form textarea { font-family: ui-monospace, monospace; resize: vertical; }
+
+.barkifacts-diff pre {
+  margin: 0;
+  padding: .75rem;
+  max-width: 100%;
+  overflow: auto;
+  background: var(--bark-base-muted);
+  color: var(--bark-base-foreground);
+  line-height: 1.6;
+}
+.barkifacts-diff-line { display: block; text-decoration: none; }
+.barkifacts-diff :is(del, ins) { background: var(--bark-base-highlight); }
+.barkifacts-message p { font-weight: 600; }
+
+@media (max-width: 760px) {
+  .barkifacts-layout { grid-template-columns: minmax(0, 1fr); }
+  .barkifacts-list { max-height: min(20rem, 42dvh); overflow: auto; padding: .375rem; margin: -.375rem; }
+}
+@media (prefers-contrast: more) {
+  .barkifacts, .navbar a[data-barkifacts] {
+    --bp-frame-width: 2px;
+    --bp-focus-width: 3px;
+    --bp-edge: var(--bark-base-foreground);
+    --bp-focus: var(--bark-base-foreground);
+  }
+}
+@media (forced-colors: active) {
+  .barkifacts, .navbar a[data-barkifacts] { --bp-focus: Highlight; }
+  .barkifacts :is(button, .barkifacts-knit), .navbar a[data-barkifacts] { border: 1px solid ButtonText; }
+  .barkifacts button:is([aria-current], [aria-pressed="true"]), .navbar a[data-barkifacts][aria-current="page"] { border: 2px solid Highlight; }
+}

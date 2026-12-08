@@ -13,8 +13,11 @@ test('J49: a seat that may not publish (Contributor) still writes; a member publ
   assert.equal(tokenSelf({kind: 'api', permissions: ['read', 'write'], seat: {can: {read: true, write: true}}}, 'ws').canPublish, true)
   const viewer = tokenSelf({kind: 'api', permissions: ['read', 'write'], seat: {can: {read: true, write: false}}}, 'ws')
   assert.deepEqual(viewer.permissions, ['read'])
+  assert.equal(viewer.session, undefined)
   const session = tokenSelf({kind: 'session', seats: [{workspace: {slug: 'other'}, can: {read: true, write: true, publish: true}}, {workspace: {slug: 'ws'}, can: {read: true, write: true, publish: false}}]}, 'ws')
   assert.deepEqual([session.permissions, session.canPublish], [['read', 'write'], false])
+  assert.equal(session.session, true)
+  assert.equal(session.boundDataset, null)
   // task-701f8a5fdb6b4d52: the seat's role here, for the user menu.
   assert.equal(tokenSelf({kind: 'session', seats: [{workspace: {slug: 'other'}, role: 'admin'}, {workspace: {slug: 'ws'}, role: 'editor'}]}, 'ws').role, 'editor')
   assert.equal(tokenSelf({kind: 'api', seat: {role: 'viewer', can: {read: true}}}, 'ws').role, 'viewer')

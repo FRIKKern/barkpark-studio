@@ -24,6 +24,8 @@ import studio from '../studio.config'
 import {studioBrand} from '../lib/plugins'
 import {usePublishedPerspective, withPerspective} from '../lib/perspective'
 import {useRouterState} from '@tanstack/react-router'
+import {useBarkifactsEnabled} from '../lib/barkifacts-api'
+import {BARKIFACTS_TOOL, visibleBarkifactTools} from '../lib/barkifacts'
 import {fitTools} from '../lib/navbar-fit'
 import {SHORTCUTS, shortcutCaps} from '../lib/shortcuts'
 
@@ -35,19 +37,20 @@ export function Navbar() {
   usePrefetchPanels()
   const t = useT()
   const published = usePublishedPerspective()
+  const tools = useBarkifactsEnabled() ? TOOLS : TOOLS_WITHOUT_BARKIFACTS
   return (
     <nav className="navbar" data-perspective={published ? 'published' : undefined}>
       <SchemaWatch />
       <TasksPanel />
       <div className="brand">
-        <NavDrawer />
+        <NavDrawer tools={tools} />
         <span className="logo">{brand.initials}</span>
         <ScopeSwitcher brand={brand} />
         <NewDocMenu />
         <GlobalSearch />
       </div>
       {/* J37: Sanity's tool switcher. The active tool is the highlighted tab. */}
-      <ToolTabs />
+      <ToolTabs tools={tools} />
       <div className="nav-right">
         <PerspectivePicker />
         {/* Sanity's order: Tasks, presence, help, the user. */}
@@ -66,13 +69,14 @@ export function Navbar() {
  * A hidden copy of the tabs gives their widths; the room is what the navbar's equal side
  * columns leave in the middle.
  */
-function ToolTabs() {
+function ToolTabs({tools}: {tools: readonly (readonly [string, string])[]}) {
   const t = useT()
   const published = usePublishedPerspective()
   const path = useRouterState({select: (st) => st.location.pathname})
-  const active = TOOLS.findIndex(([to]) => path === to || path.startsWith(`${to}/`))
+  const active = tools.findIndex(([to]) => path === to || path.startsWith(`${to}/`))
   const measure = useRef<HTMLDivElement>(null)
-  const [folded, setFolded] = useState<number[]>([])
+  const [foldedIndices, setFolded] = useState<number[]>([])
+  const folded = foldedIndices.filter((index) => index < tools.length && index !== active)
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => {
     const row = measure.current
@@ -93,13 +97,13 @@ function ToolTabs() {
     const watch = new ResizeObserver(fit)
     for (const el of [nav, row, ...nav.querySelectorAll(':scope > .brand > *, :scope > .nav-right')]) watch.observe(el)
     return () => watch.disconnect()
-  }, [active])
+  }, [active, tools])
   const search = (published ? {perspective: 'published'} : {}) as never
   return (
     <div className="tools">
-      {TOOLS.map(([to, label], i) =>
+      {tools.map(([to, label], i) =>
         folded.includes(i) ? null : (
-          <Link key={to} to={to} search={search} className="tool" activeProps={{className: 'tool tab', 'aria-current': 'page'}}>
+          <Link key={to} to={to} data-barkifacts={to === BARKIFACTS_TOOL || undefined} search={search} className="tool" activeProps={{className: 'tool tab', 'aria-current': 'page'}}>
             {t(label)}
           </Link>
         ),
@@ -112,8 +116,8 @@ function ToolTabs() {
           {open && (
             <MenuPopover className="popover menu tools-menu" onClose={() => setOpen(false)}>
               {folded.map((i) => (
-                <Link key={TOOLS[i][0]} to={TOOLS[i][0]} search={search} role="menuitem" className="menu-item" onClick={() => setOpen(false)}>
-                  {t(TOOLS[i][1])}
+                <Link key={tools[i]![0]} to={tools[i]![0]} data-barkifacts={tools[i]![0] === BARKIFACTS_TOOL || undefined} search={search} role="menuitem" className="menu-item" onClick={() => setOpen(false)}>
+                  {t(tools[i]![1])}
                 </Link>
               ))}
             </MenuPopover>
@@ -122,7 +126,7 @@ function ToolTabs() {
       )}
       {/* Every tab and the More button at their own widths, unseen, for the measuring above. */}
       <div ref={measure} className="tools-measure" aria-hidden="true">
-        {TOOLS.map(([to, label]) => (
+        {tools.map(([to, label]) => (
           <span key={to} className="tool">
             {t(label)}
           </span>
@@ -148,7 +152,7 @@ function contentWidth(el: Element) {
  * by the menu button before the logo. Tab stays inside, Escape or Close shuts it,
  * picking a tool closes it.
  */
-function NavDrawer() {
+function NavDrawer({tools}: {tools: readonly (readonly [string, string])[]}) {
   const t = useT()
   const {data: me} = useQuery(meQuery)
   const qc = useQueryClient()
@@ -175,8 +179,8 @@ function NavDrawer() {
               </button>
             </header>
             <nav aria-label={t('Tools')}>
-              {TOOLS.map(([to, label]) => (
-                <Link key={to} to={to} className="drawer-item" activeProps={{className: 'drawer-item on', 'aria-current': 'page'}} onClick={close}>
+              {tools.map(([to, label]) => (
+                <Link key={to} to={to} data-barkifacts={to === BARKIFACTS_TOOL || undefined} className="drawer-item" activeProps={{className: 'drawer-item on', 'aria-current': 'page'}} onClick={close}>
                   {t(label)}
                 </Link>
               ))}
@@ -584,6 +588,7 @@ const ALL_TOOLS: (readonly [string, string])[] = [
   ...(studio.presentation ? [['/presentation', 'Presentation'] as const] : []),
   ['/vision', 'Vision'],
   ['/media', 'Media'],
+  [BARKIFACTS_TOOL, 'Barkifacts'],
   ...(studio.tools ?? []).map((tool) => [`/${tool.name}`, tool.title] as const),
   // Sanity's Releases tool after the config's, its Scheduled drafts view (task-ad9c942d7d48c887).
   ['/releases', 'Releases'],
@@ -591,6 +596,7 @@ const ALL_TOOLS: (readonly [string, string])[] = [
 const TOOLS = studio.navbarTools
   ? studio.navbarTools.flatMap((name) => ALL_TOOLS.filter(([to]) => to === `/${name}`))
   : ALL_TOOLS
+const TOOLS_WITHOUT_BARKIFACTS = visibleBarkifactTools(TOOLS, false)
 
 // Sanity's wording: the item reads "System", its name is "Use system appearance".
 const APPEARANCES: [Appearance, string, () => React.JSX.Element][] = [
