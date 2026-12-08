@@ -195,7 +195,12 @@ export function DocHeaderMenu({doc, schema, readOnly, onEdit, onInspect, onHisto
                   return pasted && 'value' in pasted ? [[f.name, pasted.value] as const] : []
                 }),
               )
-              if (!Object.keys(values).length) return toast({tone: 'critical', title: tt('Invalid clipboard item'), description: tt('Source and target schema types are not compatible')})
+              if (!Object.keys(values).length) return toast({
+                key: 'invalid-document-paste',
+                tone: 'critical',
+                title: (t) => t('Invalid clipboard item'),
+                description: (t) => t('Source and target schema types are not compatible'),
+              })
               // A field read-only, or hidden from this person but shown to another role, keeps its value at any depth;
               // rich-text objects are walked with the dialog's schemas, waited for, never guessed (lib/paste-locked.ts).
               // "Another role": each the workspace defines; today's five when Barkpark does not say (lib/workspace-roles.ts).
@@ -203,8 +208,18 @@ export function DocHeaderMenu({doc, schema, readOnly, onEdit, onInspect, onHisto
               if (refused) return toast({key: 'document-paste-schemas', tone: 'critical', title: (t) => t(SCHEMAS_NOT_LOADED)})
               // Sanity's toast: three names, then how many more.
               const fieldNames = named.slice(0, 3).join(', ')
-              if (named.length > 3) toast({title: tt('Skipped read-only fields: {fieldNames} and {count} more', {fieldNames, count: String(named.length - 3)})})
-              else if (named.length) toast({title: tt('Skipped read-only fields: {fieldNames}', {fieldNames})})
+              if (named.length > 3) {
+                const count = named.length - 3
+                toast({
+                  key: `document-paste-skipped-more:${count}:${fieldNames}`,
+                  title: (t) => t('Skipped read-only fields: {fieldNames} and {count} more', {fieldNames, count}),
+                })
+              } else if (named.length) {
+                toast({
+                  key: `document-paste-skipped:${fieldNames}`,
+                  title: (t) => t('Skipped read-only fields: {fieldNames}', {fieldNames}),
+                })
+              }
               // The pane's edit: refused if the pane locked while the clipboard was read.
               for (const [name, value] of writes) onEdit(name, value)
             }}

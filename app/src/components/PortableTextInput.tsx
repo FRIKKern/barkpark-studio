@@ -1065,7 +1065,7 @@ function ObjectDialog({id, blockPath, saveRef, readOnly, edit, field, stored, sc
     const {_key: _k, ...own} = node
     const value = (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : retry ? {...node, ...retry.value} : node) as unknown as BlockObjectRequest['value']
     return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: (t) => t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
-  }, [node, title, kind, fields, image, isCode, retry, t])
+  }, [node, title, kind, fields, image, isCode, retry])
   const save = (value: Record<string, unknown> | null) => {
     if (!value || readOnly) return true
     const names = image || isCode ? [] : withNamedTypes(fields, schemas)

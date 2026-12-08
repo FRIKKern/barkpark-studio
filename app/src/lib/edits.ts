@@ -860,7 +860,7 @@ async function send(qc: QueryClient, id: string) {
     if (/^mutate 401\b/.test(msg) || /session_lost/.test(msg)) {
       unsent(e)
       e.inflight = null
-      return setState(e, 'signedOut', "You've been logged out")
+      return setState(e, 'signedOut', (t) => t("You've been logged out"))
     }
     // A refusal still folds in a frame that came while it was on its way (rebase kept it
     // for afterInflight): a text of ours rewrote meanwhile is said, not hidden behind the
