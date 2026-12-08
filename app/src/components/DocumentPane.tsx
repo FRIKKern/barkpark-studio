@@ -107,6 +107,7 @@ const FIRST_FIELDS = 40
 // A field by its path: the element itself, or, when that is a wrapper (an image's), the
 // first thing in it that takes focus (its drop box), as Sanity focuses (J59).
 const TAKES_FOCUS = 'input:not([type=hidden], [hidden]), textarea, select, button, [tabindex], [contenteditable], bp-paper-canvas'
+const CLASSIC_FOCUS = 'a[href], button, input:not([type=hidden]), select, textarea, [tabindex], [contenteditable=true]'
 const fieldEl = (root: HTMLElement | null, path: string) => {
   const el = root?.querySelector<HTMLElement>(`#${CSS.escape(path)}`)
   return el && !el.matches(TAKES_FOCUS) ? (el.querySelector<HTMLElement>(TAKES_FOCUS) ?? el) : el
@@ -449,6 +450,25 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   useLayoutEffect(() => () => hideDoc(pane.id, lockHolder), [pane.id])
   const freeform = mode !== 'none' && canvasMode !== 'hidden' && (mode === 'main' || Array.isArray(doc?.blocks))
   const view: View = viewOf(pane.view, mode) === 'freeform' && !freeform ? 'classic' : viewOf(pane.view, mode)
+  const classicTab = useRef<HTMLButtonElement>(null)
+  const focusClassic = useRef(false)
+  useLayoutEffect(() => {
+    if (view !== 'classic') {
+      focusClassic.current = false
+      return
+    }
+    if (!focusClassic.current) return
+    focusClassic.current = false
+    const canFocus = (el: HTMLElement | null): el is HTMLElement =>
+      !!el && el.isConnected && !el.closest('[hidden], [aria-hidden="true"], fieldset[disabled]') && !(el as HTMLButtonElement).disabled && el.tabIndex >= 0
+    const target =
+      (canFocus(classicTab.current) ? classicTab.current : null) ??
+      [...(paneRoot.current?.querySelectorAll<HTMLElement>(`.doc-form :is(${CLASSIC_FOCUS})`) ?? [])].find((el) => !el.closest('.locations-banner') && canFocus(el)) ??
+      (canFocus(actionsMenu()) ? actionsMenu() : null) ??
+      [...(paneRoot.current?.querySelectorAll<HTMLElement>(CLASSIC_FOCUS) ?? [])].find((el) => canFocus(el)) ??
+      null
+    target?.focus()
+  }, [view, pane.id])
   const [canvasSeen, setCanvasSeen] = useState<string | null>(null)
   // D02: in Classic, the layout's body regions say they are edited in Freeform, with a button there (LiveView's).
   const layout = schemaOf(schemas, pane.type)?.layout
@@ -985,7 +1005,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         {/* Sanity shows the view tabs only when a document has more than one view, and none in Presentation. */}
         {views.length > 1 && !inPresentation && <div className="view-tabs" role="tablist" aria-label={t('Views')} onKeyDown={onTabListKey}>
           {views.map((v, i) => (
-            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} tabIndex={tabStop(i, views.findIndex((w) => w.id === view))} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
+            <button key={v.id} ref={v.id === 'classic' ? classicTab : undefined} type="button" role="tab" aria-selected={view === v.id} tabIndex={tabStop(i, views.findIndex((w) => w.id === view))} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
               {v.icon}
               {v.title}
             </button>
@@ -1049,11 +1069,20 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
                       : canvasReadOnly === 'field'
                         ? t('Read-only — this field is read-only for you.')
                         : canvasReadOnly === 'nested'
-                          ? t('Read-only — a block rule locks Freeform here. Use Classic to edit the other fields.')
+                          ? t('Read-only — a block rule locks Freeform here.')
                           : t('Read-only in Freeform.')}
                   </span>
                 </span>
-                <button type="button" className="btn" onClick={() => navigate({href: withView(panes, index, viewParam('classic', mode))})}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    focusClassic.current = true
+                    void Promise.resolve(navigate({href: withView(panes, index, viewParam('classic', mode))})).catch(() => {
+                      focusClassic.current = false
+                    })
+                  }}
+                >
                   {t('Open in Classic')}
                 </button>
               </div>

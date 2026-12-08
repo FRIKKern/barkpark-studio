@@ -89,6 +89,13 @@ const articleAltSchema = (summary: Record<string, unknown> = {}): Schema => ({
   ],
 })
 
+const bodyOnlySchema = (body: Record<string, unknown> = {}): Schema => ({
+  name: 'paper',
+  title: 'Paper',
+  layout: [{kind: 'region', name: 'body'}],
+  fields: [{name: 'body', title: 'Body', type: 'richText', ...body}],
+})
+
 async function mountPane(t: {after: (fn: () => void) => void}, opts: {
   url: string
   schema: Schema
@@ -97,6 +104,7 @@ async function mountPane(t: {after: (fn: () => void) => void}, opts: {
   schedule?: {supported: boolean; schedule: Schedule | null}
   locale?: LocaleData
   paneIndex?: number
+  inPresentation?: boolean
 }) {
   const win = setupDom(opts.url)
   const blocks: Block[] = [{id: 'b1', type: 'paragraph', content: [{type: 'text', value: 'Hello'}]}]
@@ -108,6 +116,7 @@ async function mountPane(t: {after: (fn: () => void) => void}, opts: {
   const {NB} = await import('../i18n/nb.ts')
   const {DocumentPane} = await import('../components/DocumentPane.tsx')
   const {loadDocEditors} = await import('../components/DocEditors.tsx')
+  const {InPresentationContext} = await import('../components/PaneLink.tsx')
   const {docQuery, schemasQuery} = await import('./data.ts')
   const {LocaleProvider} = await import('./i18n.tsx')
   const {scheduleQuery} = await import('./schedules.ts')
@@ -169,7 +178,15 @@ async function mountPane(t: {after: (fn: () => void) => void}, opts: {
         h(
           QueryClientProvider,
           {client: qc},
-          h(RouterContextProvider, {router} as never, h(LocaleProvider, {data: currentLocale, children: h(LivePane)})),
+          h(
+            RouterContextProvider,
+            {router} as never,
+            h(
+              InPresentationContext.Provider,
+              {value: opts.inPresentation ?? false},
+              h(LocaleProvider, {data: currentLocale, children: h(LivePane)}),
+            ),
+          ),
         ),
       )
       await new Promise((r) => setTimeout(r, 0))
@@ -311,14 +328,16 @@ test('Freeform canvas with empty body and hidden field on an optional block type
   assert.ok(notice, 'read-only notice is shown above the read-only Freeform canvas')
   assert.equal(notice.closest('[hidden]'), null)
   assert.doesNotMatch(notice.textContent ?? '', /this field is read-only for you/i)
-  assert.match(notice.textContent ?? '', /Read-only — a block rule locks Freeform here\. Use Classic to edit the other fields\./)
+  assert.doesNotMatch(notice.textContent ?? '', /other fields/i)
+  assert.match(notice.textContent ?? '', /Read-only — a block rule locks Freeform here\./)
   assert.equal(notice.querySelector('button')?.textContent?.trim(), 'Open in Classic')
 
   await render({locale: 'nb-NO', strings: NB})
   const nbNotice = box.querySelector('[data-testid="freeform-readonly"]')
   assert.ok(nbNotice)
   assert.doesNotMatch(nbNotice.textContent ?? '', /dette feltet er skrivebeskyttet for deg/i)
-  assert.match(nbNotice.textContent ?? '', /Skrivebeskyttet — en blokkregel låser Fritt her\. Bruk Klassisk for å redigere de andre feltene\./)
+  assert.doesNotMatch(nbNotice.textContent ?? '', /andre felt/i)
+  assert.match(nbNotice.textContent ?? '', /Skrivebeskyttet — en blokkregel låser Fritt her\./)
   assert.equal(nbNotice.querySelector('button')?.textContent?.trim(), 'Åpne i Klassisk')
 
   await act(async () => {
@@ -328,6 +347,136 @@ test('Freeform canvas with empty body and hidden field on an optional block type
   assert.equal(history.location.pathname, '/structure/note;n5,view=classic')
   assert.ok(box.querySelector('[id="title"]'), 'Classic form renders')
   assert.equal(box.querySelector('.classic-body-open'), null, 'Classic does not loop back to read-only Freeform')
+})
+
+test('activating Open in Classic moves focus off the hidden button to the selected Classic tab and falls back to Classic form in Presentation', async (t) => {
+  const schema = noteSchema({readOnly: true})
+  const doc: Doc = {_id: 'n-focus-1', _publishedId: 'n-focus-1', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Focus note', body: {blocks: []}}
+  const standard = await mountPane(t, {url: '/structure/note;n-focus-1', schema, doc})
+
+  const btn = standard.box.querySelector('[data-testid="freeform-readonly"] button') as unknown as HTMLButtonElement | null
+  assert.ok(btn, 'Open in Classic button mounts')
+  btn.focus()
+  assert.equal(standard.win.document.activeElement, btn, 'keyboard focus starts on Open in Classic button')
+
+  await act(async () => {
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  assert.ok(btn.closest('[hidden]'), 'Open in Classic button is hidden after switching to Classic')
+  const classicTab = [...standard.box.querySelectorAll('[role="tab"]')].find((el) => el.getAttribute('aria-selected') === 'true') as unknown as HTMLButtonElement | undefined
+  assert.ok(classicTab, 'Classic tab is selected')
+  assert.equal(classicTab.textContent?.trim(), 'Classic')
+  assert.equal(classicTab.tabIndex, 0)
+  assert.notEqual(standard.win.document.activeElement, btn, 'focus must not stay stuck on the hidden Open in Classic button')
+  assert.equal((standard.win.document.activeElement as unknown as Element | null)?.closest('[hidden]'), null, 'focused control must be visible')
+  assert.equal(standard.win.document.activeElement, classicTab, 'focus moves to the selected Classic tab')
+
+  const lockedDoc: Doc = {_id: 'n-focus-2', _publishedId: 'n-focus-2', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Locked focus note', body: {blocks: []}}
+  const locked = await mountPane(t, {
+    url: '/structure/note;n-focus-2',
+    schema: noteSchema(),
+    doc: lockedDoc,
+    schedule: {supported: true, schedule: {_id: 'sched-focus', documentId: 'n-focus-2', type: 'note', status: 'scheduled', publishAt: '2027-01-01T10:00:00Z'}},
+  })
+  const lockedBtn = locked.box.querySelector('[data-testid="freeform-readonly"] button') as unknown as HTMLButtonElement | null
+  assert.ok(lockedBtn)
+  lockedBtn.focus()
+  await act(async () => {
+    lockedBtn.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  const lockedClassicTab = [...locked.box.querySelectorAll('[role="tab"]')].find((el) => el.getAttribute('aria-selected') === 'true')
+  assert.ok(lockedClassicTab)
+  assert.equal(locked.win.document.activeElement, lockedClassicTab, 'locked doc also moves focus to the visible Classic tab')
+
+  const presDoc: Doc = {_id: 'n-focus-3', _publishedId: 'n-focus-3', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Presentation note', body: {blocks: []}}
+  const pres = await mountPane(t, {url: '/structure/note;n-focus-3', schema, doc: presDoc, inPresentation: true})
+  assert.equal(pres.box.querySelector('[role="tab"]'), null, 'Presentation hides view tabs')
+  const presBtn = pres.box.querySelector('[data-testid="freeform-readonly"] button') as unknown as HTMLButtonElement | null
+  assert.ok(presBtn)
+  presBtn.focus()
+  assert.equal(pres.win.document.activeElement, presBtn)
+  await act(async () => {
+    presBtn.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  assert.ok(presBtn.closest('[hidden]'))
+  const presActive = pres.win.document.activeElement as unknown as Element | null
+  assert.notEqual(presActive, presBtn, 'Presentation must not leave focus on hidden button')
+  assert.notEqual(presActive, pres.win.document.body, 'Presentation must not drop focus to document.body')
+  assert.equal(presActive?.closest('[hidden]'), null, 'Presentation focused control must be visible')
+  assert.ok(presActive?.closest('.doc-form'), 'Presentation falls back to a visible focusable control in the Classic form')
+})
+
+test('body-only document with a block rule does not promise other fields in Classic and moves focus on Open in Classic', async (t) => {
+  const schema = bodyOnlySchema({
+    blocks: {
+      of: [
+        {
+          name: 'callout',
+          fields: [
+            {name: 'text', type: 'string'},
+            {name: 'internalNote', type: 'string', hidden: true},
+          ],
+        },
+      ],
+    },
+  })
+  const doc: Doc = {_id: 'p1', _publishedId: 'p1', _type: 'paper', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', body: {blocks: []}}
+  const {box, history, render, NB, win} = await mountPane(t, {url: '/structure/paper;p1', schema, doc})
+
+  const enNotice = box.querySelector('[data-testid="freeform-readonly"]')
+  assert.ok(enNotice, 'body-only document shows Freeform read-only notice')
+  const enMsg = enNotice.querySelector('.pane-banner-text')?.textContent?.trim() ?? ''
+  assert.equal(enMsg, 'Read-only — a block rule locks Freeform here.')
+  assert.doesNotMatch(enMsg, /other fields|edit/i, 'body-only en notice must not promise edits or other fields in Classic')
+
+  await render({locale: 'nb-NO', strings: NB})
+  const nbNotice = box.querySelector('[data-testid="freeform-readonly"]')
+  assert.ok(nbNotice)
+  const nbMsg = nbNotice.querySelector('.pane-banner-text')?.textContent?.trim() ?? ''
+  assert.equal(nbMsg, 'Skrivebeskyttet — en blokkregel låser Fritt her.')
+  assert.doesNotMatch(nbMsg, /andre felt|rediger/i, 'body-only nb-NO notice must not promise edits or other fields in Classic')
+
+  const nbBtn = nbNotice.querySelector('button') as unknown as HTMLButtonElement | null
+  assert.ok(nbBtn)
+  nbBtn.focus()
+  await act(async () => {
+    nbBtn.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  assert.equal(history.location.pathname, '/structure/paper;p1,view=classic')
+  assert.ok(nbBtn.closest('[hidden]'), 'Open in Classic hides after switching')
+  const classicTab = [...box.querySelectorAll('[role="tab"]')].find((el) => el.getAttribute('aria-selected') === 'true')
+  assert.ok(classicTab)
+  assert.equal(classicTab.textContent?.trim(), 'Klassisk')
+  assert.equal(win.document.activeElement, classicTab, 'body-only doc moves focus to selected Classic tab even without editable Classic fields')
+  assert.equal(box.querySelector('.doc-form input, .doc-form textarea, .doc-form select'), null, 'body-only doc has no other editable fields in Classic')
+  assert.equal(box.querySelector('.classic-body-open'), null, 'body-only doc does not loop back to read-only Freeform')
+})
+
+test('Freeform read-only notice strings have complete en and nb-NO parity without stale nested-rule copy', async () => {
+  const {NB} = await import('../i18n/nb.ts')
+  const documentNb = (await import('../i18n/nb/document.ts')).default
+  const expected: Record<string, string> = {
+    'Read-only — the document is locked.': 'Skrivebeskyttet — dokumentet er låst.',
+    'Read-only — this field is read-only for you.': 'Skrivebeskyttet — dette feltet er skrivebeskyttet for deg.',
+    'Read-only — a block rule locks Freeform here.': 'Skrivebeskyttet — en blokkregel låser Fritt her.',
+    'Read-only in Freeform.': 'Skrivebeskyttet i Fritt.',
+    'Open in Classic': 'Åpne i Klassisk',
+  }
+  const source = readFileSync(new URL('../components/DocumentPane.tsx', import.meta.url), 'utf8')
+  for (const [en, nb] of Object.entries(expected)) {
+    assert.ok(source.includes(`t('${en}')`), `DocumentPane.tsx uses t('${en}')`)
+    assert.equal(documentNb[en as keyof typeof documentNb], nb, `nb/document.ts translates "${en}"`)
+    assert.equal(NB[en as keyof typeof NB], nb, `merged NB dictionary translates "${en}"`)
+    assert.notEqual(nb, en, `nb-NO translation for "${en}" differs from English`)
+  }
+  const stale = 'Read-only — a block rule locks Freeform here. Use Classic to edit the other fields.'
+  assert.equal(stale in documentNb, false, 'stale nested-rule key removed from nb/document.ts')
+  assert.equal(stale in NB, false, 'stale nested-rule key removed from merged NB dictionary')
+  assert.equal(source.includes(stale), false, 'stale nested-rule copy removed from DocumentPane.tsx')
 })
 
 test('Open in Classic from a sibling split pane keeps its inspector and focused field path', async (t) => {
