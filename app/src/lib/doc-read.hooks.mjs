@@ -11,6 +11,7 @@ const STUB = {
     export const dataset = () => 'e2e-local'
     export const requestToken = () => 'test'
     export const scope = () => ({workspace: 'ws', project: 'p', dataset: 'e2e-local'})
+    export const homeScope = scope; export const studioBoundDataset = async () => null
     export const apiBase = () => 'http://barkpark.test'; export const READ_DEDUPE_MS = 500
     export const bpRoot = (...a) => globalThis.docRead.fetch(...a)
     export const serviceToken = async () => 'test'; export const contentModelToken = () => 'test'
