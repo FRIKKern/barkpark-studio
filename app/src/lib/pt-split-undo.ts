@@ -1,6 +1,5 @@
 import type {Editor, PatchesEvent, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
 import {defineBehavior, effect, forward} from '@portabletext/editor/behaviors'
-import {arrayDiff} from './array-diff.ts'
 import {basedOn, isText, keyOf} from './pt-merge.ts'
 import {equal, freshItems, remoteBlockPatches, withRemote} from './pt-value.ts'
 
@@ -162,6 +161,43 @@ function undoPaste(paste: Paste, onto: unknown[], asStored: AsStored): Undo {
   return {recovered, omitted, redo}
 }
 
+/** Keep the longest common subsequence of two orders of the same unique keys. */
+export function stableRedoKeys(candidates: string[], live: string[], ordinary: (key: string) => boolean): string[] {
+  const n = candidates.length
+  if (!n || equal(candidates, live)) return candidates
+
+  // Reverse the ranks so a Fenwick prefix covers the candidate keys after this one.
+  // Walking live backward gives the best score beginning at each live key.
+  const ranks = new Map(candidates.map((key, i) => [key, n - i]))
+  const tree = new Float64Array(n + 1)
+  const scores = new Float64Array(n)
+  // One more kept key outweighs any number of ordinary keys.
+  const matchScore = n + 1
+  let best = 0
+  for (let i = n - 1; i >= 0; i--) {
+    const key = live[i]!
+    const rank = ranks.get(key)!
+    let suffix = 0
+    for (let j = rank - 1; j > 0; j -= j & -j) suffix = Math.max(suffix, tree[j]!)
+    const score = suffix + matchScore + Number(ordinary(key))
+    scores[i] = score
+    for (let j = rank; j <= n; j += j & -j) tree[j] = Math.max(tree[j]!, score)
+    best = Math.max(best, score)
+  }
+
+  // Take the earliest possible key in live order when both scores tie.
+  const stable: string[] = []
+  let previousRank = n + 1
+  for (const [i, key] of live.entries()) {
+    const rank = ranks.get(key)!
+    if (rank >= previousRank || scores[i] !== best) continue
+    stable.push(key)
+    previousRank = rank
+    best -= matchScore + Number(ordinary(key))
+  }
+  return stable
+}
+
 function redoGaps(redo: Redo, indices: Map<string | undefined, number>) {
   if (!redo.gaps.size) return redo.gaps
   const prior = new Map(redo.unsplitOrder.map((key, index) => [key, index]))
@@ -173,10 +209,11 @@ function redoGaps(redo: Redo, indices: Map<string | undefined, number>) {
   const candidates = present.filter((key) => !redo.affected.has(key) && splitAnchors.every((anchor) => sameSide(key, anchor)))
   const live = [...candidates].sort(liveOrder)
   const ordinary = (key: string) => !redo.gaps.has(key)
-  // Include gap paragraphs when inferring moves. When either block could have
-  // moved, prefer the ordinary anchor so a gap paragraph can still move out.
-  const stable = equal(candidates, live) ? candidates : arrayDiff(candidates, live, ordinary)
-    .filter(({kind}) => kind === 'kept').map(({item}) => item)
+  // Snapshots make [Before, Next] -> [Next, Before] equally plausible as a move
+  // of either paragraph. The same ambiguity holds for [Before, Other, Next, Last]
+  // -> [Next, Last, Before, Other]. Keeping the ordinary anchors Next and Last
+  // in these ties lets redo respect moving the gap paragraphs to the end.
+  const stable = stableRedoKeys(candidates, live, ordinary)
   const anchors = stable.filter(ordinary)
   const saved = candidates.filter((key) => redo.gaps.has(key) && anchors.every((anchor) => sameSide(key, anchor)))
   // Redistribute slots only when collaborators reordered the gap paragraphs during undo.
