@@ -2,6 +2,7 @@ import {advertisesBarkifacts, BARKIFACTS_PATH, readBarkifactSnapshot} from '../l
 import {describeToken} from './auth'
 import {bpFetch, bpRoot, requestToken, scope} from './barkpark'
 import type {Scope} from '../lib/scope'
+import type {TokenSelf} from '../lib/token-self'
 
 const jsonHeaders = {'content-type': 'application/json', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff'}
 
@@ -9,16 +10,18 @@ function errorResponse(status: number, code: string, message: string): Response 
   return Response.json({error: {code, message}}, {status, headers: jsonHeaders})
 }
 
-// P1/4 ignores the dataset query and chooses the bearer token's dataset or production.
-async function datasetError(at: Scope, token: string): Promise<Response | undefined> {
-  const self = await describeToken(token)
+function datasetError(at: Scope, self: TokenSelf): Response | undefined {
   if (self.refused) return errorResponse(401, 'unauthorized', 'Sign in to use Barkifacts.')
-  if (self.unknown) return errorResponse(503, 'dataset_unavailable', 'Could not verify which dataset the token can use for Barkifacts.')
-  const bound = self.boundDataset ?? 'production'
-  if (at.dataset !== bound) {
-    const message = 'Studio is viewing ' + at.dataset + '. With this token, Barkifacts currently uses ' + bound + '.'
+  if (self.unknown) return errorResponse(503, 'dataset_unavailable', 'Could not check dataset access for Barkifacts. Try again.')
+  const bound = self.boundDataset
+  if (bound && at.dataset !== bound) {
+    const message = `Studio is viewing ${at.dataset}, but Barkifacts only works in ${bound} with this sign-in. Switch to ${bound} to continue.`
     return errorResponse(409, 'dataset_mismatch', message)
   }
+}
+
+function workspaceDenied(self: TokenSelf): boolean {
+  return self.elsewhere === true || (self.session === true && !self.permissions.includes('read'))
 }
 
 function withDataset(path: string, at: Scope, query = new URLSearchParams()): string {
@@ -26,15 +29,19 @@ function withDataset(path: string, at: Scope, query = new URLSearchParams()): st
   return path + '?' + query
 }
 
-/** The manifest must advertise Barkifact and the selected project must allow it. */
+/** The selected project must allow Barkifacts. API tokens also require a manifest entry. */
 export async function barkifactsEnabled(at?: Scope): Promise<boolean> {
   const here = at ?? scope()
-  const manifest = await bpRoot('/v1/capabilities', {signal: AbortSignal.timeout(2500)})
-    .then(async (res) => res.ok && advertisesBarkifacts(await res.json()))
-    .catch(() => false)
-  if (!manifest) return false
   const token = requestToken()
-  if (await datasetError(here, token)) return false
+  const self = await describeToken(token, here.workspace)
+  if (datasetError(here, self) || workspaceDenied(self)) return false
+  // With a login session the flat manifest resolves the default workspace.
+  if (!self.session) {
+    const manifest = await bpRoot('/v1/capabilities', {signal: AbortSignal.timeout(2500)})
+      .then(async (res) => res.ok && advertisesBarkifacts(await res.json()))
+      .catch(() => false)
+    if (!manifest) return false
+  }
   const response = await bpFetch(withDataset(BARKIFACTS_PATH, here, new URLSearchParams({limit: '1'})),
     {signal: AbortSignal.timeout(2500)}, token, {at: here, retry: false})
   return response.ok
@@ -52,8 +59,10 @@ export async function barkifactProxy(request: Request, tail = ''): Promise<Respo
   if ((!id && !['GET', 'POST'].includes(method)) || (id && !['GET', 'PUT', 'DELETE'].includes(method))) return notFound()
   const at = scope()
   const token = requestToken()
-  const mismatch = await datasetError(at, token)
-  if (mismatch) return mismatch
+  const self = await describeToken(token, at.workspace)
+  const error = datasetError(at, self)
+  if (error) return error
+  if (workspaceDenied(self)) return errorResponse(403, 'forbidden', 'You have no access to this workspace.')
   if (snapshot && id) return historical(id, rev, at, token)
   const path = [BARKIFACTS_PATH, id, resource].filter(Boolean).join('/')
   return relay(request, withDataset(path, at, new URL(request.url).searchParams), at, token)

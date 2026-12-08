@@ -5,7 +5,7 @@ import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {NB} from '../src/i18n/nb'
 import {LocaleProvider} from '../src/lib/i18n'
-import {BarkifactConflictError} from '../src/lib/barkifacts'
+import {BarkifactConflictError, BarkifactError} from '../src/lib/barkifacts'
 import {BarkifactsGate, BarkifactsPane} from '../src/components/BarkifactsPane'
 
 const {availability, api} = vi.hoisted(() => ({
@@ -143,17 +143,42 @@ describe('Barkifacts pane', () => {
     api.rollback.mockRejectedValueOnce(new BarkifactConflictError({...current, visibility: 'private', rev: 'r3'}, 'Changed'))
     await click('Restore this version')
     expect(api.rollback).toHaveBeenLastCalledWith(current, old)
-    await until(() => expect(node.querySelector('[role="alert"]')?.textContent).toContain('A newer version was published'))
+    await until(() => expect(node.querySelector('[role="alert"]')?.textContent).toBe('A newer version was published. Reload before restoring.'))
     expect(button('Restore this version').disabled).toBe(true)
     const fresh = {...current, rev: 'r3'}
-    api.get.mockResolvedValue(fresh)
-    await click('Reload Barkifact')
+    let finishReload!: (value: typeof fresh) => void
+    api.get.mockReturnValueOnce(new Promise<typeof fresh>((resolve) => { finishReload = resolve }))
+    expect(button('Reload').textContent).toBe('Reload')
+    await click('Reload')
+    expect(button('Reloading…').disabled).toBe(true)
+    await act(async () => finishReload(fresh))
     await until(() => expect(button('Restore this version').disabled).toBe(false))
     api.rollback.mockResolvedValue({...fresh, rev: 'r4'})
     api.get.mockResolvedValue({...fresh, rev: 'r4', entry: old.entry})
     await click('Restore this version')
     expect(api.rollback).toHaveBeenLastCalledWith(fresh, old)
     await until(() => expect(node.querySelector('iframe')?.getAttribute('srcdoc')).toContain(old.entry))
+  })
+
+  it.each([
+    ['en', '1 unchanged line', '2 unchanged lines', 'Changes from the selected version to the current version'],
+    ['nb-NO', '1 uendret linje', '2 uendrede linjer', 'Endringer fra valgt versjon til gjeldende versjon'],
+  ] as const)('labels folded diff lines in %s', async (locale, singular, plural, caption) => {
+    const entry = (body: string) => [
+      '<!doctype html>', '<html lang="en">', '<body>', body, '<hr>', '<footer>Guide</footer>', '</body>', '</html>',
+    ].join('\n')
+    api.get.mockResolvedValue({...current, entry: entry('<p>Two</p>')})
+    api.snapshot.mockResolvedValue({...old, entry: entry('<p>One</p>')})
+    await render(createElement(BarkifactsPane), locale)
+    await click('<Guide>')
+    await click(locale === 'en' ? 'Version history' : 'Versjonshistorikk')
+    await click('r1')
+    await until(() => {
+      const diff = node.querySelector('pre')
+      expect(diff?.getAttribute('aria-label')).toBe(caption)
+      const lines = [...diff!.querySelectorAll('.barkifacts-diff-line')].map((line) => line.textContent)
+      expect(lines).toEqual(expect.arrayContaining([singular, plural]))
+    })
   })
 
   it('clears a restore conflict when a background refetch already loaded the live revision', async () => {
@@ -164,13 +189,13 @@ describe('Barkifacts pane', () => {
     const fresh = {...current, rev: 'r3', entry: '<p>Three</p>'}
     api.rollback.mockRejectedValueOnce(new BarkifactConflictError({...fresh, visibility: 'private'}, 'Changed'))
     await click('Restore this version')
-    await until(() => expect(button('Reload Barkifact')).toBeDefined())
+    await until(() => expect(button('Reload').textContent).toBe('Reload'))
     api.get.mockResolvedValue(fresh)
     api.versions.mockResolvedValue({versions: [{...prior, rev: 'r3'}, prior]})
     await act(async () => { await qc.refetchQueries({queryKey: ['barkifacts', 'guide', 'detail']}) })
     await until(() => expect(node.querySelector('ins')?.textContent).toContain('<p>Three</p>'))
     expect(button('Restore this version').disabled).toBe(true)
-    await click('Reload Barkifact')
+    await click('Reload')
     expect(node.querySelector('[role="alert"]')).toBeNull()
     expect(button('Restore this version').disabled).toBe(false)
     expect(button('Current version').textContent).toContain('r3')
@@ -183,6 +208,7 @@ describe('Barkifacts pane', () => {
     await render(createElement(BarkifactsPane))
     await click('New Barkifact')
     const form = node.querySelector('form')!
+    expect(form.textContent).toContain('Title (if missing from HTML)')
     const entry = form.elements.namedItem('entry') as HTMLTextAreaElement
     const commented = '<!-- <title>Commented out</title> --><p>Guide</p>'
     await act(async () => {
@@ -191,7 +217,7 @@ describe('Barkifacts pane', () => {
       form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))
     })
     expect(api.publish).not.toHaveBeenCalled()
-    expect(form.querySelector('[role="alert"]')).not.toBeNull()
+    expect(form.querySelector('[role="alert"]')?.textContent).toBe('Paste HTML and add a title above or in <title>.')
     const html = commented + '<title> </title><TITLE lang="en">Guide</TITLE>'
     api.publish.mockResolvedValue(current)
     await act(async () => {
@@ -200,6 +226,20 @@ describe('Barkifacts pane', () => {
       form.requestSubmit()
     })
     await until(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith({entry: html, title: 'Guide'}))
+  })
+
+  it('explains the title, HTML and size requirements after a rejected publish', async () => {
+    api.publish.mockRejectedValue(new BarkifactError('Invalid input', 422))
+    await render(createElement(BarkifactsPane))
+    await click('New Barkifact')
+    const form = node.querySelector('form')!
+    await act(async () => {
+      form.querySelector('textarea')!.value = '<title>Draft</title>'
+      form.requestSubmit()
+    })
+    await until(() => expect(form.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not publish. Make sure the HTML isn't empty, has a title (above or in <title>), and stays within the size limit.",
+    ))
   })
 
   it('updates a sandboxed composer preview before publishing', async () => {
@@ -228,6 +268,7 @@ describe('Barkifacts pane', () => {
     await click('Ny Barkifact')
     const form = node.querySelector('form')!
     expect(form.textContent).toContain('Lim inn HTML')
+    expect(form.textContent).toContain('Tittel (hvis den mangler i HTML-en)')
     const title = form.elements.namedItem('title') as HTMLInputElement
     const entry = form.elements.namedItem('entry') as HTMLTextAreaElement
     await act(async () => {

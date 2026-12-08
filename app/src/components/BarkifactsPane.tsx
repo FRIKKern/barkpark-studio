@@ -77,7 +77,7 @@ export function BarkifactsPane() {
         <section className="barkifacts-list" aria-label={t('Published Barkifacts')} aria-busy={list.isPending || list.isFetchingNextPage}>
           {list.isPending && <p role="status">{t('Loading Barkifacts…')}</p>}
           {list.isLoadingError && <Retry retry={list.refetch}>{t('Could not load Barkifacts.')}</Retry>}
-          {list.isSuccess && rows.length === 0 && <p>{t('No Barkifacts published yet.')}</p>}
+          {list.isSuccess && rows.length === 0 && <p>{t('No Barkifacts yet.')}</p>}
           {rows.length > 0 && (
             <ul>
               {rows.map((row) => (
@@ -97,7 +97,7 @@ export function BarkifactsPane() {
           {list.isFetchNextPageError && <p role="alert">{t('Could not load more Barkifacts.')}</p>}
           {list.hasNextPage && (
             <button type="button" disabled={list.isFetching} onClick={() => void list.fetchNextPage()}>
-              {list.isFetchingNextPage ? t('Loading Barkifacts…') : t('Load more')}
+              {list.isFetchingNextPage ? t('Loading more…') : t('Load more')}
             </button>
           )}
         </section>
@@ -161,9 +161,9 @@ function PasteHtml({onCancel, onPublished}: {onCancel: () => void; onPublished: 
       <label>{t('Description (optional)')}<span className="barkifacts-knit"><input name="description" /></span></label>
       <label>{t('HTML')}<span className="barkifacts-knit"><textarea name="entry" rows={14} spellCheck={false} required
         onInput={(event) => setDraft(event.currentTarget.value)} /></span></label>
-      {empty && <p role="alert">{t('Paste HTML and add a title here or in the HTML.')}</p>}
+      {empty && <p role="alert">{t('Paste HTML and add a title above or in <title>.')}</p>}
       {publish.isError && <p role="alert">{publish.error instanceof BarkifactError && publish.error.status === 422
-        ? t('Barkpark rejected the HTML or its details. Check your input and try again.')
+        ? t("Could not publish. Make sure the HTML isn't empty, has a title (above or in <title>), and stays within the size limit.")
         : t('Could not publish this Barkifact.')}</p>}
       <div className="barkifacts-actions">
         <button type="submit" disabled={publish.isPending}>{publish.isPending ? t('Publishing…') : t('Publish')}</button>
@@ -246,7 +246,7 @@ function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; re
     <section className="barkifacts-history" aria-label={t('Version history')}>
       {history.isPending && <p role="status">{t('Loading versions…')}</p>}
       {history.isError && <Retry retry={history.refetch}>{t('Could not load versions.')}</Retry>}
-      {history.data?.versions.length === 0 && <p>{t('No published versions found.')}</p>}
+      {history.data?.versions.length === 0 && <p>{t('No published versions yet.')}</p>}
       {history.data?.versions.length ? (
         <ul>
           {history.data.versions.map((version) => (
@@ -257,7 +257,7 @@ function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; re
       ) : null}
       {older && snapshot.isPending && <p role="status">{t('Loading saved HTML…')}</p>}
       {snapshot.isError && <Retry retry={snapshot.refetch}>{t('Could not load saved HTML.')}</Retry>}
-      {snapshot.data === null && <p>{t('The saved HTML for this revision is unavailable.')}</p>}
+      {snapshot.data === null && <p>{t('Saved HTML is not available for this version.')}</p>}
       {snapshot.data && (
         <>
           <EntryDiff past={snapshot.data.entry} current={artifact.entry} />
@@ -268,9 +268,9 @@ function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; re
       )}
       {conflict ? (
         <div className="barkifacts-message">
-          <p role="alert">{t('A newer version was published. Reload this Barkifact before restoring.')}</p>
+          <p role="alert">{t('A newer version was published. Reload before restoring.')}</p>
           <button type="button" disabled={reloading} onClick={() => void reloadCurrent()}>
-            {reloading ? t('Loading Barkifact…') : t('Reload Barkifact')}
+            {reloading ? t('Reloading…') : t('Reload')}
           </button>
         </div>
       ) : restore.isError && <p role="alert">{t('Could not restore this version.')}</p>}
@@ -301,9 +301,13 @@ function EntryDiff({past, current}: {past: string; current: string}) {
     <section className="barkifacts-diff" aria-label={t('HTML changes')}>
       <h3>{t('HTML changes')}</h3>
       {past === current ? <p>{t('The HTML is the same in both versions.')}</p> : (
-        <pre tabIndex={0} aria-label={t('Changes from the saved version to the current version')}>
+        <pre tabIndex={0} aria-label={t('Changes from the selected version to the current version')}>
           {rows.map((row, i) => {
-            if (row.kind === 'skip') return <span key={i} className="barkifacts-diff-line">{t('{count} unchanged lines', {count: row.count})}</span>
+            if (row.kind === 'skip') return (
+              <span key={i} className="barkifacts-diff-line">
+                {row.count === 1 ? t('1 unchanged line') : t('{count} unchanged lines', {count: row.count})}
+              </span>
+            )
             if (row.kind === 'removed') return <del key={i} className="barkifacts-diff-line"><span className="sr-only">{t('Removed line')}</span>{'− '}{row.text}</del>
             if (row.kind === 'added') return <ins key={i} className="barkifacts-diff-line"><span className="sr-only">{t('Added line')}</span>{'+ '}{row.text}</ins>
             return <span key={i} className="barkifacts-diff-line">{'  '}{row.text}</span>

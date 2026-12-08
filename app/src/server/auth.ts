@@ -310,12 +310,11 @@ export function knownTokenSelf(token: string): Promise<TokenSelf> | undefined {
   return held && Date.now() - held.at < 60_000 ? held.self : undefined
 }
 
-export function describeToken(token: string): Promise<TokenSelf> {
+export function describeToken(token: string, workspace = scope().workspace): Promise<TokenSelf> {
   // A login session holds a seat per workspace: what it may do depends on where it is.
-  const key = `${token} ${scope().workspace}`
+  const key = `${token} ${workspace}`
   const held = described.get(key)
   if (held && Date.now() - held.at < 60_000) return held.self
-  const workspace = scope().workspace
   const self = (async (): Promise<TokenSelf> => {
     const {status, self: me} = await readSelf((signal) => fetch(`${process.env.BARKPARK_URL}/v1/auth/token`, {headers: {authorization: `Bearer ${token}`}, signal}), workspace)
     // 401: dead (revoked or expired). 403: alive but not allowed here: nothing to write with.

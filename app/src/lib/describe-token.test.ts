@@ -67,3 +67,12 @@ test('an answer Barkpark gave is kept, and a refusal (401) still ends the sessio
   answer = json(401, '{"error":"unauthorized"}')
   assert.equal((await describeToken('t-dead')).refused, true)
 })
+
+test('a selected workspace uses its own seat and cached answer', async () => {
+  answer = json(200, JSON.stringify(session))
+  const before = asked
+  assert.deepEqual((await describeToken('t-selected', 'another')).permissions, [])
+  assert.equal((await describeToken('t-selected', 'ws')).role, 'admin')
+  assert.deepEqual((await describeToken('t-selected', 'another')).permissions, [])
+  assert.equal(asked, before + 2)
+})
