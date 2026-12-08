@@ -120,6 +120,16 @@ test('"Add item" in incoming references: a $today beside the reference, in the s
   }
 })
 
+test('"Add item" with the type\'s own initial values leaves a nested $today sibling for Barkpark when the zone is unknown', async () => {
+  const schema = {fields: [{name: 'meta', type: 'object', fields: [{name: 'sak', type: 'reference'}, {name: 'dato', type: 'date'}]}]} as never
+  const qc = page({zoneUnknown: true})
+  const id = newId()
+  const start = addItemStart(schema, 'meta.sak', 'sak-1', 'arrangement', {id: 'arrangement', value: {meta: {dato: '$today'}}})!
+  await E.createDoc(qc, 'arrangement', id, start)
+  const sent = creates.find((c) => c._id === id)!
+  assert.deepEqual(sent.meta, {sak: 'sak-1'})
+})
+
 test("no workspace zone: $today is UTC, as on Barkpark, not the editor's zone", async () => {
   const was = process.env.TZ
   process.env.TZ = 'Pacific/Kiritimati'
