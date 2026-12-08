@@ -74,11 +74,12 @@ export const checksCanvasBatch = (id: string, field: string): boolean =>
 /**
  * Whether a write `by` someone to `path` in `id` may go ahead now: conditions.ts mayWrite, the one
  * decision, asked with what the doc's panes say when it is made. A field write refused by hand or
- * by Keep mine is said by the pane; a replay's refused fields are named by its caller.
+ * by Keep mine is said by the pane unless the caller is checking a refusal it already reported.
+ * A replay's refused fields are named by its caller.
  */
-export function writeAllowed(by: WriteBy, id: string, path?: string, next?: Next): boolean {
+export function writeAllowed(by: WriteBy, id: string, path?: string, next?: Next, {announce = true} = {}): boolean {
   const answer = mayWrite(by, {docLocked: docLocked(id), fieldReadOnly: path !== undefined && fieldLocked(id, path, next)})
-  if (answer === 'field read-only' && by !== 'replay') [...(shown.get(id)?.values() ?? [])].find((s) => s.fields)?.fields!.refused(path!)
+  if (answer === 'field read-only' && announce && by !== 'replay') [...(shown.get(id)?.values() ?? [])].find((s) => s.fields)?.fields!.refused(path!)
   return answer === 'ok'
 }
 
