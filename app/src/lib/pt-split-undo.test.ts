@@ -581,6 +581,66 @@ for (const middle of ['', 'Middle text']) test(`split undo followed by a replace
 
 const pasteLines = 'x\n\ny\n\nz'
 
+test('redo keeps a collaborator deletion of the restored split base', async (t) => {
+  const {mount, updateBody, expectText, keys} = setup(t, [block('p1', 'Alpha Omega'), block('p2', 'Next line')])
+  const editor = await mount()
+  await editor.caret('Alpha Omega', 'Alpha '.length)
+  await editor.paste(pasteLines)
+  await expectText(editor, ['Alpha x', 'y', 'zOmega', 'Next line'])
+  await editor.draw()
+
+  await editor.history()
+  const undone = ['Alpha Omega', 'Next line']
+  await expectText(editor, undone)
+  updateBody((body) => body.filter((b) => b._key !== 'p1'))
+  editor.hear()
+  assert.deepEqual(editor.shown(), undone, 'the deletion is still only in the cache')
+
+  await editor.history(true)
+  await expectText(editor, ['Next line'])
+  await editor.history()
+  await act(async () => { await tick(1100) })
+  await expectText(editor, ['Next line'])
+  assert.deepEqual(keys(), ['p2'])
+})
+
+for (const movedAgain of [false, true]) test(
+  `split history keeps an existing paragraph moved into a split gap${movedAgain ? ' and then moved out during undo' : ''}`,
+  async (t) => {
+    const {mount, updateBody, expectText, keys} = setup(t, [
+      block('p0', 'Before line'), block('p1', 'Alpha Omega'), block('p2', 'Next line'),
+    ])
+    const editor = await mount()
+    await editor.caret('Alpha Omega', 'Alpha '.length)
+    await editor.paste(pasteLines)
+    const pasted = ['Before line', 'Alpha x', 'y', 'zOmega', 'Next line']
+    await expectText(editor, pasted)
+    await editor.draw()
+
+    updateBody(([before, head, middle, tail, next]) => [head!, middle!, before!, tail!, next!])
+    editor.hear()
+    assert.deepEqual(editor.shown(), pasted, 'the move is still only in the cache')
+    const movedKeys = keys()
+
+    await editor.history()
+    const undone = ['Alpha Omega', 'Before line', 'Next line']
+    await expectText(editor, undone)
+    if (movedAgain) {
+      updateBody(([base, before, next]) => [base!, next!, before!])
+      editor.hear()
+      assert.deepEqual(editor.shown(), undone)
+    }
+    await editor.history(true)
+    await expectText(editor, movedAgain
+      ? ['Alpha x', 'y', 'zOmega', 'Next line', 'Before line']
+      : ['Alpha x', 'y', 'Before line', 'zOmega', 'Next line'])
+    assert.deepEqual(keys(), movedAgain ? [...movedKeys.slice(0, 2), ...movedKeys.slice(3), 'p0'] : movedKeys)
+    await editor.history()
+    await expectText(editor, movedAgain ? ['Alpha Omega', 'Next line', 'Before line'] : undone)
+    assert.deepEqual(keys(), movedAgain ? ['p1', 'p2', 'p0'] : ['p1', 'p0', 'p2'])
+  },
+)
+
 for (const [original, prefix, suffix, deleted, unsplit] of [
   ['Start text', 'x', 'zStart text', 2, ['', 'Next line']],
   ['Alpha Omega', 'Alpha x', 'zOmega', 2, ['Alpha ', 'Next line']],

@@ -4,7 +4,7 @@ import {basedOn, isText, keyOf} from './pt-merge.ts'
 import {equal, freshItems, remoteBlockPatches, withRemote} from './pt-value.ts'
 
 type Value = PortableTextBlock[]
-type Gap = {split: string[]; unsplit: string[]}
+type Gap = {split: string[]; unsplit?: string[]}
 type Redo = {
   split: unknown[]
   unsplit: unknown[]
@@ -31,33 +31,46 @@ function deletedBlocks(paste: Paste, current: unknown[]) {
 }
 
 /** Keep collaborator paragraphs inside the split out of the text merge. */
-function collaboratorGaps(paste: Paste, current: unknown[], omitted: string[]) {
+function collaboratorGaps(paste: Paste, current: unknown[], omitted: string[], affected: Set<string | undefined>) {
   const gaps = new Map<string, Gap>()
   const split = paste.to.map((block) => block._key)
   const indices = new Map(split.map((key, i) => [key, i]))
   const unsplitKeys = new Set(paste.from.map(keyOf))
   let origins: ReturnType<typeof basedOn> | undefined
+  const remember = (keys: string[], right: number) => {
+    if (!keys.length) return
+    const following = split.slice(right)
+    let restored: string[] | undefined
+    for (const key of keys) {
+      // Existing paragraphs already have a position when the split collapses.
+      if (unsplitKeys.has(key)) gaps.set(key, {split: following})
+      else {
+        const sources = origins ??= basedOn(paste.from, paste.to)
+        restored ??= following.flatMap((key) => [...(sources.get(key) ?? []), ...(unsplitKeys.has(key) ? [key] : [])])
+        gaps.set(key, {split: following, unsplit: restored})
+      }
+    }
+  }
   let left = -1
   let replacements: string[] = []
-  const place = (right: number) => {
-    const insideSplit = left >= 0 && right < split.length && paste.touched.has(split[left]!) && paste.touched.has(split[right]!)
-    if (replacements.length && (insideSplit || split.slice(left + 1, right).some((key) => omitted.includes(key)))) {
-      const following = split.slice(right)
-      const sources = origins ??= basedOn(paste.from, paste.to)
-      const restored = following.flatMap((key) => [...(sources.get(key) ?? []), ...(unsplitKeys.has(key) ? [key] : [])])
-      for (const key of replacements) gaps.set(key, {split: following, unsplit: restored})
-    }
+  const replacementsBefore = (right: number) => {
+    if (replacements.length && split.slice(left + 1, right).some((key) => omitted.includes(key))) remember(replacements, right)
     replacements = []
     left = right
   }
+  let between: string[] | undefined
   for (const block of current) {
     const key = keyOf(block)
     if (!key) continue
     const at = indices.get(key)
-    if (at !== undefined) place(at)
+    if (at !== undefined) replacementsBefore(at)
     else if (!unsplitKeys.has(key)) replacements.push(key)
+    if (at !== undefined && paste.touched.has(key)) {
+      if (between) remember(between, at)
+      between = []
+    } else if (!affected.has(key)) between?.push(key)
   }
-  place(split.length)
+  replacementsBefore(split.length)
   return gaps
 }
 
@@ -72,7 +85,7 @@ function placeSplit(onto: unknown[], blocks: unknown[], affected: Set<string | u
   for (let i = nextAnchor.length - 2; i >= 0; i--) nextAnchor[i] ??= nextAnchor[i + 1]
   const slots = new Map<number, unknown[]>()
   const firstSplit = order.findIndex((key) => affected.has(key))
-  const following = order.slice(firstSplit + 1).find((key) => anchors.has(key) && !affected.has(key) && !gaps.has(key ?? ''))
+  const following = order.slice(firstSplit + 1).find((key) => anchors.has(key) && !affected.has(key) && !gaps.get(key ?? '')?.[side])
   const fallback = onto.findIndex((block) => affected.has(keyOf(block)))
   let after: number | undefined
   for (const [i, block] of blocks.entries()) {
@@ -85,7 +98,7 @@ function placeSplit(onto: unknown[], blocks: unknown[], affected: Set<string | u
   }
   const placed = onto.flatMap((block, index) => [
     ...(slots.get(index) ?? []),
-    ...(affected.has(keyOf(block)) || gaps.has(keyOf(block) ?? '') ? [] : [block]),
+    ...(affected.has(keyOf(block)) || gaps.get(keyOf(block) ?? '')?.[side] ? [] : [block]),
   ])
   placed.push(...(slots.get(onto.length) ?? []))
   for (const block of onto) {
@@ -124,7 +137,7 @@ function undoPaste(paste: Paste, onto: unknown[], asStored: AsStored): Undo {
   const originalKeys = new Set(original.map(keyOf))
   const unsplit = freshItems(split, original, withMissingAnchors(split, live, originalKeys))
   for (const block of unsplit) affected.add(keyOf(block))
-  const gaps = collaboratorGaps(paste, onto, omitted)
+  const gaps = collaboratorGaps(paste, onto, omitted, affected)
   const recovered = placeSplit(onto, unsplit, affected, gaps, 'unsplit')
   // Save the actual inverse, including empty paragraphs and surviving joins.
   const redo = {split: live, unsplit, affected, gaps, splitOrder: onto.map(keyOf), unsplitOrder: recovered.map(keyOf)}
@@ -134,6 +147,9 @@ function undoPaste(paste: Paste, onto: unknown[], asStored: AsStored): Undo {
 function redoPaste(redo: Redo | undefined, onto: unknown[]) {
   if (!redo) return onto
   const indices = new Map(onto.map((block, index) => [keyOf(block), index]))
+  // The replay includes text from the restored paragraphs. If one was deleted
+  // after undo, the split no longer has a live text base to replay against.
+  if (redo.unsplit.some((block) => isText(block) && !indices.has(keyOf(block)))) return onto
   const gaps = new Map([...redo.gaps].filter(([key]) => {
     const before = redo.unsplitOrder.indexOf(key)
     const now = indices.get(key)
