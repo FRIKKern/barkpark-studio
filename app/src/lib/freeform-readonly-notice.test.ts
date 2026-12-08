@@ -105,6 +105,7 @@ async function mountPane(t: {after: (fn: () => void) => void}, opts: {
   locale?: LocaleData
   paneIndex?: number
   inPresentation?: boolean
+  navigate?: (commit: () => void) => Promise<void>
 }) {
   const win = setupDom(opts.url)
   const blocks: Block[] = [{id: 'b1', type: 'paragraph', content: [{type: 'text', value: 'Hello'}]}]
@@ -146,9 +147,15 @@ async function mountPane(t: {after: (fn: () => void) => void}, opts: {
   })
   // The Node build of TanStack Router disables navigate; feed pane hrefs into memory history.
   router.navigate = async (options) => {
-    assert.ok(options.href)
-    if (options.replace) history.replace(options.href)
-    else history.push(options.href)
+    const {href, replace, state} = options
+    assert.ok(href)
+    const commit = () => {
+      const nextState = typeof state === 'function' ? state(history.location.state) : state
+      if (replace) history.replace(href, nextState)
+      else history.push(href, nextState)
+    }
+    if (opts.navigate) return opts.navigate(commit)
+    commit()
   }
   await router.load()
 
@@ -408,6 +415,77 @@ test('activating Open in Classic moves focus off the hidden button to the select
   assert.equal(presActive?.closest('[hidden]'), null, 'Presentation focused control must be visible')
   assert.ok(presActive?.closest('.doc-form'), 'Presentation falls back to a visible focusable control in the Classic form')
 })
+
+for (const hideSelect of [true, false]) {
+  test(`grouped Presentation focuses the selected group tab when the select ${hideSelect ? 'is hidden' : 'cannot take focus'}`, async (t) => {
+    const schema = {...noteSchema({readOnly: true}), groups: [{name: 'meta', default: true}]}
+    schema.fields = schema.fields.map((field) => field.name === 'title' ? {...field, group: 'meta'} : field)
+    const doc: Doc = {_id: 'n-focus-groups', _publishedId: 'n-focus-groups', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', body: {blocks: []}}
+    const {box, win} = await mountPane(t, {url: '/structure/note;n-focus-groups', schema, doc, inPresentation: true})
+    if (hideSelect) {
+      const style = win.document.createElement('style')
+      style.textContent = '.group-tabs-root .group-select { display: none; }'
+      win.document.head.append(style)
+    }
+    // Happy DOM allows focusing CSS-hidden nodes. Simulate the browser's no-op.
+    const focus = win.HTMLElement.prototype.focus
+    let selectAttempts = 0
+    t.mock.method(win.HTMLElement.prototype, 'focus', function (this: InstanceType<typeof win.HTMLElement>) {
+      if (this.matches('.group-select select')) {
+        selectAttempts++
+        return
+      }
+      focus.call(this)
+    })
+    const openClassic = box.querySelector('[data-testid="freeform-readonly"] button')
+    assert.ok(openClassic)
+    openClassic.focus()
+    await act(async () => openClassic.click())
+
+    const selectBox = box.querySelector('.group-select')
+    assert.ok(selectBox?.querySelector('select'))
+    if (hideSelect) assert.equal(win.getComputedStyle(selectBox).display, 'none')
+    const selectedGroup = box.querySelector('.group-tabs [tabindex="0"]')
+    assert.ok(selectedGroup)
+    assert.ok(win.document.activeElement === selectedGroup, 'focus moves to the selected group tab')
+    assert.equal(selectAttempts, hideSelect ? 0 : 1)
+  })
+}
+
+for (const settleInFreeform of [true, false]) {
+  test(`superseded Classic navigation preserves focus ${settleInFreeform ? 'after settling in Freeform' : 'when another navigation opens Classic'}`, async (t) => {
+    const schema = noteSchema({readOnly: true})
+    const doc: Doc = {_id: 'n-focus-superseded', _publishedId: 'n-focus-superseded', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', body: {blocks: []}}
+    const url = '/structure/note;n-focus-superseded'
+    let settleNavigation!: () => void
+    const navigation = new Promise<void>((resolve) => { settleNavigation = resolve })
+    const navigate = t.mock.fn(() => navigation)
+    const {box, history, win} = await mountPane(t, {url, schema, doc, navigate})
+    const openClassic = box.querySelector('[data-testid="freeform-readonly"] button')
+    assert.ok(openClassic)
+    openClassic.focus()
+    await act(async () => openClassic.click())
+    assert.equal(navigate.mock.callCount(), 1)
+
+    const otherInput = win.document.createElement('input')
+    win.document.body.append(otherInput)
+    otherInput.focus()
+    if (settleInFreeform) {
+      await act(async () => {
+        history.push(`${url},inspect=meta`)
+        settleNavigation()
+      })
+      assert.equal(openClassic.closest('[hidden]'), null)
+      assert.ok(box.querySelector('[data-testid="freeform-readonly"]'))
+      assert.ok(win.document.activeElement === otherInput, 'focus stays outside the pane in Freeform')
+    }
+    await act(async () => history.push(`${url},view=classic`))
+    settleNavigation()
+
+    assert.ok(box.querySelector('.doc-form'))
+    assert.ok(win.document.activeElement === otherInput, 'focus stays outside the pane after an unrelated Classic switch')
+  })
+}
 
 test('body-only document with a block rule does not promise other fields in Classic and moves focus on Open in Classic', async (t) => {
   const schema = bodyOnlySchema({

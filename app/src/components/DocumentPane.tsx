@@ -12,6 +12,7 @@ import {fileInfoQuery} from '../lib/file-info'
 import {useCustomRules} from '../lib/use-custom-rules'
 import {useParseErrors} from '../lib/parse-errors'
 import {useQueries, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
+import {useRouter} from '@tanstack/react-router'
 import {newDocHref, useInlineChanges, usePublishedPerspective} from '../lib/perspective'
 import {errorsOf, formOrder, worst, type Problem} from '../lib/validation'
 import {formCheck} from '../lib/publish-check'
@@ -108,6 +109,7 @@ const FIRST_FIELDS = 40
 // first thing in it that takes focus (its drop box), as Sanity focuses (J59).
 const TAKES_FOCUS = 'input:not([type=hidden], [hidden]), textarea, select, button, [tabindex], [contenteditable], bp-paper-canvas'
 const CLASSIC_FOCUS = 'a[href], button, input:not([type=hidden]), select, textarea, [tabindex], [contenteditable=true]'
+let nextClassicFocus = 0
 const fieldEl = (root: HTMLElement | null, path: string) => {
   const el = root?.querySelector<HTMLElement>(`#${CSS.escape(path)}`)
   return el && !el.matches(TAKES_FOCUS) ? (el.querySelector<HTMLElement>(TAKES_FOCUS) ?? el) : el
@@ -180,6 +182,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   )
   const base = panesPath(panes)
   const navigate = usePaneNavigate()
+  const router = useRouter()
   const inPresentation = useContext(InPresentationContext)
   const toStructure = useStructureNavigate()
   // Field groups (Sanity's tabs): the schema's default group first; '' = all fields.
@@ -451,24 +454,46 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const freeform = mode !== 'none' && canvasMode !== 'hidden' && (mode === 'main' || Array.isArray(doc?.blocks))
   const view: View = viewOf(pane.view, mode) === 'freeform' && !freeform ? 'classic' : viewOf(pane.view, mode)
   const classicTab = useRef<HTMLButtonElement>(null)
-  const focusClassic = useRef(false)
-  useLayoutEffect(() => {
-    if (view !== 'classic') {
-      focusClassic.current = false
-      return
+  const focusClassic = useRef<number | null>(null)
+  const openClassic = () => {
+    const request = ++nextClassicFocus
+    focusClassic.current = request
+    const clear = () => {
+      if (focusClassic.current === request) focusClassic.current = null
     }
-    if (!focusClassic.current) return
-    focusClassic.current = false
-    const canFocus = (el: HTMLElement | null): el is HTMLElement =>
-      !!el && el.isConnected && !el.closest('[hidden], [aria-hidden="true"], fieldset[disabled]') && !(el as HTMLButtonElement).disabled && el.tabIndex >= 0
-    const target =
-      (canFocus(classicTab.current) ? classicTab.current : null) ??
-      [...(paneRoot.current?.querySelectorAll<HTMLElement>(`.doc-form :is(${CLASSIC_FOCUS})`) ?? [])].find((el) => !el.closest('.locations-banner') && canFocus(el)) ??
-      (canFocus(actionsMenu()) ? actionsMenu() : null) ??
-      [...(paneRoot.current?.querySelectorAll<HTMLElement>(CLASSIC_FOCUS) ?? [])].find((el) => canFocus(el)) ??
-      null
-    target?.focus()
-  }, [view, pane.id])
+    void navigate({href: withView(panes, index, viewParam('classic', mode)), state: () => ({focusClassic: request})}).then(clear, clear)
+  }
+  useLayoutEffect(() => {
+    const request = focusClassic.current
+    focusClassic.current = null
+    if (view !== 'classic' || request === null) return
+    // A different navigation can render Classic before the original promise settles.
+    const state = router.history.location.state
+    if (!('focusClassic' in state) || state.focusClassic !== request) return
+
+    const root = paneRoot.current
+    const candidates = new Set([
+      classicTab.current,
+      ...[...(root?.querySelectorAll<HTMLElement>(`.doc-form :is(${CLASSIC_FOCUS})`) ?? [])].filter((el) => !el.closest('.locations-banner')),
+      actionsMenu(),
+      ...(root?.querySelectorAll<HTMLElement>(CLASSIC_FOCUS) ?? []),
+    ])
+    for (const el of candidates) {
+      if (!el?.isConnected || el.closest('[hidden], [aria-hidden="true"], fieldset[disabled]') || (el as HTMLButtonElement).disabled || el.tabIndex < 0) continue
+      const win = el.ownerDocument.defaultView
+      let hidden = false
+      for (let ancestor: HTMLElement | null = el; ancestor && win?.getComputedStyle; ancestor = ancestor.parentElement) {
+        const style = win.getComputedStyle(ancestor)
+        if (style.display === 'none' || (ancestor === el && (style.visibility === 'hidden' || style.visibility === 'collapse'))) {
+          hidden = true
+          break
+        }
+      }
+      if (hidden) continue
+      el.focus()
+      if (el.ownerDocument.activeElement === el) break
+    }
+  }, [view, pane.id, router])
   const [canvasSeen, setCanvasSeen] = useState<string | null>(null)
   // D02: in Classic, the layout's body regions say they are edited in Freeform, with a button there (LiveView's).
   const layout = schemaOf(schemas, pane.type)?.layout
@@ -1076,12 +1101,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => {
-                    focusClassic.current = true
-                    void Promise.resolve(navigate({href: withView(panes, index, viewParam('classic', mode))})).catch(() => {
-                      focusClassic.current = false
-                    })
-                  }}
+                  onClick={openClassic}
                 >
                   {t('Open in Classic')}
                 </button>
