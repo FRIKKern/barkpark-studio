@@ -73,6 +73,9 @@
     "overrides": {
       "@portabletext/plugin-input-rule": "7.0.17",
       "@portabletext/plugin-character-pair-decorator": "9.0.17"
+    },
+    "patchedDependencies": {
+      "@portabletext/editor@8.2.5": "patches/@portabletext__editor@8.2.5.patch"
     }
   }
 }
