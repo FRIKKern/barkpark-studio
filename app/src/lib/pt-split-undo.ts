@@ -76,16 +76,17 @@ function collaboratorGaps(paste: Paste, current: unknown[], omitted: string[], a
 
 /**
  * Place history's blocks at the live split, expanding or collapsing recorded gap slots.
- * The slots determine placement only. Unaffected blocks always fill them in live order.
+ * Blocks with a recorded gap on this side fill the gap slots in live order.
  */
 function placeSplit(onto: unknown[], blocks: unknown[], affected: Set<string | undefined>, gaps: Map<string, Gap>, side: keyof Gap, order = onto.map(keyOf)) {
+  const gap = (key: string | undefined) => gaps.get(key ?? '')?.[side]
   const anchors = new Map(onto.map((block, index) => [keyOf(block), index]))
   const positions = blocks.map((block) => anchors.get(keyOf(block)))
   const nextAnchor = [...positions]
   for (let i = nextAnchor.length - 2; i >= 0; i--) nextAnchor[i] ??= nextAnchor[i + 1]
   const slots = new Map<number, unknown[]>()
   const firstSplit = order.findIndex((key) => affected.has(key))
-  const following = order.slice(firstSplit + 1).find((key) => anchors.has(key) && !affected.has(key) && !gaps.get(key ?? '')?.[side])
+  const following = order.slice(firstSplit + 1).find((key) => anchors.has(key) && !affected.has(key) && !gap(key))
   const fallback = onto.findIndex((block) => affected.has(keyOf(block)))
   let after: number | undefined
   for (const [i, block] of blocks.entries()) {
@@ -98,18 +99,19 @@ function placeSplit(onto: unknown[], blocks: unknown[], affected: Set<string | u
   }
   const placed = onto.flatMap((block, index) => [
     ...(slots.get(index) ?? []),
-    ...(affected.has(keyOf(block)) || gaps.get(keyOf(block) ?? '')?.[side] ? [] : [block]),
+    ...(affected.has(keyOf(block)) || gap(keyOf(block)) ? [] : [block]),
   ])
   placed.push(...(slots.get(onto.length) ?? []))
+  const gapBlocks: unknown[] = []
   for (const block of onto) {
-    const following = gaps.get(keyOf(block) ?? '')?.[side]
+    const following = gap(keyOf(block))
     if (!following) continue
+    gapBlocks.push(block)
     const at = following.map((key) => placed.findIndex((b) => keyOf(b) === key)).find((index) => index >= 0)
     placed.splice(at ?? placed.length, 0, block)
   }
-  const stable = onto.filter((block) => !affected.has(keyOf(block)))
   let at = 0
-  return placed.map((block) => affected.has(keyOf(block)) ? block : stable[at++]!)
+  return placed.map((block) => gap(keyOf(block)) ? gapBlocks[at++]! : block)
 }
 
 /** Keep an original paragraph's identity if only its later fragments survived. */

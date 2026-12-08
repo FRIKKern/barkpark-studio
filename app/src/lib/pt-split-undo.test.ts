@@ -641,6 +641,37 @@ for (const movedAgain of [false, true]) test(
   },
 )
 
+for (const side of ['before', 'after'] as const) test(`redo keeps a recorded split gap when a neighbor is inserted ${side} it`, async (t) => {
+  const {mount, updateBody, expectText, keys} = setup(t, [
+    block('p0', 'Before line'), block('p1', 'Alpha Omega'), block('p2', 'Next line'),
+  ])
+  const editor = await mount()
+  await editor.caret('Alpha Omega', 'Alpha '.length)
+  await editor.paste(pasteLines)
+  const pasted = ['Before line', 'Alpha x', 'y', 'zOmega', 'Next line']
+  await expectText(editor, pasted)
+  await editor.draw()
+  const [beforeKey, headKey, middleKey, tailKey, nextKey] = keys()
+  updateBody(([before, head, middle, tail, next]) => [head!, middle!, before!, tail!, next!])
+  editor.hear()
+  assert.deepEqual(editor.shown(), pasted, 'the move is still only in the cache')
+
+  await editor.history()
+  const undone = ['Alpha Omega', 'Before line', 'Next line']
+  await expectText(editor, undone)
+  const neighbor = block('neighbor', 'New neighbor')
+  const at = side === 'before' ? 1 : 2
+  updateBody((body) => [...body.slice(0, at), neighbor, ...body.slice(at)])
+  editor.hear()
+  assert.deepEqual(editor.shown(), undone, 'the insertion is still only in the cache')
+
+  await editor.history(true)
+  await expectText(editor, ['Alpha x', 'y', 'Before line', 'zOmega', 'New neighbor', 'Next line'])
+  assert.deepEqual(keys(), [headKey, middleKey, beforeKey, tailKey, 'neighbor', nextKey])
+  await editor.history()
+  await expectText(editor, ['Alpha Omega', 'Before line', 'New neighbor', 'Next line'])
+})
+
 for (const [original, prefix, suffix, deleted, unsplit] of [
   ['Start text', 'x', 'zStart text', 2, ['', 'Next line']],
   ['Alpha Omega', 'Alpha x', 'zOmega', 2, ['Alpha ', 'Next line']],
@@ -784,7 +815,7 @@ test('split history keeps the tail paragraph empty after a collaborator clears i
   await expectText(editor, undone)
 })
 
-test('split history preserves a cache-only swap of two gap paragraphs', async (t) => {
+for (const addNeighbor of [false, true]) test(`split history preserves a cache-only swap of two gap paragraphs${addNeighbor ? ' with a new neighbor between them' : ''}`, async (t) => {
   const {mount, updateBody, expectText, keys} = setup(t, [block('p1', 'Start text'), block('p2', 'Next line')])
   const editor = await mount()
   await editor.caret('Start text', 0)
@@ -800,14 +831,16 @@ test('split history preserves a cache-only swap of two gap paragraphs', async (t
   await editor.history()
   const undone = ['First added.', 'Second added.', 'Start text', 'Next line']
   await expectText(editor, undone)
-  updateBody(([a, b, ...body]) => [b!, a!, ...body])
+  const neighbor = block('neighbor', 'New neighbor')
+  updateBody(([a, b, ...body]) => addNeighbor ? [b!, neighbor, a!, ...body] : [b!, a!, ...body])
   editor.hear()
   assert.deepEqual(editor.shown(), undone)
+  const leadingText = addNeighbor ? ['New neighbor'] : []
   await editor.history(true)
-  await expectText(editor, ['x', 'Second added.', 'y', 'First added.', 'zStart text', 'Next line'])
+  await expectText(editor, [...leadingText, 'x', 'Second added.', 'y', 'First added.', 'zStart text', 'Next line'])
   await editor.history()
-  await expectText(editor, ['Second added.', 'First added.', 'Start text', 'Next line'])
-  assert.deepEqual(keys(), ['second-added', 'first-added', 'p1', 'p2'])
+  await expectText(editor, [...leadingText, 'Second added.', 'First added.', 'Start text', 'Next line'])
+  assert.deepEqual(keys(), [...(addNeighbor ? ['neighbor'] : []), 'second-added', 'first-added', 'p1', 'p2'])
 })
 
 test('split history preserves a cache-only swap of outer paragraphs', async (t) => {
