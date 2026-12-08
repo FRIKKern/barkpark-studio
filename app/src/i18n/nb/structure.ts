@@ -280,6 +280,7 @@ export default {
   'That sign-in took too long or began in another browser. Try again.': 'Innloggingen tok for lang tid eller ble startet i en annen nettleser. Prøv igjen.',
   'Barkpark Cloud could not sign you in. Try again.': 'Barkpark Cloud kunne ikke logge deg inn. Prøv igjen.',
   'Sign in with your work account': 'Logg inn med jobbkontoen din',
+  'Sign in with {provider}': 'Logg inn med {provider}',
   'You sign in with your organization and come back here.': 'Du logger inn hos organisasjonen din og kommer tilbake hit.',
   'Sign in with your Barkpark account.': 'Logg inn med Barkpark-kontoen din.',
   'Opening sign-in…': 'Åpner innloggingen…',
