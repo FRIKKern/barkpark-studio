@@ -54,6 +54,7 @@ export function RefArrayInput({id, field, value, onChange, readOnly, openRef}: {
       onCopy={(it, i) => copyItem(id, i, signature(field), it)}
       onAdded={(at, next) => (focusKey.current = next[at]?._key)}
       itemId={(it, i) => itemPath(id, it, i)}
+      renderItemStatus={(it, i) => refId(it) ? <ProblemMark path={itemPath(id, it, i)} /> : null}
       extraActions={(it, i) => {
         const ref = refId(it)
         if (!ref) return []
@@ -66,11 +67,9 @@ export function RefArrayInput({id, field, value, onChange, readOnly, openRef}: {
         const ref = refId(it)
         const link = (target: string, type: string) => openRef(type, target, itemPath(id, it, i))
         return ref ? (
-          // A filled row's own problem (a target not published, task-e65341609dbe504b): its mark, and
-          // the id the validation panel's jump focuses (DocumentPane fieldEl), as an empty row's.
+          // The preview keeps the id the validation panel's jump focuses (DocumentPane fieldEl).
           <div className="ref-row-preview" id={itemPath(id, it, i)} tabIndex={-1}>
             <RefRow types={types} id={ref} link={(type) => link(ref, type)} />
-            <ProblemMark path={itemPath(id, it, i)} />
             {/* Sanity's strip on the row; a read-only array's button is disabled (nothing written by looking). */}
             <RefRowStrength types={types} id={ref} stored={it} weak={weak} readOnly={readOnly} onConvert={(v) => setRow(i, v)} />
           </div>

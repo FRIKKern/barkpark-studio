@@ -1900,6 +1900,14 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 /* Sanity's empty reference row: a small label (with its error mark) over the search. */
 .ref-row-label { display: flex; align-items: center; gap: 4px; font-size: 13px; line-height: 19px; font-weight: 500; margin: 4px 0 8px; }
 .ref-row-preview .preview { border-radius: 3px; }
+.array-row:has(> .ref-row-preview) > .error-icon { flex: none; }
+/* With a strength strip below, center the mark and menu on the 49 px preview. */
+.array-row:has(> .ref-row-preview .ref-strength):has(> .error-icon) > :is(.error-icon, .item-actions) { align-self: start; }
+.array-row:has(> .ref-row-preview .ref-strength) > .error-icon { margin-top: 15px; }
+.array-row:has(> .ref-row-preview .ref-strength):has(> .error-icon) > .item-actions { margin-top: 12px; }
+@media (max-width: 768px) and (pointer: coarse) {
+  .array-row:has(> .ref-row-preview .ref-strength):has(> .error-icon) > .item-actions { margin-top: 2.5px; }
+}
 
 /* Barkpark-native field types (B04), after the LiveView Studio */
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }

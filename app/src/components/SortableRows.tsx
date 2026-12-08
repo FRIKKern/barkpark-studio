@@ -30,6 +30,8 @@ type Props<T> = {
   onChange: (items: T[]) => void
   readOnly?: boolean
   renderItem: (item: T, index: number) => ReactNode
+  /** The item's status, beside its menu. */
+  renderItemStatus?: (item: T, index: number) => ReactNode
   /** A new empty item (Add item, Add item before/after), of `type` when the array has several. */
   blank: (type?: string) => T
   /** J33: an array of several item types: every add first asks which (Sanity's insert menu). */
@@ -55,7 +57,7 @@ type Props<T> = {
   max?: number
 }
 
-export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blank, types, options, duplicate = (x) => x, onCopy, keyOf: keyOfProp, onAdded, onDuplicated, addLabel = 'Add item', extraActions, itemId, grid, max}: Props<T>) {
+export function SortableRows<T>({id, items, onChange, readOnly, renderItem, renderItemStatus, blank, types, options, duplicate = (x) => x, onCopy, keyOf: keyOfProp, onAdded, onDuplicated, addLabel = 'Add item', extraActions, itemId, grid, max}: Props<T>) {
   const t = useT()
   const menu = types ? menuSetup(options, types.length, t('All')) : undefined
   // What the rows draw and do (Sanity's disableActions, sortable): one object while the options stay.
@@ -224,6 +226,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, blan
               readOnly={readOnly}
               path={pathOf(orig, i)}
               renderItem={renderItem}
+              renderItemStatus={renderItemStatus}
               act={act}
               parts={parts}
               full={full}
@@ -304,11 +307,11 @@ type RowActions<T> = {
   extra: (item: T, orig: number) => {label: string; run: () => void; last?: boolean; icon?: ReactNode}[]
 }
 
-type RowProps<T> = {rowKey: string | number; item: T; orig: number; at: number; moving: boolean; readOnly?: boolean; path: string; renderItem: (item: T, index: number) => ReactNode; act: RowActions<T>; parts: ReturnType<typeof rowParts>; /** Why nothing may be added (the max), else undefined: a prop, so the memoized row redraws when it flips. */ full?: string; pasteable?: boolean}
+type RowProps<T> = {rowKey: string | number; item: T; orig: number; at: number; moving: boolean; readOnly?: boolean; path: string; renderItem: Props<T>['renderItem']; renderItemStatus?: Props<T>['renderItemStatus']; act: RowActions<T>; parts: ReturnType<typeof rowParts>; /** Why nothing may be added (the max), else undefined: a prop, so the memoized row redraws when it flips. */ full?: string; pasteable?: boolean}
 
 // One row. Re-renders when its item, place or state changes, or when the caller's
 // renderItem does (callers keep it steady with useCallback where it matters).
-const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path, renderItem, act, parts, full, pasteable}: RowProps<T>) {
+const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path, renderItem, renderItemStatus, act, parts, full, pasteable}: RowProps<T>) {
   const t = useT()
   return (
     // J07: the item's own path, so focus in it shows as presence on this row (Sanity's).
@@ -339,6 +342,7 @@ const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path
       )}
       {renderItem(item, orig)}
       <ItemPresence path={path} />
+      {renderItemStatus?.(item, orig)}
       <ItemMenu
         id={`${path}-menuButton`}
         disabled={readOnly}
