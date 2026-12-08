@@ -118,6 +118,12 @@ importers:
         specifier: 6.23.0
         version: 6.23.0
     devDependencies:
+      '@babel/parser':
+        specifier: 7.29.9
+        version: 7.29.9
+      '@babel/traverse':
+        specifier: 7.29.8
+        version: 7.29.8
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
