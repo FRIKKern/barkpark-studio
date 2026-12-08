@@ -1,6 +1,10 @@
 // The careful-review list in docs/decisions/0010 is every pinned file and every guard, and nothing else
 // (scripts/lib/careful-review.mjs).
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {dirname, join} from 'node:path'
 import test from 'node:test'
 
 import {carefulGaps, DOC, guards, listed, pinned, repoCareful} from './careful-review.mjs'
@@ -23,6 +27,67 @@ test('a pinned file or a guard missing from the list is red', () => {
   const g = guards({'scripts/lib/a.mjs': "import {keyShims} from './key-shims.mjs'\n", 'scripts/b.mjs': "const a = await import('./lib/a.mjs')\n", 'scripts/lib/c.mjs': "import x from './pack.mjs'\n"})
   assert.deepEqual(g.sort(), ['scripts/b.mjs', 'scripts/lib/a.mjs', 'scripts/lib/key-shims.mjs', 'scripts/lib/workflow-keys.mjs'], 'a guard by import, also at one remove')
 })
+
+for (const [loader, file, source] of [
+  ['require', 'scripts/lib/load.cjs', "require('./key-shims.mjs')"],
+  ['createRequire', 'scripts/lib/load.mjs', `
+    import {createRequire as makeRequire} from 'node:module'
+    const load = makeRequire(import.meta.url)
+    load('./workflow-keys.mjs')
+  `],
+  ['createRequire with another lookup base', 'scripts/lib/load.mjs', `
+    import {createRequire} from 'node:module'
+    createRequire(new URL('../../app/package.json', import.meta.url))('../scripts/lib/key-shims.mjs')
+  `],
+  ['a bare import', 'scripts/lib/load.mjs', "import './key-shims.mjs'"],
+  ['import() with a concatenated path', 'scripts/lib/load.mjs', "await import('./work' + 'flow-keys.mjs')"],
+  ['import() with a path in a variable', 'scripts/lib/load.mjs', [
+    "const name = 'key-shims'",
+    'const guardPath = `./${name}.mjs`',
+    'await import(guardPath)',
+  ].join('\n')],
+  ['import() with a joined path', 'scripts/lib/load.mjs', `
+    import {join} from 'node:path'
+    await import(join(import.meta.dirname, 'key-shims.mjs'))
+  `],
+  ['new URL', 'scripts/lib/load.mjs', "new URL('key-shims.mjs', import.meta.url)"],
+]) {
+  test(`${loader} makes a file missing from the careful-review list red`, () => {
+    const guardFiles = guards({[file]: source})
+    assert.deepEqual(gaps({guardFiles: [...repo.guardFiles, ...guardFiles]}), [`${file}: a guard, but not on the careful-review list in ${DOC}`])
+  })
+}
+
+test('guard names in comments, strings and calls to a local require function do not add a guard', () => {
+  const guardFiles = guards({'scripts/lib/example.mjs': `
+    // require('./key-shims.mjs')
+    const description = "import './key-shims.mjs'"
+    const require = (name) => name
+    require('./key-shims.mjs')
+  `})
+  assert.deepEqual(gaps({guardFiles: [...repo.guardFiles, ...guardFiles]}), [])
+})
+
+for (const [file, source] of [
+  ['app/src/load.tsx', "import {load} from '../../scripts/lib/workflow-keys.mjs'\nconst view = <div />"],
+  ['conformance/deep/load.mjs', "export {load} from '../../scripts/lib/workflow-keys.mjs'"],
+]) {
+  test(`scanning the repo finds an unlisted guard in ${file}`, (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'careful-review-'))
+    t.after(() => rmSync(root, {recursive: true, force: true}))
+    execFileSync('git', ['init', '--quiet'], {cwd: root})
+    const write = (path, text) => {
+      mkdirSync(join(root, dirname(path)), {recursive: true})
+      writeFileSync(join(root, path), text)
+    }
+    write(DOC, '- **Careful review**\n  `scripts/lib/` `keyed-jobs.json` `workflow-keys.mjs` `key-shims.mjs`')
+    write('scripts/lib/keyed-jobs.json', '{"jobs":[]}')
+    write('scripts/lib/workflow-keys.mjs', '')
+    write('scripts/lib/key-shims.mjs', '')
+    write(file, source)
+    assert.deepEqual(carefulGaps(repoCareful(root)), [`${file}: a guard, but not on the careful-review list in ${DOC}`])
+  })
+}
 
 test('a listed file that is gone, or neither pinned nor a guard, is red', () => {
   assert.deepEqual(gaps({list: [...repo.list, 'scripts/lib/gone.sh']}), ['scripts/lib/gone.sh: on the careful-review list, but gone'])
