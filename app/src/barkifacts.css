@@ -1,0 +1,117 @@
+.barkifacts {
+  --bp-step: var(--bark-knit, 3px);
+  --bp-stair: polygon(0 var(--bp-step), var(--bp-step) var(--bp-step), var(--bp-step) 0, calc(100% - var(--bp-step)) 0, calc(100% - var(--bp-step)) var(--bp-step), 100% var(--bp-step), 100% calc(100% - var(--bp-step)), calc(100% - var(--bp-step)) calc(100% - var(--bp-step)), calc(100% - var(--bp-step)) 100%, var(--bp-step) 100%, var(--bp-step) calc(100% - var(--bp-step)), 0 calc(100% - var(--bp-step)));
+  background: var(--bg);
+  color: var(--fg-strong);
+  padding: clamp(1rem, 3vw, 2rem);
+  height: calc(100dvh - var(--nav-h));
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.barkifacts :is(h1, h2, h3, p) { margin: 0; }
+.barkifacts h1 { font-size: 1.5rem; }
+.barkifacts h2 { font-size: 1.25rem; }
+.barkifacts h3 { font-size: 1rem; }
+.barkifacts ul { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
+.barkifacts header, .barkifacts-actions, .barkifacts-meta { display: flex; flex-wrap: wrap; align-items: start; gap: .625rem 1rem; }
+.barkifacts header { justify-content: space-between; }
+.barkifacts-header { margin-bottom: 1.5rem; }
+.barkifacts-layout { display: grid; grid-template-columns: minmax(13rem, 20rem) minmax(0, 1fr); gap: clamp(1.25rem, 3vw, 2rem); }
+.barkifacts :is(.barkifacts-list, .barkifacts-detail, .barkifacts-history, .barkifacts-form, .barkifacts-diff, .barkifacts-message) {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: .875rem;
+  min-width: 0;
+}
+.barkifacts :is(.barkifacts-list, .barkifacts-history) ul, .barkifacts-detail > *, .barkifacts-form > label { width: 100%; }
+.barkifacts header > div { display: grid; gap: .375rem; min-width: 0; }
+.barkifacts-detail header > div { flex: 1 1 14rem; }
+.barkifacts-meta { font-size: .8125rem; line-height: 1.45; }
+.barkifacts-meta time { white-space: nowrap; }
+
+.barkifacts button {
+  --bp-button-fill: var(--bg);
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  gap: .35rem;
+  min-height: 2.75rem;
+  padding: .5rem .75rem;
+  align-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.barkifacts button::before, .barkifacts button::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  clip-path: var(--bp-stair);
+  background: var(--fg-strong);
+}
+.barkifacts button::after { inset: 1px; background: var(--bp-button-fill); }
+.barkifacts button:hover:enabled { --bp-button-fill: var(--hover); }
+.barkifacts button:is([aria-current], [aria-pressed="true"]) {
+  --bp-button-fill: var(--selected-fill);
+  font-weight: 600;
+}
+.barkifacts button:is([aria-current], [aria-pressed="true"])::after { inset: 2px; }
+.barkifacts button:disabled { cursor: default; }
+.barkifacts li button { width: 100%; }
+.barkifacts :is(button, input, textarea, pre, iframe):focus-visible {
+  outline: 2px solid var(--fg-strong);
+  outline-offset: 3px;
+}
+
+.barkifacts iframe {
+  display: block;
+  width: 100%;
+  height: clamp(24rem, 65dvh, 56rem);
+  border: 1px solid var(--line-strong);
+  background: Canvas;
+}
+.barkifacts-form { max-width: 52rem; }
+.barkifacts-form label { display: grid; gap: .375rem; font-weight: 600; }
+.barkifacts-form :is(input, textarea) {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .625rem .75rem;
+  border: 1px solid var(--fg-strong);
+  border-radius: 0;
+  color: inherit;
+  background: var(--bg);
+  font: inherit;
+}
+.barkifacts-form textarea { font-family: ui-monospace, monospace; resize: vertical; }
+
+.barkifacts-diff pre {
+  margin: 0;
+  padding: .75rem;
+  max-width: 100%;
+  overflow: auto;
+  background: var(--bg-soft);
+  color: var(--fg-strong);
+  line-height: 1.6;
+}
+.barkifacts-diff-line { display: block; text-decoration: none; }
+.barkifacts-diff :is(del, ins) { background: var(--selected-fill); }
+.barkifacts-message p { font-weight: 600; }
+
+@media (max-width: 760px) {
+  .barkifacts-layout { grid-template-columns: minmax(0, 1fr); }
+  .barkifacts-list { max-height: min(20rem, 42dvh); overflow: auto; padding: .375rem; margin: -.375rem; }
+}
+@media (prefers-contrast: more) {
+  .barkifacts :is(iframe, input, textarea) { border-color: var(--fg-strong); }
+  .barkifacts :is(button, input, textarea, pre, iframe):focus-visible { outline-width: 3px; }
+}
+@media (forced-colors: active) {
+  .barkifacts button { border: 1px solid ButtonText; }
+  .barkifacts button:is([aria-current], [aria-pressed="true"]) { border-width: 2px; }
+}

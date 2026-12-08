@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ToolRouteImport } from './routes/$tool'
+import { Route as BarkifactsRouteImport } from './routes/barkifacts'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as LoginRouteImport } from './routes/login'
@@ -33,6 +34,8 @@ import { Route as StructureIndexRouteImport } from './routes/structure/index'
 import { Route as StructureSplatRouteImport } from './routes/structure/$'
 import { Route as WSplatRouteImport } from './routes/w/$'
 import { Route as ApiBacklinksIdRouteImport } from './routes/api/backlinks/$id'
+import { Route as ApiBarkifactsIndexRouteImport } from './routes/api/barkifacts/index'
+import { Route as ApiBarkifactsSplatRouteImport } from './routes/api/barkifacts/$'
 import { Route as ApiMediaIndexRouteImport } from './routes/api/media/index'
 import { Route as ApiMediaBySha1RouteImport } from './routes/api/media/by-sha1'
 import { Route as ApiMediaFilesRouteImport } from './routes/api/media/files'
@@ -55,6 +58,11 @@ const IndexRoute = IndexRouteImport.update({
 const ToolRoute = ToolRouteImport.update({
   id: '/$tool',
   path: '/$tool',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BarkifactsRoute = BarkifactsRouteImport.update({
+  id: '/barkifacts',
+  path: '/barkifacts',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardRoute = DashboardRouteImport.update({
@@ -167,6 +175,16 @@ const ApiBacklinksIdRoute = ApiBacklinksIdRouteImport.update({
   path: '/api/backlinks/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBarkifactsIndexRoute = ApiBarkifactsIndexRouteImport.update({
+  id: '/api/barkifacts/',
+  path: '/api/barkifacts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBarkifactsSplatRoute = ApiBarkifactsSplatRouteImport.update({
+  id: '/api/barkifacts/$',
+  path: '/api/barkifacts/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMediaIndexRoute = ApiMediaIndexRouteImport.update({
   id: '/api/media/',
   path: '/api/media/',
@@ -236,6 +254,7 @@ const ApiMediaIdUsageRoute = ApiMediaIdUsageRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$tool': typeof ToolRoute
+  '/barkifacts': typeof BarkifactsRoute
   '/dashboard': typeof DashboardRoute
   '/health': typeof HealthRoute
   '/login': typeof LoginRoute
@@ -258,6 +277,7 @@ export interface FileRoutesByFullPath {
   '/w/$': typeof WSplatRoute
   '/structure/': typeof StructureIndexRoute
   '/api/backlinks/$id': typeof ApiBacklinksIdRoute
+  '/api/barkifacts/$': typeof ApiBarkifactsSplatRoute
   '/api/media/by-sha1': typeof ApiMediaBySha1Route
   '/api/media/files': typeof ApiMediaFilesRoute
   '/api/media/upload': typeof ApiMediaUploadRoute
@@ -265,6 +285,7 @@ export interface FileRoutesByFullPath {
   '/api/query/$type': typeof ApiQueryTypeRoute
   '/auth/cloud/callback': typeof AuthCloudCallbackRoute
   '/auth/cloud/start': typeof AuthCloudStartRoute
+  '/api/barkifacts/': typeof ApiBarkifactsIndexRoute
   '/api/media/': typeof ApiMediaIndexRoute
   '/api/doc/$type/$id': typeof ApiDocTypeIdRoute
   '/api/history/$type/$id': typeof ApiHistoryTypeIdRoute
@@ -275,6 +296,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$tool': typeof ToolRoute
+  '/barkifacts': typeof BarkifactsRoute
   '/dashboard': typeof DashboardRoute
   '/health': typeof HealthRoute
   '/login': typeof LoginRoute
@@ -297,6 +319,7 @@ export interface FileRoutesByTo {
   '/w/$': typeof WSplatRoute
   '/structure': typeof StructureIndexRoute
   '/api/backlinks/$id': typeof ApiBacklinksIdRoute
+  '/api/barkifacts/$': typeof ApiBarkifactsSplatRoute
   '/api/media/by-sha1': typeof ApiMediaBySha1Route
   '/api/media/files': typeof ApiMediaFilesRoute
   '/api/media/upload': typeof ApiMediaUploadRoute
@@ -304,6 +327,7 @@ export interface FileRoutesByTo {
   '/api/query/$type': typeof ApiQueryTypeRoute
   '/auth/cloud/callback': typeof AuthCloudCallbackRoute
   '/auth/cloud/start': typeof AuthCloudStartRoute
+  '/api/barkifacts': typeof ApiBarkifactsIndexRoute
   '/api/media': typeof ApiMediaIndexRoute
   '/api/doc/$type/$id': typeof ApiDocTypeIdRoute
   '/api/history/$type/$id': typeof ApiHistoryTypeIdRoute
@@ -315,6 +339,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$tool': typeof ToolRoute
+  '/barkifacts': typeof BarkifactsRoute
   '/dashboard': typeof DashboardRoute
   '/health': typeof HealthRoute
   '/login': typeof LoginRoute
@@ -337,6 +362,7 @@ export interface FileRoutesById {
   '/w/$': typeof WSplatRoute
   '/structure/': typeof StructureIndexRoute
   '/api/backlinks/$id': typeof ApiBacklinksIdRoute
+  '/api/barkifacts/$': typeof ApiBarkifactsSplatRoute
   '/api/media/by-sha1': typeof ApiMediaBySha1Route
   '/api/media/files': typeof ApiMediaFilesRoute
   '/api/media/upload': typeof ApiMediaUploadRoute
@@ -344,6 +370,7 @@ export interface FileRoutesById {
   '/api/query/$type': typeof ApiQueryTypeRoute
   '/auth/cloud/callback': typeof AuthCloudCallbackRoute
   '/auth/cloud/start': typeof AuthCloudStartRoute
+  '/api/barkifacts/': typeof ApiBarkifactsIndexRoute
   '/api/media/': typeof ApiMediaIndexRoute
   '/api/doc/$type/$id': typeof ApiDocTypeIdRoute
   '/api/history/$type/$id': typeof ApiHistoryTypeIdRoute
@@ -356,6 +383,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/$tool'
+    | '/barkifacts'
     | '/dashboard'
     | '/health'
     | '/login'
@@ -378,6 +406,7 @@ export interface FileRouteTypes {
     | '/w/$'
     | '/structure/'
     | '/api/backlinks/$id'
+    | '/api/barkifacts/$'
     | '/api/media/by-sha1'
     | '/api/media/files'
     | '/api/media/upload'
@@ -385,6 +414,7 @@ export interface FileRouteTypes {
     | '/api/query/$type'
     | '/auth/cloud/callback'
     | '/auth/cloud/start'
+    | '/api/barkifacts/'
     | '/api/media/'
     | '/api/doc/$type/$id'
     | '/api/history/$type/$id'
@@ -395,6 +425,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/$tool'
+    | '/barkifacts'
     | '/dashboard'
     | '/health'
     | '/login'
@@ -417,6 +448,7 @@ export interface FileRouteTypes {
     | '/w/$'
     | '/structure'
     | '/api/backlinks/$id'
+    | '/api/barkifacts/$'
     | '/api/media/by-sha1'
     | '/api/media/files'
     | '/api/media/upload'
@@ -424,6 +456,7 @@ export interface FileRouteTypes {
     | '/api/query/$type'
     | '/auth/cloud/callback'
     | '/auth/cloud/start'
+    | '/api/barkifacts'
     | '/api/media'
     | '/api/doc/$type/$id'
     | '/api/history/$type/$id'
@@ -434,6 +467,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/$tool'
+    | '/barkifacts'
     | '/dashboard'
     | '/health'
     | '/login'
@@ -456,6 +490,7 @@ export interface FileRouteTypes {
     | '/w/$'
     | '/structure/'
     | '/api/backlinks/$id'
+    | '/api/barkifacts/$'
     | '/api/media/by-sha1'
     | '/api/media/files'
     | '/api/media/upload'
@@ -463,6 +498,7 @@ export interface FileRouteTypes {
     | '/api/query/$type'
     | '/auth/cloud/callback'
     | '/auth/cloud/start'
+    | '/api/barkifacts/'
     | '/api/media/'
     | '/api/doc/$type/$id'
     | '/api/history/$type/$id'
@@ -474,6 +510,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ToolRoute: typeof ToolRoute
+  BarkifactsRoute: typeof BarkifactsRoute
   DashboardRoute: typeof DashboardRoute
   HealthRoute: typeof HealthRoute
   LoginRoute: typeof LoginRoute
@@ -496,6 +533,7 @@ export interface RootRouteChildren {
   WSplatRoute: typeof WSplatRoute
   StructureIndexRoute: typeof StructureIndexRoute
   ApiBacklinksIdRoute: typeof ApiBacklinksIdRoute
+  ApiBarkifactsSplatRoute: typeof ApiBarkifactsSplatRoute
   ApiMediaBySha1Route: typeof ApiMediaBySha1Route
   ApiMediaFilesRoute: typeof ApiMediaFilesRoute
   ApiMediaUploadRoute: typeof ApiMediaUploadRoute
@@ -503,6 +541,7 @@ export interface RootRouteChildren {
   ApiQueryTypeRoute: typeof ApiQueryTypeRoute
   AuthCloudCallbackRoute: typeof AuthCloudCallbackRoute
   AuthCloudStartRoute: typeof AuthCloudStartRoute
+  ApiBarkifactsIndexRoute: typeof ApiBarkifactsIndexRoute
   ApiMediaIndexRoute: typeof ApiMediaIndexRoute
   ApiDocTypeIdRoute: typeof ApiDocTypeIdRoute
   ApiHistoryTypeIdRoute: typeof ApiHistoryTypeIdRoute
@@ -525,6 +564,13 @@ declare module '@tanstack/react-router' {
       path: '/$tool'
       fullPath: '/$tool'
       preLoaderRoute: typeof ToolRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/barkifacts': {
+      id: '/barkifacts'
+      path: '/barkifacts'
+      fullPath: '/barkifacts'
+      preLoaderRoute: typeof BarkifactsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard': {
@@ -681,6 +727,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiBacklinksIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/barkifacts/': {
+      id: '/api/barkifacts/'
+      path: '/api/barkifacts'
+      fullPath: '/api/barkifacts/'
+      preLoaderRoute: typeof ApiBarkifactsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/barkifacts/$': {
+      id: '/api/barkifacts/$'
+      path: '/api/barkifacts/$'
+      fullPath: '/api/barkifacts/$'
+      preLoaderRoute: typeof ApiBarkifactsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/media/': {
       id: '/api/media/'
       path: '/api/media'
@@ -778,6 +838,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ToolRoute: ToolRoute,
+  BarkifactsRoute: BarkifactsRoute,
   DashboardRoute: DashboardRoute,
   HealthRoute: HealthRoute,
   LoginRoute: LoginRoute,
@@ -800,6 +861,7 @@ const rootRouteChildren: RootRouteChildren = {
   WSplatRoute: WSplatRoute,
   StructureIndexRoute: StructureIndexRoute,
   ApiBacklinksIdRoute: ApiBacklinksIdRoute,
+  ApiBarkifactsSplatRoute: ApiBarkifactsSplatRoute,
   ApiMediaBySha1Route: ApiMediaBySha1Route,
   ApiMediaFilesRoute: ApiMediaFilesRoute,
   ApiMediaUploadRoute: ApiMediaUploadRoute,
@@ -807,6 +869,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiQueryTypeRoute: ApiQueryTypeRoute,
   AuthCloudCallbackRoute: AuthCloudCallbackRoute,
   AuthCloudStartRoute: AuthCloudStartRoute,
+  ApiBarkifactsIndexRoute: ApiBarkifactsIndexRoute,
   ApiMediaIndexRoute: ApiMediaIndexRoute,
   ApiDocTypeIdRoute: ApiDocTypeIdRoute,
   ApiHistoryTypeIdRoute: ApiHistoryTypeIdRoute,

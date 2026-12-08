@@ -1,0 +1,105 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {BarkifactConflictError, BarkifactError, advertisesBarkifacts, createBarkifactsClient, readBarkifactSnapshot, visibleBarkifactTools} from './barkifacts.ts'
+
+const receipt = {
+  id: 'a', rev: 'live', title: 'Guide', description: null, icon: null, visibility: 'private' as const,
+  files: [{path: 'index.html', contentType: 'text/html', size: 3}], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z',
+}
+const version = {rev: 'old', title: 'First guide', action: 'publish', inserted_at: '2026-12-01T00:00:00Z', actor: {kind: 'user', id: 'a', label: null}}
+const historicalFile = {path: 'notes/å.txt', contentType: 'text/plain', size: 2, text: 'å'}
+const snapshot = {id: 'a', rev: 'old', title: 'First guide', entry: '<p>Old</p>', description: null, icon: null, files: [historicalFile]}
+const detail = {...receipt, files: [], entry: '<p>Now</p>', capabilities: null, contract: null, typeRef: null}
+
+function rig(...replies: Response[]) {
+  const requests: {path: string; method: string; body?: unknown}[] = []
+  const api = createBarkifactsClient(async (path, init) => {
+    requests.push({path, method: init?.method ?? 'GET', ...(init?.body && {body: JSON.parse(String(init.body))})})
+    const response = replies.shift()
+    assert.ok(response, 'unexpected request')
+    return response
+  })
+  return {api, requests}
+}
+
+test('Barkifact client uses project API routes, encoded IDs, query parameters and JSON bodies', async () => {
+  const page = {barkifacts: [receipt], nextCursor: 'cursor+'}
+  const file = {...historicalFile}
+  const deleted = {id: 'a', rev: 'live', deleted: true}
+  const {api, requests} = rig(
+    Response.json(page), Response.json(detail), Response.json(file), Response.json(receipt, {status: 201}),
+    Response.json(receipt), Response.json({versions: [version]}), Response.json({files: receipt.files}), Response.json(deleted),
+  )
+  const id = 'art+#'
+  const path = '/v1/barkifacts/art%2B%23'
+  assert.deepEqual(await api.list({limit: 25, cursor: 'a+/='}), page)
+  assert.deepEqual(await api.get(id), detail)
+  assert.deepEqual(await api.getFile(id, file.path), file)
+  assert.deepEqual(await api.publish({entry: detail.entry, files: [file]}), receipt)
+  assert.deepEqual(await api.update(id, {ifRev: 'live', files: {[file.path]: null}}), receipt)
+  assert.deepEqual(await api.versions(id), {versions: [version]})
+  assert.deepEqual(await api.files(id), {files: receipt.files})
+  assert.deepEqual(await api.remove(id), deleted)
+  assert.deepEqual(requests, [
+    {path: '/v1/barkifacts?limit=25&cursor=a%2B%2F%3D', method: 'GET'},
+    {path, method: 'GET'},
+    {path: path + '?path=notes%2F%C3%A5.txt', method: 'GET'},
+    {path: '/v1/barkifacts', method: 'POST', body: {entry: detail.entry, files: [file]}},
+    {path, method: 'PUT', body: {ifRev: 'live', files: {[file.path]: null}}},
+    {path: path + '/versions', method: 'GET'},
+    {path: path + '/files', method: 'GET'},
+    {path, method: 'DELETE'},
+  ])
+})
+
+test('revision conflicts carry the live receipt and other errors keep their envelope', async () => {
+  const live = {...receipt, rev: 'different'}
+  const {api} = rig(
+    Response.json({...live, error: {code: 'rev_mismatch', message: 'Current revision changed'}}, {status: 409}),
+    Response.json({error: {code: 'not_found', message: 'Not found'}}, {status: 404}),
+    Response.json({error: {code: 'invalid_input', message: 'entry must contain HTML text'}}, {status: 422}),
+  )
+  await assert.rejects(api.update('a', {ifRev: 'stale', title: 'Other'}), (error) => {
+    assert.ok(error instanceof BarkifactConflictError)
+    assert.deepEqual(error.live, live)
+    assert.equal(error.message, 'Current revision changed')
+    return true
+  })
+  await assert.rejects(api.get('a'), (error) => error instanceof BarkifactError && error.status === 404 && error.code === 'not_found')
+  await assert.rejects(api.publish({entry: ''}), (error) => error instanceof BarkifactError && error.status === 422 && error.code === 'invalid_input')
+})
+
+test('rollback restores historical files, deletes later files and uses the revision the editor saw', async () => {
+  const live = {...detail, files: [{path: 'later.txt', contentType: 'text/plain', size: 1, text: 'x'}]}
+  const {api, requests} = rig(Response.json({...receipt, rev: 'restored'}))
+  await assert.rejects(api.rollback(live, {...snapshot, id: 'other'}), BarkifactError)
+  assert.equal((await api.rollback(live, snapshot)).rev, 'restored')
+  assert.deepEqual(requests, [{path: '/v1/barkifacts/a', method: 'PUT', body: {
+    ifRev: 'live', title: snapshot.title, entry: snapshot.entry, description: null, icon: null,
+    files: [{path: 'later.txt', text: null}, historicalFile],
+  }}])
+})
+
+test('history accepts only complete snapshots of that published Barkifact revision', () => {
+  const revision = {doc_id: 'a', type: 'barkifact', rev: 'old', action: 'publish', title: snapshot.title, content: {
+    entry: snapshot.entry, files: snapshot.files,
+  }}
+  assert.deepEqual(readBarkifactSnapshot({revision}, 'a', 'old'), snapshot)
+  assert.equal(readBarkifactSnapshot({revision}, 'b', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision}, 'a', 'other'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...revision, type: 'post'}}, 'a', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...revision, action: 'delete'}}, 'a', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...revision, content: {entry: snapshot.entry}}}, 'a', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...revision, content: {entry: snapshot.entry, files: receipt.files}}}, 'a', 'old'), null)
+})
+
+test('capability discovery only shows the tool for the Barkifact plugin noun', () => {
+  const tools = [['/structure', 'Structure'], ['/barkifacts', 'Barkifacts'], ['/media', 'Media']] as const
+  const off = advertisesBarkifacts({nouns: [{name: 'barkifact', plugin: 'something-else'}]})
+  assert.equal(off, false)
+  assert.equal(advertisesBarkifacts({}), false)
+  assert.deepEqual(visibleBarkifactTools(tools, off), [tools[0], tools[2]])
+  const on = advertisesBarkifacts({nouns: [{name: 'barkifact', plugin: 'barkifact'}]})
+  assert.equal(on, true)
+  assert.equal(visibleBarkifactTools(tools, on), tools)
+})

@@ -4,6 +4,7 @@ import structure from '../i18n/nb/structure.ts'
 import presentation from '../i18n/nb/presentation.ts'
 import fields from '../i18n/nb/fields.ts'
 import access from '../i18n/nb/access.ts'
+import barkifacts from '../i18n/nb/barkifacts.ts'
 import barkpark from '../i18n/nb/barkpark.ts'
 import bulk from '../i18n/nb/bulk.ts'
 import dashboard from '../i18n/nb/dashboard.ts'
@@ -15,7 +16,7 @@ import tasks from '../i18n/nb/tasks.ts'
 import translations from '../i18n/nb/translations.ts'
 
 // i18n/nb.ts's merge, in its order (a later file wins a key).
-const NB: Record<string, string> = {...structure, ...document, ...fields, ...search, ...media, ...presentation, ...tasks, ...translations, ...dashboard, ...bulk, ...access, ...members, ...barkpark}
+const NB: Record<string, string> = {...structure, ...document, ...fields, ...search, ...media, ...presentation, ...tasks, ...translations, ...dashboard, ...bulk, ...access, ...members, ...barkifacts, ...barkpark}
 
 // B01: the navbar's tool names in an nb-NO workspace read as LiveView's (Struktur, not Structure).
 test('nb-NO tool names', () => {
@@ -42,4 +43,11 @@ test("nb-NO: the date picker's month and day names are Sanity's", () => {
 test('nb-NO: Online reads Tilkoblet in Diagnostics, Pålogget on a member', () => {
   assert.equal(NB['Online'], 'Tilkoblet')
   assert.equal(NB['member\u0004Online'], 'Pålogget')
+})
+
+test('Barkifacts labels and revision variables have Norwegian strings', () => {
+  assert.equal(NB['New Barkifact'], 'Ny Barkifact')
+  assert.equal(NB['Version history'], 'Versjonshistorikk')
+  assert.equal(NB['Revision {rev}'], 'Revisjon {rev}')
+  assert.equal(NB['Preview of {title}'], 'Forhåndsvisning av {title}')
 })

@@ -1,0 +1,273 @@
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
+import {useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode} from 'react'
+import {barkifacts, useBarkifactsEnabled} from '../lib/barkifacts-api'
+import {BarkifactConflictError, BarkifactError, type Barkifact, type BarkifactSnapshot, type BarkifactVersion} from '../lib/barkifacts'
+import {barkifactSrcDoc} from '../lib/barkifact-preview'
+import {codeDiffRows} from '../lib/code-diff'
+import {dateTitle, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
+import '../barkifacts.css'
+
+const LIST = ['barkifacts', 'list']
+const detailKey = (id: string) => ['barkifacts', id, 'detail']
+const versionsKey = (id: string) => ['barkifacts', id, 'versions']
+
+function Preview({entry, title}: Pick<Barkifact, 'entry' | 'title'>) {
+  const t = useT()
+  const srcDoc = useMemo(() => barkifactSrcDoc(entry), [entry])
+  return <iframe sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} title={t('Preview of {title}', {title})} />
+}
+
+export function BarkifactsGate({children}: {children: ReactNode}) {
+  return useBarkifactsEnabled() ? children : null
+}
+
+export function BarkifactsPane() {
+  const t = useT()
+  const qc = useQueryClient()
+  const [id, setId] = useState<string>()
+  const [creating, setCreating] = useState(false)
+  const list = useInfiniteQuery({
+    queryKey: LIST,
+    queryFn: ({pageParam}) => barkifacts.list({limit: 25, cursor: pageParam}),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  })
+  // The API supplies the order. Deduplicate an item if it moved while paging.
+  const rows = useMemo(() => {
+    const seen = new Set<string>()
+    return list.data?.pages.flatMap((page) => page.barkifacts).filter((row) => !seen.has(row.id) && seen.add(row.id)) ?? []
+  }, [list.data])
+  const open = (next: string) => {
+    setCreating(false)
+    setId(next)
+  }
+  return (
+    <main className="barkifacts">
+      <header className="barkifacts-header">
+        <h1>{t('Barkifacts')}</h1>
+        {!creating && <button type="button" onClick={() => setCreating(true)}>{t('New Barkifact')}</button>}
+      </header>
+      <div className="barkifacts-layout">
+        <section className="barkifacts-list" aria-label={t('Published Barkifacts')} aria-busy={list.isPending || list.isFetchingNextPage}>
+          {list.isPending && <p role="status">{t('Loading Barkifacts…')}</p>}
+          {list.isLoadingError && <Retry retry={list.refetch}>{t('Could not load Barkifacts.')}</Retry>}
+          {list.isSuccess && rows.length === 0 && <p>{t('No Barkifacts published yet.')}</p>}
+          {rows.length > 0 && (
+            <ul>
+              {rows.map((row) => (
+                <li key={row.id}>
+                  <button type="button" aria-current={!creating && id === row.id ? 'true' : undefined} onClick={() => open(row.id)}>
+                    <strong>{row.title}</strong>
+                    {row.description && <span>{row.description}</span>}
+                    <span className="barkifacts-meta">
+                      <span>{t('Revision {rev}', {rev: row.rev})}</span>
+                      <Stamp iso={row.updatedAt} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {list.isFetchNextPageError && <p role="alert">{t('Could not load more Barkifacts.')}</p>}
+          {list.hasNextPage && (
+            <button type="button" disabled={list.isFetching} onClick={() => void list.fetchNextPage()}>
+              {list.isFetchingNextPage ? t('Loading Barkifacts…') : t('Load more')}
+            </button>
+          )}
+        </section>
+        <div className="barkifacts-workspace">
+          {creating ? (
+            <PasteHtml
+              onCancel={() => setCreating(false)}
+              onPublished={(next) => {
+                open(next)
+                void qc.invalidateQueries({queryKey: LIST})
+              }}
+            />
+          ) : id ? <BarkifactDetail key={id} id={id} /> : <p>{t('Choose a Barkifact to preview.')}</p>}
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function Stamp({iso}: {iso: string}) {
+  const locale = useLocale()
+  const zone = useWorkspaceZone() ?? 'UTC'
+  return <time dateTime={iso}>{dateTitle(iso, locale, zone)}</time>
+}
+
+function Retry({children, retry}: {children: ReactNode; retry: () => unknown}) {
+  const t = useT()
+  return (
+    <div className="barkifacts-message">
+      <p role="alert">{children}</p>
+      <button type="button" onClick={() => void retry()}>{t('Retry')}</button>
+    </div>
+  )
+}
+
+function PasteHtml({onCancel, onPublished}: {onCancel: () => void; onPublished: (id: string) => void}) {
+  const t = useT()
+  const titleInput = useRef<HTMLInputElement>(null)
+  useEffect(() => titleInput.current?.focus(), [])
+  const publish = useMutation({mutationFn: (input: Parameters<typeof barkifacts.publish>[0]) => barkifacts.publish(input), onSuccess: (receipt) => onPublished(receipt.id)})
+  const [empty, setEmpty] = useState(false)
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (publish.isPending) return
+    const fields = new FormData(event.currentTarget)
+    const title = String(fields.get('title') ?? '').trim()
+    const description = String(fields.get('description') ?? '').trim()
+    const entry = String(fields.get('entry') ?? '')
+    setEmpty(!title || !entry.trim())
+    if (title && entry.trim()) publish.mutate({title, entry, ...(description && {description})})
+  }
+  return (
+    <form className="barkifacts-form" onSubmit={submit} aria-busy={publish.isPending}>
+      <h2>{t('Paste HTML')}</h2>
+      <label>{t('Title')}<input ref={titleInput} name="title" required /></label>
+      <label>{t('Description (optional)')}<input name="description" /></label>
+      <label>{t('HTML')}<textarea name="entry" rows={14} spellCheck={false} required /></label>
+      {empty && <p role="alert">{t('Enter a title and paste some HTML.')}</p>}
+      {publish.isError && <p role="alert">{publish.error instanceof BarkifactError && publish.error.status === 422
+        ? t('Barkpark rejected the HTML or its details. Check your input and try again.')
+        : t('Could not publish this Barkifact.')}</p>}
+      <div className="barkifacts-actions">
+        <button type="submit" disabled={publish.isPending}>{publish.isPending ? t('Publishing…') : t('Publish')}</button>
+        <button type="button" disabled={publish.isPending} onClick={onCancel}>{t('Cancel')}</button>
+      </div>
+    </form>
+  )
+}
+
+function BarkifactDetail({id}: {id: string}) {
+  const t = useT()
+  const [history, setHistory] = useState(false)
+  const historyButton = useRef<HTMLButtonElement>(null)
+  const detail = useQuery({queryKey: detailKey(id), queryFn: () => barkifacts.get(id)})
+  if (detail.isPending) return <p role="status">{t('Loading Barkifact…')}</p>
+  if (!detail.data) return <Retry retry={detail.refetch}>{t('Could not load this Barkifact.')}</Retry>
+  const artifact = detail.data
+  return (
+    <section className="barkifacts-detail" aria-label={artifact.title}>
+      <header>
+        <div>
+          <h2>{artifact.title}</h2>
+          {artifact.description && <p>{artifact.description}</p>}
+        </div>
+        <button ref={historyButton} type="button" aria-expanded={history} onClick={() => setHistory((open) => !open)}>{t('Version history')}</button>
+      </header>
+      {history ? (
+        <VersionHistory artifact={artifact} reload={async () => {
+          const next = await detail.refetch()
+          return next.isSuccess ? next.data : undefined
+        }} onRestored={() => {
+          setHistory(false)
+          historyButton.current?.focus()
+        }} />
+      ) : <Preview entry={artifact.entry} title={artifact.title} />}
+    </section>
+  )
+}
+
+function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; reload: () => Promise<Barkifact | undefined>; onRestored: () => void}) {
+  const t = useT()
+  const qc = useQueryClient()
+  const [selectedRev, setSelectedRev] = useState<string>()
+  const [reloading, setReloading] = useState(false)
+  const history = useQuery({queryKey: versionsKey(artifact.id), queryFn: () => barkifacts.versions(artifact.id)})
+  const older = selectedRev !== artifact.rev ? selectedRev : undefined
+  const snapshot = useQuery({
+    queryKey: ['barkifacts', artifact.id, 'snapshot', older],
+    queryFn: () => barkifacts.snapshot(artifact.id, older!),
+    enabled: !!older,
+    staleTime: Infinity,
+  })
+  const restore = useMutation({
+    mutationFn: (saved: BarkifactSnapshot) => barkifacts.rollback(artifact, saved),
+    onSuccess: (receipt, saved) => {
+      qc.setQueryData<Barkifact>(detailKey(artifact.id), {...artifact, ...receipt, entry: saved.entry, files: saved.files})
+      void qc.invalidateQueries({queryKey: LIST})
+      void qc.invalidateQueries({queryKey: versionsKey(artifact.id)})
+      onRestored()
+    },
+  })
+  const conflict = restore.error instanceof BarkifactConflictError
+  async function reloadCurrent() {
+    setReloading(true)
+    const [fresh] = await Promise.all([reload(), history.refetch()])
+    if (fresh && fresh.rev !== artifact.rev) restore.reset()
+    setReloading(false)
+  }
+  return (
+    <section className="barkifacts-history" aria-label={t('Version history')}>
+      {history.isPending && <p role="status">{t('Loading versions…')}</p>}
+      {history.isError && <Retry retry={history.refetch}>{t('Could not load versions.')}</Retry>}
+      {history.data?.versions.length === 0 && <p>{t('No published versions found.')}</p>}
+      {history.data?.versions.length ? (
+        <ul>
+          {history.data.versions.map((version) => (
+            <VersionRow key={version.rev} version={version} live={version.rev === artifact.rev} selected={version.rev === older}
+              disabled={restore.isPending} select={() => setSelectedRev(version.rev)} />
+          ))}
+        </ul>
+      ) : null}
+      {older && snapshot.isPending && <p role="status">{t('Loading saved HTML…')}</p>}
+      {snapshot.isError && <Retry retry={snapshot.refetch}>{t('Could not load saved HTML.')}</Retry>}
+      {snapshot.data === null && <p>{t('The saved HTML for this revision is unavailable.')}</p>}
+      {snapshot.data && (
+        <>
+          <EntryDiff past={snapshot.data.entry} current={artifact.entry} />
+          <button type="button" disabled={restore.isPending || conflict || reloading} onClick={() => snapshot.data && restore.mutate(snapshot.data)}>
+            {restore.isPending ? t('Restoring…') : t('Restore this version')}
+          </button>
+        </>
+      )}
+      {conflict ? (
+        <div className="barkifacts-message">
+          <p role="alert">{t('A newer version was published. Reload this Barkifact before restoring.')}</p>
+          <button type="button" disabled={reloading} onClick={() => void reloadCurrent()}>
+            {reloading ? t('Loading Barkifact…') : t('Reload Barkifact')}
+          </button>
+        </div>
+      ) : restore.isError && <p role="alert">{t('Could not restore this version.')}</p>}
+    </section>
+  )
+}
+
+function VersionRow({version, live, selected, disabled, select}: {version: BarkifactVersion; live: boolean; selected: boolean; disabled: boolean; select: () => void}) {
+  const t = useT()
+  return (
+    <li>
+      <button type="button" onClick={select} disabled={live || disabled} aria-pressed={selected}>
+        <strong>{version.title}</strong>
+        <span className="barkifacts-meta">
+          <span>{t('Revision {rev}', {rev: version.rev})}</span>
+          <Stamp iso={version.inserted_at} />
+          {live && <span>{t('Current version')}</span>}
+        </span>
+      </button>
+    </li>
+  )
+}
+
+function EntryDiff({past, current}: {past: string; current: string}) {
+  const t = useT()
+  const rows = useMemo(() => codeDiffRows(past, current), [past, current])
+  return (
+    <section className="barkifacts-diff" aria-label={t('HTML changes')}>
+      <h3>{t('HTML changes')}</h3>
+      {past === current ? <p>{t('The HTML is the same in both versions.')}</p> : (
+        <pre tabIndex={0} aria-label={t('Changes from the saved version to the current version')}>
+          {rows.map((row, i) => {
+            if (row.kind === 'skip') return <span key={i} className="barkifacts-diff-line">{t('{count} unchanged lines', {count: row.count})}</span>
+            if (row.kind === 'removed') return <del key={i} className="barkifacts-diff-line"><span className="sr-only">{t('Removed line')}</span>{'− '}{row.text}</del>
+            if (row.kind === 'added') return <ins key={i} className="barkifacts-diff-line"><span className="sr-only">{t('Added line')}</span>{'+ '}{row.text}</ins>
+            return <span key={i} className="barkifacts-diff-line">{'  '}{row.text}</span>
+          })}
+        </pre>
+      )}
+    </section>
+  )
+}
