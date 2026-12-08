@@ -374,55 +374,6 @@ function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: Adde
   })
 }
 
-/** Put the restored text around the pasted range, using the selection to place each change. */
-export function rebaseTextPaste(before: Block[], pasted: Block[], restored: Block[], start: number, end: number): Obj[] | undefined {
-  const old = before.map(textOf)
-  const current = restored.map(textOf)
-  const next = pasted.map(textOf)
-  if ([...old, ...current, ...next].some((text) => text.includes(SEP))) return
-  const source = old.join(SEP)
-  if (start > end || end > source.length) return
-  const text = next.join(SEP)
-  const prefix = source.slice(0, start)
-  const suffix = source.slice(end)
-  const pasteEnd = text.length - suffix.length
-  if (pasteEnd < start || !text.startsWith(prefix) || !text.endsWith(suffix)) return
-
-  const removed = new Uint8Array(text.length)
-  const added = new Map<number, Op[]>()
-  let pos = 0
-  let theirPos = 0
-  for (const [i, was] of old.entries()) {
-    for (const [op, chunk] of makeDiff(was, current[i]!)) {
-      if (op === DIFF_INSERT) {
-        if (chunk.includes(OBJ)) return
-        // Insertions at the start of a selection stay before the paste. Insertions in
-        // or after it go after the paste, even when the paste also inserted those words.
-        const at = pos <= start && pos < end ? pos : pasteEnd + Math.max(0, pos - end)
-        const ops = added.get(at) ?? []
-        for (let j = 0; j < chunk.length; j++) ops.push({op, ch: chunk[j]!, t: theirPos + j})
-        added.set(at, ops)
-      } else if (op === DIFF_DELETE) {
-        for (let j = pos; j < pos + chunk.length; j++) {
-          if (j < start) removed[j] = 1
-          else if (j >= end) removed[pasteEnd + j - end] = 1
-        }
-      }
-      if (op !== DIFF_INSERT) pos += chunk.length
-      if (op !== DIFF_DELETE) theirPos += chunk.length
-    }
-    pos++
-    theirPos++
-  }
-
-  const ops: Op[] = []
-  for (let i = 0; i <= text.length; i++) {
-    for (const insert of added.get(i) ?? []) ops.push(insert)
-    if (i < text.length) ops.push({op: removed[i] ? DIFF_DELETE : DIFF_EQUAL, ch: text[i]!})
-  }
-  return cut(pasted, ops, restored, current.join(SEP), {keys: new Set(), mine: [], theirs: []})
-}
-
 /**
  * Where a group of base blocks sits in `list`: from the first of them there to the last, then
  * on over the new text blocks next to it (a split's). Null when it is not one stretch there

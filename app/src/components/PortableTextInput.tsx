@@ -11,6 +11,7 @@ import {
   useEditorSelector,
   type EditorEmittedEvent,
   type InvalidValueResolution,
+  type MutationEvent,
   type PortableTextBlock,
   type RegistrableNode,
 } from '@portabletext/editor'
@@ -570,9 +571,6 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
   const editor = useEditor()
   const docId = useContext(DocIdContext)
   const qc = useQueryClient()
-  const pasteHistory = useMemo(() => splitPasteHistory(editor), [editor])
-  const savesByPath = !!editPath
-  useEffect(() => (savesByPath ? pasteHistory.listen() : undefined), [pasteHistory, savesByPath])
   const seen = useRef<PtBlock[] | null>(null)
   const last = useRef<unknown>(stored)
   // The editor's own value at its previous change: a block is this editor's edit when it
@@ -584,6 +582,14 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
   // (lib/pt-merge.ts): their words it has drawn are not theirs to add again, and theirs it
   // has not drawn yet (held while this editor types) are not this editor's to take out.
   const drawn = useRef<unknown>(stored)
+  const asStored = useCallback((value: PortableTextBlock[]) => mergeValue(stored, seen.current ?? stored, value as PtBlock[]), [stored])
+  const pasteHistory = useMemo(() => splitPasteHistory(editor, () => ({
+    base: drawn.current,
+    now: docId ? getPath(qc.getQueryData(['doc', docId]), id) : drawn.current,
+    asStored,
+  })), [editor, qc, docId, id, asStored])
+  const savesByPath = !!editPath
+  useEffect(() => (savesByPath ? pasteHistory.listen() : undefined), [pasteHistory, savesByPath])
   // Each block's versions as the server sent them (`incoming`), and when this editor last
   // sent each block: a block that reads as one the server sent since this editor last sent it
   // is theirs (drawn, or not drawn yet), never sent back as this editor's edit.
@@ -612,6 +618,7 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     const held = (v: unknown) => (Array.isArray(v) ? v.map((x) => asEditorHolds(x, depth)) : asEditorHolds(v, depth - 1))
     return (fromServer.current.get(key) ?? []).some((r) => r.at > (sentAt.current.get(at) ?? 0) && equal(held(getPath({v: r.block}, `v${path}`)), held(value)))
   }
+  const batchedHistory = useRef<MutationEvent | null>(null)
   const on = (event: EditorEmittedEvent) => {
     if (event.type === 'focused') focused.current = true
     if (event.type === 'blurred') (focused.current = false), onBlur(), docId && reportSelection(docId, null)
@@ -625,16 +632,28 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     // until it is emitted; typing does not (lib/pt-hold.ts).
     if (event.type === 'patch') (typing.current = Date.now()), startsHold(event.patch) && (unsent.current ||= Date.now())
     if (event.type !== 'mutation') return
+    if (pasteHistory.hasPending()) {
+      // The editor can emit several native mutation values in one flush. Save the last
+      // value once, using the recovered state as the base for any edits after history.
+      if (!batchedHistory.current) queueMicrotask(() => {
+        const last = batchedHistory.current
+        batchedHistory.current = null
+        if (last) save(last)
+      })
+      batchedHistory.current = event
+    } else save(event)
+  }
+  const save = (event: MutationEvent) => {
     unsent.current = 0
-    const initial = (seen.current ??= stored)
-    const asStored = (value: PortableTextBlock[]) => mergeValue(stored, initial, value as PtBlock[])
-    const merged = asStored(event.value ?? [])
+    seen.current ??= stored
+    const value = pasteHistory.valueForMutation(event.value)
+    const merged = asStored(value ?? [])
     const next = merged.length ? merged : undefined
     const prior = before.current
     before.current = next
     const base = drawn.current
     drawn.current = next
-    const splitChange = pasteHistory.take(base, event.value, asStored)
+    const splitChange = pasteHistory.take(base, value, asStored)
     const history = editPath && splitChange
     if (history && !history.changed) {
       show(next, base, new Map(spanTexts(next)))

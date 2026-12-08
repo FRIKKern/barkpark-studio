@@ -13,10 +13,10 @@ const split = [block('a', 'x'), block('new', 'Start text'), plain[1]!]
 const withWords = [split[0]!, block('new', 'Start text from another editor'), plain[1]!]
 const asStored = (value: PortableTextBlock[]) => value
 
-function setup(initial: PortableTextBlock[]) {
+function setup(initial: PortableTextBlock[], stored: PortableTextBlock[] = initial) {
   let value = initial
   const behaviors = new Map<string, Behavior>()
-  const editor: Pick<Editor, 'getSnapshot' | 'registerBehavior'> = {
+  const editor: Pick<Editor, 'getSnapshot' | 'registerBehavior' | 'send'> = {
     getSnapshot: () => ({
       context: {
         value, selection: {focus: {path: [{_key: 'a'}, 'children', {_key: 's-a'}]}},
@@ -27,8 +27,12 @@ function setup(initial: PortableTextBlock[]) {
       behaviors.set(behavior.on, behavior)
       return () => { behaviors.delete(behavior.on) }
     },
+    send: (event) => {
+      if (event.type === 'patches') value = event.snapshot ?? []
+      if (event.type === 'custom.split-paste-recovered') run(event, () => {})
+    },
   }
-  const history = splitPasteHistory(editor)
+  const history = splitPasteHistory(editor, () => ({base: stored, now: stored, asStored}))
   history.listen()
 
   // Run the registered actions in the same order as the editor's synchronous forwarding.
@@ -50,11 +54,11 @@ function setup(initial: PortableTextBlock[]) {
 }
 
 test('a split undo includes the edits made before its save', () => {
-  const {history, run, paste, set, undo} = setup(plain)
+  const {history, run, paste, set, undo} = setup(plain, withWords)
   run(paste, () => set(split))
   set(withWords)
   undo(plain)
-  const next = [block('a', '!Start text'), plain[1]!]
+  const next = [block('a', '!Start text from another editor'), plain[1]!]
   const change = history.take(withWords, next, asStored)
   assert.ok(change?.changed)
   assert.deepEqual(change.apply(withWords), [block('a', '!Start text from another editor'), plain[1]])
@@ -62,7 +66,7 @@ test('a split undo includes the edits made before its save', () => {
 })
 
 test('an unrelated mutation clears a split undo', () => {
-  const {history, run, paste, set, undo} = setup(plain)
+  const {history, run, paste, set, undo} = setup(plain, split)
   run(paste, () => set(split))
   undo(plain)
   assert.equal(history.take(split, split, asStored), undefined)
@@ -70,54 +74,53 @@ test('an unrelated mutation clears a split undo', () => {
 })
 
 test('undo and redo in one mutation keep the split and its words', () => {
-  const {history, run, paste, set, undo, redo} = setup(plain)
+  const {history, run, paste, set, undo, redo} = setup(plain, withWords)
   run(paste, () => set(split))
   set(withWords)
   undo(plain)
   redo(split)
-  const change = history.take(withWords, split, asStored)
-  assert.ok(change)
-  assert.equal(change.changed, false)
-  assert.deepEqual(change.apply(withWords), withWords)
+  const change = history.take(withWords, history.valueForMutation(split), asStored)
+  assert.equal(change?.changed, false)
+  assert.deepEqual(change?.apply(withWords), withWords)
 })
 
 test('two split undos in one mutation keep words from both splits', () => {
-  const {history, run, paste, set, undo} = setup(plain)
   const twice = [...split.slice(0, 2), block('b', 'y'), block('newer', 'More text')]
   const remote = [...withWords.slice(0, 2), twice[2]!, block('newer', 'More text from a second editor')]
+  const {history, run, paste, set, undo} = setup(plain, remote)
   run(paste, () => set(split))
   run(paste, () => set(twice))
   set(remote)
   undo(withWords)
   undo(plain)
-  const change = history.take(remote, plain, asStored)!
+  const change = history.take(remote, history.valueForMutation(plain), asStored)!
   assert.deepEqual(change.apply(remote), [
     block('a', 'Start text from another editor'), block('b', 'More text from a second editor'),
   ])
 })
 
 test('a canceled undo keeps its words while another split undo saves', () => {
-  const {history, run, paste, set, undo, redo} = setup(plain)
   const twice = [...split.slice(0, 2), block('b', 'y'), block('newer', 'More text')]
   const remote = [...withWords.slice(0, 2), twice[2]!, block('newer', 'More text from a second editor')]
+  const {history, run, paste, set, undo, redo} = setup(plain, remote)
   run(paste, () => set(split))
   run(paste, () => set(twice))
   set(remote)
   undo(withWords)
   undo(plain)
   redo(split)
-  const change = history.take(remote, split, asStored)!
+  const change = history.take(remote, history.valueForMutation(split), asStored)!
   assert.deepEqual(change.apply(remote), [...withWords.slice(0, 2), block('b', 'More text from a second editor')])
 })
 
 test('an ordinary undo before the split undo is included in the same mutation', () => {
-  const {history, run, paste, set, undo} = setup(plain)
-  run(paste, () => set(split))
   const edited = [...withWords.slice(0, 2), block('b', 'Now More text')]
+  const {history, run, paste, set, undo} = setup(plain, edited)
+  run(paste, () => set(split))
   set(edited)
   undo(withWords)
   undo(plain)
-  const change = history.take(edited, plain, asStored)!
+  const change = history.take(edited, history.valueForMutation(plain), asStored)!
   assert.deepEqual(change.apply(edited), [block('a', 'Start text from another editor'), plain[1]])
 })
 
