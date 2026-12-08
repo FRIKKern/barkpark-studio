@@ -67,6 +67,7 @@ import {toast} from './Toasts'
 import {useFocusRescue} from '../lib/focus-rescue'
 import {focusIntoForm} from '../lib/focus'
 import {intlTag, t as tt, useLocale, useT, type Locale} from '../lib/i18n'
+import {messageText} from '../lib/localized-message'
 import {BoundDatasetCard, ReadErrorCard, RefusedTokenCard} from './PaneError'
 import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, scheduleQuery, type Schedule} from '../lib/schedules'
 import {ScheduleDialog} from './ScheduleDialog'
@@ -419,19 +420,25 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         (path) => {
           const names = segments(path).flatMap((x) => ('name' in x ? [x.name] : [])).join('.')
           const field = fieldTitle(judged.current.schema?.fields ?? [], names) ?? path
-          toast({key: `read-only-${pane.id}-${path}`, tone: 'caution', title: tt('“{field}” is read-only for you: the change was not saved.', {field})})
+          toast({key: `read-only-${pane.id}-${path}`, tone: 'caution', title: (t) => t('“{field}” is read-only for you: the change was not saved.', {field})})
         },
       ),
     [pane.id, user],
   )
   useLayoutEffect(() => showDoc(pane.id, lockHolder, locked, fieldLock), [pane.id, locked, fieldLock])
   // Kept edits to fields read-only for this person now: not put back, named, and still kept in this browser.
-  const notPutBack = (refused: string[], date: string, others: boolean) => {
+  const notPutBack = (refused: string[], at: number, others: boolean) => {
     const fields = refused.map((f) => fieldTitle(judged.current.schema?.fields ?? [], f) ?? f).join(', ')
-    const title = others
-      ? tt('Unsaved changes from {date} were put back, except to {fields}: read-only for you. Those are kept in this browser.', {fields, date})
-      : tt('Unsaved changes to {fields} from {date} were not put back: read-only for you. They are kept in this browser.', {fields, date})
-    toast({tone: 'caution', title})
+    toast({
+      key: JSON.stringify(['kept-field-refusal', at, others, fields]),
+      tone: 'caution',
+      title: (t, locale) => {
+        const date = longDate(new Date(at).toISOString(), locale)
+        return others
+          ? t('Unsaved changes from {date} were put back, except to {fields}: read-only for you. Those are kept in this browser.', {fields, date})
+          : t('Unsaved changes to {fields} from {date} were not put back: read-only for you. They are kept in this browser.', {fields, date})
+      },
+    })
   }
   useLayoutEffect(() => () => hideDoc(pane.id, lockHolder), [pane.id])
   const freeform = mode !== 'none' && canvasMode !== 'hidden' && (mode === 'main' || Array.isArray(doc?.blocks))
@@ -515,9 +522,11 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     void recoverPending(qc, draftQ.data, schema).then((r) => {
       if (!live || !r) return
       if ('ask' in r) return setRecovered(r.ask)
-      const date = longDate(new Date(r.replayed).toISOString(), locale)
-      if (!r.refused.length) return toast({title: tt('Unsaved changes from {date} were put back.', {date})})
-      notPutBack(r.refused, date, r.put > 0)
+      if (r.refused.length) return notPutBack(r.refused, r.replayed, r.put > 0)
+      toast({
+        key: `kept-edits-restored-${r.replayed}`,
+        title: (t, locale) => t('Unsaved changes from {date} were put back.', {date: longDate(new Date(r.replayed).toISOString(), locale)}),
+      })
     })
     return () => void (live = false)
   }, [keepScope, pane.id, editable, !!schema, keptWait])
@@ -917,7 +926,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
               {recovered.fields.length > 0 && !recovered.untold?.length && (
                 <button type="button" className="btn-text" onClick={() => {
                   const done = restorePending(qc, doc, recovered)
-                  if (done?.refused.length) notPutBack(done.refused, longDate(new Date(recovered.pending.at).toISOString(), locale), done.refused.length < recovered.fields.length)
+                  if (done?.refused.length) notPutBack(done.refused, recovered.pending.at, done.refused.length < recovered.fields.length)
                   // Edits whose place cannot be told stay kept, and the card stays up for them.
                   setRecovered(done?.left ?? null)
                 }}>
@@ -1290,7 +1299,8 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const locale = useLocale()
   const zone = useZone()
   const qc = useQueryClient()
-  const {state, error, retry} = useSaveState(doc._publishedId)
+  const {state, error: reason, retry} = useSaveState(doc._publishedId)
+  const error = reason === undefined ? undefined : messageText(reason, t)
   const {canWrite, canPublish, editReason, publishReason, createReason, unpublishReason, deletePublishedReason} = useCanWrite()
   // A Contributor deletes a draft only: deleting a published document unpublishes it.
   const deleteReason = doc._hasPublished !== false && !canPublish ? deletePublishedReason : editReason

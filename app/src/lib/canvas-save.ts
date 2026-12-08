@@ -5,8 +5,10 @@
 // saves are fine (saved or saving): a form error, a lost session, a refusal or the form's own
 // stall says more and wins.
 
-/** How one save stands (lib/edits.ts SaveState; the strings only, so this file stands alone). */
-export type SnapLike = {state: string; error?: string}
+import type {LocalizedMessage} from './localized-message.ts'
+
+/** How one save stands (lib/edits.ts SaveState). */
+export type SnapLike = {state: string; error?: LocalizedMessage}
 /** A canvas batch on its way: slow, or the first resend after the network came back. */
 export type CanvasSlow = 'stalled' | 'recovering'
 

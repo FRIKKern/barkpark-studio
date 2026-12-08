@@ -40,7 +40,7 @@ export const readBlocks = async (type: string, id: string, field?: string, withD
  * or none, fenced on `ifRev`; `rev` is the doc's rev after it. A field's own list
  * goes to /fields/:field/ops, the doc's to /ops.
  */
-export type OpsResult = ({ok: true; rev: Rev} | {ok: false; status: number; code?: string; message: string; rev: Rev; actual?: Rev}) & {throttled?: boolean}
+export type OpsResult<Message = string> = ({ok: true; rev: Rev} | {ok: false; status: number; code?: string; message: Message; rev: Rev; actual?: Rev}) & {throttled?: boolean}
 export const applyBlockOps = createServerFn({method: 'POST'})
   .validator((d: {type: string; id: string; field?: string; ops: Json[]; ifRev: Rev; strictRev?: boolean}) => d)
   .handler(async ({data}) => {

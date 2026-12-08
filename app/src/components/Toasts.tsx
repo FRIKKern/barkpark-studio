@@ -1,6 +1,7 @@
 import {useSyncExternalStore, type CSSProperties, type ReactNode} from 'react'
 import {Close} from './icons'
-import {useT} from '../lib/i18n'
+import {useLocale, useT, type Locale, type T} from '../lib/i18n'
+import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import {toastTimers} from '../lib/toast-timer'
 
 // Sanity-style toasts, bottom right: a title, a line of detail, gone after a few
@@ -9,7 +10,7 @@ import {toastTimers} from '../lib/toast-timer'
 
 /** A title may carry markup (Sanity bolds the document's name: "<b>Post</b> was published").
  *  `details`: the server's reason behind a collapsed "Details", as Sanity's failed-operation toast. */
-type Toast = {id: number; title: ReactNode; description?: string; details?: string; tone: 'critical' | 'caution' | 'positive' | 'default'; key?: string; ms?: number; paused?: boolean}
+type Toast = {id: number; title: ReactNode | ((t: T, locale: Locale) => string); description?: LocalizedMessage; details?: string; tone: 'critical' | 'caution' | 'positive' | 'default'; key?: string; ms?: number; paused?: boolean}
 
 let toasts: Toast[] = []
 const listeners = new Set<() => void>()
@@ -38,7 +39,7 @@ const hold = (id: number, why: 'hover' | 'focus' | 'details', on: boolean) => {
  * again) is one toast, as Sanity's. Up 5 s, Sanity's default.
  */
 export function toast(t: Omit<Toast, 'id' | 'tone' | 'paused'> & {tone?: Toast['tone']}, ms = 5000) {
-  const key = t.key ?? (typeof t.title === 'string' ? `text:${t.tone ?? 'default'}:${t.title}:${t.description ?? ''}:${t.details ?? ''}` : undefined)
+  const key = t.key ?? (typeof t.title === 'string' && typeof t.description !== 'function' ? `text:${t.tone ?? 'default'}:${t.title}:${t.description ?? ''}:${t.details ?? ''}` : undefined)
   if (key) t = {...t, key}
   const same = key ? toasts.find((x) => x.key === key) : undefined
   if (same) drop(same.id)
@@ -65,6 +66,7 @@ export function stickyToast(key: string, t: (Omit<Toast, 'id' | 'tone' | 'paused
 const none: Toast[] = []
 export function ToastHost() {
   const t = useT()
+  const locale = useLocale()
   const list = useSyncExternalStore(
     (l) => (listeners.add(l), () => listeners.delete(l)),
     () => toasts,
@@ -76,37 +78,40 @@ export function ToastHost() {
     // Each toast is its own live region (status, or alert when critical), as Sanity's one
     // role=alert: a live container around them made some readers say a toast twice.
     <div className="toasts">
-      {list.map((x) => (
-        <div
-          key={x.id}
-          className="toast"
-          data-tone={x.tone}
-          data-timed={x.ms ? '' : undefined}
-          data-paused={x.paused ? '' : undefined}
-          style={x.ms ? ({'--toast-ms': `${x.ms}ms`} as CSSProperties) : undefined}
-          role={x.tone === 'critical' ? 'alert' : 'status'}
-          onPointerEnter={() => hold(x.id, 'hover', true)}
-          onPointerLeave={() => hold(x.id, 'hover', false)}
-          onFocus={() => hold(x.id, 'focus', true)}
-          // Focus moving between the toast's own controls (Details to Close) still holds it.
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold(x.id, 'focus', false)
-          }}
-        >
-          {typeof x.title === 'string' ? <strong>{x.title}</strong> : <span className="toast-title">{x.title}</span>}
-          {x.description && <span>{x.description}</span>}
-          {x.details && (
-            <details className="toast-details" onToggle={(e) => hold(x.id, 'details', e.currentTarget.open)}>
-              <summary>{t('Details')}</summary>
-              {x.details}
-            </details>
-          )}
-          {/* Sanity's toasts are closable. */}
-          <button type="button" className="icon-btn toast-close" aria-label={t('Close')} onClick={() => drop(x.id)}>
-            <Close />
-          </button>
-        </div>
-      ))}
+      {list.map((x) => {
+        const title = typeof x.title === 'function' ? x.title(t, locale) : x.title
+        return (
+          <div
+            key={x.id}
+            className="toast"
+            data-tone={x.tone}
+            data-timed={x.ms ? '' : undefined}
+            data-paused={x.paused ? '' : undefined}
+            style={x.ms ? ({'--toast-ms': `${x.ms}ms`} as CSSProperties) : undefined}
+            role={x.tone === 'critical' ? 'alert' : 'status'}
+            onPointerEnter={() => hold(x.id, 'hover', true)}
+            onPointerLeave={() => hold(x.id, 'hover', false)}
+            onFocus={() => hold(x.id, 'focus', true)}
+            // Focus moving between the toast's own controls (Details to Close) still holds it.
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold(x.id, 'focus', false)
+            }}
+          >
+            {typeof title === 'string' ? <strong>{title}</strong> : <span className="toast-title">{title}</span>}
+            {x.description && <span>{messageText(x.description, t)}</span>}
+            {x.details && (
+              <details className="toast-details" onToggle={(e) => hold(x.id, 'details', e.currentTarget.open)}>
+                <summary>{t('Details')}</summary>
+                {x.details}
+              </details>
+            )}
+            {/* Sanity's toasts are closable. */}
+            <button type="button" className="icon-btn toast-close" aria-label={t('Close')} onClick={() => drop(x.id)}>
+              <Close />
+            </button>
+          </div>
+        )
+      })}
     </div>
   )
 }
