@@ -634,9 +634,14 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     before.current = next
     const base = drawn.current
     drawn.current = next
+    const splitChange = pasteHistory.take(base, event.value, asStored)
+    const history = editPath && splitChange
+    if (history && equal(history.from, history.to)) {
+      show(next, base, new Map(spanTexts(next)))
+      return void release.current()
+    }
     // Typing alone: its diff-match-patch goes onto each span as stored now, so another
     // editor's words in that span stay (two editors in one block, as Sanity's).
-    const history = editPath && pasteHistory.take(event.value)
     const typed = !history && editPath && textPatches(event.patches)
     if (typed) {
       last.current = next
@@ -716,7 +721,7 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
       editPath(id, (now: unknown) => {
         // The inverse of the paste is measured from the paste itself. The editor's own
         // undo value can already have lost words that landed in a block it removed.
-        saved = history ? freshItems(asStored(history.from), asStored(history.to), now) : freshItems(base, next ?? [], now, (b) => theirs(b._key as string, b))
+        saved = history ? freshItems(history.from, history.to, now) : freshItems(base, next ?? [], now, (b) => theirs(b._key as string, b))
         return saved
       })
     } else onChange(next)
