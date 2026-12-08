@@ -21,7 +21,7 @@ export function LoginScreen({children}: {children: ReactNode}) {
       <div className="sign-in-card">
         <div className="sign-in-inner">
           {children}
-          {studioName !== 'Barkpark Studio' && (
+          {studioName !== 'Barkpark Studio' && !brand.hideCredit && (
             <p className="sign-in-foot">
               {brand.logo && <span className="sign-in-foot-mark" aria-hidden="true" />}
               {t('Made with Barkpark Studio')}

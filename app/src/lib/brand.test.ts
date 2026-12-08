@@ -40,3 +40,9 @@ test('brand: a value that could break out of CSS or the URL is ignored', () => {
   assert.equal(b.ssoLogo, undefined)
   assert.equal(brandOf({VITE_STUDIO_SSO_LOGO: '/brand/idp.svg'}).ssoLogo, '/brand/idp.svg')
 })
+
+test('brand: VITE_STUDIO_HIDE_CREDIT=1 drops the Barkpark Studio credit; unset or any other value keeps it', () => {
+  assert.equal(brandOf({VITE_STUDIO_HIDE_CREDIT: '1'}).hideCredit, true)
+  assert.equal(brandOf({}).hideCredit, false)
+  assert.equal(brandOf({VITE_STUDIO_HIDE_CREDIT: 'yes'}).hideCredit, false)
+})

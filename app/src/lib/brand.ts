@@ -35,6 +35,8 @@ export function brandOf(env: Env) {
     /** The SSO button: "Sign in with <provider>", with the provider's logo. */
     ssoProvider: text(env.VITE_STUDIO_SSO_PROVIDER),
     ssoLogo,
+    /** VITE_STUDIO_HIDE_CREDIT=1: no "Made with Barkpark Studio" under the card. */
+    hideCredit: env.VITE_STUDIO_HIDE_CREDIT?.trim() === '1',
   }
 }
 

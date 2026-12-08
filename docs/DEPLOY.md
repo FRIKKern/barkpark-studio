@@ -116,6 +116,7 @@ names its own (`app/src/lib/brand.ts`). All are build variables; a value of the 
 | `VITE_STUDIO_BRAND_FONT_CSS` | A stylesheet with the fonts' `@font-face` rules, hosted by whoever holds their licence. Never commit font files here |
 | `VITE_STUDIO_SSO_PROVIDER` | The SSO button reads "Sign in with <provider>"; unset, "Sign in with your work account" |
 | `VITE_STUDIO_SSO_LOGO` | `microsoft` draws Microsoft's sign-in button and four-square logo; or an `https://` URL or path to another provider's logo |
+| `VITE_STUDIO_HIDE_CREDIT` | `1` drops "Made with Barkpark Studio" under the card. Unset, a studio with its own title shows it |
 
 ## Vercel
 
