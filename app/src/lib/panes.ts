@@ -140,11 +140,12 @@ export function panesPath(panes: Pane[]): string {
       if (p.path) params += `,path=${encodeURIComponent(p.path)}`
       if (p.template) params += `,template=${encodeURIComponent(p.template)}${p.templateParams && Object.keys(p.templateParams).length ? `,${paramsOut(p.templateParams)}` : ''}`
       // A sibling of the same doc carries only its own params, like Sanity's "|,": its
-      // view, then its own inspector and revision, so its History or Validation opens.
+      // view, inspector, revision and focused field path.
       if (p.sibling) {
         let own = p.view ? `,view=${encodeURIComponent(p.view)}` : ''
         if (p.inspect) own += inspectOut(p.inspect)
         if (p.rev) own += `,rev=${encodeURIComponent(p.rev)}`
+        if (p.path) own += `,path=${encodeURIComponent(p.path)}`
         segs[segs.length - 1] += `|,${own.slice(1)}`
       }
       else segs.push(encodeURIComponent(p.node ?? p.id) + params)
@@ -170,8 +171,8 @@ export const openAfter = (panes: Pane[], index: number, next: Pane) => panesPath
 /** Href for "Split pane right": the same doc again, beside it in its group. */
 export function splitRight(panes: Pane[], index: number) {
   const p = panes[index] as Extract<Pane, {kind: 'doc'}>
-  // The new pane opens on the editor's view, without the left one's inspector or revision.
-  return panesPath([...panes.slice(0, index + 1), {...p, sibling: true, inspect: undefined, rev: undefined}, ...panes.slice(index + 1)])
+  // The new pane opens on the editor's view, without the left one's inspector, revision or focused field path.
+  return panesPath([...panes.slice(0, index + 1), {...p, sibling: true, inspect: undefined, rev: undefined, path: undefined}, ...panes.slice(index + 1)])
 }
 /** Href for "Close split pane": drop just this one; the next sibling takes its place. */
 export function closeSplit(panes: Pane[], index: number) {

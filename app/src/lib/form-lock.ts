@@ -66,7 +66,7 @@ export function freeformCanvas(s: FormState, user: Person, body: CanvasBody): 'h
  * Why the Freeform canvas is read-only (`null` when editable or hidden):
  * - `'locked'`: the document is locked (scheduled, deleted, or read-only seat).
  * - `'field'`: a canvas field is read-only for this person.
- * - `'nested'`: a body or canvas field has nested block rules that need Classic.
+ * - `'nested'`: a body or canvas field has a block rule that keeps Freeform read-only.
  * - `'unavailable'`: the schema or document has not loaded yet.
  */
 export type FreeformReadOnlyReason = 'locked' | 'field' | 'nested' | 'unavailable'

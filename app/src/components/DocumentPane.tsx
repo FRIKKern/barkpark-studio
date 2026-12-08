@@ -453,8 +453,15 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // D02: in Classic, the layout's body regions say they are edited in Freeform, with a button there (LiveView's).
   const layout = schemaOf(schemas, pane.type)?.layout
   const classicBody = useMemo(
-    () => (freeform && view === 'classic' ? {regions: new Set((layout ?? []).filter((l) => l.kind === 'region').map((l) => l.name)), open: () => navigate({href: withView(panes, index, viewParam('freeform', mode))})} : null),
-    [freeform, view, layout, navigate, panes, index, mode],
+    () =>
+      freeform && view === 'classic'
+        ? {
+            regions: new Set((layout ?? []).filter((l) => l.kind === 'region').map((l) => l.name)),
+            open: () => navigate({href: withView(panes, index, viewParam('freeform', mode))}),
+            readOnly: canvasReadOnly,
+          }
+        : null,
+    [freeform, view, layout, navigate, panes, index, mode, canvasReadOnly],
   )
   if (freeform && view === 'freeform' && canvasSeen !== pane.id) setCanvasSeen(pane.id)
   // Agency parity (demo): VITE_FORM_VIEW_TITLE names the form tab with Sanity's edit icon
@@ -1042,7 +1049,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
                       : canvasReadOnly === 'field'
                         ? t('Read-only — this field is read-only for you.')
                         : canvasReadOnly === 'nested'
-                          ? t('Read-only — some block rules need Classic.')
+                          ? t('Read-only — a block rule locks Freeform here. Use Classic to edit the other fields.')
                           : t('Read-only in Freeform.')}
                   </span>
                 </span>

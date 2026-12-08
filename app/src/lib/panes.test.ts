@@ -1,7 +1,7 @@
 // Pane URLs in Sanity's format, split siblings included (J26): parse → print is identity.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {closeFrom, closeSplit, openAfter, paneKey, panesPath, parsePanes, parseSingletonPanes, safeDecode, splitRight, withParams, type Pane} from './panes.ts'
+import {closeFrom, closeSplit, openAfter, paneKey, panesPath, parsePanes, parseSingletonPanes, safeDecode, splitRight, withParams, withView, type Pane} from './panes.ts'
 
 const round = (p: string) => panesPath(parsePanes(p.replace('/structure/', '')))
 
@@ -37,8 +37,25 @@ test("a split sibling's own inspector and revision ride in its part of the URL",
   const sib = parsePanes(hist.replace('/structure/', ''))[3] as {inspect?: string; rev?: string; sibling?: boolean}
   assert.deepEqual([sib.inspect, sib.rev, sib.sibling], ['history', 'r1', true])
   for (const u of [url, hist]) assert.equal(round(u), u)
-  // A new split opens on the editor, not on the left pane's inspector.
+  // A new split opens on the editor, not on the left pane's inspector or focused field path.
   assert.equal(splitRight(parsePanes('post;post-26,inspect=sanity%2Fcomments'), 2), '/structure/post;post-26,inspect=sanity%2Fcomments|,')
+  assert.equal(splitRight(parsePanes('post;post-26,path=body'), 2), '/structure/post;post-26,path=body|,')
+})
+
+test("a split sibling keeps its own focused field path across round-trips and view switches", () => {
+  for (const url of [
+    '/structure/post;post-26|,path=body',
+    '/structure/post;post-26|,view=classic,inspect=sanity%2Fstructure%2Fvalidation,path=body',
+    '/structure/post;post-26|,view=json,changesInspectorTab=history,inspect=sanity%2Fstructure%2Fhistory,rev=r1,path=seo.metaTitle',
+    `/structure/post;post-26|,path=${encodeURIComponent('links[_key=="l1"].title')}`,
+  ]) {
+    assert.equal(round(url), url)
+  }
+  const split = parsePanes('note;n1|,inspect=validation,path=body')
+  const classic = withView(split, 3, 'classic')
+  assert.equal(classic, '/structure/note;n1|,view=classic,inspect=sanity%2Fstructure%2Fvalidation,path=body')
+  const sib = parsePanes(classic.replace('/structure/', ''))[3] as {view?: string; inspect?: string; path?: string; sibling?: boolean}
+  assert.deepEqual([sib.view, sib.inspect, sib.path, sib.sibling], ['classic', 'validation', 'body', true])
 })
 
 test('a focused field rides in the pane (J52), nested paths included', () => {

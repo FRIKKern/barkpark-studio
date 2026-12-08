@@ -9,7 +9,7 @@ import {act, createElement as h, useSyncExternalStore} from 'react'
 import type {Block} from './blocks.ts'
 import type {Doc, Schema} from './data.ts'
 import type {LocaleData} from './i18n.tsx'
-import {parsePanes} from './panes.ts'
+import {isSplit, parsePanes} from './panes.ts'
 import type {Schedule} from './schedules.ts'
 
 register('./tsx.hooks.mjs', import.meta.url)
@@ -96,6 +96,7 @@ async function mountPane(t: {after: (fn: () => void) => void}, opts: {
   canWrite?: boolean
   schedule?: {supported: boolean; schedule: Schedule | null}
   locale?: LocaleData
+  paneIndex?: number
 }) {
   const win = setupDom(opts.url)
   const blocks: Block[] = [{id: 'b1', type: 'paragraph', content: [{type: 'text', value: 'Hello'}]}]
@@ -146,10 +147,11 @@ async function mountPane(t: {after: (fn: () => void) => void}, opts: {
     const pathname = useSyncExternalStore(history.subscribe, () => history.location.pathname)
     const rest = pathname.replace(/^\/structure\/?/, '')
     const panes = parsePanes(rest)
-    const index = panes.findIndex((p) => p.kind === 'doc')
+    const index = opts.paneIndex ?? panes.findIndex((p) => p.kind === 'doc')
     return h(DocumentPane, {
       panes,
       index,
+      split: isSplit(panes, index),
       closeHref: `/structure/${opts.schema.name}`,
       header: opts.schema.title,
       closeIcon: null,
@@ -309,14 +311,14 @@ test('Freeform canvas with empty body and hidden field on an optional block type
   assert.ok(notice, 'read-only notice is shown above the read-only Freeform canvas')
   assert.equal(notice.closest('[hidden]'), null)
   assert.doesNotMatch(notice.textContent ?? '', /this field is read-only for you/i)
-  assert.match(notice.textContent ?? '', /Read-only — some block rules need Classic\./)
+  assert.match(notice.textContent ?? '', /Read-only — a block rule locks Freeform here\. Use Classic to edit the other fields\./)
   assert.equal(notice.querySelector('button')?.textContent?.trim(), 'Open in Classic')
 
   await render({locale: 'nb-NO', strings: NB})
   const nbNotice = box.querySelector('[data-testid="freeform-readonly"]')
   assert.ok(nbNotice)
   assert.doesNotMatch(nbNotice.textContent ?? '', /dette feltet er skrivebeskyttet for deg/i)
-  assert.match(nbNotice.textContent ?? '', /Skrivebeskyttet — noen blokkregler krever Klassisk\./)
+  assert.match(nbNotice.textContent ?? '', /Skrivebeskyttet — en blokkregel låser Fritt her\. Bruk Klassisk for å redigere de andre feltene\./)
   assert.equal(nbNotice.querySelector('button')?.textContent?.trim(), 'Åpne i Klassisk')
 
   await act(async () => {
@@ -325,6 +327,94 @@ test('Freeform canvas with empty body and hidden field on an optional block type
   })
   assert.equal(history.location.pathname, '/structure/note;n5,view=classic')
   assert.ok(box.querySelector('[id="title"]'), 'Classic form renders')
+  assert.equal(box.querySelector('.classic-body-open'), null, 'Classic does not loop back to read-only Freeform')
+})
+
+test('Open in Classic from a sibling split pane keeps its inspector and focused field path', async (t) => {
+  const schema = noteSchema({readOnly: true})
+  const doc: Doc = {_id: 'n7', _publishedId: 'n7', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Split note', body: {blocks: []}}
+  const {box, history} = await mountPane(t, {
+    url: '/structure/note;n7|,inspect=validation,path=body',
+    schema,
+    doc,
+    paneIndex: 3,
+  })
+
+  const notice = box.querySelector('[data-testid="freeform-readonly"]')
+  assert.ok(notice, 'sibling pane shows Freeform read-only notice')
+  const btn = notice.querySelector('button')
+  assert.equal(btn?.textContent?.trim(), 'Open in Classic')
+
+  await act(async () => {
+    btn!.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+
+  assert.equal(
+    history.location.pathname,
+    '/structure/note;n7|,view=classic,inspect=sanity%2Fstructure%2Fvalidation,path=body',
+    'Open in Classic keeps both the inspector and path=body on the sibling pane',
+  )
+  const panes = parsePanes(history.location.pathname.replace(/^\/structure\/?/, ''))
+  const sib = panes[3] as {view?: string; inspect?: string; path?: string; sibling?: boolean}
+  assert.deepEqual([sib.view, sib.inspect, sib.path, sib.sibling], ['classic', 'validation', 'body', true])
+  assert.ok(box.querySelector('[id="title"]'), 'Classic form renders in the sibling pane')
+})
+
+test('Classic body note hides Edit the body in Freeform when Freeform is read-only and keeps it when editable', async (t) => {
+  const nestedSchema = noteSchema({
+    blocks: {
+      of: [
+        {
+          name: 'callout',
+          fields: [
+            {name: 'text', type: 'string'},
+            {name: 'internalNote', type: 'string', hidden: true},
+          ],
+        },
+      ],
+    },
+  })
+  const nestedDoc: Doc = {_id: 'n8', _publishedId: 'n8', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Nested rule note', body: {blocks: []}}
+  const nested = await mountPane(t, {url: '/structure/note;n8,view=classic', schema: nestedSchema, doc: nestedDoc})
+
+  const enNote = nested.box.querySelector('.classic-body-note')
+  assert.ok(enNote, 'Classic body note renders for nested-rule document')
+  assert.equal(
+    enNote.textContent?.trim(),
+    'This body is written in blocks, which the Classic form cannot save. It cannot be edited while Freeform is read-only.',
+  )
+  assert.doesNotMatch(nested.box.textContent ?? '', /Edit it in Freeform\./)
+  assert.equal(nested.box.querySelector('.classic-body-open'), null, 'Edit the body in Freeform button is hidden when Freeform is read-only')
+  assert.doesNotMatch(nested.box.textContent ?? '', /Edit the body in Freeform/)
+
+  await nested.render({locale: 'nb-NO', strings: nested.NB})
+  const nbNote = nested.box.querySelector('.classic-body-note')
+  assert.ok(nbNote)
+  assert.equal(
+    nbNote.textContent?.trim(),
+    'Denne brødteksten er skrevet i blokker, som det klassiske skjemaet ikke kan lagre. Den kan ikke redigeres mens Fritt er skrivebeskyttet.',
+  )
+  assert.doesNotMatch(nested.box.textContent ?? '', /Rediger den i Fritt\./)
+  assert.equal(nested.box.querySelector('.classic-body-open'), null, 'Norwegian button is also hidden when Freeform is read-only')
+  assert.doesNotMatch(nested.box.textContent ?? '', /Rediger brødteksten i Fritt/)
+
+  const openSchema = noteSchema()
+  const openDoc: Doc = {_id: 'n9', _publishedId: 'n9', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Editable note', body: {blocks: []}}
+  const editable = await mountPane(t, {url: '/structure/note;n9,view=classic', schema: openSchema, doc: openDoc})
+
+  assert.equal(
+    editable.box.querySelector('.classic-body-note')?.textContent?.trim(),
+    'This body is written in blocks, which the Classic form cannot save. Edit it in Freeform.',
+  )
+  assert.equal(editable.box.querySelector('.classic-body-open')?.textContent?.trim(), 'Edit the body in Freeform')
+
+  await editable.render({locale: 'nb-NO', strings: editable.NB})
+  assert.equal(
+    editable.box.querySelector('.classic-body-note')?.textContent?.trim(),
+    'Denne brødteksten er skrevet i blokker, som det klassiske skjemaet ikke kan lagre. Rediger den i Fritt.',
+  )
+  assert.equal(editable.box.querySelector('.classic-body-open')?.textContent?.trim(), 'Rediger brødteksten i Fritt')
 })
 
 function parseVars(block: string): Record<string, string> {
