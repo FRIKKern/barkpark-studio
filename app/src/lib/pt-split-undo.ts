@@ -27,20 +27,21 @@ function deletedBlocks(paste: Paste, current: unknown[]) {
   return [...paste.touched].filter((key) => !present.has(key))
 }
 
-/** A fresh block in a gap left by a collaborator's deletion keeps its own paragraph and key. */
-function replacementGaps(paste: Paste, current: unknown[], omitted: string[]) {
+/** Keep collaborator paragraphs inside the split out of the text merge. */
+function collaboratorGaps(paste: Paste, current: unknown[], omitted: string[]) {
   const gaps = new Map<string, Gap>()
-  if (!omitted.length) return gaps
   const split = paste.to.map((block) => block._key)
   const indices = new Map(split.map((key, i) => [key, i]))
-  const origins = basedOn(paste.from, splitWithoutDeleted(paste, omitted))
   const unsplitKeys = new Set(paste.from.map(keyOf))
+  let origins: ReturnType<typeof basedOn> | undefined
   let left = -1
   let replacements: string[] = []
   const place = (right: number) => {
-    if (replacements.length && split.slice(left + 1, right).some((key) => omitted.includes(key))) {
+    const insideSplit = left >= 0 && right < split.length && paste.touched.has(split[left]!) && paste.touched.has(split[right]!)
+    if (replacements.length && (insideSplit || split.slice(left + 1, right).some((key) => omitted.includes(key)))) {
       const following = split.slice(right)
-      const restored = following.flatMap((key) => [...(origins.get(key) ?? []), ...(unsplitKeys.has(key) ? [key] : [])])
+      const sources = origins ??= basedOn(paste.from, splitWithoutDeleted(paste, omitted))
+      const restored = following.flatMap((key) => [...(sources.get(key) ?? []), ...(unsplitKeys.has(key) ? [key] : [])])
       for (const key of replacements) gaps.set(key, {split: following, unsplit: restored})
     }
     replacements = []
@@ -61,9 +62,11 @@ function replayPaste(paste: Paste, undoing: boolean, omitted: string[], gaps: Ma
   const original = asStored(paste.from)
   return (onto) => {
     const deleted = undoing ? deletedBlocks(paste, onto) : omitted
+    // Once the entire split is gone, neither direction should restore its text.
+    if (deleted.length === paste.touched.size) return onto
     const split = asStored(splitWithoutDeleted(paste, deleted))
     const [from, to] = undoing ? [split, original] : [original, split]
-    const keep = undoing ? replacementGaps(paste, onto, deleted) : gaps
+    const keep = undoing ? collaboratorGaps(paste, onto, deleted) : gaps
     const merged = freshItems(from, to, onto.filter((b) => !keep.has(keyOf(b) ?? '')))
     for (const block of onto) {
       const gap = keep.get(keyOf(block) ?? '')
@@ -214,7 +217,7 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         const current = changes(pending, base, before, asStored)?.apply(now) ?? freshItems(base, asStored(before), now)
         if (undoing) {
           paste.omitted = deletedBlocks(paste, current)
-          paste.gaps = replacementGaps(paste, current, paste.omitted)
+          paste.gaps = collaboratorGaps(paste, current, paste.omitted)
         }
         const replay = replayPaste(paste, undoing, paste.omitted, paste.gaps, asStored)
         const recovered = replay(current) as Value

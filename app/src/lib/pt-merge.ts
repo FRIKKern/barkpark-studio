@@ -39,8 +39,8 @@ export const newKey = () => fresh()
 /** Tests: keys made here are predictable. */
 export const keysFrom = (make: () => string) => void (fresh = make)
 
-/** One letter of the merge, as `mine` reads: kept (0), taken out (-1), or theirs added (1). `t` is its place in theirs when present. */
-export type Op = {op: -1 | 0 | 1; ch: string; t?: number}
+/** One letter of the merge, as `mine` reads: kept (0), taken out (-1), or theirs added (1). `b` and `t` locate shared letters in base and theirs. */
+export type Op = {op: -1 | 0 | 1; ch: string; b?: number; t?: number}
 
 /** One side's change to `base`: the text it puts before each base letter, and the base letters it takes out. */
 /**
@@ -210,7 +210,7 @@ export function textMerge3(base: string, mine: string, theirs: string, keys?: {b
     else if (T) put(1, T.text, T.at)
     if (T) theirPos = T.at + T.text.length
     if (p === base.length) break
-    if (!m.del[p]) put(t.del[p] ? -1 : 0, base[p]!, t.del[p] ? undefined : theirPos)
+    if (!m.del[p]) ops.push(t.del[p] ? {op: -1, ch: base[p]!} : {op: 0, ch: base[p]!, b: p, t: theirPos})
     if (!t.del[p]) theirPos++
   }
   return {text: ops.filter((o) => o.op !== -1).map((o) => o.ch).join(''), ops}
@@ -256,30 +256,41 @@ function unambiguousDefinitions(blocks: Block[]) {
 
 function applyDefinitionEdits(block: Obj, base: Map<string, MarkDef | undefined>, live: Map<string, MarkDef | undefined>) {
   if (!Array.isArray(block.markDefs)) return block
-  const markDefs = block.markDefs.map((d: unknown) => {
-    if (!isObj(d) || typeof d._key !== 'string') return d
+  const removed = new Set<string>()
+  const markDefs = block.markDefs.flatMap((d: unknown) => {
+    if (!isObj(d) || typeof d._key !== 'string') return [d]
     const was = base.get(d._key)
     const now = live.get(d._key)
-    if (!was || !now || was._type !== d._type || was._type !== now._type || same(was, now)) return d
+    if (!was || was._type !== d._type) return [d]
+    if (!live.has(d._key)) {
+      removed.add(d._key)
+      return []
+    }
+    if (!now || was._type !== now._type || same(was, now)) return [d]
     const out = {...d}
     for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) {
       if (!same(d[key], was[key]) || same(was[key], now[key])) continue
       if (now[key] === undefined) delete out[key]
       else out[key] = now[key]
     }
-    return out
+    return [out]
   })
+  if (removed.size && isText(block)) {
+    const children = block.children.map((c) => isSpan(c) && Array.isArray(c.marks) && c.marks.some((k) => removed.has(k))
+      ? {...c, marks: c.marks.filter((k) => !removed.has(k))} : c)
+    return {...block, children, markDefs}
+  }
   return same(markDefs, block.markDefs) ? block : {...block, markDefs}
 }
 
-/** The newly added annotations on each letter of a side's text. */
-function addedMarksAt(blocks: Block[], added: Set<string>): MarkPositions {
-  if (!added.size) return []
+/** The selected annotations on each letter of a side's text. */
+function marksAt(blocks: Block[], keys: Set<string>): MarkPositions {
+  if (!keys.size) return []
   const at: MarkPositions = []
   let pos = 0
   for (const [i, block] of blocks.entries()) {
     if (i) pos++
-    const defs = new Map(markDefsOf(block).filter((d) => added.has(d._key)).map((d) => [d._key, d]))
+    const defs = new Map(markDefsOf(block).filter((d) => keys.has(d._key)).map((d) => [d._key, d]))
     for (const c of block.children) {
       const len = isSpan(c) ? String(c.text ?? '').length : 1
       const marks = isSpan(c) && Array.isArray(c.marks) ? c.marks.flatMap((k) => defs.get(k) ?? []) : []
@@ -290,7 +301,7 @@ function addedMarksAt(blocks: Block[], added: Set<string>): MarkPositions {
   return at
 }
 
-type Part = {text: string; mine?: MarkDef[]; theirs?: MarkDef[]}
+type Part = {text: string; mine?: MarkDef[]; theirs?: MarkDef[]; removed?: string[]}
 type Run = {from: [block: number, child: number] | null; parts: Part[]; obj?: boolean}
 type Segment = {who: Obj; runs: Run[]; theirs?: number}
 
@@ -299,7 +310,7 @@ type Segment = {who: Obj; runs: Run[]; theirs?: number}
  * SEP of mine's text that stays starts mine's next block; one theirs added starts their
  * block it starts in `now` (their run's text). Nothing of mine is taken out but text.
  */
-function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: AddedMarks): Obj[] {
+function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: AddedMarks, removed: Map<Op, string[]>): Obj[] {
   // Who each letter of mine's text belongs to.
   const owner: ({block: number; child: number} | {sep: number})[] = []
   mine.forEach((b, i) => {
@@ -313,17 +324,18 @@ function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: Adde
   const blockAt: number[] = []
   for (let i = 0, n = 0; i < now.length; i++) blockAt.push(now[i] === SEP ? ++n : n)
   const segments: Segment[] = [{who: mine[0]!, runs: []}]
-  const add = (from: Run['from'], ch: string, obj = false, mine?: MarkDef[], theirs?: MarkDef[]) => {
+  const add = (from: Run['from'], ch: string, obj = false, mine?: MarkDef[], theirs?: MarkDef[], removed?: string[]) => {
     const runs = segments.at(-1)!.runs
     const last = runs.at(-1)
     if (!obj && last && !last.obj && (last.from === from || (last.from && from && last.from[0] === from[0] && last.from[1] === from[1]))) {
       const part = last.parts.at(-1)!
-      if (part.mine === mine && part.theirs === theirs) part.text += ch
-      else last.parts.push({text: ch, mine, theirs})
-    } else runs.push({from, obj, parts: obj ? [] : [{text: ch, mine, theirs}]})
+      if (part.mine === mine && part.theirs === theirs && same(part.removed, removed)) part.text += ch
+      else last.parts.push({text: ch, mine, theirs, removed})
+    } else runs.push({from, obj, parts: obj ? [] : [{text: ch, mine, theirs, removed}]})
   }
   let pos = 0
-  for (const {op, ch, t} of ops) {
+  for (const operation of ops) {
+    const {op, ch, t} = operation
     const remote = t === undefined ? undefined : added.theirs[t]
     if (op === 1) {
       const j = blockAt[t!] ?? 0
@@ -333,7 +345,7 @@ function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: Adde
     }
     const o = owner[pos++]!
     if ('sep' in o) op === 0 && segments.push({who: mine[o.sep]!, runs: []}) // a block break they took out (a join) goes
-    else if (isSpan(mine[o.block]!.children[o.child]!)) op === DIFF_DELETE || add([o.block, o.child], ch, false, added.mine[pos - 1], remote)
+    else if (isSpan(mine[o.block]!.children[o.child]!)) op === DIFF_DELETE || add([o.block, o.child], ch, false, added.mine[pos - 1], remote, removed.get(operation))
     else add([o.block, o.child], ch, true) // an inline object stays
   }
   // Text of theirs alone, then a block break of theirs: their block before that one (a paste
@@ -373,8 +385,8 @@ function cut(mine: Block[], ops: Op[], theirs: Block[], now: string, added: Adde
     }
     const annotationKeys = new Map<MarkDef, string>()
     const marksFor = (previous: unknown, part: Part) => {
-      if (!added.keys.size) return previous
-      const marks = Array.isArray(previous) ? previous.filter((k) => !added.keys.has(k)) : []
+      if (!added.keys.size && !part.removed) return previous
+      const marks = Array.isArray(previous) ? previous.filter((k) => !added.keys.has(k) && !part.removed?.includes(k)) : []
       for (const d of [...(part.mine ?? []), ...(part.theirs ?? [])]) {
         let k = annotationKeys.get(d)
         if (k === undefined) {
@@ -521,8 +533,17 @@ export function withTheirWords(base: unknown[], mine: unknown[], theirs: unknown
     const now = their.map(textOf).join(SEP)
     const baseDefs = new Set(was.flatMap(markDefsOf).map((d) => d._key))
     const addedKeys = new Set([...ours, ...their].flatMap(markDefsOf).map((d) => d._key).filter((k) => !baseDefs.has(k)))
-    const added = {keys: addedKeys, mine: addedMarksAt(ours, addedKeys), theirs: addedMarksAt(their, addedKeys)}
+    const added = {keys: addedKeys, mine: marksAt(ours, addedKeys), theirs: marksAt(their, addedKeys)}
     const merged = textMerge3(was.map(textOf).join(SEP), text, now, {base: group, mine: ours.map(keyOf), theirs: their.map(keyOf)}, added)
+    const baseMarks = marksAt(was, baseDefs)
+    const liveMarks = marksAt(their, baseDefs)
+    const removedMarks = new Map<Op, string[]>()
+    for (const op of merged.ops) {
+      if (op.b === undefined || op.t === undefined) continue
+      const live = liveMarks[op.t]
+      const removed = baseMarks[op.b]?.filter((d) => !live?.some((m) => m._key === d._key))
+      if (removed?.length) removedMarks.set(op, removed.map((d) => d._key))
+    }
     const inlineEdits = movedInlineEdits(was, ours, their)
     const previousDefs = unambiguousDefinitions(was)
     const liveDefs = unambiguousDefinitions(their)
@@ -531,7 +552,8 @@ export function withTheirWords(base: unknown[], mine: unknown[], theirs: unknown
     // A base block they removed, or one out of the base's order here, keeps no key of its own: the
     // list merge would drop it (words and all) or put it back in its old place.
     let last = -1
-    const blocks = (!addedKeys.size && merged.text === text && merged.ops.every((o) => o.op === 0) ? ours : cut(ours, merged.ops, their, now, added)).map((b) => {
+    const unchanged = !addedKeys.size && !removedMarks.size && merged.text === text && merged.ops.every((o) => o.op === 0)
+    const blocks = (unchanged ? ours : cut(ours, merged.ops, their, now, added, removedMarks)).map((b) => {
       if (inlineEdits.size && isText(b)) {
         const prior = b.children
         const children = prior.flatMap((child) => {

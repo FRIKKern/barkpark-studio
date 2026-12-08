@@ -655,8 +655,9 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     drawn.current = next
     const splitChange = pasteHistory.take(base, value, asStored)
     const history = editPath && splitChange
+    const there = docId ? getPath(qc.getQueryData(['doc', docId]), id) : undefined
     if (history && !history.changed) {
-      show(next, base, new Map(spanTexts(next)))
+      show(next, history.apply(there), new Map(spanTexts(next)))
       return void release.current()
     }
     // Typing alone: its diff-match-patch goes onto each span as stored now, so another
@@ -696,7 +697,6 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     })
     // Blocks came or went there since the editor drew them (another editor's paste split one):
     // the field whole, so a block both changed merges with the blocks around it (lib/pt-merge.ts).
-    const there = docId ? getPath(qc.getQueryData(['doc', docId]), id) : undefined
     const keys = (v: unknown) => (Array.isArray(v) ? v.map((b) => (b as PtBlock)?._key).join('\u0000') : '')
     const shifted = Array.isArray(there) && keys(there) !== keys(base)
     let saved: unknown = next

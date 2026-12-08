@@ -747,3 +747,156 @@ for (const typed of ['', '!']) {
     }
   })
 }
+
+for (const typed of ['', '!']) {
+  const mode = typed ? 'with typing before save' : 'without another edit'
+
+  test(`redo survives an empty native undo in a one-paragraph field ${mode}`, async (t) => {
+    const {mount, addWords, updateBody, expectText, keys, writes} = setup(t, [block('p1', 'Start text')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await expectText(editor, ['x', 'y', 'zStart text'])
+    await editor.draw()
+    addWords(2)
+    updateBody((body) => body.slice(2))
+    await editor.draw()
+    const split = ['zStart text one two three']
+    await expectText(editor, split)
+    const splitKeys = keys()
+
+    await editor.history()
+    await expectText(editor, ['Start text one two three'])
+    assert.deepEqual(keys(), ['p1'])
+    await editor.history(true)
+    assert.deepEqual(editor.shown(), split, 'redo immediately restores the surviving split block')
+    await expectText(editor, split)
+    assert.deepEqual(keys(), splitKeys)
+
+    const before = writes()
+    await editor.history()
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before)
+    await expectText(editor, [`Start text${typed} one two three`])
+    assert.deepEqual(keys(), ['p1'])
+  })
+
+  for (const removeDefinition of [true, false]) test(`undo and redo keep a moved link's ${removeDefinition ? 'definition and mark' : 'mark'} deleted ${mode}`, async (t) => {
+    const link = {_type: 'link', _key: 'color-link', href: 'https://example.com/green'}
+    const first = block('p1', 'Start text')
+    const original = {...first, markDefs: [link], children: [{...first.children[0]!, marks: [link._key]}]}
+    const {mount, body, updateBody, expectText, writes} = setup(t, [original, block('p2', 'Next line')])
+    const editor = await mount()
+    const split = ['x', 'y', 'zStart text', 'Next line']
+    const undone = ['Start text', 'Next line']
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await expectText(editor, split)
+    await editor.draw()
+    const tail = body()[2]!
+    assert.deepEqual(tail.markDefs, [link])
+    updateBody((blocks) => blocks.map((b) => b === tail ? {
+      ...b,
+      markDefs: removeDefinition ? [] : b.markDefs,
+      children: (b.children as {marks: string[]}[]).map((child) => ({...child, marks: child.marks.filter((mark) => mark !== link._key)})),
+    } : b))
+    await editor.draw()
+
+    const assertNoLink = () => {
+      for (const b of body()) {
+        if (removeDefinition) assert.deepEqual(b.markDefs, [])
+        assert.ok((b.children as {marks: string[]}[]).every((child) => !child.marks.includes(link._key)), 'the deleted link mark stays absent')
+      }
+    }
+    await editor.history()
+    await expectText(editor, undone)
+    assertNoLink()
+    await editor.history(true)
+    await expectText(editor, split)
+    assertNoLink()
+
+    const before = writes()
+    await editor.history()
+    if (typed) {
+      await editor.caret('Next line', 'Next line'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before)
+    await expectText(editor, ['Start text', `Next line${typed}`])
+    assertNoLink()
+  })
+
+  test(`undo and redo honor complete split deletion seen only by the document cache ${mode}`, async (t) => {
+    const {mount, updateBody, expectText, keys, writes} = setup(t, [block('p0', 'Before'), block('p1', 'Start text'), block('p2', 'After')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    const split = ['Before', 'x', 'y', 'zStart text', 'After']
+    await expectText(editor, split)
+    await editor.draw()
+    const remote = ['Edited Before', 'Edited After']
+    updateBody(() => [block('p0', remote[0]!), block('p2', remote[1]!)])
+    editor.hear()
+    assert.deepEqual(editor.shown(), split, 'the editor has not rendered the cached deletions')
+
+    const before = writes()
+    await editor.history()
+    assert.deepEqual(editor.shown(), remote, 'undo immediately respects the cached deletions')
+    if (typed) {
+      await editor.caret('Edited After', 'Edited After'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before)
+    const expected = ['Edited Before', `Edited After${typed}`]
+    await expectText(editor, expected)
+    assert.deepEqual(keys(), ['p0', 'p2'])
+    if (typed) {
+      // Undo the keystroke. The keystroke became the redo step.
+      await editor.history()
+      await expectText(editor, remote)
+    }
+    await editor.history(true)
+    await act(async () => { await tick(1100) })
+    await expectText(editor, typed ? expected : remote)
+    await editor.history()
+    await act(async () => { await tick(1100) })
+    await expectText(editor, remote)
+    assert.deepEqual(keys(), ['p0', 'p2'])
+  })
+
+  test(`redo keeps a fresh-key paragraph inserted inside the split ${mode}`, async (t) => {
+    const {mount, updateBody, expectText, keys, writes} = setup(t, [block('p1', 'Start text'), block('p2', 'Next line')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+    await editor.draw()
+    updateBody((body) => [...body.slice(0, 2), block('separate', 'Separate paragraph.'), ...body.slice(2)])
+    await editor.draw()
+    const split = ['x', 'y', 'Separate paragraph.', 'zStart text', 'Next line']
+    await expectText(editor, split)
+    const splitKeys = keys()
+
+    await editor.history()
+    await expectText(editor, ['Separate paragraph.', 'Start text', 'Next line'])
+    const undoKeys = keys()
+    await editor.history(true)
+    assert.deepEqual(editor.shown(), split, 'redo restores the split without duplicating text')
+    assert.deepEqual(undoKeys, ['separate', 'p1', 'p2'])
+    await expectText(editor, split)
+    assert.deepEqual(keys(), splitKeys)
+
+    const before = writes()
+    await editor.history()
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before)
+    await expectText(editor, ['Separate paragraph.', `Start text${typed}`, 'Next line'])
+    assert.deepEqual(keys(), ['separate', 'p1', 'p2'])
+  })
+}

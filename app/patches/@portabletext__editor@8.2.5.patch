@@ -12,7 +12,7 @@ index df51b591f5665cb6f5f2c4afb40538a758c1e285..95abf39ae2f7d6a9f4b7c56b31f266fb
  /**
   * @public
 diff --git a/lib/index.js b/lib/index.js
-index 99c9aeb20ced58388c2965d7f04c0fe8fa9b88e4..c3dc25f59e59286b6150f7e1b6c8145d3c47e3b2 100644
+index 99c9aeb20ced58388c2965d7f04c0fe8fa9b88e4..7e9dceb96878933c7fd6b856d1a18d4303a043ec 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -8471,13 +8471,30 @@ function createNewStep(steps, op, selectionBeforeApply) {
@@ -103,8 +103,15 @@ index 99c9aeb20ced58388c2965d7f04c0fe8fa9b88e4..c3dc25f59e59286b6150f7e1b6c8145d
  const historyRedoOperationImplementation = ({ operation }) => {
  	let editor = operation.editor, { redos } = editor.history;
  	if (redos.length > 0) {
-@@ -11762,7 +11802,7 @@ const historyRedoOperationImplementation = ({ operation }) => {
- 					pluginRedoing(editor, () => {
+@@ -11758,11 +11798,12 @@ const historyRedoOperationImplementation = ({ operation }) => {
+ 				transformedOperations = transformedOperations.flatMap((op) => transformOperation(editor, item.patch, op));
+ 			});
+ 			try {
+-				withoutNormalizing(editor, () => {
+-					pluginRedoing(editor, () => {
++				// Normalization at the end of replay belongs to the same history operation.
++				pluginRedoing(editor, () => {
++					withoutNormalizing(editor, () => {
  						pluginWithoutHistory(editor, () => {
  							transformedOperations.forEach((op) => {
 -								editor.apply(op);
@@ -112,7 +119,7 @@ index 99c9aeb20ced58388c2965d7f04c0fe8fa9b88e4..c3dc25f59e59286b6150f7e1b6c8145d
  							});
  						});
  					});
-@@ -11828,7 +11868,8 @@ function inverseOperation(op) {
+@@ -11828,7 +11869,8 @@ function inverseOperation(op) {
  				type: "insert",
  				path: op.inverse.path,
  				node: op.inverse.node,
@@ -122,8 +129,14 @@ index 99c9aeb20ced58388c2965d7f04c0fe8fa9b88e4..c3dc25f59e59286b6150f7e1b6c8145d
  			} : {
  				type: "set",
  				path: op.inverse.path,
-@@ -11871,7 +11912,7 @@ const historyUndoOperationImplementation = ({ operation }) => {
- 					pluginUndoing(editor, () => {
+@@ -11867,11 +11909,11 @@ const historyUndoOperationImplementation = ({ operation }) => {
+ 			});
+ 			let reversedOperations = transformedOperations.map(inverseOperation).reverse();
+ 			try {
+-				withoutNormalizing(editor, () => {
+-					pluginUndoing(editor, () => {
++				pluginUndoing(editor, () => {
++					withoutNormalizing(editor, () => {
  						pluginWithoutHistory(editor, () => {
  							reversedOperations.forEach((op) => {
 -								editor.apply(op);
@@ -131,3 +144,12 @@ index 99c9aeb20ced58388c2965d7f04c0fe8fa9b88e4..c3dc25f59e59286b6150f7e1b6c8145d
  							});
  						});
  					});
+@@ -12472,6 +12514,8 @@ function performOperation({ snapshot, operation }) {
+ 			console.error(/* @__PURE__ */ Error(`Performing "${operation.type}" failed due to: ${error instanceof Error ? error.message : error}`));
+ 		}
+ 	};
++	// History replay keeps its origin active through normalization.
++	if (operation.type === "history.undo" || operation.type === "history.redo") return perform();
+ 	isNormalizing(operation.editor) ? withoutNormalizing(operation.editor, perform) : perform();
+ }
+ const abstractAnnotationBehaviors = [
