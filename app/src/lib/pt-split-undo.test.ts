@@ -581,6 +581,84 @@ for (const middle of ['', 'Middle text']) test(`split undo followed by a replace
 
 const pasteLines = 'x\n\ny\n\nz'
 
+for (const [original, prefix, suffix, deleted, unsplit] of [
+  ['Start text', 'x', 'zStart text', 2, ['', 'Next line']],
+  ['Alpha Omega', 'Alpha x', 'zOmega', 2, ['Alpha ', 'Next line']],
+  ['Alpha Omega', 'Alpha x', 'zOmega', 0, ['Omega', 'Next line']],
+] as const) test(`undo and redo keep original text from a deleted split ${deleted ? 'tail' : 'prefix'} out (${original})`, async (t) => {
+  const {mount, updateBody, expectText} = setup(t, [block('p1', original), block('p2', 'Next line')])
+  const editor = await mount()
+  await editor.caret(original, prefix.length - 1)
+  await editor.paste(pasteLines)
+  const pasted = [prefix, 'y', suffix, 'Next line']
+  await expectText(editor, pasted)
+  await editor.draw()
+  updateBody((body) => body.filter((_, i) => i !== deleted))
+  await editor.draw()
+  const split = pasted.filter((_, i) => i !== deleted)
+  await expectText(editor, split)
+
+  await editor.history()
+  await expectText(editor, [...unsplit])
+  await editor.history(true)
+  await expectText(editor, split)
+  await editor.history()
+  await expectText(editor, [...unsplit])
+})
+
+test('undo and redo keep the original text once after a collaborator joins two split blocks', async (t) => {
+  const {mount, expectText} = setup(t, [block('p1', 'Alpha Omega'), block('p2', 'Next line')])
+  const editor = await mount()
+  const collaborator = await mount()
+  await editor.caret('Alpha Omega', 'Alpha '.length)
+  await editor.paste(pasteLines)
+  const pasted = ['Alpha x', 'y', 'zOmega', 'Next line']
+  await expectText(editor, pasted)
+  await editor.draw()
+  await collaborator.draw()
+  await expectText(collaborator, pasted)
+
+  await collaborator.caret('y', 1)
+  await collaborator.deleteForward()
+  const joined = ['Alpha x', 'yzOmega', 'Next line']
+  await expectText(collaborator, joined)
+  await editor.caret('Next line', 0)
+  await editor.draw()
+  await expectText(editor, joined)
+
+  const unsplit = ['Alpha Omega', 'Next line']
+  await editor.history()
+  await expectText(editor, unsplit)
+  await editor.history(true)
+  await expectText(editor, joined)
+  await editor.history()
+  await expectText(editor, unsplit)
+})
+
+test('redo and the next undo respect a collaborator paragraph moved while the paste was undone', async (t) => {
+  const {mount, updateBody, expectText, keys} = setup(t, [block('p1', 'Start text'), block('p2', 'Next line')])
+  const editor = await mount()
+  const separate = block('separate', 'Separate paragraph.')
+  await editor.caret('Start text', 0)
+  await editor.paste(pasteLines)
+  await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+  await editor.draw()
+  updateBody((body) => [...body.slice(0, 2), separate, ...body.slice(2)])
+  await editor.draw()
+  await expectText(editor, ['x', 'y', 'Separate paragraph.', 'zStart text', 'Next line'])
+
+  await editor.history()
+  await expectText(editor, ['Separate paragraph.', 'Start text', 'Next line'])
+  updateBody((body) => [...body.filter((b) => b._key !== 'separate'), body.find((b) => b._key === 'separate')!])
+  editor.hear()
+  assert.deepEqual(editor.shown(), ['Separate paragraph.', 'Start text', 'Next line'], 'the move is still only in the cache')
+  await editor.history(true)
+  await expectText(editor, ['x', 'y', 'zStart text', 'Next line', 'Separate paragraph.'])
+  await editor.history()
+  await expectText(editor, ['Start text', 'Next line', 'Separate paragraph.'])
+  assert.deepEqual(keys(), ['p1', 'p2', 'separate'])
+})
+
 for (const typed of ['', '!']) {
   const mode = typed ? 'with typing before save' : 'without another edit'
   for (const deleted of [1, 2]) test(`undo after the first ${deleted} pasted block(s) are deleted in a one-paragraph field ${mode}`, async (t) => {
@@ -621,7 +699,7 @@ for (const typed of ['', '!']) {
     await expectText(editor, split)
     const splitKeys = keys()
     await editor.history()
-    const undone = [deleted === 0 ? 'Start text one two three' : 'Start text', 'Next line']
+    const undone = [deleted === 0 ? 'Start text one two three' : '', 'Next line']
     await expectText(editor, undone)
 
     const before = writes()
