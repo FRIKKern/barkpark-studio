@@ -79,6 +79,28 @@ async function click(label: string) {
 }
 
 describe('Barkifacts pane', () => {
+  it('offers five localized palettes without changing Studio appearance', async () => {
+    document.documentElement.dataset.theme = 'dark'
+    try {
+      await render(createElement(BarkifactsPane), 'nb-NO')
+      const select = node.querySelector('select')!
+      expect([...select.options].map(({value, text}) => [value, text])).toEqual([
+        ['neutral', 'Nøytral'], ['moss', 'Mose'], ['ember', 'Glød'], ['tide', 'Tidevann'], ['charple', 'Charple'],
+      ])
+      await act(async () => {
+        select.value = 'tide'
+        select.dispatchEvent(new Event('change', {bubbles: true}))
+      })
+      expect(document.documentElement.dataset.bpTheme).toBe('tide')
+      expect(localStorage.getItem('barkpark-studio:barkifact-theme')).toBe('tide')
+      expect(document.documentElement.dataset.theme).toBe('dark')
+    } finally {
+      delete document.documentElement.dataset.theme
+      delete document.documentElement.dataset.bpTheme
+      localStorage.removeItem('barkpark-studio:barkifact-theme')
+    }
+  })
+
   it('hides the pane when the workspace does not advertise Barkifact', async () => {
     availability.mockResolvedValue(false)
     await render(createElement(BarkifactsGate, {children: createElement(BarkifactsPane)}))
@@ -132,6 +154,73 @@ describe('Barkifacts pane', () => {
     await click('Restore this version')
     expect(api.rollback).toHaveBeenLastCalledWith(fresh, old)
     await until(() => expect(node.querySelector('iframe')?.getAttribute('srcdoc')).toContain(old.entry))
+  })
+
+  it('clears a restore conflict when a background refetch already loaded the live revision', async () => {
+    await render(createElement(BarkifactsPane))
+    await click('<Guide>')
+    await click('Version history')
+    await click('r1')
+    const fresh = {...current, rev: 'r3', entry: '<p>Three</p>'}
+    api.rollback.mockRejectedValueOnce(new BarkifactConflictError({...fresh, visibility: 'private'}, 'Changed'))
+    await click('Restore this version')
+    await until(() => expect(button('Reload Barkifact')).toBeDefined())
+    api.get.mockResolvedValue(fresh)
+    api.versions.mockResolvedValue({versions: [{...prior, rev: 'r3'}, prior]})
+    await act(async () => { await qc.refetchQueries({queryKey: ['barkifacts', 'guide', 'detail']}) })
+    await until(() => expect(node.querySelector('ins')?.textContent).toContain('<p>Three</p>'))
+    expect(button('Restore this version').disabled).toBe(true)
+    await click('Reload Barkifact')
+    expect(node.querySelector('[role="alert"]')).toBeNull()
+    expect(button('Restore this version').disabled).toBe(false)
+    expect(button('Current version').textContent).toContain('r3')
+    api.rollback.mockResolvedValue({...fresh, rev: 'r4'})
+    await click('Restore this version')
+    expect(api.rollback).toHaveBeenLastCalledWith(fresh, old)
+  })
+
+  it('publishes without a separate title when the pasted HTML has a title outside a comment', async () => {
+    await render(createElement(BarkifactsPane))
+    await click('New Barkifact')
+    const form = node.querySelector('form')!
+    const entry = form.elements.namedItem('entry') as HTMLTextAreaElement
+    const commented = '<!-- <title>Commented out</title> --><p>Guide</p>'
+    await act(async () => {
+      entry.value = commented
+      entry.dispatchEvent(new Event('input', {bubbles: true}))
+      form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))
+    })
+    expect(api.publish).not.toHaveBeenCalled()
+    expect(form.querySelector('[role="alert"]')).not.toBeNull()
+    const html = commented + '<title> </title><TITLE lang="en">Guide</TITLE>'
+    api.publish.mockResolvedValue(current)
+    await act(async () => {
+      entry.value = html
+      entry.dispatchEvent(new Event('input', {bubbles: true}))
+      form.requestSubmit()
+    })
+    await until(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith({entry: html, title: 'Guide'}))
+  })
+
+  it('updates a sandboxed composer preview before publishing', async () => {
+    await render(createElement(BarkifactsPane))
+    await click('New Barkifact')
+    const entry = node.querySelector('textarea')!
+    await act(async () => {
+      entry.value = '<title>Draft</title><p>First draft</p>'
+      entry.dispatchEvent(new Event('input', {bubbles: true}))
+    })
+    const iframe = node.querySelector('form iframe')
+    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer')
+    expect(iframe?.getAttribute('srcdoc')).toContain("default-src 'none'")
+    expect(iframe?.getAttribute('srcdoc')).toContain('<p>First draft</p>')
+    await act(async () => {
+      entry.value = '<title>Draft</title><p>Edited draft</p>'
+      entry.dispatchEvent(new Event('input', {bubbles: true}))
+    })
+    expect(iframe?.getAttribute('srcdoc')).toContain('<p>Edited draft</p>')
+    expect(api.publish).not.toHaveBeenCalled()
   })
 
   it('publishes pasted HTML and opens the result with Norwegian labels', async () => {

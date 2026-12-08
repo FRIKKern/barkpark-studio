@@ -2366,8 +2366,6 @@ html[data-bp-object-menu] > body > .bp-block-menu { transform: translateX(calc(-
 
 /* Sanity's tool tabs (measured light and dark): #383d51 at rest, the open one #232635 on its fill, #242736 on #f6f6f8 under the pointer. */
 .navbar .tool { padding: 3px 8px; border-radius: 3px; color: var(--menu-fg); }
-.navbar a[data-barkifacts] { border-radius: 0; }
-.navbar a[data-barkifacts]:focus-visible { outline: 2px solid var(--fg-strong); outline-offset: 2px; }
 .navbar .tool:hover { background: var(--icon-btn-hover); color: var(--menu-active-fg); }
 .navbar .tool.tab, .navbar .tool.tab:hover { background: var(--selected-fill); color: var(--tab-strong-fg); }
 .menu-icon-text { display: flex; align-items: center; gap: 6px; }

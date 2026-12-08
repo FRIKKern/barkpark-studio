@@ -35,11 +35,13 @@ export type BarkifactVersion = {
   actor: {kind: string | null; id: string | null; label: string | null}
 }
 export type BarkifactSnapshot = Pick<Barkifact, 'id' | 'rev' | 'title' | 'entry' | 'description' | 'icon' | 'files'>
-type Publish = {entry: string; title?: string; files?: BarkifactFile[]} &
+type InlineFile = {path: string; contentType: string; text: string; assetRef?: never}
+type FileChange = InlineFile | {path: string; text: null}
+type Publish = {entry: string; title?: string; files?: InlineFile[]} &
   Partial<Pick<Barkifact, 'description' | 'icon' | 'visibility' | 'capabilities' | 'contract' | 'typeRef'>>
 type Update = Omit<Partial<Publish>, 'files'> & {
   ifRev: string
-  files?: (BarkifactFile | {path: string; text: null})[] | Record<string, (Omit<BarkifactFileInfo, 'path'> & FileSource) | null>
+  files?: FileChange[] | Record<string, Omit<InlineFile, 'path'> | null>
 }
 type ListPage = {barkifacts: BarkifactReceipt[]; nextCursor: string | null}
 type Transport = (path: string, init?: RequestInit) => Promise<Response>
@@ -66,6 +68,22 @@ export class BarkifactConflictError extends BarkifactError {
   }
 }
 
+function inlineFile({text, contentType}: Omit<InlineFile, 'path'>) {
+  if (typeof text !== 'string')
+    throw new BarkifactError('Barkifact files need inline text.', 422, 'invalid_input')
+  const size = new TextEncoder().encode(text).length
+  if (size > 65_536)
+    throw new BarkifactError('Barkifact files can contain up to 64 KB of text.', 422, 'invalid_input')
+  return {contentType, text, size}
+}
+
+function fileChanges(files: NonNullable<Update['files']>) {
+  if (Array.isArray(files)) {
+    return files.map((file) => file.text === null ? {path: file.path, text: null} : {path: file.path, ...inlineFile(file)})
+  }
+  return Object.fromEntries(Object.entries(files).map(([path, file]) => [path, file === null ? null : inlineFile(file)]))
+}
+
 export function createBarkifactsClient(fetch: Transport, base = BARKIFACTS_PATH) {
   const item = (id: string) => `${base}/${encodeURIComponent(id)}`
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -77,10 +95,11 @@ export function createBarkifactsClient(fetch: Transport, base = BARKIFACTS_PATH)
       throw new BarkifactConflictError(live as BarkifactReceipt, error.message ?? 'The revision changed')
     throw new BarkifactError(error?.message ?? `Barkifact request failed (${res.status})`, res.status, error?.code)
   }
-  const json = (method: 'POST' | 'PUT', body: Publish | Update): RequestInit => ({
+  const json = (method: 'POST' | 'PUT', body: object): RequestInit => ({
     method, headers: {'content-type': 'application/json'}, body: JSON.stringify(body),
   })
-  const update = (id: string, input: Update) => request<BarkifactReceipt>(item(id), json('PUT', input))
+  const update = async (id: string, {files, ...input}: Update) =>
+    request<BarkifactReceipt>(item(id), json('PUT', {...input, ...(files && {files: fileChanges(files)})}))
   return {
     list({limit, cursor}: {limit?: number; cursor?: string} = {}) {
       const query = new URLSearchParams()
@@ -90,7 +109,11 @@ export function createBarkifactsClient(fetch: Transport, base = BARKIFACTS_PATH)
     },
     get: (id: string) => request<Barkifact>(item(id)),
     getFile: (id: string, path: string) => request<BarkifactTextFile>(`${item(id)}?${new URLSearchParams({path})}`),
-    publish: (input: Publish) => request<BarkifactReceipt>(base, json('POST', input)),
+    async publish({files, ...input}: Publish) {
+      return request<BarkifactReceipt>(base, json('POST', {
+        ...input, ...(files && {files: files.map((file) => ({path: file.path, ...inlineFile(file)}))}),
+      }))
+    },
     update,
     versions: (id: string) => request<{versions: BarkifactVersion[]}>(`${item(id)}/versions`),
     files: (id: string) => request<{files: BarkifactFileInfo[]}>(`${item(id)}/files`),
@@ -100,13 +123,18 @@ export function createBarkifactsClient(fetch: Transport, base = BARKIFACTS_PATH)
         throw new BarkifactError('Choose a previous revision of this Barkifact', 422, 'invalid_input')
       const historical = new Set(snapshot.files.map(({path}) => path))
       const removed = live.files.filter(({path}) => path !== 'index.html' && !historical.has(path))
+      const saved = snapshot.files.map((file) => {
+        if (!('text' in file))
+          throw new BarkifactError('A saved file uses an asset reference. Barkpark currently restores inline files only.', 422, 'invalid_input')
+        return {path: file.path, contentType: file.contentType, text: file.text}
+      })
       return update(live.id, {
         ifRev: live.rev,
         entry: snapshot.entry,
         title: snapshot.title,
         description: snapshot.description,
         icon: snapshot.icon,
-        files: [...removed.map(({path}) => ({path, text: null})), ...snapshot.files],
+        files: [...removed.map(({path}) => ({path, text: null})), ...saved],
       })
     },
   }
@@ -120,7 +148,8 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 
 export function advertisesBarkifacts(manifest: unknown): boolean {
   return object(manifest) && Array.isArray(manifest.nouns) &&
-    manifest.nouns.some((noun: unknown) => object(noun) && noun.name === 'barkifact' && noun.plugin === 'barkifact')
+    manifest.nouns.some((noun: unknown) => object(noun) && noun.name === 'barkifact' && noun.plugin === 'barkifact' &&
+      (noun.enabled === undefined || noun.enabled === true))
 }
 
 const snapshotFile = (value: unknown): value is BarkifactFile =>

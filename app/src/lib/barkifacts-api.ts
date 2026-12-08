@@ -2,7 +2,7 @@ import {queryOptions, useQuery} from '@tanstack/react-query'
 import {useRouter} from '@tanstack/react-router'
 import {createServerFn} from '@tanstack/react-start'
 import {barkifactsEnabled} from '../server/barkifacts'
-import type {Scope} from './scope'
+import {parseScope, scopedPath, type Scope} from './scope'
 import {BarkifactError, createBarkifactsClient, type BarkifactSnapshot} from './barkifacts'
 
 const readAvailability = createServerFn({method: 'GET'})
@@ -22,12 +22,17 @@ export function barkifactsAvailability(at?: Scope) {
   })
 }
 
-// Studio's proxy uses the scope in the page URL and holds the Barkpark bearer on the server.
+// Carry the page scope in the API URL so the proxy sees it even without a Referer.
 const base = '/api/barkifacts'
+function fetchBarkifact(path: string, init?: RequestInit) {
+  const at = typeof window === 'undefined' ? undefined : parseScope(window.location.pathname).scope
+  return fetch(at ? scopedPath(at, path) : path, init)
+}
+
 export const barkifacts = {
-  ...createBarkifactsClient(fetch, base),
+  ...createBarkifactsClient(fetchBarkifact, base),
   async snapshot(id: string, rev: string): Promise<BarkifactSnapshot | null> {
-    const res = await fetch(`${base}/${encodeURIComponent(id)}/versions/${encodeURIComponent(rev)}`)
+    const res = await fetchBarkifact(`${base}/${encodeURIComponent(id)}/versions/${encodeURIComponent(rev)}`)
     if (res.status === 404) return null
     if (!res.ok) throw new BarkifactError('Could not load the revision', res.status)
     return (await res.json()) as BarkifactSnapshot

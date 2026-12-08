@@ -69,6 +69,34 @@ test('revision conflicts carry the live receipt and other errors keep their enve
   await assert.rejects(api.publish({entry: ''}), (error) => error instanceof BarkifactError && error.status === 422 && error.code === 'invalid_input')
 })
 
+test('only inline files can be published or updated, with size measured in UTF-8', async () => {
+  const {api, requests} = rig(Response.json(receipt), Response.json(receipt))
+  const inline = {path: 'notes.txt', contentType: 'text/plain', text: 'å 🌱'}
+  const asset = {path: 'photo.png', contentType: 'image/png', size: 100, assetRef: 'asset-1'}
+  await assert.rejects(async () => {
+    // @ts-expect-error Asset references are valid on reads only.
+    await api.publish({entry: detail.entry, files: [asset]})
+  }, (error) => error instanceof BarkifactError && error.code === 'invalid_input')
+  await assert.rejects(async () => {
+    // @ts-expect-error The update array also requires inline text or a deletion.
+    await api.update('a', {ifRev: 'live', files: [asset]})
+  }, (error) => error instanceof BarkifactError && error.code === 'invalid_input')
+  await assert.rejects(async () => {
+    // @ts-expect-error The update map requires inline text or a deletion.
+    await api.update('a', {ifRev: 'live', files: {[asset.path]: asset}})
+  }, (error) => error instanceof BarkifactError && error.code === 'invalid_input')
+  await assert.rejects(async () => {
+    await api.publish({entry: detail.entry, files: [{...inline, text: 'å'.repeat(32769)}]})
+  }, (error) => error instanceof BarkifactError && error.code === 'invalid_input')
+  assert.deepEqual(requests, [])
+  await api.publish({entry: detail.entry, files: [inline]})
+  await api.update('a', {ifRev: 'live', files: {[inline.path]: {contentType: inline.contentType, text: inline.text}}})
+  assert.deepEqual(requests.map(({body}) => body), [
+    {entry: detail.entry, files: [{...inline, size: 7}]},
+    {ifRev: 'live', files: {[inline.path]: {contentType: inline.contentType, text: inline.text, size: 7}}},
+  ])
+})
+
 test('rollback restores historical files, deletes later files and uses the revision the editor saw', async () => {
   const live = {...detail, files: [{path: 'later.txt', contentType: 'text/plain', size: 1, text: 'x'}]}
   const {api, requests} = rig(Response.json({...receipt, rev: 'restored'}))
@@ -98,6 +126,8 @@ test('capability discovery only shows the tool for the Barkifact plugin noun', (
   const off = advertisesBarkifacts({nouns: [{name: 'barkifact', plugin: 'something-else'}]})
   assert.equal(off, false)
   assert.equal(advertisesBarkifacts({}), false)
+  assert.equal(advertisesBarkifacts({nouns: []}), false)
+  assert.equal(advertisesBarkifacts({nouns: [{name: 'barkifact', plugin: 'barkifact', enabled: false}]}), false)
   assert.deepEqual(visibleBarkifactTools(tools, off), [tools[0], tools[2]])
   const on = advertisesBarkifacts({nouns: [{name: 'barkifact', plugin: 'barkifact'}]})
   assert.equal(on, true)

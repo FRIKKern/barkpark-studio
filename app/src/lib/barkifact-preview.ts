@@ -1,6 +1,19 @@
 import {parse, serialize, type DefaultTreeAdapterTypes} from 'parse5'
 import {linkHref} from './link-href'
 
+const TITLE_SCAN_BYTES = 8192
+
+export function barkifactHtmlTitle(entry: string): string | undefined {
+  // P1/4 looks for a title in the first 8 KiB of the UTF-8 entry.
+  const bytes = new TextEncoder().encode(entry.slice(0, TITLE_SCAN_BYTES))
+  const prefix = new TextDecoder().decode(bytes.subarray(0, TITLE_SCAN_BYTES))
+  const html = prefix.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+  for (const [, content] of html.matchAll(/<title(?:\s[^>]*)?>(.*?)<\/title\s*>/gis)) {
+    const title = content?.trim()
+    if (title) return title
+  }
+}
+
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
 
 export function barkifactSrcDoc(entry: string): string {

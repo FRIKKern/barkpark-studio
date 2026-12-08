@@ -2,23 +2,46 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode} from 'react'
 import {barkifacts, useBarkifactsEnabled} from '../lib/barkifacts-api'
 import {BarkifactConflictError, BarkifactError, type Barkifact, type BarkifactSnapshot, type BarkifactVersion} from '../lib/barkifacts'
-import {barkifactSrcDoc} from '../lib/barkifact-preview'
+import {barkifactHtmlTitle, barkifactSrcDoc} from '../lib/barkifact-preview'
 import {codeDiffRows} from '../lib/code-diff'
 import {dateTitle, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
-import '../barkifacts.css'
+import {BARKIFACT_THEMES, setBarkifactTheme, useBarkifactTheme, type BarkifactTheme} from '../lib/theme'
 
 const LIST = ['barkifacts', 'list']
 const detailKey = (id: string) => ['barkifacts', id, 'detail']
 const versionsKey = (id: string) => ['barkifacts', id, 'versions']
 
-function Preview({entry, title}: Pick<Barkifact, 'entry' | 'title'>) {
+function Preview({entry, title}: {entry: string; title?: string}) {
   const t = useT()
   const srcDoc = useMemo(() => barkifactSrcDoc(entry), [entry])
-  return <iframe sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} title={t('Preview of {title}', {title})} />
+  return (
+    <div className="barkifacts-knit barkifacts-preview">
+      <iframe sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc}
+        title={title ? t('Preview of {title}', {title}) : t('HTML preview')} />
+    </div>
+  )
 }
 
 export function BarkifactsGate({children}: {children: ReactNode}) {
   return useBarkifactsEnabled() ? children : null
+}
+
+function ThemePicker() {
+  const t = useT()
+  const theme = useBarkifactTheme()
+  const labels: Record<BarkifactTheme, string> = {
+    neutral: t('Neutral'), moss: t('Moss'), ember: t('Ember'), tide: t('Tide'), charple: t('Charple'),
+  }
+  return (
+    <label className="barkifacts-theme">
+      {t('Barkifact theme')}
+      <span className="barkifacts-knit">
+        <select value={theme} onChange={(event) => setBarkifactTheme(event.currentTarget.value as BarkifactTheme)}>
+          {BARKIFACT_THEMES.map((name) => <option key={name} value={name}>{labels[name]}</option>)}
+        </select>
+      </span>
+    </label>
+  )
 }
 
 export function BarkifactsPane() {
@@ -45,7 +68,10 @@ export function BarkifactsPane() {
     <main className="barkifacts">
       <header className="barkifacts-header">
         <h1>{t('Barkifacts')}</h1>
-        {!creating && <button type="button" onClick={() => setCreating(true)}>{t('New Barkifact')}</button>}
+        <div className="barkifacts-actions">
+          <ThemePicker />
+          {!creating && <button type="button" onClick={() => setCreating(true)}>{t('New Barkifact')}</button>}
+        </div>
       </header>
       <div className="barkifacts-layout">
         <section className="barkifacts-list" aria-label={t('Published Barkifacts')} aria-busy={list.isPending || list.isFetchingNextPage}>
@@ -113,23 +139,29 @@ function PasteHtml({onCancel, onPublished}: {onCancel: () => void; onPublished: 
   useEffect(() => titleInput.current?.focus(), [])
   const publish = useMutation({mutationFn: (input: Parameters<typeof barkifacts.publish>[0]) => barkifacts.publish(input), onSuccess: (receipt) => onPublished(receipt.id)})
   const [empty, setEmpty] = useState(false)
+  const [draft, setDraft] = useState('')
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (publish.isPending) return
     const fields = new FormData(event.currentTarget)
-    const title = String(fields.get('title') ?? '').trim()
     const description = String(fields.get('description') ?? '').trim()
     const entry = String(fields.get('entry') ?? '')
-    setEmpty(!title || !entry.trim())
-    if (title && entry.trim()) publish.mutate({title, entry, ...(description && {description})})
+    const title = String(fields.get('title') ?? '').trim() || barkifactHtmlTitle(entry)
+    if (!entry.trim() || !title) {
+      setEmpty(true)
+      return
+    }
+    setEmpty(false)
+    publish.mutate({entry, title, ...(description && {description})})
   }
   return (
     <form className="barkifacts-form" onSubmit={submit} aria-busy={publish.isPending}>
       <h2>{t('Paste HTML')}</h2>
-      <label>{t('Title')}<input ref={titleInput} name="title" required /></label>
-      <label>{t('Description (optional)')}<input name="description" /></label>
-      <label>{t('HTML')}<textarea name="entry" rows={14} spellCheck={false} required /></label>
-      {empty && <p role="alert">{t('Enter a title and paste some HTML.')}</p>}
+      <label>{t('Title (if missing from HTML)')}<span className="barkifacts-knit"><input ref={titleInput} name="title" /></span></label>
+      <label>{t('Description (optional)')}<span className="barkifacts-knit"><input name="description" /></span></label>
+      <label>{t('HTML')}<span className="barkifacts-knit"><textarea name="entry" rows={14} spellCheck={false} required
+        onInput={(event) => setDraft(event.currentTarget.value)} /></span></label>
+      {empty && <p role="alert">{t('Paste HTML and add a title here or in the HTML.')}</p>}
       {publish.isError && <p role="alert">{publish.error instanceof BarkifactError && publish.error.status === 422
         ? t('Barkpark rejected the HTML or its details. Check your input and try again.')
         : t('Could not publish this Barkifact.')}</p>}
@@ -137,6 +169,7 @@ function PasteHtml({onCancel, onPublished}: {onCancel: () => void; onPublished: 
         <button type="submit" disabled={publish.isPending}>{publish.isPending ? t('Publishing…') : t('Publish')}</button>
         <button type="button" disabled={publish.isPending} onClick={onCancel}>{t('Cancel')}</button>
       </div>
+      {draft.trim() && <Preview entry={draft} title={barkifactHtmlTitle(draft)} />}
     </form>
   )
 }
@@ -155,6 +188,7 @@ function BarkifactDetail({id}: {id: string}) {
         <div>
           <h2>{artifact.title}</h2>
           {artifact.description && <p>{artifact.description}</p>}
+          <p className="barkifacts-meta">{t('Revision {rev}', {rev: artifact.rev})}</p>
         </div>
         <button ref={historyButton} type="button" aria-expanded={history} onClick={() => setHistory((open) => !open)}>{t('Version history')}</button>
       </header>
@@ -193,12 +227,20 @@ function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; re
       onRestored()
     },
   })
-  const conflict = restore.error instanceof BarkifactConflictError
+  const conflict = restore.error instanceof BarkifactConflictError ? restore.error.live : undefined
   async function reloadCurrent() {
+    if (!conflict) return
     setReloading(true)
-    const [fresh] = await Promise.all([reload(), history.refetch()])
-    if (fresh && fresh.rev !== artifact.rev) restore.reset()
-    setReloading(false)
+    try {
+      const [fresh] = await Promise.all([reload(), history.refetch()])
+      const cached = qc.getQueryData<Barkifact>(detailKey(artifact.id))
+      if (fresh || cached?.rev === conflict.rev) {
+        restore.reset()
+        void qc.invalidateQueries({queryKey: LIST})
+      }
+    } finally {
+      setReloading(false)
+    }
   }
   return (
     <section className="barkifacts-history" aria-label={t('Version history')}>
@@ -219,7 +261,7 @@ function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; re
       {snapshot.data && (
         <>
           <EntryDiff past={snapshot.data.entry} current={artifact.entry} />
-          <button type="button" disabled={restore.isPending || conflict || reloading} onClick={() => snapshot.data && restore.mutate(snapshot.data)}>
+          <button type="button" disabled={restore.isPending || !!conflict || reloading} onClick={() => snapshot.data && restore.mutate(snapshot.data)}>
             {restore.isPending ? t('Restoring…') : t('Restore this version')}
           </button>
         </>
