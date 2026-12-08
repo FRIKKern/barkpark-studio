@@ -1,6 +1,7 @@
 import {createServerFn} from '@tanstack/react-start'
 import {queryOptions} from '@tanstack/react-query'
-import {bpFetch, bpRoot, scope} from '../server/barkpark'
+import {bpFetch, bpRoot, homeScope, scope, studioBoundDataset} from '../server/barkpark'
+import {parseStudioDatasets, reachable, servedPlaces} from './scope-reach'
 import {readSchemas} from '../server/schemas'
 import {parsePanes, panesPath} from './panes'
 import {parseScope, scopedPath, type Scope} from './scope'
@@ -45,7 +46,7 @@ export const scopeOptionsQuery = (at: {workspace: string; project: string}) =>
 /** One place the switcher can go: a workspace, a project in it and a dataset in that. */
 export type Place = {workspace: Option; project: Option; dataset: Option}
 
-// Every place this editor's token reaches, for the one-click list (Sanity's workspace
+// Every place this editor's token reaches and this deployment serves, for the one-click list (Sanity's workspace
 // menu lists each workspace as a row). Workspaces, then each one's projects, then each
 // project's datasets. A list Barkpark refuses falls back to the current scope's own slug,
 // so the list always has where you are.
@@ -65,8 +66,18 @@ const fetchPlaces = createServerFn({method: 'GET'}).handler(async () => {
       )
     }),
   )
-  return places.flat(2) as unknown as Json
+  return reachable(places.flat(2), await served()) as unknown as Json
 })
+
+// Only the places this deployment can serve (lib/scope-reach.ts): with a dataset-bound studio
+// token or STUDIO_DATASETS, its own place and the allow-list's; otherwise every one listed.
+async function served() {
+  const home = homeScope()
+  const allow = parseStudioDatasets(process.env.STUDIO_DATASETS, home)
+  if (allow?.bad.length) console.warn('[scope] STUDIO_DATASETS: not a dataset or workspace/project/dataset:', allow.bad.join(', '))
+  const bound = await studioBoundDataset().catch(() => null)
+  return servedPlaces(home, allow?.places, bound)
+}
 export const placesQuery = queryOptions({queryKey: ['scope-places'], queryFn: async () => (await fetchPlaces()) as unknown as Place[], staleTime: 60_000})
 
 // Switching keeps the open panes (scout 2026-10-15; it always went to the tool's root):

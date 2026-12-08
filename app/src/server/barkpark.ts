@@ -86,6 +86,15 @@ export async function serviceToken(): Promise<string> {
   return studioToken()
 }
 
+/**
+ * B02: the dataset the studio's own token is bound to (Barkpark #22393), or null when it is
+ * not bound or Barkpark did not say. Read in the studio's own workspace; the token stays here.
+ */
+export const studioBoundDataset = async (): Promise<string | null> => (await describeToken(studioToken(), defaultScope().workspace)).boundDataset
+
+/** The studio's own workspace, project and dataset (.env), whatever the request names. */
+export const homeScope = (): Scope => defaultScope()
+
 /** Account schema/document reads never fall back to the service identity. The backend
  *  checks this editor's session and seat on each read, including after revocation. */
 export const contentModelToken = () => contentModelCredential(signInMode(), requestToken, serviceToken)

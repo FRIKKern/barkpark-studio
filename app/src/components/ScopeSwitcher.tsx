@@ -2,6 +2,7 @@ import {useEffect, useRef, useState, type CSSProperties} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Link} from '@tanstack/react-router'
 import {currentScopeQuery, placesQuery, switchedPath, type Place} from '../lib/scope-switch'
+import {hasOtherPlace} from '../lib/scope-reach'
 import type {Scope} from '../lib/scope'
 import {DialogBox} from './FocusScopes'
 import {Check, ChevronDown} from './icons'
@@ -86,6 +87,9 @@ function ScopeDialog({brand, current, waiting, onClose}: {brand: Brand; current:
     const g = `${p.workspace.slug}/${p.project.slug}`
     groups.set(g, [...(groups.get(g) ?? []), p])
   }
+  // The server lists only the places this deployment serves (lib/scope-reach.ts). Where you
+  // are alone is no list: the head names it, with Manage project.
+  const alone = !!places.data && !hasOtherPlace(places.data, current)
   const ordered = [...groups.entries()].sort(([a], [b]) => Number(b === `${current.workspace}/${current.project}`) - Number(a === `${current.workspace}/${current.project}`))
   const go = (p: Place) => {
     const to = {workspace: p.workspace.slug, project: p.project.slug, dataset: p.dataset.slug}
@@ -122,45 +126,47 @@ function ScopeDialog({brand, current, waiting, onClose}: {brand: Brand; current:
         </div>
       </div>
       {/* Sanity's workspace list: one row a place, the current one checked, one click to go. */}
-      <div className="scope-places" ref={list}>
-        {ordered.map(([g, rows]) => (
-          <section key={g} aria-label={`${rows[0]!.workspace.name} / ${rows[0]!.project.name}`}>
-            <h2 className="scope-places-head">
-              {rows[0]!.workspace.name} / {rows[0]!.project.name}
-            </h2>
-            <ul className="scope-list">
-              {rows.map((p) => {
-                const k = key({workspace: p.workspace.slug, project: p.project.slug, dataset: p.dataset.slug})
-                const off = !!bound && p.dataset.slug !== bound
-                return (
-                  <li key={k}>
-                    <button type="button" className="scope-place" aria-current={k === here || undefined} disabled={off || (!!switching && switching !== k)} aria-busy={switching === k || undefined} onClick={() => go(p)}>
-                      <span className="scope-place-icon" aria-hidden="true" style={{'--place-hue': hue(k)} as CSSProperties}>
-                        {initials(p.dataset.name)}
-                      </span>
-                      <span className="scope-place-text">
-                        <span className="scope-place-title">{p.dataset.name}</span>
-                        <span className="scope-place-sub">{switching === k ? t('Switching…') : `${p.workspace.slug} / ${p.dataset.slug}`}</span>
-                      </span>
-                      {k === here && <Check />}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
-        ))}
-        {places.isPending && <p className="scope-note">{t('Loading…')}</p>}
-        {bound && <p className="scope-note">{t('This token can only open the dataset {dataset}.', {dataset: bound})}</p>}
-        {places.isError && (
-          <p className="field-error" role="alert">
-            {t('Could not list where you can go.')}{' '}
-            <button type="button" className="btn-text" onClick={() => void places.refetch()}>
-              {t('Retry')}
-            </button>
-          </p>
-        )}
-      </div>
+      {!alone && (
+        <div className="scope-places" ref={list}>
+          {ordered.map(([g, rows]) => (
+            <section key={g} aria-label={`${rows[0]!.workspace.name} / ${rows[0]!.project.name}`}>
+              <h2 className="scope-places-head">
+                {rows[0]!.workspace.name} / {rows[0]!.project.name}
+              </h2>
+              <ul className="scope-list">
+                {rows.map((p) => {
+                  const k = key({workspace: p.workspace.slug, project: p.project.slug, dataset: p.dataset.slug})
+                  const off = !!bound && p.dataset.slug !== bound
+                  return (
+                    <li key={k}>
+                      <button type="button" className="scope-place" aria-current={k === here || undefined} disabled={off || (!!switching && switching !== k)} aria-busy={switching === k || undefined} onClick={() => go(p)}>
+                        <span className="scope-place-icon" aria-hidden="true" style={{'--place-hue': hue(k)} as CSSProperties}>
+                          {initials(p.dataset.name)}
+                        </span>
+                        <span className="scope-place-text">
+                          <span className="scope-place-title">{p.dataset.name}</span>
+                          <span className="scope-place-sub">{switching === k ? t('Switching…') : `${p.workspace.slug} / ${p.dataset.slug}`}</span>
+                        </span>
+                        {k === here && <Check />}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ))}
+          {places.isPending && <p className="scope-note">{t('Loading…')}</p>}
+          {bound && <p className="scope-note">{t('This token can only open the dataset {dataset}.', {dataset: bound})}</p>}
+          {places.isError && (
+            <p className="field-error" role="alert">
+              {t('Could not list where you can go.')}{' '}
+              <button type="button" className="btn-text" onClick={() => void places.refetch()}>
+                {t('Retry')}
+              </button>
+            </p>
+          )}
+        </div>
+      )}
     </DialogBox>
   )
 }
