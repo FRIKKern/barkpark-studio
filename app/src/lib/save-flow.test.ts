@@ -8,8 +8,9 @@
 // resend, a blur) and the stored text is the same.
 import assert from 'node:assert/strict'
 import {register} from 'node:module'
-import {test} from 'node:test'
+import {test, type TestContext} from 'node:test'
 import {QueryClient} from '@tanstack/react-query'
+import type {FieldLock} from './doc-lock.ts'
 import type {Pending} from './pending-edits.ts'
 
 register('./save-flow.hooks.mjs', import.meta.url)
@@ -731,6 +732,177 @@ test('undo passes a refused step on the next press and can still undo it once th
   assert.equal(undo(), 'title', 'the refused step was kept')
   await page.drain()
   assert.equal(server.doc.title, 'Original title')
+})
+
+async function openHistory(t: TestContext, name: string, fields: Record<string, unknown>, readOnly: FieldLock['readOnly']) {
+  server = new Server(fields)
+  const page = await open(name)
+  const {showDoc, hideDoc}: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${page.name}`)
+  const holder = {}
+  const refused: string[] = []
+  showDoc(ID, holder, false, {readOnly, canvas: false, refused: (path) => refused.push(path)})
+  t.after(() => {
+    hideDoc(ID, holder)
+    page.E.forgetEdits()
+  })
+  return {
+    ...page,
+    refused,
+    edit: (path: string, value: unknown) => page.E.edit(page.qc, page.held() as never, path, value),
+    undo: () => page.E.undo(page.qc, ID),
+    redo: () => page.E.undo(page.qc, ID, false),
+  }
+}
+
+for (const back of [true, false]) {
+  const direction = back ? 'undo' : 'redo'
+  test(`${direction} passes separate edits to the same read-only field and keeps both in order`, async (t) => {
+    t.mock.timers.enable({apis: ['Date'], now: Date.now()})
+    let locked = false
+    const page = await openHistory(t, `${direction}SameLockedField`, {priority: 0, subtitle: 'Original'}, (path) => locked && path === 'priority')
+    const move = back ? page.undo : page.redo
+
+    if (back) page.edit('subtitle', 'Edited')
+    page.edit('priority', 1)
+    t.mock.timers.tick(601)
+    page.edit('priority', 2)
+    if (!back) page.edit('subtitle', 'Edited')
+    await page.drain()
+    if (!back) {
+      for (const field of ['subtitle', 'priority', 'priority']) assert.equal(page.undo(), field)
+      await page.drain()
+    }
+
+    locked = true
+    assert.equal(move(), undefined, 'the first press reports the refusal')
+    assert.equal(move(), 'subtitle', 'the next press reaches the independent edit')
+    assert.equal(move(), undefined, 'all remaining steps are blocked')
+    assert.deepEqual(page.refused, ['priority'])
+    await page.drain()
+    assert.equal(server.doc.subtitle, back ? 'Original' : 'Edited')
+    assert.equal(server.doc.priority, back ? 2 : 0)
+
+    locked = false
+    for (const priority of [1, back ? 0 : 2]) {
+      assert.equal(move(), 'priority')
+      await page.drain()
+      assert.equal(server.doc.priority, priority)
+    }
+    assert.equal(move(), undefined)
+  })
+}
+
+test('undo passes distant text edits to the same read-only field with one refusal', async (t) => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()})
+  let locked = false
+  const original = 'Opening line. ' + 'Middle of the article. '.repeat(12) + 'Closing line.'
+  const first = `New opening. ${original}`
+  const second = `${first} New closing.`
+  const page = await openHistory(t, 'undoDistantLockedText', {title: original, subtitle: 'Original'}, (path) => locked && path === 'title')
+  page.edit('subtitle', 'Edited')
+  page.edit('title', first)
+  t.mock.timers.tick(601)
+  page.edit('title', second)
+  await page.drain()
+
+  locked = true
+  assert.equal(page.undo(), undefined)
+  const passed = page.undo()
+  assert.deepEqual(page.refused, ['title'])
+  assert.equal(passed, 'subtitle')
+  assert.equal(page.held().title, second)
+  assert.equal(page.held().subtitle, 'Original')
+
+  locked = false
+  assert.equal(page.undo(), 'title')
+  assert.equal(page.held().title, first)
+  assert.equal(page.undo(), 'title')
+  await page.drain()
+  assert.equal(server.doc.title, original)
+})
+
+test('undo keeps a refused parent edit ahead of an editable child step', async (t) => {
+  let locked = false
+  const initial = {open: 0, locked: 0}
+  const childEdited = {...initial, open: 1}
+  const parentEdited = {...childEdited, locked: 1}
+  const page = await openHistory(t, 'undoRefusedParent', {seo: initial, subtitle: 'Original'},
+    (path, next) => locked && (path === 'seo.locked' || (path === 'seo' && getPath(next?.value, 'locked') === 0)))
+  page.edit('subtitle', 'Edited')
+  page.edit('seo.open', childEdited.open)
+  page.edit('seo', parentEdited)
+  await page.drain()
+
+  locked = true
+  assert.equal(page.undo(), undefined, 'undoing the parent would change its locked child')
+  assert.deepEqual(page.refused, ['seo'])
+  assert.equal(page.undo(), 'subtitle')
+  assert.deepEqual(page.held().seo, parentEdited)
+
+  locked = false
+  assert.equal(page.undo(), 'seo')
+  assert.deepEqual(page.held().seo, childEdited)
+  assert.equal(page.undo(), 'seo.open')
+  await page.drain()
+  assert.deepEqual(server.doc.seo, initial)
+})
+
+test('undo keeps a refused child, its earlier parent and the parent’s earlier child in order', async (t) => {
+  let locked = false
+  const initial = {open: 0, locked: 0, tag: 0}
+  const openEdited = {...initial, open: 1}
+  const parentEdited = {...openEdited, tag: 1}
+  const lockedEdited = {...parentEdited, locked: 1}
+  const page = await openHistory(t, 'undoRefusedChild', {seo: initial, subtitle: 'Original'}, (path) => locked && path === 'seo.locked')
+  page.edit('subtitle', 'Edited')
+  page.edit('seo.open', openEdited.open)
+  page.edit('seo', parentEdited)
+  page.edit('seo.locked', lockedEdited.locked)
+  await page.drain()
+
+  locked = true
+  assert.equal(page.undo(), undefined)
+  assert.deepEqual(page.refused, ['seo.locked'])
+  assert.equal(page.undo(), 'subtitle', 'the skipped parent also keeps its earlier child in place')
+  assert.deepEqual(page.held().seo, lockedEdited)
+
+  locked = false
+  assert.equal(page.undo(), 'seo.locked')
+  assert.deepEqual(page.held().seo, parentEdited)
+  assert.equal(page.undo(), 'seo')
+  assert.deepEqual(page.held().seo, openEdited)
+  assert.equal(page.undo(), 'seo.open')
+  await page.drain()
+  assert.deepEqual(server.doc.seo, initial)
+})
+
+test('undo announces a fresh refusal when an unlocked edit joined the refused group', async (t) => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()})
+  let locked = false
+  const page = await openHistory(t, 'undoGroupedRefusal', {title: 'Original title', subtitle: 'Original'}, (path) => locked && path === 'title')
+  page.edit('subtitle', 'Edited')
+  page.edit('title', 'First title')
+  await page.drain()
+
+  locked = true
+  assert.equal(page.undo(), undefined)
+  assert.deepEqual(page.refused, ['title'])
+
+  locked = false
+  t.mock.timers.tick(100)
+  assert.notEqual(page.edit('title', 'Second title'), false)
+  await page.drain()
+  locked = true
+  assert.equal(page.undo(), undefined, 'the first press after grouping reports the new refusal')
+  assert.deepEqual(page.refused, ['title', 'title'])
+  assert.equal(page.held().subtitle, 'Edited')
+  assert.equal(page.undo(), 'subtitle')
+
+  locked = false
+  assert.equal(page.undo(), 'title', 'both edits are in a single group')
+  await page.drain()
+  assert.equal(server.doc.title, 'Original title')
+  assert.equal(page.undo(), undefined)
 })
 
 test('Keep mine leaves a newly read-only field clashed and saves it once editable', async () => {

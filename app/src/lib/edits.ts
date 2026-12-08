@@ -482,8 +482,11 @@ function write(qc: QueryClient, doc: Doc, field: string, value: unknown, record 
   if (record) {
     const step = {before: getPath(held, field), after: value}
     const last = e.undo.at(-1)
-    if (last?.field === field && Date.now() - last.at < UNDO_GROUP_MS) (last.steps.push(step), (last.at = Date.now()))
-    else e.undo.push({field, steps: [step], at: Date.now()})
+    if (last?.field === field && Date.now() - last.at < UNDO_GROUP_MS) {
+      last.steps.push(step)
+      last.at = Date.now()
+      refusedHistory.delete(last)
+    } else e.undo.push({field, steps: [step], at: Date.now()})
     e.redo = []
   }
   // What this edit is made against: the server's value (and rev) as this browser has it.
@@ -535,8 +538,14 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
   const doc = qc.getQueryData<Doc>(['doc', id])
   if (!e) return
   const list = back ? e.undo : e.redo
+  const blocked: string[] = []
   for (let at = list.length - 1; at >= 0; at--) {
     const change = list[at]!
+    // Keep overlapping steps in order, including other children of a skipped parent.
+    if (blocked.some((path) => within(change.field, path) || within(path, change.field))) {
+      blocked.push(change.field)
+      continue
+    }
     // The canvas takes its own step and moves the marker in its history report.
     if (change.body) {
       const body = bodies.get(id)?.get(change.field)
@@ -548,7 +557,10 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
     const steps = back ? [...change.steps].reverse().map((x) => [x.after, x.before] as const) : change.steps.map((x) => [x.before, x.after] as const)
     const was = getPath(doc, change.field)
     const now = revertSteps(steps, was)
-    if (refusedHistory.has(change) && !writeAllowed('hand', id, change.field, {value: now}, {announce: false})) continue
+    if (refusedHistory.has(change) && !writeAllowed('hand', id, change.field, {value: now}, {announce: false})) {
+      blocked.push(change.field)
+      continue
+    }
     // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
     if (same(now, was)) return void list.splice(at, 1)
     // edit tells the pane why it refused. Keep the step in place so it can be retried when editable.
