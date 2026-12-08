@@ -4,7 +4,7 @@ import {register, registerHooks} from 'node:module'
 import {test} from 'node:test'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
-import {Window} from 'happy-dom'
+import {Window, type HTMLButtonElement as HappyHTMLButtonElement} from 'happy-dom'
 import {act, createElement as h, useSyncExternalStore} from 'react'
 import type {Block} from './blocks.ts'
 import type {Doc, Schema} from './data.ts'
@@ -437,13 +437,14 @@ for (const hideSelect of [true, false]) {
       }
       focus.call(this)
     })
-    const openClassic = box.querySelector('[data-testid="freeform-readonly"] button')
+    const openClassic = box.querySelector<HappyHTMLButtonElement>('[data-testid="freeform-readonly"] button')
     assert.ok(openClassic)
     openClassic.focus()
     await act(async () => openClassic.click())
 
     const selectBox = box.querySelector('.group-select')
-    assert.ok(selectBox?.querySelector('select'))
+    assert.ok(selectBox)
+    assert.ok(selectBox.querySelector('select'))
     if (hideSelect) assert.equal(win.getComputedStyle(selectBox).display, 'none')
     const selectedGroup = box.querySelector('.group-tabs [tabindex="0"]')
     assert.ok(selectedGroup)
@@ -461,7 +462,7 @@ for (const settleInFreeform of [true, false]) {
     const navigation = new Promise<void>((resolve) => { settleNavigation = resolve })
     const navigate = t.mock.fn(() => navigation)
     const {box, history, win} = await mountPane(t, {url, schema, doc, navigate})
-    const openClassic = box.querySelector('[data-testid="freeform-readonly"] button')
+    const openClassic = box.querySelector<HappyHTMLButtonElement>('[data-testid="freeform-readonly"] button')
     assert.ok(openClassic)
     openClassic.focus()
     await act(async () => openClassic.click())

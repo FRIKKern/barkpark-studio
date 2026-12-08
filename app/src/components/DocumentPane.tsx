@@ -94,6 +94,12 @@ import {segments} from '../lib/paths'
 import {hideDoc, showDoc} from '../lib/doc-lock'
 import {inspectorOpener, inspectorReturn} from '../lib/inspector-return'
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    focusClassic?: number
+  }
+}
+
 type Props = {panes: Pane[]; index: number; split?: boolean; closeHref: string; header: ReactNode; closeIcon: ReactNode}
 
 // Sanity's document views, as the reference configures them: the form, and the doc as
