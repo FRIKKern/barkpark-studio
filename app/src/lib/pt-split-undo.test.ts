@@ -672,6 +672,90 @@ for (const side of ['before', 'after'] as const) test(`redo keeps a recorded spl
   await expectText(editor, ['Alpha Omega', 'Before line', 'New neighbor', 'Next line'])
 })
 
+function checkHistorySave(t: TestContext, shown: () => string[], storedText: () => string[]) {
+  t.mock.timers.enable({apis: ['Date', 'setInterval', 'setTimeout'], now: Date.now()})
+  return async (expected: string[]) => {
+    await act(async () => { t.mock.timers.tick(1100) })
+    assert.deepEqual(storedText(), expected, 'stored text')
+    assert.deepEqual(shown(), expected, 'text in the editor that pasted')
+  }
+}
+
+for (const [position, at] of [['next to the base', 1], ['between gap paragraphs', 2]] as const) test(
+  `split history keeps both gaps when the last paragraph moves ${position} during undo`,
+  async (t) => {
+    const {mount, updateBody, storedText, keys} = setup(t, [
+      block('before', 'Before line'), block('p1', 'Alpha Omega'), block('other', 'Other line'),
+      block('next', 'Next line'), block('last', 'Last line'),
+    ])
+    const editor = await mount()
+    await editor.caret('Alpha Omega', 'Alpha '.length)
+    const expectSaved = checkHistorySave(t, editor.shown, storedText)
+    await editor.paste(pasteLines)
+    const pasted = ['Before line', 'Alpha x', 'y', 'zOmega', 'Other line', 'Next line', 'Last line']
+    await expectSaved(pasted)
+    await editor.draw()
+    const [beforeKey, headKey, middleKey, tailKey, otherKey, nextKey, lastKey] = keys()
+    updateBody(([before, head, middle, tail, other, ...rest]) => [head!, before!, middle!, other!, tail!, ...rest])
+    editor.hear()
+    assert.deepEqual(editor.shown(), pasted)
+
+    await editor.history()
+    const undone = ['Alpha Omega', 'Before line', 'Other line', 'Next line', 'Last line']
+    await expectSaved(undone)
+    updateBody((body) => [...body.slice(0, at), body.at(-1)!, ...body.slice(at, -1)])
+    editor.hear()
+    assert.deepEqual(editor.shown(), undone, 'the move is still only in the cache')
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await editor.history(true)
+      await expectSaved(['Alpha x', 'Before line', 'y', 'Other line', 'zOmega', 'Last line', 'Next line'])
+      assert.deepEqual(keys(), [headKey, beforeKey, middleKey, otherKey, tailKey, lastKey, nextKey])
+      await editor.history()
+      await expectSaved(['Alpha Omega', 'Before line', 'Other line', 'Last line', 'Next line'])
+      assert.deepEqual(keys(), [headKey, beforeKey, otherKey, lastKey, nextKey])
+    }
+  },
+)
+
+test(
+  'split history keeps both gaps when a preceding paragraph moves next to the base during undo',
+  async (t) => {
+    const {mount, updateBody, storedText, keys} = setup(t, [
+      block('first', 'First line'), block('p1', 'Alpha Omega'),
+    ])
+    const editor = await mount()
+    await editor.caret('Alpha Omega', 0)
+    const expectSaved = checkHistorySave(t, editor.shown, storedText)
+    await editor.paste(pasteLines)
+    const pasted = ['First line', 'x', 'y', 'zAlpha Omega']
+    await expectSaved(pasted)
+    await editor.draw()
+    const [firstKey, headKey, middleKey, tailKey] = keys()
+    updateBody(([first, head, middle, tail]) => [
+      first!, head!, block('before', 'Before line'), middle!, block('other', 'Other line'), tail!,
+    ])
+    editor.hear()
+    assert.deepEqual(editor.shown(), pasted)
+
+    await editor.history()
+    const undone = ['First line', 'Before line', 'Other line', 'Alpha Omega']
+    await expectSaved(undone)
+    updateBody(([first, before, other, base]) => [before!, other!, first!, base!])
+    editor.hear()
+    assert.deepEqual(editor.shown(), undone, 'the move is still only in the cache')
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await editor.history(true)
+      await expectSaved(['First line', 'x', 'Before line', 'y', 'Other line', 'zAlpha Omega'])
+      assert.deepEqual(keys(), [firstKey, headKey, 'before', middleKey, 'other', tailKey])
+      await editor.history()
+      await expectSaved(undone)
+      assert.deepEqual(keys(), [firstKey, 'before', 'other', headKey])
+    }
+  },
+)
+
 for (const [original, prefix, suffix, deleted, unsplit] of [
   ['Start text', 'x', 'zStart text', 2, ['', 'Next line']],
   ['Alpha Omega', 'Alpha x', 'zOmega', 2, ['Alpha ', 'Next line']],

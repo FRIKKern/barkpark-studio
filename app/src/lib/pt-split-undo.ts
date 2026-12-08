@@ -167,16 +167,18 @@ function redoGaps(redo: Redo, indices: Map<string | undefined, number>) {
   const prior = new Map(redo.unsplitOrder.map((key, index) => [key, index]))
   const liveOrder = (a: string, b: string) => indices.get(a)! - indices.get(b)!
   const sameSide = (key: string, anchor: string) => (prior.get(anchor)! < prior.get(key)!) === (liveOrder(anchor, key) < 0)
-  const anchors = redo.unsplitOrder.filter((key): key is string => !!key && !redo.gaps.has(key) && indices.has(key))
-  const splitAnchors = anchors.filter((key) => redo.affected.has(key))
-  // Ordinary paragraphs crossing a split anchor have moved outside its recorded gaps.
-  const candidates = anchors.filter((key) => redo.affected.has(key) || splitAnchors.every((anchor) => sameSide(key, anchor)))
-  const liveAnchors = [...candidates].sort(liveOrder)
-  const stable = equal(candidates, liveAnchors) ? candidates : arrayDiff(candidates, liveAnchors)
+  const present = redo.unsplitOrder.filter((key): key is string => !!key && indices.has(key))
+  const splitAnchors = present.filter((key) => redo.affected.has(key))
+  // A paragraph that crossed a restored block is outside its former gaps.
+  const candidates = present.filter((key) => !redo.affected.has(key) && splitAnchors.every((anchor) => sameSide(key, anchor)))
+  const live = [...candidates].sort(liveOrder)
+  const ordinary = (key: string) => !redo.gaps.has(key)
+  // Include gap paragraphs when inferring moves. When either block could have
+  // moved, prefer the ordinary anchor so a gap paragraph can still move out.
+  const stable = equal(candidates, live) ? candidates : arrayDiff(candidates, live, ordinary)
     .filter(({kind}) => kind === 'kept').map(({item}) => item)
-  const saved = redo.unsplitOrder.filter((key): key is string =>
-    !!key && redo.gaps.has(key) && indices.has(key) && stable.every((anchor) => sameSide(key, anchor)),
-  )
+  const anchors = stable.filter(ordinary)
+  const saved = candidates.filter((key) => redo.gaps.has(key) && anchors.every((anchor) => sameSide(key, anchor)))
   // Redistribute slots only when collaborators reordered the gap paragraphs during undo.
   return new Map([...saved].sort(liveOrder).map((key, index) => [key, redo.gaps.get(saved[index]!)!]))
 }

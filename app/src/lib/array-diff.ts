@@ -20,8 +20,11 @@ const keysOf = <T,>(items: T[]) => {
   })
 }
 
-/** The after list in order (added, moved or kept), then what was removed. */
-export function arrayDiff<T>(before: T[], after: T[]): ItemChange<T>[] {
+/**
+ * The after list in order (added, moved or kept), then what was removed.
+ * When equally many items can stay, favor matches selected by preferKept.
+ */
+export function arrayDiff<T>(before: T[], after: T[], preferKept?: (item: T) => boolean): ItemChange<T>[] {
   const b = keysOf(before)
   const a = keysOf(after)
   const inB = new Set(b)
@@ -30,9 +33,16 @@ export function arrayDiff<T>(before: T[], after: T[]): ItemChange<T>[] {
   // keys both lists hold. Any other kept item moved.
   const kb = b.filter((k) => inA.has(k))
   const ka = a.filter((k) => inB.has(k))
+  // One more matched item outweighs all tie-breaking preferences combined.
+  const matchScore = preferKept ? kb.length + 1 : 1
+  const preferred = preferKept && new Set(b.filter((_, i) => preferKept(before[i]!)))
   const lcs: number[][] = Array.from({length: kb.length + 1}, () => Array(ka.length + 1).fill(0))
-  for (let i = kb.length - 1; i >= 0; i--)
-    for (let j = ka.length - 1; j >= 0; j--) lcs[i]![j] = kb[i] === ka[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!)
+  for (let i = kb.length - 1; i >= 0; i--) {
+    const keep = matchScore + (preferred?.has(kb[i]!) ? 1 : 0)
+    for (let j = ka.length - 1; j >= 0; j--) lcs[i]![j] = kb[i] === ka[j]
+      ? lcs[i + 1]![j + 1]! + keep
+      : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!)
+  }
   const stay = new Set<string>()
   for (let i = 0, j = 0; i < kb.length && j < ka.length; )
     if (kb[i] === ka[j]) (stay.add(kb[i]!), i++, j++)
