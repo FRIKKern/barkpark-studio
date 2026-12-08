@@ -284,12 +284,243 @@ test('alternative-mode document in Freeform with read-only field opens Classic b
   assert.ok(box.querySelector('[id="title"]'), 'Classic form renders')
 })
 
+test('Freeform canvas with empty body and hidden field on an optional block type shows nested-rule reason in en and nb-NO', async (t) => {
+  const schema = noteSchema({
+    blocks: {
+      of: [
+        {
+          name: 'callout',
+          fields: [
+            {name: 'text', type: 'string'},
+            {name: 'internalNote', type: 'string', hidden: true},
+          ],
+        },
+      ],
+    },
+  })
+  const doc: Doc = {_id: 'n5', _publishedId: 'n5', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Empty body note', body: {blocks: []}}
+  const {box, history, render, NB} = await mountPane(t, {url: '/structure/note;n5', schema, doc})
+
+  const canvas = box.querySelector('bp-paper-canvas')
+  assert.ok(canvas, 'Freeform canvas mounts read-only')
+  assert.equal(canvas.getAttribute('editable'), 'false')
+
+  const notice = box.querySelector('[data-testid="freeform-readonly"]')
+  assert.ok(notice, 'read-only notice is shown above the read-only Freeform canvas')
+  assert.equal(notice.closest('[hidden]'), null)
+  assert.doesNotMatch(notice.textContent ?? '', /this field is read-only for you/i)
+  assert.match(notice.textContent ?? '', /Read-only — some block rules need Classic\./)
+  assert.equal(notice.querySelector('button')?.textContent?.trim(), 'Open in Classic')
+
+  await render({locale: 'nb-NO', strings: NB})
+  const nbNotice = box.querySelector('[data-testid="freeform-readonly"]')
+  assert.ok(nbNotice)
+  assert.doesNotMatch(nbNotice.textContent ?? '', /dette feltet er skrivebeskyttet for deg/i)
+  assert.match(nbNotice.textContent ?? '', /Skrivebeskyttet — noen blokkregler krever Klassisk\./)
+  assert.equal(nbNotice.querySelector('button')?.textContent?.trim(), 'Åpne i Klassisk')
+
+  await act(async () => {
+    nbNotice.querySelector('button')!.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  assert.equal(history.location.pathname, '/structure/note;n5,view=classic')
+  assert.ok(box.querySelector('[id="title"]'), 'Classic form renders')
+})
+
 function parseVars(block: string): Record<string, string> {
   const vars: Record<string, string> = {}
   for (const m of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
     vars[m[1]!] = m[2]!.trim()
   }
   return vars
+}
+
+type CssRule = {selector: string; declarations: Record<string, string>; order: number}
+type Specificity = [number, number, number]
+
+function splitTopLevel(input: string, sep: string): string[] {
+  const out: string[] = []
+  let depthParen = 0
+  let depthBracket = 0
+  let start = 0
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!
+    if (ch === '(') depthParen++
+    else if (ch === ')') depthParen--
+    else if (ch === '[') depthBracket++
+    else if (ch === ']') depthBracket--
+    else if (ch === sep && depthParen === 0 && depthBracket === 0) {
+      out.push(input.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  const tail = input.slice(start).trim()
+  if (tail) out.push(tail)
+  return out
+}
+
+function parseTopLevelRules(css: string): CssRule[] {
+  const rules: CssRule[] = []
+  let i = 0
+  let order = 0
+  while (i < css.length) {
+    while (i < css.length && /\s/.test(css[i]!)) i++
+    if (i >= css.length) break
+    if (css[i] === '@') {
+      const semi = css.indexOf(';', i)
+      const brace = css.indexOf('{', i)
+      if (semi !== -1 && (brace === -1 || semi < brace)) {
+        i = semi + 1
+        continue
+      }
+      if (brace === -1) break
+      let depth = 1
+      i = brace + 1
+      while (i < css.length && depth > 0) {
+        if (css[i] === '{') depth++
+        else if (css[i] === '}') depth--
+        i++
+      }
+      continue
+    }
+    const brace = css.indexOf('{', i)
+    if (brace === -1) break
+    const selectorText = css.slice(i, brace).trim()
+    let depth = 1
+    let end = brace + 1
+    while (end < css.length && depth > 0) {
+      if (css[end] === '{') depth++
+      else if (css[end] === '}') depth--
+      end++
+    }
+    const body = css.slice(brace + 1, end - 1)
+    const declarations: Record<string, string> = {}
+    for (const part of body.split(';')) {
+      const colon = part.indexOf(':')
+      if (colon === -1) continue
+      const prop = part.slice(0, colon).trim().toLowerCase()
+      const val = part.slice(colon + 1).trim()
+      if (prop && val) declarations[prop] = val
+    }
+    for (const selector of splitTopLevel(selectorText, ',')) {
+      if (selector) rules.push({selector, declarations, order: order++})
+    }
+    i = end
+  }
+  return rules
+}
+
+function compareSpec(a: Specificity, b: Specificity): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+}
+
+function specificityOf(selector: string): Specificity {
+  let a = 0
+  let b = 0
+  let c = 0
+  let i = 0
+  while (i < selector.length) {
+    const ch = selector[i]!
+    if (/[\s>+~*]/.test(ch)) {
+      i++
+      continue
+    }
+    if (ch === '#') {
+      a++
+      i++
+      while (i < selector.length && /[\w-]/.test(selector[i]!)) i++
+      continue
+    }
+    if (ch === '.') {
+      b++
+      i++
+      while (i < selector.length && /[\w-]/.test(selector[i]!)) i++
+      continue
+    }
+    if (ch === '[') {
+      b++
+      i++
+      while (i < selector.length && selector[i] !== ']') i++
+      if (i < selector.length) i++
+      continue
+    }
+    if (ch === ':') {
+      if (selector[i + 1] === ':') {
+        c++
+        i += 2
+        while (i < selector.length && /[\w-]/.test(selector[i]!)) i++
+        continue
+      }
+      i++
+      const start = i
+      while (i < selector.length && /[\w-]/.test(selector[i]!)) i++
+      const name = selector.slice(start, i)
+      if (selector[i] === '(') {
+        let depth = 1
+        const argStart = i + 1
+        i++
+        while (i < selector.length && depth > 0) {
+          if (selector[i] === '(') depth++
+          else if (selector[i] === ')') depth--
+          i++
+        }
+        const args = selector.slice(argStart, i - 1)
+        if (name === 'where') continue
+        if (name === 'is' || name === 'not' || name === 'has') {
+          let best: Specificity = [0, 0, 0]
+          for (const item of splitTopLevel(args, ',')) {
+            const spec = specificityOf(item)
+            if (compareSpec(spec, best) > 0) best = spec
+          }
+          a += best[0]
+          b += best[1]
+          c += best[2]
+        } else {
+          b++
+        }
+        continue
+      }
+      b++
+      continue
+    }
+    if (/[a-zA-Z_-]/.test(ch)) {
+      c++
+      while (i < selector.length && /[\w-]/.test(selector[i]!)) i++
+      continue
+    }
+    i++
+  }
+  return [a, b, c]
+}
+
+function resolveCascade(rules: CssRule[], el: Element, property: string, opts: {hover?: boolean} = {}): {value: string; selector: string} | null {
+  let winner: {value: string; selector: string; spec: Specificity; order: number} | null = null
+  for (const rule of rules) {
+    const val = rule.declarations[property]
+    if (val === undefined) continue
+    if (rule.selector.includes('::')) continue
+    if (/:(?:focus|focus-visible|active)\b/.test(rule.selector)) continue
+    if (!opts.hover && /:hover\b/.test(rule.selector)) continue
+    const matchSel = opts.hover ? rule.selector.replace(/:hover\b/g, '') : rule.selector
+    let matched = false
+    try {
+      matched = el.matches(matchSel)
+    } catch {
+      matched = false
+    }
+    if (!matched) continue
+    const spec = specificityOf(rule.selector)
+    if (!winner || compareSpec(spec, winner.spec) > 0 || (compareSpec(spec, winner.spec) === 0 && rule.order > winner.order)) {
+      winner = {value: val, selector: rule.selector, spec, order: rule.order}
+    }
+  }
+  return winner ? {value: winner.value, selector: winner.selector} : null
+}
+
+function tokenFromVar(value: string): string {
+  const m = value.match(/^var\((--[\w-]+)\)$/)
+  assert.ok(m, `expected a CSS custom property var(--...), got ${value}`)
+  return m[1]!
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -312,13 +543,46 @@ function contrastRatio(a: string, b: string): number {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
 }
 
-test('Freeform read-only notice uses only semantic light and dark tokens with AA contrast', () => {
+test('Freeform read-only notice button CSS wins cascade and uses semantic light and dark tokens with AA contrast', async (t) => {
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-  const rules = [...css.matchAll(/\.pd-readonly[^{]*\{[^}]*\}/g)].map((m) => m[0])
-  assert.ok(rules.length >= 1, 'styles.css defines .pd-readonly rules')
-  for (const rule of rules) {
+  const pdRules = [...css.matchAll(/[^{}]*\.pd-readonly[^{]*\{[^}]*\}/g)].map((m) => m[0])
+  assert.ok(pdRules.length >= 1, 'styles.css defines .pd-readonly rules')
+  for (const rule of pdRules) {
     assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(rule), false, `no hardcoded color in ${rule}`)
   }
+
+  const schema = noteSchema({readOnly: true})
+  const doc: Doc = {_id: 'n6', _publishedId: 'n6', _type: 'note', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '2026-12-08T00:00:00Z', title: 'Styled note', body: {blocks: []}}
+  const {box, win} = await mountPane(t, {url: '/structure/note;n6', schema, doc})
+  const styleEl = win.document.createElement('style')
+  styleEl.textContent = css
+  win.document.head.appendChild(styleEl)
+
+  const notice = box.querySelector('[data-testid="freeform-readonly"]') as unknown as Element | null
+  assert.ok(notice, 'read-only notice mounts')
+  const icon = notice.querySelector('.pane-banner-text > svg')
+  assert.ok(icon, 'notice icon mounts')
+  const btn = notice.querySelector('button.btn')
+  assert.ok(btn, 'Classic button mounts')
+
+  const topRules = parseTopLevelRules(css)
+  const marginRight = resolveCascade(topRules, btn, 'margin-right')
+  assert.equal(marginRight?.value, '0', `Classic button margin-right must win as 0 (won via ${marginRight?.selector}: ${marginRight?.value})`)
+  assert.equal(win.getComputedStyle(btn as never).marginRight, '0px', 'computed margin-right on Classic button is 0px')
+
+  const noticeBg = tokenFromVar(resolveCascade(topRules, notice, 'background')?.value ?? '')
+  const noticeFg = tokenFromVar(resolveCascade(topRules, notice, 'color')?.value ?? '')
+  const iconFg = tokenFromVar(resolveCascade(topRules, icon, 'color')?.value ?? '')
+  const btnBg = tokenFromVar(resolveCascade(topRules, btn, 'background')?.value ?? '')
+  const btnFg = tokenFromVar(resolveCascade(topRules, btn, 'color')?.value ?? '')
+  const btnHoverBg = resolveCascade(topRules, btn, 'background', {hover: true})
+  const btnHoverFg = resolveCascade(topRules, btn, 'color', {hover: true})
+  const btnHoverShadow = resolveCascade(topRules, btn, 'box-shadow', {hover: true})
+  assert.equal(btnHoverBg?.value, 'var(--btn-secondary-hover-bg)', `hover background must win via secondary hover token (got ${btnHoverBg?.selector}: ${btnHoverBg?.value})`)
+  assert.equal(btnHoverFg?.value, 'var(--btn-secondary-hover-fg)', `hover text color must win via secondary hover token (got ${btnHoverFg?.selector}: ${btnHoverFg?.value})`)
+  assert.equal(btnHoverShadow?.value, 'inset 0 0 0 1px var(--btn-secondary-hover-ring)', `hover ring must win via secondary hover ring token (got ${btnHoverShadow?.selector}: ${btnHoverShadow?.value})`)
+  const btnHoverBgToken = tokenFromVar(btnHoverBg.value)
+  const btnHoverFgToken = tokenFromVar(btnHoverFg.value)
 
   const lightMatch = css.match(/:root\s*\{([^}]+)\}/)
   const darkMatch = css.match(/:root\[data-theme='dark'\]\s*\{([^}]+)\}/)
@@ -326,27 +590,15 @@ test('Freeform read-only notice uses only semantic light and dark tokens with AA
   const light = parseVars(lightMatch[1]!)
   const dark = parseVars(darkMatch[1]!)
 
-  const required = [
-    '--bg',
-    '--fg',
-    '--border',
-    '--banner-neutral-bg',
-    '--banner-neutral-icon',
-    '--banner-btn-bg',
-    '--banner-btn-ring',
-    '--banner-btn-fg',
-    '--btn-secondary-hover-bg',
-    '--btn-secondary-hover-ring',
-    '--btn-secondary-hover-fg',
-  ]
+  const usedTokens = ['--bg', '--border', '--btn-secondary-hover-ring', noticeBg, noticeFg, iconFg, btnBg, btnFg, btnHoverBgToken, btnHoverFgToken]
   for (const [themeName, tokens] of [['light', light], ['dark', dark]] as const) {
-    for (const key of required) {
+    for (const key of usedTokens) {
       assert.ok(tokens[key]?.startsWith('#'), `${themeName} theme defines ${key}`)
     }
-    assert.notEqual(tokens['--banner-neutral-bg'], tokens['--bg'], `${themeName}: notice surface stands apart from page background`)
-    assert.ok(contrastRatio(tokens['--fg']!, tokens['--banner-neutral-bg']!) >= 4.5, `${themeName}: notice text meets WCAG AA`)
-    assert.ok(contrastRatio(tokens['--banner-neutral-icon']!, tokens['--banner-neutral-bg']!) >= 3.0, `${themeName}: notice icon meets WCAG non-text contrast`)
-    assert.ok(contrastRatio(tokens['--banner-btn-fg']!, tokens['--banner-btn-bg']!) >= 4.5, `${themeName}: Classic button text meets WCAG AA`)
-    assert.ok(contrastRatio(tokens['--btn-secondary-hover-fg']!, tokens['--btn-secondary-hover-bg']!) >= 4.5, `${themeName}: Classic button hover text meets WCAG AA`)
+    assert.notEqual(tokens[noticeBg], tokens['--bg'], `${themeName}: notice surface stands apart from page background`)
+    assert.ok(contrastRatio(tokens[noticeFg]!, tokens[noticeBg]!) >= 4.5, `${themeName}: notice text (${noticeFg} on ${noticeBg}) meets WCAG AA`)
+    assert.ok(contrastRatio(tokens[iconFg]!, tokens[noticeBg]!) >= 3.0, `${themeName}: notice icon (${iconFg} on ${noticeBg}) meets WCAG non-text contrast`)
+    assert.ok(contrastRatio(tokens[btnFg]!, tokens[btnBg]!) >= 4.5, `${themeName}: Classic button text (${btnFg} on ${btnBg}) meets WCAG AA`)
+    assert.ok(contrastRatio(tokens[btnHoverFgToken]!, tokens[btnHoverBgToken]!) >= 4.5, `${themeName}: Classic button hover text (${btnHoverFgToken} on ${btnHoverBgToken}) meets WCAG AA`)
   }
 })

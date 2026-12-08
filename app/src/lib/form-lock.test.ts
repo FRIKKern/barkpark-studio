@@ -59,19 +59,25 @@ test('form lock: the Freeform canvas is read-only while its body region is read-
   assert.equal(freeformCanvas({...open, published: true}, editor, {schema: article({readOnly: true}), doc, rules: undefined}), 'hidden')
 })
 
-test('form lock: Freeform read-only reason distinguishes locked document from read-only field', () => {
+test('form lock: Freeform read-only reason distinguishes locked document, read-only field, nested block rules, and missing data', () => {
   const article = (body: Record<string, unknown> = {}) =>
     ({name: 'article', title: 'Article', layout: [{kind: 'field', name: 'title'}, {kind: 'region', name: 'body'}], fields: [{name: 'title', type: 'string'}, {name: 'body', type: 'richText', ...body}]}) as unknown as Schema
   const doc = {title: 'T', body: {blocks: []}}
   const editor = mint({email: 'e@example.com', name: 'E', userId: 'u1', role: 'member', canWrite: true})
-  const reason = (s: typeof open, schema: Schema, rules?: Record<string, FieldConditions>) =>
-    freeformReadOnlyReason(freeformCanvas(s, editor, {schema, doc, rules}), formLocked(s))
+  const reason = (s: typeof open, schema: Schema | undefined, rules?: Record<string, FieldConditions>, d: Record<string, unknown> | null = doc) =>
+    freeformReadOnlyReason(s, editor, {schema, doc: d, rules})
 
   assert.equal(reason(open, article()), null)
   assert.equal(reason({...open, published: true}, article({readOnly: true})), null)
   assert.equal(reason({...open, revision: true}, article({readOnly: true})), null)
   assert.equal(reason(open, article({readOnly: true})), 'field')
   assert.equal(reason(open, article(), {'article.body': {readOnly: true}}), 'field')
+  assert.equal(reason(open, article({blocks: {of: [{name: 'callout', fields: [{name: 'secret', type: 'string', hidden: true}]}]}})), 'nested')
+  assert.equal(reason(open, article(), {'article.body.callout.secret': {hidden: true}}), 'nested')
+  assert.equal(reason(open, article({readOnly: true, blocks: {of: [{name: 'callout', fields: [{name: 'secret', type: 'string', hidden: true}]}]}})), 'field')
+  assert.equal(reason({...open, scheduled: true}, article({blocks: {of: [{name: 'callout', fields: [{name: 'secret', type: 'string', hidden: true}]}]}})), 'locked')
+  assert.equal(reason(open, undefined), 'unavailable')
+  assert.equal(reason(open, article(), undefined, null), 'unavailable')
   assert.equal(reason({...open, scheduled: true}, article()), 'locked')
   assert.equal(reason({...open, canWrite: false}, article()), 'locked')
   assert.equal(reason({...open, gone: true}, article()), 'locked')

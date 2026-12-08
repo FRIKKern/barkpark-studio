@@ -478,6 +478,8 @@ export default {
   '“{field}” is read-only for you: the change was not saved.': '«{field}» er skrivebeskyttet for deg: endringen ble ikke lagret.',
   'Read-only — the document is locked.': 'Skrivebeskyttet — dokumentet er låst.',
   'Read-only — this field is read-only for you.': 'Skrivebeskyttet — dette feltet er skrivebeskyttet for deg.',
+  'Read-only — some block rules need Classic.': 'Skrivebeskyttet — noen blokkregler krever Klassisk.',
+  'Read-only in Freeform.': 'Skrivebeskyttet i Fritt.',
   'Open in Classic': 'Åpne i Klassisk',
   'This Barkpark does not schedule publishes yet.': 'Denne Barkpark-serveren planlegger ikke publiseringer ennå.',
   'Schedule and lock draft documents for publishing at a future date and time.': 'Planlegg og lås utkastdokumenter for publisering på en fremtidig dato og tid.',

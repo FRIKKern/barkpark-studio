@@ -411,7 +411,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // Published and a revision are read in Classic: the canvas holds the draft. Locked, or a field
   // of it read-only for this person, it is read-only; a field of it hidden from them, not drawn.
   const canvasMode = freeformCanvas(lockState, user, {schema, doc, rules: studio.form?.conditions})
-  const canvasReadOnly = freeformReadOnlyReason(canvasMode, locked)
+  const canvasReadOnly = freeformReadOnlyReason(lockState, user, {schema, doc, rules: studio.form?.conditions})
   // The same lock where edits are written (lib/doc-lock.ts): edit() and the canvas's batches,
   // field by field as the form judges them (the one rule), on the doc at the write, for this person.
   const lockHolder = useRef({}).current
@@ -1039,7 +1039,11 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
                   <span>
                     {canvasReadOnly === 'locked'
                       ? t('Read-only — the document is locked.')
-                      : t('Read-only — this field is read-only for you.')}
+                      : canvasReadOnly === 'field'
+                        ? t('Read-only — this field is read-only for you.')
+                        : canvasReadOnly === 'nested'
+                          ? t('Read-only — some block rules need Classic.')
+                          : t('Read-only in Freeform.')}
                   </span>
                 </span>
                 <button type="button" className="btn" onClick={() => navigate({href: withView(panes, index, viewParam('classic', mode))})}>
