@@ -53,7 +53,8 @@
 .sign-in-inner { clip-path: var(--si-stair); background: color-mix(in srgb, var(--si-card) 94%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .sign-in-page .sign-in-form { width: auto; display: flex; flex-direction: column; gap: 12px; padding: 24px 28px 28px; background: none; border-radius: 0; box-shadow: none; }
 .sign-in-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-.sign-in-mark { display: block; width: 40px; height: 40px; margin-bottom: 6px; image-rendering: pixelated; }
+/* Barkpark Studio's pixel mark: docs/brand/mark.svg, copied beside the scene by scripts/vigeland-scene.mjs. */
+.sign-in-mark { display: block; width: 40px; height: 40px; margin-bottom: 6px; background: url('./assets/mark.svg') center / contain no-repeat; image-rendering: pixelated; }
 .sign-in-page .sign-in-head h1 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; color: var(--si-fg); overflow-wrap: anywhere; }
 .sign-in-lede { margin: 0; font-size: 14px; line-height: 1.45; color: var(--si-muted); }
 .sign-in-page label { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--si-fg); }

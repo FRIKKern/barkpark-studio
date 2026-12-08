@@ -3,8 +3,6 @@ import {useQuery} from '@tanstack/react-query'
 import {useT} from '../lib/i18n'
 import {meQuery} from '../lib/session'
 import {studioName} from '../lib/studio-name'
-// Barkpark Studio's pixel mark: docs/brand/mark.svg, copied beside the scene by scripts/vigeland-scene.mjs.
-import markUrl from '../assets/mark.svg?url'
 
 /**
  * The sign-in page's frame (/login and SessionGate): the Vigelandsparken scene fills the page
@@ -33,7 +31,7 @@ export function LoginHeading() {
   const lede = me?.signIn === 'sso' ? t('You sign in with your organization and come back here.') : me?.signIn === 'account' ? t('Sign in with your Barkpark account.') : undefined
   return (
     <header className="sign-in-head">
-      <img className="sign-in-mark" src={markUrl} alt="" width={40} height={40} />
+      <span className="sign-in-mark" aria-hidden="true" />
       <h1>{studioName}</h1>
       {lede && <p className="sign-in-lede">{lede}</p>}
     </header>
