@@ -180,7 +180,7 @@ test('schemas not loaded: a paste that reaches a block of a named object type wr
   const pasted = [{_key: 'c', _type: 'callout', title: 'b', box: {x: 'B'}}]
   const fields = [{name: 'title', type: 'string'}, namedPt] as unknown as Field[]
   const doc = {title: 'T', ptBody: target}
-  assert.deepEqual(pasteDocument(fields, {title: 'P', ptBody: pasted}, {type: 'post', doc, user, rules}), {writes: [], named: [], refused: 'schemas'})
+  assert.deepEqual(pasteDocument(fields, {title: 'P', ptBody: pasted}, {type: 'post', doc, user, rules}), {writes: [], named: [], refused: {reason: 'schemas', field: 'ptBody'}})
   assert.deepEqual(pasteField(namedPt, 'ptBody', pasted, target, {type: 'post', doc, user, rules}), {refused: 'schemas'})
   // Loaded: the paste goes ahead.
   assert.deepEqual(pasteDocument(fields, {title: 'P', ptBody: pasted}, {type: 'post', doc, user, rules, schemas: [callout]}).writes, [['title', 'P'], ['ptBody', [{_key: 'c', _type: 'callout', title: 'b', box: {x: 'A'}}]]])

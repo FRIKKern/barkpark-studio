@@ -5,7 +5,6 @@ import {copy, isEmpty, read, signature, transfer} from '../lib/clipboard'
 import {type Doc, type Schema} from '../lib/data'
 import {Check, ClipboardIcon, Copy, Ellipsis, Share, LinkIcon, TargetIcon, Transfer, EarthAmericas, JsonIcon, LaunchIcon, RestoreIcon, SyncIcon, TaskIcon} from './icons'
 import studio from '../studio.config'
-import {SCHEMAS_NOT_LOADED} from '../lib/paste-locked'
 import {pasteDocumentWith} from '../lib/paste-reads'
 import {useCurrentUser} from '../lib/person-source'
 import {toast} from './Toasts'
@@ -197,10 +196,10 @@ export function DocHeaderMenu({doc, schema, readOnly, onEdit, onInspect, onHisto
               )
               if (!Object.keys(values).length) return toast({tone: 'critical', title: tt('Invalid clipboard item'), description: tt('Source and target schema types are not compatible')})
               // A field read-only, or hidden from this person but shown to another role, keeps its value at any depth;
-              // rich-text objects are walked with the dialog's schemas, waited for, never guessed (lib/paste-locked.ts).
+              // with configured conditions we wait for the rich-text object schemas (lib/paste-locked.ts).
               // "Another role": each the workspace defines; today's five when Barkpark does not say (lib/workspace-roles.ts).
               const {writes, named, refused} = await pasteDocumentWith(qc, schema.fields, values, user, {type: schema.name, doc, rules: studio.form?.conditions})
-              if (refused) return toast({tone: 'critical', title: tt(SCHEMAS_NOT_LOADED)})
+              if (refused) return toast({tone: 'critical', title: tt('The schemas for “{field}” have not loaded, so nothing was pasted. Try again.', {field: refused.field})})
               // Sanity's toast: three names, then how many more.
               const fieldNames = named.slice(0, 3).join(', ')
               if (named.length > 3) toast({title: tt('Skipped read-only fields: {fieldNames} and {count} more', {fieldNames, count: String(named.length - 3)})})

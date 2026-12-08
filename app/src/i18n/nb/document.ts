@@ -239,6 +239,7 @@ export default {
   'Sign in': 'Logg inn',
   'Sign in again to save your edits. They are kept in this page until you do.': 'Logg inn igjen for å lagre endringene dine. De tas vare på i denne siden til du gjør det.',
   'Signing in…': 'Logger inn…',
+  'The schemas for “{field}” have not loaded, so nothing was pasted. Try again.': 'Skjemaene for «{field}» er ikke lastet, så ingenting ble limt inn. Prøv igjen.',
   'Skipped read-only fields: {fieldNames}': 'Hoppet over skrivebeskyttede felt: {fieldNames}',
   'Skipped read-only fields: {fieldNames} and {count} more': 'Hoppet over skrivebeskyttede felt: {fieldNames} og {count} til',
   'Source and target schema types are not compatible': 'Kilde- og målskjematyper er ikke kompatible',
