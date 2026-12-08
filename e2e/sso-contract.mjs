@@ -96,7 +96,7 @@ try {
     await expect(page.getByRole('button', {name: 'Forgot password?'})).toHaveCount(0)
     console.log('PASS sso sign-in page has no password field and no reset link')
 
-    await page.getByRole('link', {name: 'Sign in with single sign-on'}).click()
+    await page.getByRole('link', {name: 'Sign in with your work account'}).click()
     await expect(page).toHaveURL(origin + pagePath)
     await expect(page.getByText('Review candidates', {exact: true}).first()).toBeVisible()
     assert.equal(exchanges.at(-1).audience, origin, 'the ticket is traded for this studio origin')
@@ -109,7 +109,7 @@ try {
     const other = await browser.newContext()
     const again = await other.newPage()
     await again.goto(`${origin}/login`)
-    await again.getByRole('link', {name: 'Sign in with single sign-on'}).click()
+    await again.getByRole('link', {name: 'Sign in with your work account'}).click()
     await expect(again).toHaveURL(/\/login\?cloud_error=ticket/)
     await expect(again.getByRole('alert')).toHaveText('Single sign-on could not sign you in. Try again.')
     assert.equal((await other.cookies()).filter((c) => c.name === 'bp_sid').length, 0)
