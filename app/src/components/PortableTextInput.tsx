@@ -19,6 +19,7 @@ import {MarkdownShortcutsPlugin} from '@portabletext/plugin-markdown-shortcuts'
 import {PasteLinkPlugin, type LinkMatcher} from '@portabletext/plugin-paste-link'
 import {createDecoratorGuard, TypographyPlugin} from '@portabletext/plugin-typography'
 import {getActiveAnnotations, getActiveStyle, getFocusTextBlock, isActiveAnnotation, isActiveDecorator, isActiveListItem, isSelectionCollapsed, isSelectionExpanded} from '@portabletext/editor/selectors'
+import {isSelectionCollapsed as isCollapsed} from '@portabletext/editor/utils'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {schemasQuery, type Field} from '../lib/data'
 import {imageRef, imageSrc} from '../lib/image'
@@ -34,6 +35,7 @@ import {OneLine, oneLineEditable} from '../lib/pt-one-line'
 import {SafeLinks} from '../lib/pt-safe-links'
 import {annotationHref, refusedUrl} from '../lib/link-href'
 import {MINE_WAIT_MS, startsHold, waitsForMine as waitsForMineSince} from '../lib/pt-hold'
+import {caretAfterSplit} from '../lib/pt-split-caret'
 import {asEditorHolds, caretOf, changedBlocks, remoteCarets, remoteBlockPatches, settledRemovals, noteKept, keptBase, type KeptFrom, spanTexts, textPatches, withRemote, freshItems, type RemotePatch, declaredVocabulary, editorSchema, equal, insertable, isOneLine, isOutsideValue, markdownNames, mergeValue, newKey, codeBlockOptions, dialogFields, objectChanges, objectFields, objectTitle, offeredAnnotations, pastesLinks, selectedInlineObject, storedShape, type PtBlock, type PtSchema, type SchemaLike} from '../lib/pt-value'
 import {parsePatch} from '@sanity/diff-match-patch'
 import {applyText} from '../lib/merge'
@@ -757,8 +759,13 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
   }
   useEffect(() => () => clearTimeout(releaseTimer.current), [])
   const give = (patches: RemotePatch[], snapshot: unknown) => {
+    const {value, selection} = editor.getSnapshot().context
     editor.send({type: 'patches', patches: patches as never, snapshot: snapshot as never})
     drawn.current = withRemote(drawn.current, patches, true)
+    if (focused.current && selection && isCollapsed(selection) && patches.some((p) => p.type === 'insert' && p.path.length === 1)) {
+      const at = caretAfterSplit(value, editor.getSnapshot().context.value, selection.focus)
+      if (at) editor.send({type: 'select', at: {anchor: at, focus: at}})
+    }
   }
   // What a save merged in of another editor's (lib/pt-merge.ts: their words in a block this
   // editor changed too) goes onto the screen at once, as their live edits do: left for the
