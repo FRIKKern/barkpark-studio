@@ -38,6 +38,26 @@ export function spansOnto(field: unknown, spans: [inner: string, from: string, m
   return mergeList3(base as unknown[], mine as unknown[], theirs)
 }
 
+/** Whether a differing answer needs the field before the patch to check where the edit landed. */
+export function spanAnswerNeedsHistory(field: unknown, saved: unknown, [inner, from, sent]: [string, string, string]): boolean {
+  const text = getPath({v: saved}, `v${inner}`)
+  if (text === sent) return false
+  if (typeof text !== 'string' || !Array.isArray(field) || !Array.isArray(saved) || blocksMoved(field, saved)) return true
+
+  // An ordinary insert in the same span keeps the sent text in order, even with their keys
+  // between ours. Replacements and deletions can skip a hunk or apply to their letters.
+  const patch = makePatches(from, sent)
+  const edits = patch.flatMap((hunk) => hunk.diffs.filter(([op]) => op !== 0))
+  if (edits.length !== 1 || edits[0]![0] !== 1) return true
+  let at = 0
+  for (let i = 0; i < text.length && at < sent.length; i++) if (text[i] === sent[at]) at++
+  if (at !== sent.length) return true
+
+  // With one insert, a skipped patch would have left `text` untouched. If the same patch
+  // applies to `text` here, Barkpark could only have produced it by landing the insert.
+  return applyPatches(patch, text, {allowExceedingIndices: true})[0] === text
+}
+
 /**
  * What a span patch's answer needs (`saved`: the field as Barkpark answered), from the field as
  * it was just before the patch (`before`) and what this editor meant (`spansOnto`'s arguments):

@@ -21,7 +21,7 @@ import {getPath, keyedRoots, setInside, setPath, within} from './paths'
 import {createBody} from './create-nulls'
 import {setTableKeptScope, takeTableKept} from './table-kept'
 import {askUntilAnswered, carriesPatch, DMP_TTL_MS, landingUnsure, patchMayGo, settledAt, settleDmp, SPAN_TEXT, splitDmp} from './pt-dmp'
-import {spanAnswer, spanRoot, type Typed} from './pt-span'
+import {spanAnswer, spanAnswerNeedsHistory, spanRoot, type Typed} from './pt-span'
 import {clientGone} from '../server/client-gone'
 import {gated, putBackKept, writeAllowed} from './doc-lock'
 import {combine, dropPending, judge, keepPlan, keptOnly, ownedElsewhere, pendingKey, putPending, readDocPending, restoreBlock, restoreValue, TAB, type Pending} from './pending-edits'
@@ -759,11 +759,18 @@ async function send(qc: QueryClient, id: string) {
     // text the patch was applied to says: one read, and this save counts as on its way
     // until it is back. A read that fails is asked again (askUntilAnswered): settled without
     // it, a skipped hunk's letters were gone with no word said.
-    // A span whose answer is not what was sent (the other editor typed there, or split its
-    // block meanwhile): its field as it was just before this patch is read too, and the field
-    // as this editor means it is merged from that (lib/pt-span.ts: the one merge exit and net).
-    const open = patched.filter((f) => landingUnsure(sentBase.get(f) as string, e.inflight!.get(f) as string, getPath(saved, f)))
-    const roots = [...new Set(patched.filter((f) => getPath(saved, f) !== e.inflight!.get(f)).flatMap((f) => spanRoot(f)?.root ?? []))]
+    // A split or an uncertain span answer also needs its field just before the patch, so
+    // the whole-field merge can put the words back in their blocks (lib/pt-span.ts).
+    const open: string[] = []
+    const roots = new Set<string>()
+    for (const f of patched) {
+      const from = sentBase.get(f) as string
+      const text = e.inflight.get(f) as string
+      const unsure = landingUnsure(from, text, getPath(saved, f))
+      if (unsure) open.push(f)
+      const spot = spanRoot(f)
+      if (spot && !roots.has(spot.root) && (unsure || spanAnswerNeedsHistory(getPath(sentFrom, spot.root), getPath(saved, spot.root), [spot.inner, from, text]))) roots.add(spot.root)
+    }
     const asked = [...open, ...roots]
     const sent = e.inflight
     const before = asked.length ? await askUntilAnswered(() => valuesBefore({data: {type: e.type, id, rev: saved._rev, paths: asked}}), () => e.inflight === sent) : null

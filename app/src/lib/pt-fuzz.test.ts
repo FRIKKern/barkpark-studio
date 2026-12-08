@@ -8,7 +8,8 @@ import {test} from 'node:test'
 import {mergeList3} from './merge.ts'
 import {caught} from './pt-keep.ts'
 import {freshItems} from './pt-value.ts'
-import {spanAnswer} from './pt-span.ts'
+import {landingUnsure} from './pt-dmp.ts'
+import {spanAnswer, spanAnswerNeedsHistory} from './pt-span.ts'
 import {applyPatches, makePatches} from '@sanity/diff-match-patch'
 
 type B = {key: string; span: string; text: string}
@@ -178,14 +179,23 @@ function spanCase(A: ReturnType<typeof typeInSpan>, Bv: ReturnType<typeof edit>)
   const b = pt(Bv.blocks)
   const {key, span, text: from} = BASE[A.i]!
   const patch = makePatches(from, A.text)
-  const spans: [string, string, string, string][] = [[`[_key=="${key}"].children[_key=="${span}"].text`, from, A.text, A.text]]
+  const inner = `[_key=="${key}"].children[_key=="${span}"].text`
   // A's patch lands first, on the text it was typed on; B's save of the field then merges onto it.
   const afterA = dmpOnto(base, key, span, patch)
-  const first = texts(freshItems(base, b, afterA))
+  const firstField = freshItems(base, b, afterA)
+  const first = texts(firstField)
   // B's save first; A's patch lands on B's text, and A's answer is put right through the exit.
   const saved = dmpOnto(b, key, span, patch)
-  const second = texts(spanAnswer(base, spans, b, saved) ?? saved)
+  const answer = saved.find((block) => block._key === key)?.children.find((child) => child._key === span)?.text
+  // Keep exercising the repair for exact answers: the patch may have consumed their edit.
+  // For differing answers, use the same history decision as the save queue.
+  const needsHistory = answer === A.text || landingUnsure(from, A.text, answer) || spanAnswerNeedsHistory(base, saved, [inner, from, A.text])
+  const repair = needsHistory ? spanAnswer(base, [[inner, from, A.text, A.text]], b, saved) : null
+  const secondField = repair ?? saved
+  const second = texts(secondField)
   const why: string[] = []
+  const dup = [...spanKeysTwice(firstField), ...spanKeysTwice(secondField)]
+  if (dup.length) why.push(`span key twice ${dup.join(',')}`)
   const letters = (t: string[]) => JSON.stringify(t.map((x) => [...x].sort().join('')))
   if (letters(first) !== letters(second)) why.push('(a) orders differ')
   const all = [first.join('|'), second.join('|')]
@@ -211,8 +221,8 @@ function spanCase(A: ReturnType<typeof typeInSpan>, Bv: ReturnType<typeof edit>)
 test(`seeded fuzz of the span-text save (seed ${SEED}, ${CASES} pairs): typing sent as a patch while the other edits the field, either order gives each block the same letters (where in its block a patch put them is Barkpark's), every added letter once, no base letter twice, a deleted letter back only where the merge cannot tell it from one typed again (counted, task-07ae5617e9cb054f)`, () => {
   const rnd = prng(SEED + 1)
   const fails: string[] = []
-  const tally = {a: 0, b: 0, c: 0, back: 0, cannotTell: 0}
-  const tag = {a: '(a)', b: '(b)', c: '(c)', back: 'deleted back', cannotTell: 'kept, cannot tell'} as const
+  const tally = {a: 0, b: 0, c: 0, back: 0, keys: 0, cannotTell: 0}
+  const tag = {a: '(a)', b: '(b)', c: '(c)', back: 'deleted back', keys: 'span key twice', cannotTell: 'kept, cannot tell'} as const
   for (let n = 0; n < CASES; n++) {
     const {why, line} = spanCase(typeInSpan(rnd), edit(rnd, 'αβγδεζηθικλμνξοπρστυφχψω', 'b'))
     for (const k of Object.keys(tally) as (keyof typeof tally)[]) if (why.some((w) => w.startsWith(tag[k]))) tally[k]++
@@ -221,7 +231,7 @@ test(`seeded fuzz of the span-text save (seed ${SEED}, ${CASES} pairs): typing s
   const report = `span save: ${JSON.stringify(tally)}\n${fails.join('\n')}`
   if (process.env.FUZZ_LOG) console.log(report)
   // Cannot-tell cases are a count (report), not a failure.
-  assert.deepEqual({...tally, cannotTell: 0}, {a: 0, b: 0, c: 0, back: 0, cannotTell: 0}, report)
+  assert.deepEqual({...tally, cannotTell: 0}, {a: 0, b: 0, c: 0, back: 0, keys: 0, cannotTell: 0}, report)
 })
 
 // task-39ac4770a54b587a: retain the exact cases from the earlier span fuzz as fixtures
