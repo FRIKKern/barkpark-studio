@@ -192,7 +192,7 @@ export function overlayEditing({visual, qc, perspective, pageDocs, read, panelDo
     // One put-back is on its way already: it covers this one too.
     if (stopped || putBackTimer) return
     const go = () => {
-      toast({key: 'presentation-put-back', tone: 'caution', title: t('A change made on the page was not saved'), description: t('The page shows what is saved.')})
+      toast({key: 'presentation-put-back', tone: 'caution', title: (t) => t('A change made on the page was not saved'), description: (t) => t('The page shows what is saved.')})
       putBack()
     }
     const wait = putBackIn(tally, Date.now())

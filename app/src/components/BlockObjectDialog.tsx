@@ -3,6 +3,7 @@ import {DialogBox, PaneOverlay} from './FocusScopes'
 import {EditPathContext, FieldConfigPathContext, FieldView, OpenedByHandContext, OpenObjectsContext, ParentContext, UrlPathContext, type OpenRef} from './Fields'
 import {Close as CloseIcon} from './icons'
 import {useT} from '../lib/i18n'
+import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import type {Field} from '../lib/data'
 import {within} from '../lib/paths'
 import {foldsOnTheWay} from '../lib/item-fields'
@@ -14,7 +15,7 @@ export type BlockObjectRequest = {
   inline: boolean
   fields: Field[]
   value: {type: string} & Record<string, unknown>
-  error: {field: string | null; message: string} | null
+  error: {field: string | null; message: LocalizedMessage} | null
 }
 
 // J11: Sanity edits a block object in a modal over the pane, with the same inputs as
@@ -85,7 +86,7 @@ export function BlockObjectDialog({request, path, dialogId, configPath = path, r
             {request.error && (
               <p className="pd-conflict" role="alert">
                 {problem ? `${problem}: ` : ''}
-                {request.error.message === 'Required' ? t('Required') : request.error.message}
+                {request.error.message === 'Required' ? t('Required') : messageText(request.error.message, t)}
               </p>
             )}
             <fieldset className="form-fields" disabled={readOnly}>

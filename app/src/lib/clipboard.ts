@@ -2,7 +2,7 @@ import type {Field} from './data'
 import {pastedRef} from './refs'
 import {hasList, listValues} from './list-options'
 import {toast} from '../components/Toasts'
-import {t} from './i18n'
+import {t, type Vars} from './i18n'
 import {fromBase64, toBase64} from './clipboard-base64'
 import {insertItems} from './array-paste'
 import {slugText, slugWrite} from './slug-shape'
@@ -44,6 +44,8 @@ export function signature(f: Field): string {
 }
 
 const NUMBERS = ['number', 'integer', 'float']
+type TransferResult<Why> = {value: unknown} | {why: Why}
+type Explain<Why> = (key: string, vars?: Vars) => Why
 
 /**
  * What a copied `item` pastes as in field `f` (now holding `current`), as Sanity's transferValue,
@@ -51,21 +53,23 @@ const NUMBERS = ['number', 'integer', 'float']
  * and a number or text into a list of strings as one more item; a field with a list takes only its values.
  * `at`: a row's Paste item before/after (lib/array-paste.ts): the copied items go in at that index.
  */
-export function transfer(item: ClipField, f: Field, current: unknown, at?: number): {value: unknown} | {why: string} {
+export function transfer(item: ClipField, f: Field, current: unknown, at?: number): TransferResult<string>
+export function transfer<Why>(item: ClipField, f: Field, current: unknown, at: number | undefined, explain: Explain<Why>): TransferResult<Why>
+export function transfer(item: ClipField, f: Field, current: unknown, at?: number, explain: Explain<unknown> = t): TransferResult<unknown> {
   const target = signature(f)
   let {sig, value, append} = item
   if (NUMBERS.includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
   // Sanity has one number type: number, integer and float paste into each other; an integer takes only a whole one.
   if (NUMBERS.includes(sig) && NUMBERS.includes(target)) {
-    if (target === 'integer' && !Number.isInteger(value)) return {why: t('Must be an integer')}
+    if (target === 'integer' && !Number.isInteger(value)) return {why: explain('Must be an integer')}
     sig = target
   }
   if (sig === 'string' && target === 'array:string') (sig = target), (value = [value]), (append = true)
   if (fits(sig, target)) sig = target
-  if (sig !== target) return {why: mismatch(sig, value, target)}
+  if (sig !== target) return {why: mismatch(sig, value, target, explain)}
   // A field with a list (a select, or a number's options.list) takes only its values, as they are.
   const allowed = hasList(f) ? listValues(f) : []
-  if (hasList(f) && value != null && !allowed.includes(value)) return {why: t('Value "{value}" is not allowed in "{list}"', {value: String(value), list: allowed.join(',')})}
+  if (hasList(f) && value != null && !allowed.includes(value)) return {why: explain('Value "{value}" is not allowed in "{list}"', {value: String(value), list: allowed.join(',')})}
   // A copied plain slug keeps the destination's wrapper when it has one.
   if (f.type === 'slug' && typeof value === 'string') value = slugWrite(current, value)
   // Sanity's: a reference takes the strength of the field it lands in (lib/refs.ts pastedRef).
@@ -86,16 +90,16 @@ function fits(sig: string, target: string): boolean {
   return sig.slice(prefix.length).split(',').every((type) => accepts.includes(type))
 }
 
-function mismatch(sig: string, value: unknown, target: string): string {
+function mismatch<Why>(sig: string, value: unknown, target: string, explain: Explain<Why>): Why {
   const [from, to] = [sig.split(':'), target.split(':')]
   if (from[0] === 'reference' && to[0] === 'reference')
-    return t('References of type "{source}" is not allowed in reference field that accepts types "{target}"', {source: from[1]!.split(',').join(', '), target: to[1]!.split(',').join(', ')})
+    return explain('References of type "{source}" is not allowed in reference field that accepts types "{target}"', {source: from[1]!.split(',').join(', '), target: to[1]!.split(',').join(', ')})
   if (from[0] === 'array' && to[0] === 'array') {
     const first = (value as unknown[])[0]
     const type = first && typeof first === 'object' ? ((first as {_type?: string})._type ?? 'object') : typeof first
-    return t('Value of type "{type}" is not allowed in this array field', {type})
+    return explain('Value of type "{type}" is not allowed in this array field', {type})
   }
-  return t('Source and target schema types are not compatible')
+  return explain('Source and target schema types are not compatible')
 }
 
 const asText = (v: unknown): string =>

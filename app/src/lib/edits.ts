@@ -8,7 +8,8 @@ import {currentEditor, signOut} from '../server/auth'
 import {expectEcho, mutatedIds} from '../server/listen'
 import {docQuery, readServerDoc, schemasQuery, setUnsavedOverlay, type Doc, type Field, type ListPage, type Schema} from './data'
 import {advisoryFindings, findingsOf, findingsReason, keyedAt, type Finding} from './findings'
-import {localeQuery, t} from './i18n'
+import {localeQuery, t, type T} from './i18n'
+import {messageText, type LocalizedMessage} from './localized-message'
 import {startValues, type Start} from './today-start'
 import {setFooterOffline} from './footer-offline'
 import {heldFor} from './held-for'
@@ -135,7 +136,7 @@ const valuesBefore = createServerFn({method: 'GET'})
  * read-only), with its reason; the next edit tries again, nothing retries on its own.
  */
 export type SaveState = 'saved' | 'saving' | 'stalled' | 'offline' | 'recovering' | 'error' | 'signedOut' | 'refused'
-type Snap = {state: SaveState; error?: string; creating?: boolean; retry?: boolean}
+type Snap = {state: SaveState; error?: LocalizedMessage; creating?: boolean; retry?: boolean}
 type DocEdits = Spots & {
   type: string
   /** What Barkpark's schema check said of the last save (advisory: never blocks, #22406). */
@@ -339,7 +340,7 @@ function keepUnsaved(id: string, e: DocEdits) {
 const SAVED: Snap = {state: 'saved'}
 const docs = new Map<string, DocEdits>()
 const listeners = new Set<() => void>()
-const setState = (e: DocEdits, state: SaveState, error?: string, retry = false) => {
+const setState = (e: DocEdits, state: SaveState, error?: LocalizedMessage, retry = false) => {
   const creating = !!e.pendingCreate && !!e.createRequested
   // The same state again tells nobody: the footer and the pane re-drew on each repeat.
   if (e.snap.state === state && e.snap.error === error && e.snap.creating === creating && !!e.snap.retry === retry) return
@@ -412,7 +413,7 @@ function clash(qc: QueryClient, id: string, e: DocEdits, fields: string[], doc: 
   e.timer = undefined
   const all = qc.getQueryData(schemasQuery.queryKey)?.find((x) => x.name === e.type)?.fields ?? []
   const names = fields.map((f) => fieldTitle(all, f) ?? f).join(', ')
-  setState(e, 'refused', t('Someone else rewrote {fields} meanwhile. Your text is kept here, not saved: type on to save yours over theirs.', {fields: names}))
+  setState(e, 'refused', (t) => t('Someone else rewrote {fields} meanwhile. Your text is kept here, not saved: type on to save yours over theirs.', {fields: names}))
 }
 
 // J16: an open History / Review changes panel follows the doc as Sanity's does: its
@@ -651,16 +652,16 @@ export function fieldTitle(fields: Field[], path: string): string | undefined {
 }
 
 /** Barkpark's own reason, from a thrown "mutate 403: {error: {message}}" (cut at 600 characters). */
-export function reasonOf(msg: string): string | undefined {
+export function reasonOf(msg: string, translate: T = t): string | undefined {
   try {
     const body = JSON.parse(msg.slice(msg.indexOf('{'))) as {error?: {code?: string; message?: string; details?: {rule?: unknown; fix?: unknown; kind?: string; max?: number; action?: unknown; type?: unknown}}}
     // Too many of one kind in one request (Barkpark #22499): the studio splits deletes, but say it plainly if it ever shows.
     if (body.error?.code === 'batch_too_large') {
       const {kind, max} = body.error.details ?? {}
-      return kind === 'delete' ? t('Too many deletions at once (at most {limit}). Try fewer.', {limit: max ?? 500}) : t('Too many changes at once. Try fewer.')
+      return kind === 'delete' ? translate('Too many deletions at once (at most {limit}). Try fewer.', {limit: max ?? 500}) : translate('Too many changes at once. Try fewer.')
     }
     // A fault on Barkpark's side (a 500, a lost race, a busy database) in plain words.
-    const plain = plainReason(body.error?.code, t, body.error?.details)
+    const plain = plainReason(body.error?.code, translate, body.error?.details)
     if (plain) return plain
     // A publish wall says which rule broke and how to fix it (D12).
     const {rule, fix} = body.error?.details ?? {}
@@ -874,12 +875,12 @@ async function send(qc: QueryClient, id: string) {
     if (/token_refused/.test(msg)) {
       unsent(e)
       e.inflight = null
-      return setState(e, 'refused', reasonOf(msg) ?? "Barkpark refused this studio's token.")
+      return setState(e, 'refused', (t) => reasonOf(msg, t) ?? t("Barkpark refused this studio's token."))
     }
     if (/^mutate 401\b/.test(msg) || /session_lost/.test(msg)) {
       unsent(e)
       e.inflight = null
-      return setState(e, 'signedOut', "You've been logged out")
+      return setState(e, 'signedOut', (t) => t("You've been logged out"))
     }
     // A refusal still folds in a frame that came while it was on its way (rebase kept it
     // for afterInflight): a text of ours rewrote meanwhile is said, not hidden behind the
@@ -890,11 +891,11 @@ async function send(qc: QueryClient, id: string) {
       unsent(e)
       e.inflight = null
       keepUnsaved(id, e)
-      return setState(e, 'refused', t('This document is too large to save. Remove some content.'), true)
+      return setState(e, 'refused', (t) => t('This document is too large to save. Remove some content.'), true)
     }
     if (/^mutate 403\b/.test(msg)) {
       if (afterInflight(qc, id, e)) return
-      return setState(e, 'refused', reasonOf(msg) ?? 'Barkpark refused the change')
+      return setState(e, 'refused', (t) => reasonOf(msg, t) ?? t('Barkpark refused the change'))
     }
     // J32 widen: the doc was deleted (by someone else) under these edits. Keep every value,
     // here and in this browser's store, and stop: the deleted banner's Restore puts them back.
@@ -906,7 +907,7 @@ async function send(qc: QueryClient, id: string) {
       // banner (and the list drops it) whether or not the live frame of the delete arrives.
       void qc.invalidateQueries({queryKey: ['doc', id]})
       void qc.invalidateQueries({queryKey: ['list', e.type]})
-      return setState(e, 'refused', t('This document has been deleted.'))
+      return setState(e, 'refused', (t) => t('This document has been deleted.'))
     }
     // Not sent on (the studio's server gave a held patch up: 408) or over the write budget
     // (429, not waited out there for a patch): nothing was written, the same goes again.
@@ -928,7 +929,7 @@ async function send(qc: QueryClient, id: string) {
     if (findings) {
       if (afterInflight(qc, id, e)) return
       const fields = qc.getQueryData(schemasQuery.queryKey)?.find((x) => x.name === e.type)?.fields ?? []
-      return setState(e, 'refused', findingsReason(findings, (path) => fieldTitle(fields, path), t))
+      return setState(e, 'refused', (t) => findingsReason(findings, (path) => fieldTitle(fields, path), t))
     }
     // No network: keep every value and wait for it, no error, no retry storm. The write may
     // have landed with its answer lost: a frame holding it is not theirs to merge in again.
@@ -990,7 +991,7 @@ async function send(qc: QueryClient, id: string) {
       keepUnsaved(id, e)
       e.stoppedAt = qc.getQueryData<Doc>(['doc', id])?._rev ?? ''
       const status = Number(/^mutate (\d{3})\b/.exec(msg)![1])
-      return setState(e, 'refused', t('Barkpark refused the change ({status}): someone else keeps saving this document. Your changes are kept here; Retry sends them again.', {status}), true)
+      return setState(e, 'refused', (t) => t('Barkpark refused the change ({status}): someone else keeps saving this document. Your changes are kept here; Retry sends them again.', {status}), true)
     }
     // One rule for what is sent again (task-8eefa46ccbe23d49): only what can go better later
     // (no network, a 5xx, 408 and 429, a conflict the queue replays: a stale rev, a create
@@ -1004,7 +1005,7 @@ async function send(qc: QueryClient, id: string) {
       unsent(e)
       e.inflight = null
       keepUnsaved(id, e)
-      return setState(e, 'refused', reasonOf(msg) ?? t('Barkpark refused the change ({status})', {status}))
+      return setState(e, 'refused', (t) => reasonOf(msg, t) ?? t('Barkpark refused the change ({status})', {status}))
     }
     // Keep every value: put the failed batch back under anything typed since, retry. A
     // failure with no clear refusal may still have saved it.
@@ -1056,7 +1057,7 @@ async function createNow(qc: QueryClient, type: string, id: string, fields: Reco
   await new Promise<void>((resolve, reject) => {
     const check = () => {
       // Refused for good (the save says why; a sign-out is not that: it goes on after sign-in).
-      if (e.pendingCreate && e.snap.state === 'refused') return (listeners.delete(check), reject(new Error(e.snap.error ?? t('Barkpark refused the change'))))
+      if (e.pendingCreate && e.snap.state === 'refused') return (listeners.delete(check), reject(new Error(e.snap.error === undefined ? t('Barkpark refused the change') : messageText(e.snap.error, t))))
       if (e.pendingCreate) return
       listeners.delete(check)
       resolve()
@@ -1157,9 +1158,9 @@ export function useAdvisories(id: string): Finding[] {
  * the footer said "Last published …" while the body's edit was not saved).
  */
 const canvasSnaps = new Map<string, Snap>()
-const canvasProblems = new Map<string, Map<string, string>>()
-export function setCanvasProblem(docId: string, key: string, message: string | null) {
-  const held = canvasProblems.get(docId) ?? new Map<string, string>()
+const canvasProblems = new Map<string, Map<string, LocalizedMessage>>()
+export function setCanvasProblem(docId: string, key: string, message: LocalizedMessage | null) {
+  const held = canvasProblems.get(docId) ?? new Map<string, LocalizedMessage>()
   if (message) held.set(key, message)
   else held.delete(key)
   canvasProblems.set(docId, held)

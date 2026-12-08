@@ -1064,8 +1064,8 @@ function ObjectDialog({id, blockPath, saveRef, readOnly, edit, field, stored, sc
   const request = useMemo((): BlockObjectRequest => {
     const {_key: _k, ...own} = node
     const value = (image ? {type: 'image', image: own} : isCode ? {type: 'code', code: own} : retry ? {...node, ...retry.value} : node) as unknown as BlockObjectRequest['value']
-    return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
-  }, [node, title, kind, fields, image, isCode, retry, t])
+    return {type: node._type, title, inline: kind === 'inline', fields, value, error: retry ? {field: retry.field, message: (t) => t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')} : null}
+  }, [node, title, kind, fields, image, isCode, retry])
   const save = (value: Record<string, unknown> | null) => {
     if (!value || readOnly) return true
     const names = image || isCode ? [] : withNamedTypes(fields, schemas)
@@ -1158,7 +1158,7 @@ function AnnotationButton({id, name, field, stored, schemas, openRef}: {id: stri
     const refused = refusedUrl(value, names)
     const checked = refused === null ? annotationHref(value, names) : null
     if (!checked) {
-      return setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value'], error: {field: refused && topField(refused), message: t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')}}})
+      return setEdit({...e, request: {...e.request, value: {...(e.request.value as object), ...value} as BlockObjectRequest['value'], error: {field: refused && topField(refused), message: (t) => t('Use a web, mail or phone address (https:, mailto:, tel:) or a path.')}}})
     }
     const shaped = storedShape(e.request.fields, checked, e.def ?? {})
     if (e.def && e.blockPath && e.markDefs) {

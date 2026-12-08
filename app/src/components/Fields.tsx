@@ -484,18 +484,18 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
     const item = clip?.kind === 'field' ? clip.field : undefined
     // Nothing copied, something else copied since, or an empty copy (kept by an older studio): nothing to paste.
     if (!item || isEmpty(item.value, item.sig)) return toast({title: tBrowser('Nothing to paste')})
-    const pasted = transfer(item, field, value, at)
-    if ('why' in pasted) return toast({tone: 'critical', title: tBrowser('Invalid clipboard item'), description: pasted.why})
+    const pasted = transfer(item, field, value, at, (key, vars) => ({key, vars}))
+    if ('why' in pasted) return toast({tone: 'critical', key: JSON.stringify(['invalid-field-paste', pasted.why]), title: (t) => t('Invalid clipboard item'), description: (t) => t(pasted.why.key, pasted.why.vars)})
     // Inside this object or its items, a field read-only, or hidden from this person but shown to another role, keeps its value (lib/paste-locked.ts).
     // A rich-text object is walked as its dialog shows it, with the dialog's schemas: waited for, never guessed.
     const doc = docStore.doc
     // "Another role": each the workspace defines; today's five when Barkpark does not say (lib/workspace-roles.ts).
     const out = await pasteFieldWith(qc, field, path, pasted.value, value, user, doc && doc._type ? {type: doc._type, doc, after: setPath(doc, path, pasted.value), rules: studio.form?.conditions} : null)
-    if ('refused' in out) return toast({tone: 'critical', title: tBrowser(SCHEMAS_NOT_LOADED)})
+    if ('refused' in out) return toast({tone: 'critical', key: 'field-paste-schemas', title: (t) => t(SCHEMAS_NOT_LOADED)})
     // A paste that would leave an array past its max and longer than it was is refused (lib/array-max.ts);
     // one under it that a kept locked item takes past it says so.
     const refusal = maxRefusal(field, value, pasted.value, out.value)
-    if (refusal) return toast({tone: 'caution', title: tBrowser(refusal)})
+    if (refusal) return toast({tone: 'caution', key: `field-paste-${refusal}`, title: (t) => t(refusal)})
     onChange(out.value)
   }
   // An array's disableActions (Sanity's): 'copy' takes Copy field, 'add' Paste field, from the menu and the keys alike.
