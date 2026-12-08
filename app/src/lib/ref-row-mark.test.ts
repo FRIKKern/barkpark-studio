@@ -1,6 +1,6 @@
 // task-e65341609dbe504b: a filled row of an array of references carries its own problem (a
-// target not published) as an empty row does: the mark in the row, and the item's path as the
-// row's id, which the validation panel's jump focuses (DocumentPane fieldEl). Mounted in
+// target not published). The mark sits beside the item menu, and the item's path is still
+// the id the validation panel's jump focuses (DocumentPane fieldEl). Mounted in
 // happy-dom (as held-press-mount.test.ts), with the targets already read.
 import assert from 'node:assert/strict'
 import {register} from 'node:module'
@@ -30,7 +30,7 @@ const {RefArrayInput} = await import('../components/RefArrayInput.tsx')
 const {ProblemsContext} = await import('../components/Fields.tsx')
 const {createRoot} = await import('react-dom/client')
 
-test('a filled reference row shows its own problem and is where the panel jumps; a row without one shows no mark', async () => {
+test('a filled reference row shows its own problem beside its menu and is where the panel jumps', async () => {
   const field = {name: 'refs', title: 'Medlemmer', type: 'arrayOf', of: {type: 'reference', to: [{type: 'medlem'}]}}
   const value = [{_key: 'a', _type: 'reference', _ref: 'pub'}, {_key: 'b', _type: 'reference', _ref: 'ny'}]
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity}}})
@@ -43,11 +43,23 @@ test('a filled reference row shows its own problem and is where the panel jumps;
   const props = {id: 'refs', field, value, onChange: () => {}, openRef: () => ({href: '#', selected: false, active: false})}
   const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: ['/structure/sak;s']})})
   await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never, h(ProblemsContext.Provider, {value: problems as never}, h(RefArrayInput, props as never))))))
-  // As DocumentPane's fieldEl finds it (by id; happy-dom's selector parser can't take the escaped quotes).
-  const row = (key: string) => document.getElementById(`refs[_key=="${key}"]`)
-  assert.ok(row('b'), 'the row with the problem has the item path as its id (the panel jump)')
-  assert.equal(row('b')!.querySelectorAll('.error-icon[data-level="error"]').length, 1, 'its mark')
-  assert.ok(row('a'), 'every filled row has its id')
-  assert.equal(row('a')!.querySelectorAll('.error-icon').length, 0, 'no mark on a row without a problem')
-  await act(async () => root.unmount())
+  try {
+    // Find the preview by id, as DocumentPane's fieldEl does for a validation jump.
+    const path = (key: string) => `refs[_key=="${key}"]`
+    const preview = document.getElementById(path('b'))
+    assert.ok(preview && preview.matches('.ref-row-preview'))
+    const row = preview.closest('.array-row')
+    assert.ok(row)
+    const menu = document.getElementById(`${path('b')}-menuButton`)
+    assert.ok(menu && menu.matches('button[aria-haspopup="menu"]'))
+    const marks = row.querySelectorAll('.error-icon[data-level="error"]')
+    assert.equal(marks.length, 1, 'the row has its own error mark')
+    const mark = marks[0]!
+    assert.ok(mark.parentElement === row && mark.nextElementSibling === menu.parentElement, 'the mark sits directly before the menu in the row, outside the preview')
+    const cleanRow = document.getElementById(path('a'))?.closest('.array-row')
+    assert.equal(cleanRow?.querySelectorAll('.error-icon').length, 0, 'no mark on a row without a problem')
+  } finally {
+    await act(async () => root.unmount())
+    el.remove()
+  }
 })
