@@ -578,3 +578,172 @@ for (const middle of ['', 'Middle text']) test(`split undo followed by a replace
     await expectText(editor, ['Fresh First.', 'Second. one two three'])
   }
 })
+
+const pasteLines = 'x\n\ny\n\nz'
+
+for (const typed of ['', '!']) {
+  const mode = typed ? 'with typing before save' : 'without another edit'
+  for (const deleted of [1, 2]) test(`undo after the first ${deleted} pasted block(s) are deleted in a one-paragraph field ${mode}`, async (t) => {
+    const {mount, addWords, updateBody, expectText, keys, writes} = setup(t, [block('p1', 'Start text')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await expectText(editor, ['x', 'y', 'zStart text'])
+    await editor.draw()
+    addWords(2)
+    updateBody((body) => body.slice(deleted))
+    await editor.draw()
+    await expectText(editor, [...(deleted === 1 ? ['y'] : []), 'zStart text one two three'])
+
+    const before = writes()
+    await editor.history()
+    assert.deepEqual(editor.shown(), ['Start text one two three'], 'undo immediately restores the paragraph')
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before, 'the undo and any typing have yet to save')
+    await expectText(editor, [`Start text${typed} one two three`])
+    assert.deepEqual(keys(), ['p1'])
+  })
+
+  for (const deleted of [0, 2]) test(`redo and undo after the ${deleted === 0 ? 'first' : 'last'} pasted block is deleted ${mode}`, async (t) => {
+    const {mount, addWords, updateBody, expectText, keys, writes} = setup(t, [block('p1', 'Start text'), block('p2', 'Next line')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+    await editor.draw()
+    if (deleted === 0) addWords(2)
+    updateBody((body) => body.filter((_, i) => i !== deleted))
+    await editor.draw()
+    const split = deleted === 0 ? ['y', 'zStart text one two three', 'Next line'] : ['x', 'y', 'Next line']
+    await expectText(editor, split)
+    const splitKeys = keys()
+    await editor.history()
+    const undone = [deleted === 0 ? 'Start text one two three' : 'Start text', 'Next line']
+    await expectText(editor, undone)
+
+    const before = writes()
+    await editor.history(true)
+    assert.deepEqual(editor.shown(), split, 'redo restores the split with its surviving blocks')
+    if (typed) {
+      await editor.caret('Next line', 'Next line'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before, 'the redo and any typing have yet to save')
+    await expectText(editor, [...split.slice(0, -1), `Next line${typed}`])
+    assert.deepEqual(keys(), splitKeys)
+    if (!typed) {
+      await editor.history()
+      await expectText(editor, undone)
+    }
+  })
+
+  for (const replacement of ['New collaborator paragraph.', 'y']) test(`undo and redo keep a fresh-key ${replacement === 'y' ? 'same-text' : 'replacement'} paragraph ${mode}`, async (t) => {
+    const {mount, addWords, updateBody, expectText, keys, writes} = setup(t, [block('p1', 'Start text'), block('p2', 'Next line')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+    await editor.draw()
+    addWords(2)
+    updateBody((body) => body.map((b, i) => i === 1 ? block('replacement', replacement) : b))
+    await editor.draw()
+    const split = ['x', replacement, 'zStart text one two three', 'Next line']
+    await expectText(editor, split)
+    const splitKeys = keys()
+
+    const before = writes()
+    await editor.history()
+    assert.deepEqual(editor.shown(), [replacement, 'Start text one two three', 'Next line'])
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before, 'the undo and any typing have yet to save')
+    await expectText(editor, [replacement, `Start text${typed} one two three`, 'Next line'])
+    assert.deepEqual(keys(), ['replacement', 'p1', 'p2'])
+    if (!typed) {
+      await editor.history(true)
+      await expectText(editor, split)
+      assert.deepEqual(keys(), splitKeys)
+    }
+  })
+
+  test(`undo and redo keep a collaborator’s inline object deletion ${mode}`, async (t) => {
+    const chip = {_type: 'chip', _key: 'color-chip', label: 'Green', tone: 2}
+    const first = block('p1', 'Start text')
+    const original = {...first, children: [...first.children, chip]}
+    const {mount, body, updateBody, storedText, expectText, writes} = setup(t, [original, block('p2', 'Next line')])
+    const editor = await mount()
+    const assertNoChip = () => {
+      assert.ok(!editor.chip(chip._key), 'chip on screen')
+      assert.ok(body().every((b) => (b.children as {_key: string}[]).every((c) => c._key !== chip._key)), 'chip in storage')
+    }
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await until(() => {
+      assert.deepEqual(storedText(), ['x', 'y', 'zStart text', 'Next line'])
+      assert.match(editor.chip(chip._key)?.textContent ?? '', /zStart text.*Green/)
+    })
+    await editor.draw()
+    updateBody((value) => value.map((b, i) => i === 2 ? {
+      ...b, children: (b.children as {_key: string}[]).filter((child) => child._key !== chip._key),
+    } : b))
+    await editor.draw()
+    await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+    assertNoChip()
+
+    const before = writes()
+    await editor.history()
+    assert.ok(!editor.chip(chip._key), 'undo immediately keeps the chip deleted')
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before, 'the undo and any typing have yet to save')
+    await expectText(editor, [`Start text${typed}`, 'Next line'])
+    assertNoChip()
+    if (!typed) {
+      await editor.history(true)
+      await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+      assertNoChip()
+    }
+  })
+
+  test(`undo and redo keep a collaborator’s link destination ${mode}`, async (t) => {
+    const link = {_type: 'link', _key: 'color-link', href: 'https://example.com/green'}
+    const edited = {...link, href: 'https://example.com/black'}
+    const first = block('p1', 'Start text')
+    const original = {...first, markDefs: [link], children: [{...first.children[0]!, marks: [link._key]}]}
+    const {mount, body, updateBody, expectText, writes} = setup(t, [original, block('p2', 'Next line')])
+    const editor = await mount()
+    const assertLink = (i: number) => {
+      assert.deepEqual(body()[i]!.markDefs, [edited])
+      assert.ok((body()[i]!.children as {text: string; marks: string[]}[]).some((c) => c.text.includes('Start text') && c.marks.includes(link._key)))
+    }
+    await editor.caret('Start text', 0)
+    await editor.paste(pasteLines)
+    await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+    await editor.draw()
+    updateBody((value) => value.map((b, i) => i === 2 ? {...b, markDefs: [edited]} : b))
+    await editor.draw()
+    assertLink(2)
+
+    const before = writes()
+    await editor.history()
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before, 'the undo and any typing have yet to save')
+    await expectText(editor, [`Start text${typed}`, 'Next line'])
+    assertLink(0)
+    if (!typed) {
+      await editor.history(true)
+      await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+      assertLink(2)
+    }
+  })
+}

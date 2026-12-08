@@ -1,11 +1,12 @@
-import type {Editor, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
+import type {Editor, PatchesEvent, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
 import {defineBehavior, effect, forward} from '@portabletext/editor/behaviors'
-import {isText, keyOf} from './pt-merge.ts'
-import {equal, freshItems, remoteBlockPatches} from './pt-value.ts'
+import {basedOn, isText, keyOf} from './pt-merge.ts'
+import {equal, freshItems, remoteBlockPatches, withRemote} from './pt-value.ts'
 
 type Value = PortableTextBlock[]
-type Paste = {from: Value; to: Value; added: string[]; removed: string[]; omitted: string[]}
-type Step = {before: Value; native: Value; recovered: Value; current: unknown[]; paste: Paste; undoing: boolean; omitted: string[]}
+type Gap = {split: string[]; unsplit: string[]}
+type Paste = {from: Value; to: Value; added: string[]; removed: string[]; touched: Set<string>; omitted: string[]; gaps: Map<string, Gap>}
+type Step = {before: Value; native: Value; nativeEmpty: boolean; recovered: Value; current: unknown[]; paste: Paste; undoing: boolean; omitted: string[]; replay: Edit}
 type AsStored = (value: Value) => unknown[]
 type Storage = {base: unknown; now: unknown; asStored: AsStored}
 type Edit = (onto: unknown[]) => unknown[]
@@ -15,9 +16,64 @@ function newKeys(from: Value, to: Value): string[] {
   return to.filter((b) => !had.has(b._key)).map((b) => b._key).sort()
 }
 
-function inverse(paste: Paste, undoing: boolean, omitted: string[], asStored: AsStored) {
-  if (undoing) return [asStored(paste.to), asStored(paste.from)] as const
-  return [asStored(paste.from), asStored(paste.to.filter((block) => !omitted.includes(block._key)))] as const
+// A whole split block removed by a collaborator is already absent from the split side.
+// A text diff across its missing break can match letters in the wrong paragraph.
+function splitWithoutDeleted(paste: Paste, omitted: string[]) {
+  return paste.to.filter((block) => !omitted.includes(block._key))
+}
+
+function deletedBlocks(paste: Paste, current: unknown[]) {
+  const present = new Set(current.map(keyOf))
+  return [...paste.touched].filter((key) => !present.has(key))
+}
+
+/** A fresh block in a gap left by a collaborator's deletion keeps its own paragraph and key. */
+function replacementGaps(paste: Paste, current: unknown[], omitted: string[]) {
+  const gaps = new Map<string, Gap>()
+  if (!omitted.length) return gaps
+  const split = paste.to.map((block) => block._key)
+  const indices = new Map(split.map((key, i) => [key, i]))
+  const origins = basedOn(paste.from, splitWithoutDeleted(paste, omitted))
+  const unsplitKeys = new Set(paste.from.map(keyOf))
+  let left = -1
+  let replacements: string[] = []
+  const place = (right: number) => {
+    if (replacements.length && split.slice(left + 1, right).some((key) => omitted.includes(key))) {
+      const following = split.slice(right)
+      const restored = following.flatMap((key) => [...(origins.get(key) ?? []), ...(unsplitKeys.has(key) ? [key] : [])])
+      for (const key of replacements) gaps.set(key, {split: following, unsplit: restored})
+    }
+    replacements = []
+    left = right
+  }
+  for (const block of current) {
+    const key = keyOf(block)
+    if (!key) continue
+    const at = indices.get(key)
+    if (at !== undefined) place(at)
+    else if (!unsplitKeys.has(key)) replacements.push(key)
+  }
+  place(split.length)
+  return gaps
+}
+
+function replayPaste(paste: Paste, undoing: boolean, omitted: string[], gaps: Map<string, Gap>, asStored: AsStored): Edit {
+  const original = asStored(paste.from)
+  return (onto) => {
+    const deleted = undoing ? deletedBlocks(paste, onto) : omitted
+    const split = asStored(splitWithoutDeleted(paste, deleted))
+    const [from, to] = undoing ? [split, original] : [original, split]
+    const keep = undoing ? replacementGaps(paste, onto, deleted) : gaps
+    const merged = freshItems(from, to, onto.filter((b) => !keep.has(keyOf(b) ?? '')))
+    for (const block of onto) {
+      const gap = keep.get(keyOf(block) ?? '')
+      if (!gap) continue
+      const following = undoing ? gap.unsplit : gap.split
+      const at = following.map((key) => merged.findIndex((b) => keyOf(b) === key)).find((i) => i >= 0)
+      merged.splice(at ?? merged.length, 0, block)
+    }
+    return merged
+  }
 }
 
 function pasteWithDeletedBlocks(pastes: Iterable<Paste>, undoing: boolean, split: Value, added: string[], removed: string[]) {
@@ -54,22 +110,22 @@ function changes(steps: Step[], base: unknown, next: Value, asStored: AsStored) 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]!
     const {before: start, paste, undoing, omitted} = step
-    const [inserted, deleted] = undoing ? [paste.removed, paste.added] : [paste.added.filter((key) => !omitted.includes(key)), paste.removed]
+    const removedByRedo = [...paste.removed, ...omitted.filter((key) => paste.from.some((block) => block._key === key))]
+    const [inserted, deleted] = undoing ? [removedByRedo, paste.added] : [paste.added.filter((key) => !omitted.includes(key)), removedByRedo]
     const paired = pairs.get(i)
     if (paired !== undefined) i = paired
     // An unsaved paste and its undo belong to the ordinary edit around these steps.
     const missing = undoing ? !deleted.some((key) => had.has(key)) : deleted.some((key) => !had.has(key))
-    if (inserted.some((key) => had.has(key)) || missing) continue
+    if ((undoing ? paste.removed : inserted).some((key) => had.has(key)) || missing) continue
 
     handled = true
     add(before, asStored(start))
     if (paired === undefined) {
       for (const key of inserted) had.add(key)
       for (const key of deleted) had.delete(key)
-      const [from, to] = inverse(paste, undoing, omitted, asStored)
       // Reuse the exact restored blocks when storage hasn't advanced. Otherwise
       // replay the paste's inverse against the newer value before merging later edits.
-      edits.push((onto) => equal(onto, step.current) ? asStored(step.recovered) : freshItems(from, to, onto))
+      edits.push((onto) => equal(onto, step.current) ? asStored(step.recovered) : step.replay(onto))
     }
     before = asStored(steps[i]!.recovered)
     // Account for ordinary edits between history steps too (a paste can add or remove blocks).
@@ -108,7 +164,9 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         const added = newKeys(from, to)
         if (!added.length) return
         const removed = newKeys(to, from)
-        pastes.set(JSON.stringify([added, removed]), {from, to, added, removed, omitted: []})
+        const prior = new Map(from.map((block) => [block._key, block]))
+        const touched = new Set(to.filter((block) => !equal(prior.get(block._key), block)).map((block) => block._key))
+        pastes.set(JSON.stringify([added, removed]), {from, to, added, removed, touched, omitted: [], gaps: new Map()})
         // Match the editor's limit on history steps.
         if (pastes.size > 1000) pastes.delete(pastes.keys().next().value!)
       }),
@@ -142,26 +200,37 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         const native = value()
         const undoing = type === 'history.undo'
         const [unsplit, split] = undoing ? [native, before] : [before, native]
+        // Normalizing a field emptied by native undo creates an unmarked span with fresh keys.
+        const placeholder = undoing && native.length === 1 && native[0]!
+        const empty = !!placeholder && !before.some((b) => b._key === placeholder._key) &&
+          isText(placeholder) && placeholder.children.length === 1 && placeholder.children[0]!.text === '' &&
+          ![...pastes.values()].some((p) => p.from.some((b) => b._key === placeholder._key))
         const added = newKeys(unsplit, split)
-        const removed = newKeys(split, unsplit)
+        const removed = empty ? [] : newKeys(split, unsplit)
         const paste = pastes.get(JSON.stringify([added, removed]))
           ?? pasteWithDeletedBlocks(pastes.values(), undoing, split, added, removed)
         if (!paste) return
-        if (undoing) paste.omitted = paste.added.filter((key) => !added.includes(key))
-
         const {base, now, asStored} = storage()
         const current = changes(pending, base, before, asStored)?.apply(now) ?? freshItems(base, asStored(before), now)
-        const [from, to] = inverse(paste, undoing, paste.omitted, asStored)
-        const recovered = freshItems(from, to, current) as Value
-        const step = {before, native, recovered, current, paste, undoing, omitted: paste.omitted}
+        if (undoing) {
+          paste.omitted = deletedBlocks(paste, current)
+          paste.gaps = replacementGaps(paste, current, paste.omitted)
+        }
+        const replay = replayPaste(paste, undoing, paste.omitted, paste.gaps, asStored)
+        const recovered = replay(current) as Value
+        const step = {before, native, nativeEmpty: empty || !native.length, recovered, current, paste, undoing, omitted: paste.omitted, replay}
         pending.push(step)
 
         // Native history advances the undo/redo stack. Reconcile its value in the same
         // editor event, before a subsequent keystroke or paste can act on missing text.
         // A patch frame updates the model without adding another step to native history.
-        const patches = remoteBlockPatches(native, recovered, native)
-        if (patches.length) {
-          editor.send({type: 'patches', patches: patches as never, snapshot: recovered})
+        if (!equal(native, recovered)) {
+          const patches = remoteBlockPatches(native, recovered, native)
+          // Keyed patches need a shared anchor and cannot reorder retained blocks.
+          const frame = equal(withRemote(native, patches, true), recovered)
+            ? patches : [{type: 'set', path: [], value: recovered, origin: 'remote'}]
+          const update: PatchesEvent = {type: 'patches', patches: frame as never, snapshot: recovered, reconcileHistory: true}
+          editor.send(update)
           editor.send({type: 'custom.split-paste-recovered'})
         }
       }),
@@ -175,9 +244,12 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
     },
     valueForMutation(next: Value | undefined) {
       const step = pending.at(-1)
-      // A mutation with only the undo still carries native's value. The patch frame is
-      // silent, so use the recovered value from the editor for that mutation.
-      if (step && equal(next, step.native) && !equal(next, value())) return step.recovered
+      // A mutation with only the undo still carries native's value. The editor can emit
+      // undefined for its empty placeholder, and the recovery patches are silent.
+      if (!step) return next
+      const live = value()
+      if (step.nativeEmpty && !next?.length) return equal(live, step.recovered) ? step.recovered : next
+      if (equal(next, step.native) && !equal(next, live)) return step.recovered
       return next
     },
     take(base: unknown, next: Value | undefined, asStored: AsStored) {

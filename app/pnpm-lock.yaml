@@ -10,7 +10,7 @@ overrides:
 
 patchedDependencies:
   '@portabletext/editor@8.2.5':
-    hash: mc5ibhbohfc5srr3ck6excdn6e
+    hash: 2qrzzst3eik4jkti57zbcdl3wy
     path: patches/@portabletext__editor@8.2.5.patch
 
 importers:
@@ -64,22 +64,22 @@ importers:
         version: 0.1.0-alpha.1(react@19.3.0)
       '@portabletext/editor':
         specifier: 8.2.5
-        version: 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
+        version: 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
       '@portabletext/plugin-markdown-shortcuts':
         specifier: 9.0.17
-        version: 9.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
+        version: 9.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
       '@portabletext/plugin-one-line':
         specifier: 8.0.16
-        version: 8.0.16(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
+        version: 8.0.16(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@portabletext/plugin-paste-link':
         specifier: 5.0.16
-        version: 5.0.16(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
+        version: 5.0.16(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@portabletext/plugin-table':
         specifier: 2.0.18
-        version: 2.0.18(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 2.0.18(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@portabletext/plugin-typography':
         specifier: 9.0.17
-        version: 9.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
+        version: 9.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
       '@sanity/comlink':
         specifier: 4.0.3
         version: 4.0.3
@@ -2268,7 +2268,7 @@ snapshots:
     dependencies:
       react: 19.3.0
 
-  '@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)':
+  '@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)':
     dependencies:
       '@portabletext/html': 2.0.2
       '@portabletext/keyboard-shortcuts': 3.0.0
@@ -2295,54 +2295,54 @@ snapshots:
     dependencies:
       '@sanity/diff-match-patch': 3.2.1
 
-  '@portabletext/plugin-character-pair-decorator@9.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
+  '@portabletext/plugin-character-pair-decorator@9.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
     dependencies:
-      '@portabletext/editor': 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
-      '@portabletext/plugin-input-rule': 7.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/editor': 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/plugin-input-rule': 7.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - '@types/react'
 
-  '@portabletext/plugin-input-rule@7.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
+  '@portabletext/plugin-input-rule@7.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
     dependencies:
-      '@portabletext/editor': 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/editor': 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
       '@xstate/react': 6.1.0(@types/react@19.3.0)(react@19.3.0)(xstate@5.33.3)
       react: 19.3.0
       xstate: 5.33.3
     transitivePeerDependencies:
       - '@types/react'
 
-  '@portabletext/plugin-markdown-shortcuts@9.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
+  '@portabletext/plugin-markdown-shortcuts@9.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
     dependencies:
-      '@portabletext/editor': 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
-      '@portabletext/plugin-character-pair-decorator': 9.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
-      '@portabletext/plugin-input-rule': 7.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/editor': 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/plugin-character-pair-decorator': 9.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/plugin-input-rule': 7.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - '@types/react'
 
-  '@portabletext/plugin-one-line@8.0.16(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
+  '@portabletext/plugin-one-line@8.0.16(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@portabletext/editor': 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/editor': 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
       react: 19.3.0
 
-  '@portabletext/plugin-paste-link@5.0.16(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
+  '@portabletext/plugin-paste-link@5.0.16(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@portabletext/editor': 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/editor': 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
       react: 19.3.0
 
-  '@portabletext/plugin-table@2.0.18(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@portabletext/plugin-table@2.0.18(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@floating-ui/dom': 1.8.0
-      '@portabletext/editor': 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/editor': 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
       '@portabletext/keyboard-shortcuts': 3.0.0
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@portabletext/plugin-typography@9.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
+  '@portabletext/plugin-typography@9.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)':
     dependencies:
-      '@portabletext/editor': 8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0)
-      '@portabletext/plugin-input-rule': 7.0.17(@portabletext/editor@8.2.5(patch_hash=mc5ibhbohfc5srr3ck6excdn6e)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/editor': 8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0)
+      '@portabletext/plugin-input-rule': 7.0.17(@portabletext/editor@8.2.5(patch_hash=2qrzzst3eik4jkti57zbcdl3wy)(@types/react@19.3.0)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - '@types/react'

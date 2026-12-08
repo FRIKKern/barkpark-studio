@@ -228,20 +228,48 @@ function inlineObjects(blocks: Block[]) {
   return objects
 }
 
-/** A text merge locates a moved object as one character. Keep its live fields by key. */
+/** A text merge locates a moved object as one character. Reconcile its fields or deletion by key. */
 function movedInlineEdits(base: Block[], mine: Block[], theirs: Block[]) {
-  const edits = new Map<string, Obj>()
+  const edits = new Map<string, Obj | null>()
   const original = inlineObjects(base)
   if (!original.size) return edits
   const live = inlineObjects(theirs)
   for (const [key, moved] of inlineObjects(mine)) {
     const was = original.get(key)
     const now = live.get(key)
-    if (moved && was && now && keyOf(moved.block) !== keyOf(was.block) && same(moved.child, was.child) && now.child._type === was.child._type) {
-      edits.set(key, now.child)
-    }
+    if (!moved || !was || keyOf(moved.block) === keyOf(was.block) || !same(moved.child, was.child)) continue
+    if (now && now.child._type === was.child._type) edits.set(key, now.child)
+    else if (!live.has(key) && theirs.some((block) => keyOf(block) === keyOf(was.block))) edits.set(key, null)
   }
   return edits
+}
+
+/** A definition shared by split paragraphs can still be identified by its key and value. */
+function unambiguousDefinitions(blocks: Block[]) {
+  const defs = new Map<string, MarkDef | undefined>()
+  for (const d of blocks.flatMap(markDefsOf)) {
+    if (!defs.has(d._key)) defs.set(d._key, d)
+    else if (!same(defs.get(d._key), d)) defs.set(d._key, undefined)
+  }
+  return defs
+}
+
+function applyDefinitionEdits(block: Obj, base: Map<string, MarkDef | undefined>, live: Map<string, MarkDef | undefined>) {
+  if (!Array.isArray(block.markDefs)) return block
+  const markDefs = block.markDefs.map((d: unknown) => {
+    if (!isObj(d) || typeof d._key !== 'string') return d
+    const was = base.get(d._key)
+    const now = live.get(d._key)
+    if (!was || !now || was._type !== d._type || was._type !== now._type || same(was, now)) return d
+    const out = {...d}
+    for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (!same(d[key], was[key]) || same(was[key], now[key])) continue
+      if (now[key] === undefined) delete out[key]
+      else out[key] = now[key]
+    }
+    return out
+  })
+  return same(markDefs, block.markDefs) ? block : {...block, markDefs}
 }
 
 /** The newly added annotations on each letter of a side's text. */
@@ -496,6 +524,8 @@ export function withTheirWords(base: unknown[], mine: unknown[], theirs: unknown
     const added = {keys: addedKeys, mine: addedMarksAt(ours, addedKeys), theirs: addedMarksAt(their, addedKeys)}
     const merged = textMerge3(was.map(textOf).join(SEP), text, now, {base: group, mine: ours.map(keyOf), theirs: their.map(keyOf)}, added)
     const inlineEdits = movedInlineEdits(was, ours, their)
+    const previousDefs = unambiguousDefinitions(was)
+    const liveDefs = unambiguousDefinitions(their)
     for (const x of their) if (!inBase.has(keyOf(x)!)) consumed.add(keyOf(x)!)
     for (const x of [...ours, ...their]) taken.add(keyOf(x)!)
     // A base block they removed, or one out of the base's order here, keeps no key of its own: the
@@ -504,9 +534,14 @@ export function withTheirWords(base: unknown[], mine: unknown[], theirs: unknown
     const blocks = (!addedKeys.size && merged.text === text && merged.ops.every((o) => o.op === 0) ? ours : cut(ours, merged.ops, their, now, added)).map((b) => {
       if (inlineEdits.size && isText(b)) {
         const prior = b.children
-        const children = prior.map((child) => isSpan(child) ? child : inlineEdits.get(keyOf(child) ?? '') ?? child)
-        if (children.some((child, i) => child !== prior[i])) b = {...b, children}
+        const children = prior.flatMap((child) => {
+          const edit = isSpan(child) ? undefined : inlineEdits.get(keyOf(child) ?? '')
+          return edit === null ? [] : [edit ?? child]
+        })
+        if (!children.length) children.push({_type: 'span', _key: fresh(), text: '', marks: []})
+        if (!same(children, prior)) b = {...b, children}
       }
+      b = applyDefinitionEdits(b, previousDefs, liveDefs)
       const at = order.get(keyOf(b))
       if (at === undefined) return b
       if (at > last && inTheirs.has(keyOf(b)!)) return (last = at), b

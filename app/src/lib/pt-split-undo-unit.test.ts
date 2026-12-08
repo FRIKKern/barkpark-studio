@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import type {Editor, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
 import type {Behavior, BehaviorEvent} from '@portabletext/editor/behaviors'
+import {isText, textOf} from './pt-merge.ts'
 import {splitPasteHistory} from './pt-split-undo.ts'
 
 const block = (key: string, text: string): PortableTextTextBlock => ({
@@ -63,6 +64,19 @@ test('a split undo includes the edits made before its save', () => {
   assert.ok(change?.changed)
   assert.deepEqual(change.apply(withWords), [block('a', '!Start text from another editor'), plain[1]])
   assert.equal(history.take(withWords, plain, asStored), undefined)
+})
+
+test('a native empty undo can recover text and still allow the user to clear it', () => {
+  const original = [plain[0]!]
+  const remote = [withWords[1]!]
+  const {history, run, paste, set, undo} = setup(original, remote)
+  run(paste, () => set(split.slice(0, 2)))
+  set(remote)
+  undo([block('placeholder', '')])
+  const recovered = history.valueForMutation(undefined)
+  assert.deepEqual(recovered?.map((b) => [b._key, isText(b) && textOf(b)]), [['a', 'Start text from another editor']])
+  set([block('cleared-by-user', '')])
+  assert.equal(history.valueForMutation(undefined), undefined)
 })
 
 test('an unrelated mutation clears a split undo', () => {
