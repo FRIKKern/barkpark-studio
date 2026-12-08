@@ -56,6 +56,13 @@ export function freeformCanvas(s: FormState, user: Person, body: CanvasBody): 'h
   return access === 'hidden' ? 'hidden' : formLocked(s) ? 'readOnly' : access
 }
 
+/** Why the Freeform canvas is read-only (`null` when editable or hidden): the document is locked, or a field on it is read-only for this person. */
+export type FreeformReadOnlyReason = 'locked' | 'field'
+
+export function freeformReadOnlyReason(mode: ReturnType<typeof freeformCanvas>, locked: boolean): FreeformReadOnlyReason | null {
+  return mode === 'readOnly' ? (locked ? 'locked' : 'field') : null
+}
+
 /**
  * A pane's FieldLock (lib/doc-lock.ts): judged when a write is made, on what `now()` holds
  * then (the type, the doc, the rules, the canvas as freeformCanvas has it), for `user`: a new

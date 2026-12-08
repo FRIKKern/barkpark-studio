@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {formLocked, freeformCanvas, unlessLocked} from './form-lock.ts'
+import {formLocked, freeformCanvas, freeformReadOnlyReason, unlessLocked} from './form-lock.ts'
 import {type FieldConditions} from './conditions.ts'
 import {mint, nobody} from './persons.fixture.ts'
 import type {Schema} from './data.ts'
@@ -57,4 +57,23 @@ test('form lock: the Freeform canvas is read-only while its body region is read-
   assert.equal(canvas(article(), editor, {'article.stage': {readOnly: true}}), 'editable')
   assert.equal(freeformCanvas({...open, canWrite: false}, admin, {schema: article(), doc, rules: adminsOnly}), 'readOnly')
   assert.equal(freeformCanvas({...open, published: true}, editor, {schema: article({readOnly: true}), doc, rules: undefined}), 'hidden')
+})
+
+test('form lock: Freeform read-only reason distinguishes locked document from read-only field', () => {
+  const article = (body: Record<string, unknown> = {}) =>
+    ({name: 'article', title: 'Article', layout: [{kind: 'field', name: 'title'}, {kind: 'region', name: 'body'}], fields: [{name: 'title', type: 'string'}, {name: 'body', type: 'richText', ...body}]}) as unknown as Schema
+  const doc = {title: 'T', body: {blocks: []}}
+  const editor = mint({email: 'e@example.com', name: 'E', userId: 'u1', role: 'member', canWrite: true})
+  const reason = (s: typeof open, schema: Schema, rules?: Record<string, FieldConditions>) =>
+    freeformReadOnlyReason(freeformCanvas(s, editor, {schema, doc, rules}), formLocked(s))
+
+  assert.equal(reason(open, article()), null)
+  assert.equal(reason({...open, published: true}, article({readOnly: true})), null)
+  assert.equal(reason({...open, revision: true}, article({readOnly: true})), null)
+  assert.equal(reason(open, article({readOnly: true})), 'field')
+  assert.equal(reason(open, article(), {'article.body': {readOnly: true}}), 'field')
+  assert.equal(reason({...open, scheduled: true}, article()), 'locked')
+  assert.equal(reason({...open, canWrite: false}, article()), 'locked')
+  assert.equal(reason({...open, gone: true}, article()), 'locked')
+  assert.equal(reason({...open, scheduled: true}, article({readOnly: true})), 'locked')
 })

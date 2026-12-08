@@ -88,7 +88,7 @@ import {IncomingReferencesInputs} from './IncomingReferencesInput'
 const INCOMING = 'sanity/structure/incoming-references'
 import {EditIcon, EyeOpenIcon, PreviewView} from './PreviewView'
 import {previewViewTemplate} from '../lib/preview-url'
-import {formLocked, freeformCanvas, paneFieldLock, unlessLocked} from '../lib/form-lock'
+import {formLocked, freeformCanvas, freeformReadOnlyReason, paneFieldLock, unlessLocked} from '../lib/form-lock'
 import {segments} from '../lib/paths'
 import {hideDoc, showDoc} from '../lib/doc-lock'
 import {inspectorOpener, inspectorReturn} from '../lib/inspector-return'
@@ -411,6 +411,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // Published and a revision are read in Classic: the canvas holds the draft. Locked, or a field
   // of it read-only for this person, it is read-only; a field of it hidden from them, not drawn.
   const canvasMode = freeformCanvas(lockState, user, {schema, doc, rules: studio.form?.conditions})
+  const canvasReadOnly = freeformReadOnlyReason(canvasMode, locked)
   // The same lock where edits are written (lib/doc-lock.ts): edit() and the canvas's batches,
   // field by field as the form judges them (the one rule), on the doc at the write, for this person.
   const lockHolder = useRef({}).current
@@ -1031,6 +1032,21 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         {/* A doc still being created has no block list yet (D04): the canvas waits for it. */}
         {freeform && !!doc?._rev && (view === 'freeform' || canvasSeen === pane.id) && (
           <div hidden={view !== 'freeform'}>
+            {canvasReadOnly && (
+              <div className="pane-banner pd-readonly" data-tone="neutral" role="note" data-testid="freeform-readonly">
+                <span className="pane-banner-text">
+                  <ReadOnlyIcon />
+                  <span>
+                    {canvasReadOnly === 'locked'
+                      ? t('Read-only — the document is locked.')
+                      : t('Read-only — this field is read-only for you.')}
+                  </span>
+                </span>
+                <button type="button" className="btn" onClick={() => navigate({href: withView(panes, index, viewParam('classic', mode))})}>
+                  {t('Open in Classic')}
+                </button>
+              </div>
+            )}
             {/* D11: the canvas is not live co-editing (decision 0004, Known limit): say so
                 when someone else has this doc open. */}
             {here.length > 0 && (
