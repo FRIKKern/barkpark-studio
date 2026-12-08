@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {fieldLock, fieldState, giveMintBack, keptEditsWait, pasteSkips, pathReadOnly, roleHidden, takeMint, type FieldConditions, type Person} from './conditions.ts'
 import type {Field, Schema} from './data.ts'
-import {canvasAccess, freeformCanvas, paneFieldLock} from './form-lock.ts'
+import {canvasAccess, freeformCanvas, freeformReadOnlyReason, paneFieldLock} from './form-lock.ts'
 import {keepLocked, pasteDocument, pasteDocumentReading, pasteField, pasteFieldReading, type PasteContext} from './paste-locked.ts'
 import {QueryClient} from '@tanstack/react-query'
 import {meQueryOf} from './me-query.ts'
@@ -34,6 +34,7 @@ async function answers(p: Person) {
     keptEditsWait: keptEditsWait(p),
     canvasAccess: canvasAccess(p, {schema: post, doc, rules}),
     freeformCanvas: freeformCanvas(open, p, {schema: post, doc, rules}),
+    freeformReadOnlyReason: freeformReadOnlyReason(open, p, {schema: post, doc, rules}),
     paneFieldLock: ['title', 'secret'].map((path) => paneFieldLock(() => ({schema: post, doc, rules, canvas: 'editable'}), p, () => {}).readOnly(path)),
     pasteDocument: pasteDocument([title, secret], {title: 'P', secret: 'P'}, c),
     pasteField: [pasteField(title, 'title', 'P', 'T', c), keepLocked(secret, 'secret', 'P', 'S', c)],

@@ -9,6 +9,7 @@ import {maxItems, maxRefusal} from '../lib/array-max'
 import {useQueryClient} from '@tanstack/react-query'
 import {usePaneNavigate} from './PaneLink'
 import {alwaysHidden, alwaysReadOnly, canvasObjectsReadOnly, dependsOnDoc, fieldState, fieldsetShows} from '../lib/conditions'
+import type {FreeformReadOnlyReason} from '../lib/form-lock'
 import {SCHEMAS_NOT_LOADED} from '../lib/paste-locked'
 import {pasteFieldWith} from '../lib/paste-reads'
 import {setPath} from '../lib/paths'
@@ -148,7 +149,7 @@ export const WriteUrlPathContext = createContext<((path: string | undefined) => 
 /** The form is shut (the published version, a revision, a seat that may not write): its fieldset is disabled. */
 export const FormDisabledContext = createContext(false)
 /** D02, LiveView's Classic: a Freeform type's body regions are read here and edited in Freeform, which `open` switches to. */
-export const FreeformBodyContext = createContext<{regions: Set<string>; open: () => void} | null>(null)
+export const FreeformBodyContext = createContext<{regions: Set<string>; open: () => void; readOnly?: FreeformReadOnlyReason | null} | null>(null)
 
 const LEVEL_ICON: Record<Level, () => ReactElement> = {error: ErrorOutline, warning: WarningOutline, info: InfoOutline}
 const LEVEL_WORD: Record<Level, string> = {error: 'Validation error', warning: 'Validation warning', info: 'Validation info'}
@@ -1058,11 +1059,21 @@ type Inline = {type: string; value?: string; text?: string; children?: Inline[]}
 type Block = {id: string; type: string; level?: number; tone?: string; content?: Inline[]}
 const text = (nodes: Inline[] = []): string => nodes.map((n) => n.value ?? n.text ?? text(n.children)).join('')
 
-/** A body the Classic form shows but can't save (a Freeform type's region): LiveView's note under it, and the way to Freeform. */
+/** A body the Classic form shows but can't save (a Freeform type's region): LiveView's note under it, and the way to Freeform when Freeform is editable. */
 function ClassicBody({id, value}: {id: string; value: unknown}) {
   const t = useT()
   const freeform = useContext(FreeformBodyContext)
   if (!freeform?.regions.has(id)) return <RichText id={id} value={value} />
+  if (freeform.readOnly) {
+    return (
+      <>
+        <RichText id={id} value={value} />
+        <p className="classic-body-note">
+          {t('This body is written in blocks, which the Classic form cannot save. It cannot be edited while Freeform is read-only.')}
+        </p>
+      </>
+    )
+  }
   return (
     <>
       <RichText id={id} value={value} />

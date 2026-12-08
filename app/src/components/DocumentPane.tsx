@@ -12,6 +12,7 @@ import {fileInfoQuery} from '../lib/file-info'
 import {useCustomRules} from '../lib/use-custom-rules'
 import {useParseErrors} from '../lib/parse-errors'
 import {useQueries, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
+import {useRouter} from '@tanstack/react-router'
 import {newDocHref, useInlineChanges, usePublishedPerspective} from '../lib/perspective'
 import {errorsOf, formOrder, worst, type Problem} from '../lib/validation'
 import {formCheck} from '../lib/publish-check'
@@ -88,10 +89,16 @@ import {IncomingReferencesInputs} from './IncomingReferencesInput'
 const INCOMING = 'sanity/structure/incoming-references'
 import {EditIcon, EyeOpenIcon, PreviewView} from './PreviewView'
 import {previewViewTemplate} from '../lib/preview-url'
-import {formLocked, freeformCanvas, paneFieldLock, unlessLocked} from '../lib/form-lock'
+import {formLocked, freeformCanvas, freeformReadOnlyReason, paneFieldLock, unlessLocked} from '../lib/form-lock'
 import {segments} from '../lib/paths'
 import {hideDoc, showDoc} from '../lib/doc-lock'
 import {inspectorOpener, inspectorReturn} from '../lib/inspector-return'
+
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    focusClassic?: number
+  }
+}
 
 type Props = {panes: Pane[]; index: number; split?: boolean; closeHref: string; header: ReactNode; closeIcon: ReactNode}
 
@@ -107,6 +114,8 @@ const FIRST_FIELDS = 40
 // A field by its path: the element itself, or, when that is a wrapper (an image's), the
 // first thing in it that takes focus (its drop box), as Sanity focuses (J59).
 const TAKES_FOCUS = 'input:not([type=hidden], [hidden]), textarea, select, button, [tabindex], [contenteditable], bp-paper-canvas'
+const CLASSIC_FOCUS = 'a[href], button, input:not([type=hidden]), select, textarea, [tabindex], [contenteditable=true]'
+let nextClassicFocus = 0
 const fieldEl = (root: HTMLElement | null, path: string) => {
   const el = root?.querySelector<HTMLElement>(`#${CSS.escape(path)}`)
   return el && !el.matches(TAKES_FOCUS) ? (el.querySelector<HTMLElement>(TAKES_FOCUS) ?? el) : el
@@ -179,6 +188,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   )
   const base = panesPath(panes)
   const navigate = usePaneNavigate()
+  const router = useRouter()
   const inPresentation = useContext(InPresentationContext)
   const toStructure = useStructureNavigate()
   // Field groups (Sanity's tabs): the schema's default group first; '' = all fields.
@@ -411,6 +421,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // Published and a revision are read in Classic: the canvas holds the draft. Locked, or a field
   // of it read-only for this person, it is read-only; a field of it hidden from them, not drawn.
   const canvasMode = freeformCanvas(lockState, user, {schema, doc, rules: studio.form?.conditions})
+  const canvasReadOnly = freeformReadOnlyReason(lockState, user, {schema, doc, rules: studio.form?.conditions})
   // The same lock where edits are written (lib/doc-lock.ts): edit() and the canvas's batches,
   // field by field as the form judges them (the one rule), on the doc at the write, for this person.
   const lockHolder = useRef({}).current
@@ -448,12 +459,60 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   useLayoutEffect(() => () => hideDoc(pane.id, lockHolder), [pane.id])
   const freeform = mode !== 'none' && canvasMode !== 'hidden' && (mode === 'main' || Array.isArray(doc?.blocks))
   const view: View = viewOf(pane.view, mode) === 'freeform' && !freeform ? 'classic' : viewOf(pane.view, mode)
+  const classicTab = useRef<HTMLButtonElement>(null)
+  const focusClassic = useRef<number | null>(null)
+  const openClassic = () => {
+    const request = ++nextClassicFocus
+    focusClassic.current = request
+    const clear = () => {
+      if (focusClassic.current === request) focusClassic.current = null
+    }
+    void navigate({href: withView(panes, index, viewParam('classic', mode)), state: () => ({focusClassic: request})}).then(clear, clear)
+  }
+  useLayoutEffect(() => {
+    const request = focusClassic.current
+    focusClassic.current = null
+    if (view !== 'classic' || request === null) return
+    // A different navigation can render Classic before the original promise settles.
+    const state = router.history.location.state
+    if (!('focusClassic' in state) || state.focusClassic !== request) return
+
+    const root = paneRoot.current
+    const candidates = new Set([
+      classicTab.current,
+      ...[...(root?.querySelectorAll<HTMLElement>(`.doc-form :is(${CLASSIC_FOCUS})`) ?? [])].filter((el) => !el.closest('.locations-banner')),
+      actionsMenu(),
+      ...(root?.querySelectorAll<HTMLElement>(CLASSIC_FOCUS) ?? []),
+    ])
+    for (const el of candidates) {
+      if (!el?.isConnected || el.closest('[hidden], [aria-hidden="true"], fieldset[disabled]') || (el as HTMLButtonElement).disabled || el.tabIndex < 0) continue
+      const win = el.ownerDocument.defaultView
+      let hidden = false
+      for (let ancestor: HTMLElement | null = el; ancestor && win?.getComputedStyle; ancestor = ancestor.parentElement) {
+        const style = win.getComputedStyle(ancestor)
+        if (style.display === 'none' || (ancestor === el && (style.visibility === 'hidden' || style.visibility === 'collapse'))) {
+          hidden = true
+          break
+        }
+      }
+      if (hidden) continue
+      el.focus()
+      if (el.ownerDocument.activeElement === el) break
+    }
+  }, [view, pane.id, router])
   const [canvasSeen, setCanvasSeen] = useState<string | null>(null)
   // D02: in Classic, the layout's body regions say they are edited in Freeform, with a button there (LiveView's).
   const layout = schemaOf(schemas, pane.type)?.layout
   const classicBody = useMemo(
-    () => (freeform && view === 'classic' ? {regions: new Set((layout ?? []).filter((l) => l.kind === 'region').map((l) => l.name)), open: () => navigate({href: withView(panes, index, viewParam('freeform', mode))})} : null),
-    [freeform, view, layout, navigate, panes, index, mode],
+    () =>
+      freeform && view === 'classic'
+        ? {
+            regions: new Set((layout ?? []).filter((l) => l.kind === 'region').map((l) => l.name)),
+            open: () => navigate({href: withView(panes, index, viewParam('freeform', mode))}),
+            readOnly: canvasReadOnly,
+          }
+        : null,
+    [freeform, view, layout, navigate, panes, index, mode, canvasReadOnly],
   )
   if (freeform && view === 'freeform' && canvasSeen !== pane.id) setCanvasSeen(pane.id)
   // Agency parity (demo): VITE_FORM_VIEW_TITLE names the form tab with Sanity's edit icon
@@ -977,7 +1036,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         {/* Sanity shows the view tabs only when a document has more than one view, and none in Presentation. */}
         {views.length > 1 && !inPresentation && <div className="view-tabs" role="tablist" aria-label={t('Views')} onKeyDown={onTabListKey}>
           {views.map((v, i) => (
-            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} tabIndex={tabStop(i, views.findIndex((w) => w.id === view))} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
+            <button key={v.id} ref={v.id === 'classic' ? classicTab : undefined} type="button" role="tab" aria-selected={view === v.id} tabIndex={tabStop(i, views.findIndex((w) => w.id === view))} onClick={() => navigate({href: withView(panes, index, viewParam(v.id, mode))})}>
               {v.icon}
               {v.title}
             </button>
@@ -1031,6 +1090,29 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         {/* A doc still being created has no block list yet (D04): the canvas waits for it. */}
         {freeform && !!doc?._rev && (view === 'freeform' || canvasSeen === pane.id) && (
           <div hidden={view !== 'freeform'}>
+            {canvasReadOnly && (
+              <div className="pane-banner pd-readonly" data-tone="neutral" role="note" data-testid="freeform-readonly">
+                <span className="pane-banner-text">
+                  <ReadOnlyIcon />
+                  <span>
+                    {canvasReadOnly === 'locked'
+                      ? t('Read-only — the document is locked.')
+                      : canvasReadOnly === 'field'
+                        ? t('Read-only — this field is read-only for you.')
+                        : canvasReadOnly === 'nested'
+                          ? t('Read-only — a block rule locks Freeform here.')
+                          : t('Read-only in Freeform.')}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={openClassic}
+                >
+                  {t('Open in Classic')}
+                </button>
+              </div>
+            )}
             {/* D11: the canvas is not live co-editing (decision 0004, Known limit): say so
                 when someone else has this doc open. */}
             {here.length > 0 && (

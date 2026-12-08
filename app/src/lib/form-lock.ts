@@ -35,15 +35,21 @@ export function canvasFields(schema: Schema): Field[] {
  * the form shows the rest), read-only while one is read-only (it cannot lock one block).
  * Without the type or the draft there is nothing to judge by: read-only.
  */
-export function canvasAccess(user: Person, {schema, doc, rules}: CanvasBody): 'hidden' | 'readOnly' | 'editable' {
-  if (!schema || !doc) return 'readOnly'
+function canvasAccessDetail(user: Person, {schema, doc, rules}: CanvasBody): 'hidden' | 'editable' | 'field' | 'nested' | 'unavailable' {
+  if (!schema || !doc) return 'unavailable'
   const fields = canvasFields(schema)
   const states = fields.map((f) => fieldState(schema.name, f, doc, user, rules))
   if (states.some((s) => s.hidden)) return 'hidden'
+  if (states.some((s) => s.readOnly)) return 'field'
   // Whole-document ops project back into the body's blocks. Reserve fields with nested
   // object rules for their field canvas, where we can judge the exact field value.
   const hasObjectRules = schema.fields.some((f) => (f.name === 'body' || fields.includes(f)) && hasCanvasObjectRules(schema.name, f, rules))
-  return states.some((s) => s.readOnly) || hasObjectRules ? 'readOnly' : 'editable'
+  return hasObjectRules ? 'nested' : 'editable'
+}
+
+export function canvasAccess(user: Person, body: CanvasBody): 'hidden' | 'readOnly' | 'editable' {
+  const detail = canvasAccessDetail(user, body)
+  return detail === 'hidden' || detail === 'editable' ? detail : 'readOnly'
 }
 
 /** The whole-document Freeform canvas holds the draft. It is not drawn where the pane shows another
@@ -54,6 +60,23 @@ export function freeformCanvas(s: FormState, user: Person, body: CanvasBody): 'h
   if (s.published || s.revision) return 'hidden'
   const access = canvasAccess(user, body)
   return access === 'hidden' ? 'hidden' : formLocked(s) ? 'readOnly' : access
+}
+
+/**
+ * Why the Freeform canvas is read-only (`null` when editable or hidden):
+ * - `'locked'`: the document is locked (scheduled, deleted, or read-only seat).
+ * - `'field'`: a canvas field is read-only for this person.
+ * - `'nested'`: a body or canvas field has a block rule that keeps Freeform read-only.
+ * - `'unavailable'`: the schema or document has not loaded yet.
+ */
+export type FreeformReadOnlyReason = 'locked' | 'field' | 'nested' | 'unavailable'
+
+export function freeformReadOnlyReason(s: FormState, user: Person, body: CanvasBody): FreeformReadOnlyReason | null {
+  if (s.published || s.revision) return null
+  const detail = canvasAccessDetail(user, body)
+  if (detail === 'hidden') return null
+  if (formLocked(s)) return 'locked'
+  return detail === 'editable' ? null : detail
 }
 
 /**

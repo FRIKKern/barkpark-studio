@@ -476,6 +476,11 @@ export default {
   'This document is read-only here: nothing was saved.': 'Dokumentet er skrivebeskyttet her: ingenting ble lagret.',
   'Part of this document is read-only for you: nothing was saved.': 'Deler av dokumentet er skrivebeskyttet for deg: ingenting ble lagret.',
   '“{field}” is read-only for you: the change was not saved.': '«{field}» er skrivebeskyttet for deg: endringen ble ikke lagret.',
+  'Read-only — the document is locked.': 'Skrivebeskyttet — dokumentet er låst.',
+  'Read-only — this field is read-only for you.': 'Skrivebeskyttet — dette feltet er skrivebeskyttet for deg.',
+  'Read-only — a block rule locks Freeform here.': 'Skrivebeskyttet — en blokkregel låser Fritt her.',
+  'Read-only in Freeform.': 'Skrivebeskyttet i Fritt.',
+  'Open in Classic': 'Åpne i Klassisk',
   'This Barkpark does not schedule publishes yet.': 'Denne Barkpark-serveren planlegger ikke publiseringer ennå.',
   'Schedule and lock draft documents for publishing at a future date and time.': 'Planlegg og lås utkastdokumenter for publisering på en fremtidig dato og tid.',
 } satisfies Record<string, string>
