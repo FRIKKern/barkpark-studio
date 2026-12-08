@@ -1,6 +1,7 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {createFileRoute, redirect, useNavigate} from '@tanstack/react-router'
 import {SignInForm} from '../components/SignInForm'
+import {HandoffLink, LoginHeading, LoginScreen} from '../components/LoginScreen'
 import {useHydratedMark} from '../lib/hydrated'
 import {useT} from '../lib/i18n'
 import {returnPath} from '../lib/return-path'
@@ -40,23 +41,22 @@ function Login() {
     unavailable: t('Barkpark could not be reached. Try again.'),
   }
   return (
-    <main className="login">
+    <LoginScreen>
       <SignInForm
-        heading={<h1>Barkpark Studio</h1>}
+        className="sign-in-form"
+        heading={<LoginHeading />}
         redirect={redirect}
         above={
           (me?.cloud || cloud_error) && (
             <>
               {cloud_error && (
-                <p className="field-error" role="alert">
+                <p className="field-error sign-in-alert" role="alert">
                   {cloudRefused[cloud_error]}
                 </p>
               )}
               {me?.cloud && (
                 <>
-                  <a className="publish sign-in-cloud" href={`/auth/cloud/start?redirect=${encodeURIComponent(redirect)}`}>
-                    {t('Sign in with Barkpark Cloud')}
-                  </a>
+                  <HandoffLink href={`/auth/cloud/start?redirect=${encodeURIComponent(redirect)}`}>{t('Sign in with Barkpark Cloud')}</HandoffLink>
                   <p className="sign-in-or">{t('or with email and password')}</p>
                 </>
               )}
@@ -78,6 +78,6 @@ function Login() {
           </button>
         )}
       </SignInForm>
-    </main>
+    </LoginScreen>
   )
 }

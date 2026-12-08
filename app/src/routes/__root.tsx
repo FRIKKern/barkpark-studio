@@ -14,6 +14,7 @@ import dashboardCss from '../dashboard.css?url'
 import bulkCss from '../bulk-actions.css?url'
 import membersCss from '../members.css?url'
 import barkifactsCss from '../barkifacts.css?url'
+import loginCss from '../login.css?url'
 import {IconTips} from '../components/Tip'
 import {ToastHost} from '../components/Toasts'
 import {SessionGate} from '../components/SessionGate'
@@ -68,6 +69,7 @@ export const Route = createRootRouteWithContext<{queryClient: QueryClient; scope
       {rel: 'stylesheet', href: bulkCss},
       {rel: 'stylesheet', href: membersCss},
       {rel: 'stylesheet', href: barkifactsCss},
+      {rel: 'stylesheet', href: loginCss},
     ],
   }),
   component: () => (

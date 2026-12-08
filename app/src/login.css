@@ -1,0 +1,129 @@
+/* The sign-in page (components/LoginScreen.tsx). Colours are BarkUI's neutral skin, copied from
+   FRIKKern/barkpark api/priv/barkui/tokens.css (BarkUI is not published, so Studio cannot import
+   it; barkifacts.css copies its tokens the same way). light-dark() follows Studio's appearance
+   (styles.css sets color-scheme from data-theme). The corner is BarkUI's knit "soft" corner
+   (js/packages/barkui/css/base.css: 4px deep in 2px steps), drawn on pseudo-elements as in
+   barkifacts.css so the focus outline stays outside the clip. The art fills the page:
+   Vigelandsparken at dusk or at night (assets/vigeland-*.svg, drawn by scripts/vigeland-scene.mjs),
+   anchored bottom centre like preserveAspectRatio="xMidYMax slice", with the Monolith kept in
+   view; the card sits beside it on a wide screen and under it on a narrow one. */
+.sign-in-page {
+  --si-ground: light-dark(hsl(0 0% 97.11%), hsl(0 0% 2.49%)); /* --bark-base-depth-m1 */
+  --si-card: light-dark(hsl(0 0% 100%), hsl(0 0% 7.69%)); /* --bark-base-depth-1 */
+  --si-fg: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%)); /* --bark-base-foreground */
+  --si-muted: light-dark(hsl(0 0% 41.09%), hsl(0 0% 60.37%)); /* --bark-base-muted-foreground */
+  --si-edge: light-dark(hsl(0 0% 85.49%), hsl(0 0% 14.51%)); /* --bark-base-highlight */
+  --si-input: light-dark(hsl(0 0% 44.47%), hsl(0 0% 50.79%)); /* --bark-base-input */
+  --si-primary: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%)); /* --bark-base-primary */
+  --si-on-primary: light-dark(hsl(0 0% 100%), hsl(0 0% 3.9%)); /* --bark-base-primary-foreground */
+  --si-primary-hover: light-dark(hsl(0 0% 9.8%), hsl(0 0% 89.8%)); /* --bark-base-primary-hover */
+  --si-primary-pressed: light-dark(hsl(0 0% 14.12%), hsl(0 0% 85.1%)); /* --bark-base-primary-pressed */
+  --si-ring: light-dark(hsl(0 0% 3.9%), hsl(0 0% 95%)); /* --bark-base-ring-border */
+  --si-danger-text: light-dark(hsl(0 68% 42%), hsl(0.13 85.59% 67.28%)); /* --bark-base-danger-text */
+  --si-danger-soft: light-dark(hsl(7.2 100% 96.62%), hsl(359.24 63.28% 11.35%)); /* --bark-base-danger-soft */
+  --si-corner: 4px;
+  --si-step: 2px;
+  --si-stair: polygon(
+    0 var(--si-corner), var(--si-step) var(--si-corner), var(--si-step) var(--si-step), var(--si-corner) var(--si-step), var(--si-corner) 0,
+    calc(100% - var(--si-corner)) 0, calc(100% - var(--si-corner)) var(--si-step), calc(100% - var(--si-step)) var(--si-step), calc(100% - var(--si-step)) var(--si-corner), 100% var(--si-corner),
+    100% calc(100% - var(--si-corner)), calc(100% - var(--si-step)) calc(100% - var(--si-corner)), calc(100% - var(--si-step)) calc(100% - var(--si-step)), calc(100% - var(--si-corner)) calc(100% - var(--si-step)), calc(100% - var(--si-corner)) 100%,
+    var(--si-corner) 100%, var(--si-corner) calc(100% - var(--si-step)), var(--si-step) calc(100% - var(--si-step)), var(--si-step) calc(100% - var(--si-corner)), 0 calc(100% - var(--si-corner))
+  );
+  --si-scene: url('./assets/vigeland-dusk.svg');
+  --si-sky: #aeb0d2; /* the scene's top band, behind it while it loads */
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 32px max(24px, 7vw);
+  box-sizing: border-box;
+  background: var(--si-sky) var(--si-scene) center bottom / cover no-repeat;
+  image-rendering: pixelated;
+  color: var(--si-fg);
+}
+[data-theme='dark'] .sign-in-page { --si-scene: url('./assets/vigeland-night.svg'); --si-sky: #0f1628; }
+
+/* The card: BarkUI's raised ground, nearly opaque so the words read on any part of the scene. */
+.sign-in-card { position: relative; isolation: isolate; width: 100%; max-width: 384px; padding: 1px; box-sizing: border-box; image-rendering: auto; filter: drop-shadow(0 18px 40px rgb(20 16 40 / 0.22)) drop-shadow(0 2px 6px rgb(20 16 40 / 0.12)); }
+[data-theme='dark'] .sign-in-card { filter: drop-shadow(0 18px 40px rgb(0 0 0 / 0.6)) drop-shadow(0 2px 6px rgb(0 0 0 / 0.4)); }
+.sign-in-card::before { content: ''; position: absolute; inset: 0; z-index: -1; clip-path: var(--si-stair); background: var(--si-edge); }
+.sign-in-inner { clip-path: var(--si-stair); background: color-mix(in srgb, var(--si-card) 94%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.sign-in-page .sign-in-form { width: auto; display: flex; flex-direction: column; gap: 12px; padding: 24px 28px 28px; background: none; border-radius: 0; box-shadow: none; }
+.sign-in-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+/* Barkpark Studio's pixel mark: docs/brand/mark.svg, copied beside the scene by scripts/vigeland-scene.mjs. */
+.sign-in-mark { display: block; width: 40px; height: 40px; margin-bottom: 6px; background: url('./assets/mark.svg') center / contain no-repeat; image-rendering: pixelated; }
+.sign-in-page .sign-in-head h1 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; color: var(--si-fg); overflow-wrap: anywhere; }
+.sign-in-lede { margin: 0; font-size: 14px; line-height: 1.45; color: var(--si-muted); }
+.sign-in-page label { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--si-fg); }
+.sign-in-page .sign-in-sub { font-size: 15px; font-weight: 600; }
+.sign-in-page .sign-in-note { color: var(--si-muted); line-height: 1.45; }
+
+/* Text boxes: square, a 1px edge in BarkUI's input colour, the one focus ring outside. */
+.sign-in-page .input { height: 40px; padding: 0 12px; border: 0; border-radius: 0; background: var(--si-card); color: var(--si-fg); font-size: 14px; box-shadow: inset 0 0 0 1px var(--si-input); }
+.sign-in-page .input:hover:not(:focus) { box-shadow: inset 0 0 0 1px var(--si-fg); }
+.sign-in-page .input:focus { box-shadow: inset 0 0 0 1px var(--si-ring); }
+.sign-in-page .input:focus-visible { outline: 2px solid var(--si-ring); outline-offset: 2px; }
+
+/* The main action: BarkUI's large solid button (44px), its knit shape on ::before. */
+.sign-in-page .publish {
+  position: relative;
+  isolation: isolate;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 0;
+  background: none;
+  color: var(--si-on-primary);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  transition: color 120ms ease-out;
+}
+.sign-in-page .publish::before { content: ''; position: absolute; inset: 0; z-index: -1; clip-path: var(--si-stair); background: var(--si-primary); transition: background-color 120ms ease-out; }
+.sign-in-page .publish:hover:not(:disabled, [aria-disabled='true'])::before { background: var(--si-primary-hover); }
+.sign-in-page .publish:active:not(:disabled, [aria-disabled='true'])::before { background: var(--si-primary-pressed); }
+.sign-in-page .publish:focus-visible { outline: 2px solid var(--si-ring); outline-offset: 2px; }
+.sign-in-page .publish:disabled, .sign-in-page .publish[aria-disabled='true'] { cursor: progress; color: var(--si-on-primary); background: none; }
+.sign-in-page .publish:disabled::before, .sign-in-page .publish[aria-disabled='true']::before { background: var(--si-primary-pressed); }
+.sign-in-page .sign-in-form > .publish:disabled::after { content: ''; order: -1; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sign-in-spin 0.8s linear infinite; }
+.sign-in-spinner { flex: none; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sign-in-spin 0.8s linear infinite; }
+@keyframes sign-in-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .sign-in-spinner, .sign-in-page .sign-in-form > .publish:disabled::after { animation: none; border-right-color: currentColor; border-style: dotted; }
+}
+
+/* Barkpark Cloud's "or", between two hairlines. */
+.sign-in-page .sign-in-or { display: flex; align-items: center; gap: 10px; margin: 4px 0; color: var(--si-muted); }
+.sign-in-page .sign-in-or::before, .sign-in-page .sign-in-or::after { content: ''; flex: 1; height: 1px; background: var(--si-edge); }
+
+/* A refused sign-in: BarkUI's soft danger fill with its text colour, in the knit shape. */
+.sign-in-page .sign-in-alert, .sign-in-page .field-error { margin: 0; padding: 10px 12px; clip-path: var(--si-stair); background: var(--si-danger-soft); color: var(--si-danger-text); font-size: 13px; line-height: 1.45; }
+.sign-in-page .btn-text { color: var(--si-fg); text-decoration: underline; text-decoration-color: var(--si-input); text-underline-offset: 0.2em; }
+.sign-in-page .btn-text:focus-visible { outline: 2px solid var(--si-ring); outline-offset: 2px; }
+
+.sign-in-foot { margin: 0; padding: 12px 28px; border-top: 1px solid var(--si-edge); font-size: 12px; color: var(--si-muted); }
+
+/* Narrower than the scene's middle: the card goes under the Monolith, at the foot of the page. */
+@media (max-width: 900px) {
+  .sign-in-page { align-items: center; justify-content: flex-end; padding: 24px 16px max(16px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  .sign-in-page .sign-in-form { padding: 20px 20px 22px; gap: 10px; }
+  .sign-in-head { margin-bottom: 4px; }
+  .sign-in-mark { width: 32px; height: 32px; margin-bottom: 2px; }
+  .sign-in-foot { padding: 10px 20px; }
+}
+/* A short window (a phone on its side): the card scrolls with the page. */
+@media (max-height: 560px) { .sign-in-page { justify-content: flex-start; } }
+
+@media (forced-colors: active) {
+  .sign-in-card { outline: 1px solid CanvasText; }
+  .sign-in-page .publish { border: 1px solid ButtonText; }
+  .sign-in-page .sign-in-alert, .sign-in-page .field-error { outline: 1px solid CanvasText; }
+}

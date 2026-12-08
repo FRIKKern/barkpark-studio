@@ -3,6 +3,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {useRouterState} from '@tanstack/react-router'
 import {RequestAccess} from './RequestAccess'
 import {SignInForm} from './SignInForm'
+import {LoginHeading, LoginScreen} from './LoginScreen'
 import {editorIs, resumeSaving} from '../lib/edits'
 import {useT} from '../lib/i18n'
 import {meQuery} from '../lib/session'
@@ -36,14 +37,14 @@ export function SessionGate({children}: {children: ReactNode}) {
   if (me?.noSeat && !atLogin) return <RequestAccess email={me.email!} />
   if (!signedOut || atLogin) return children
   return (
-    <main className="login">
-      <SignInForm heading={<h1>Barkpark Studio</h1>} autoFocus={focusEmail} onSignedIn={() => qc.invalidateQueries({queryKey: ['me']})}>
+    <LoginScreen>
+      <SignInForm className="sign-in-form" heading={<LoginHeading />} autoFocus={focusEmail} onSignedIn={() => qc.invalidateQueries({queryKey: ['me']})}>
         {(busy) => (
           <button className="publish" disabled={busy}>
             {busy ? t('Signing in…') : t('Sign in')}
           </button>
         )}
       </SignInForm>
-    </main>
+    </LoginScreen>
   )
 }

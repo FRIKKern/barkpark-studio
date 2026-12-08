@@ -5,6 +5,7 @@ import {devSignIn, meQuery, requestPasswordReset, signInWithAccount} from '../li
 import {useT} from '../lib/i18n'
 import {announceSession} from '../lib/session-channel'
 import {useScopedHref} from './PaneLink'
+import {HandoffLink} from './LoginScreen'
 
 /**
  * The sign-in fields (server/auth.ts says which way in): a Barkpark account's email and
@@ -46,9 +47,7 @@ export function SignInForm({idPrefix, className, heading, above, redirect, autoF
       <div className={className}>
         {heading}
         {above}
-        <a className="publish sign-in-cloud" href={`/auth/cloud/start?redirect=${encodeURIComponent(scoped(redirect ?? here))}`}>
-          {t('Sign in with single sign-on')}
-        </a>
+        <HandoffLink href={`/auth/cloud/start?redirect=${encodeURIComponent(scoped(redirect ?? here))}`}>{t('Sign in with your work account')}</HandoffLink>
       </div>
     )
   if (reset)
