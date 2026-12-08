@@ -16,7 +16,7 @@ const STUB = {
     export const dataset = () => 'e2e-local'
     export const requestToken = () => 'test'
     export const underPressure = () => false`,
-  '/src/server/write-faults.ts': `export const writeFaultFor = () => null`,
+  '/src/server/write-faults.ts': `export const writeFaultFor = () => null; export const writeRefusal = () => undefined`,
   '/src/server/auth.ts': `export const currentEditor = () => null; export const signOut = async () => {}`,
   '/src/server/listen.ts': `export const expectEcho = () => {}; export const mutatedIds = () => []`,
   '/src/server/client-gone.ts': `export const clientGone = () => null`,
