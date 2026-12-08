@@ -52,7 +52,15 @@ function setup(initial: PortableTextBlock[], stored: PortableTextBlock[] = initi
   const setStored = (next: PortableTextBlock[]) => { stored = next }
   const undo = (next: PortableTextBlock[]) => run({type: 'history.undo'}, () => set(next))
   const redo = (next: PortableTextBlock[]) => run({type: 'history.redo'}, () => set(next))
-  return {history, run, paste, set, setStored, undo, redo}
+  const saveStep = (expected: PortableTextBlock[]) => {
+    assert.deepEqual(value, expected, 'editor after history')
+    const change = history.take(stored, value, asStored)
+    assert.ok(change?.changed)
+    const saved = change.apply(stored) as PortableTextBlock[]
+    assert.deepEqual(saved, expected, 'saved after history')
+    setStored(saved)
+  }
+  return {history, run, paste, set, setStored, undo, redo, saveStep}
 }
 
 test('a split undo includes the edits made before its save', () => {
@@ -127,6 +135,59 @@ test('redo places an inserted paragraph between its live neighbors when undo rem
   setStored(plain)
   redo(inserted)
   assert.deepEqual(history.valueForMutation(inserted), inserted)
+})
+
+test('a moved paragraph and an inserted paragraph keep their own split gaps through two cycles', () => {
+  const before = block('before', 'Before line')
+  const base = block('a', 'Alpha Omega')
+  const next = block('next', 'Next line')
+  const head = block('a', 'Alpha x')
+  const middle = block('middle', 'y')
+  const tail = block('tail', 'zOmega')
+  const inserted = block('inserted', 'New paragraph')
+  const original = [before, base, next]
+  const pasted = [before, head, middle, tail, next]
+  const edited = [head, before, middle, inserted, tail, next]
+  const undone = [base, before, inserted, next]
+  const {run, paste, set, undo, redo, saveStep} = setup(original, edited)
+  run(paste, () => set(pasted))
+  set(edited)
+
+  for (let cycle = 0; cycle < 2; cycle++) {
+    undo(undone)
+    saveStep(undone)
+    redo([head, middle, tail, before, inserted, next])
+    saveStep(edited)
+  }
+})
+
+for (const following of [[], [block('next', 'Next line')]]) test(`moving the last paragraph to the front during undo keeps the recorded split gap${following.length ? ' with a paragraph in between' : ''}`, () => {
+  const before = block('before', 'Before line')
+  const base = block('a', 'Alpha Omega')
+  const last = block('last', 'Last line')
+  const head = block('a', 'Alpha x')
+  const middle = block('middle', 'y')
+  const tail = block('tail', 'zOmega')
+  const original = [before, base, ...following, last]
+  const pasted = [before, head, middle, tail, ...following, last]
+  const edited = [head, middle, before, tail, ...following, last]
+  const undone = [base, before, ...following, last]
+  const moved = [last, base, before, ...following]
+  const redone = [last, head, middle, before, tail, ...following]
+  const {run, paste, set, setStored, undo, redo, saveStep} = setup(original, edited)
+  run(paste, () => set(pasted))
+  set(edited)
+  undo(undone)
+  saveStep(undone)
+
+  set(moved)
+  setStored(moved)
+  for (let cycle = 0; cycle < 2; cycle++) {
+    redo([last, head, middle, tail, before, ...following])
+    saveStep(redone)
+    undo(moved)
+    saveStep(moved)
+  }
 })
 
 test('two split undos in one mutation keep words from both splits', () => {

@@ -1,5 +1,6 @@
 import type {Editor, PatchesEvent, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
 import {defineBehavior, effect, forward} from '@portabletext/editor/behaviors'
+import {arrayDiff} from './array-diff.ts'
 import {basedOn, isText, keyOf} from './pt-merge.ts'
 import {equal, freshItems, remoteBlockPatches, withRemote} from './pt-value.ts'
 
@@ -74,10 +75,7 @@ function collaboratorGaps(paste: Paste, current: unknown[], omitted: string[], a
   return gaps
 }
 
-/**
- * Place history's blocks at the live split, expanding or collapsing recorded gap slots.
- * Blocks with a recorded gap on this side fill the gap slots in live order.
- */
+/** Place history's blocks at the live split, then seat collaborators in their recorded gaps. */
 function placeSplit(onto: unknown[], blocks: unknown[], affected: Set<string | undefined>, gaps: Map<string, Gap>, side: keyof Gap, order = onto.map(keyOf)) {
   const gap = (key: string | undefined) => gaps.get(key ?? '')?.[side]
   const anchors = new Map(onto.map((block, index) => [keyOf(block), index]))
@@ -102,16 +100,34 @@ function placeSplit(onto: unknown[], blocks: unknown[], affected: Set<string | u
     ...(affected.has(keyOf(block)) || gap(keyOf(block)) ? [] : [block]),
   ])
   placed.push(...(slots.get(onto.length) ?? []))
-  const gapBlocks: unknown[] = []
+  if (!gaps.size) return placed
+  const placedIndices = new Map(placed.map((block, index) => [keyOf(block), index]))
+  const retainedGaps = onto.flatMap((block) => {
+    const key = keyOf(block)
+    const at = placedIndices.get(key)
+    return key && gaps.has(key) && at !== undefined ? [at] : []
+  })
+  const gapSlots = new Map<number, unknown[]>()
+  let lower = 0
+  let nextRetained = 0
   for (const block of onto) {
-    const following = gap(keyOf(block))
-    if (!following) continue
-    gapBlocks.push(block)
-    const at = following.map((key) => placed.findIndex((b) => keyOf(b) === key)).find((index) => index >= 0)
-    placed.splice(at ?? placed.length, 0, block)
+    const key = keyOf(block)
+    if (!key || !gaps.has(key)) continue
+    const retained = placedIndices.get(key)
+    if (retained !== undefined) {
+      lower = retained + 1
+      nextRetained++
+      continue
+    }
+    const target = gap(key)?.map((anchor) => placedIndices.get(anchor)).find((at) => at !== undefined) ?? placed.length
+    // On undo, keep new gap paragraphs in order around the existing ones that stayed put.
+    const slot = side === 'unsplit' ? Math.max(lower, Math.min(target, retainedGaps[nextRetained] ?? placed.length)) : target
+    const items = gapSlots.get(slot)
+    if (items) items.push(block)
+    else gapSlots.set(slot, [block])
+    lower = slot
   }
-  let at = 0
-  return placed.map((block) => gap(keyOf(block)) ? gapBlocks[at++]! : block)
+  return [...placed.flatMap((block, index) => [...(gapSlots.get(index) ?? []), block]), ...(gapSlots.get(placed.length) ?? [])]
 }
 
 /** Keep an original paragraph's identity if only its later fragments survived. */
@@ -146,22 +162,32 @@ function undoPaste(paste: Paste, onto: unknown[], asStored: AsStored): Undo {
   return {recovered, omitted, redo}
 }
 
+function redoGaps(redo: Redo, indices: Map<string | undefined, number>) {
+  if (!redo.gaps.size) return redo.gaps
+  const prior = new Map(redo.unsplitOrder.map((key, index) => [key, index]))
+  const liveOrder = (a: string, b: string) => indices.get(a)! - indices.get(b)!
+  const sameSide = (key: string, anchor: string) => (prior.get(anchor)! < prior.get(key)!) === (liveOrder(anchor, key) < 0)
+  const anchors = redo.unsplitOrder.filter((key): key is string => !!key && !redo.gaps.has(key) && indices.has(key))
+  const splitAnchors = anchors.filter((key) => redo.affected.has(key))
+  // Ordinary paragraphs crossing a split anchor have moved outside its recorded gaps.
+  const candidates = anchors.filter((key) => redo.affected.has(key) || splitAnchors.every((anchor) => sameSide(key, anchor)))
+  const liveAnchors = [...candidates].sort(liveOrder)
+  const stable = equal(candidates, liveAnchors) ? candidates : arrayDiff(candidates, liveAnchors)
+    .filter(({kind}) => kind === 'kept').map(({item}) => item)
+  const saved = redo.unsplitOrder.filter((key): key is string =>
+    !!key && redo.gaps.has(key) && indices.has(key) && stable.every((anchor) => sameSide(key, anchor)),
+  )
+  // Redistribute slots only when collaborators reordered the gap paragraphs during undo.
+  return new Map([...saved].sort(liveOrder).map((key, index) => [key, redo.gaps.get(saved[index]!)!]))
+}
+
 function redoPaste(redo: Redo | undefined, onto: unknown[]) {
   if (!redo) return onto
   const indices = new Map(onto.map((block, index) => [keyOf(block), index]))
   // The replay includes text from the restored paragraphs. If one was deleted
   // after undo, the split no longer has a live text base to replay against.
   if (redo.unsplit.some((block) => isText(block) && !indices.has(keyOf(block)))) return onto
-  const gaps = new Map([...redo.gaps].filter(([key]) => {
-    const before = redo.unsplitOrder.indexOf(key)
-    const now = indices.get(key)
-    // Gaps can trade slots. A gap that crossed another surviving block stays where it is now.
-    return now !== undefined && redo.unsplitOrder.every((anchor, at) => {
-      if (!anchor || redo.gaps.has(anchor)) return true
-      const live = indices.get(anchor)
-      return live === undefined || (at < before) === (live < now)
-    })
-  }))
+  const gaps = redoGaps(redo, indices)
   const affected = new Set(redo.affected)
   const live = onto.filter((block) => affected.has(keyOf(block)))
   const split = equal(live, redo.unsplit) ? redo.split : freshItems(redo.unsplit, redo.split, live)
