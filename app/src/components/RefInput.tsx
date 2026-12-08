@@ -132,7 +132,12 @@ export function RefInput({id, referencePath = id, types, filter, value: outer, s
         const newId = crypto.randomUUID()
         const choice = Symbol()
         creatingReferences.set(creationKey, choice)
-        const created = createDoc(qc, refType, newId, {local: start.id === refType ? {} : start.value, asIs: q ? {[titleField]: q} : {}})
+        const own = start.id === refType
+        const created = createDoc(qc, refType, newId, {
+          local: own ? {} : start.value,
+          templateInitial: own ? undefined : schema?.initialValues,
+          asIs: q ? {[titleField]: q} : {},
+        })
         setValue(newId)
         setSearching(false)
         void navigate({href: linkFor(newId, refType).href})

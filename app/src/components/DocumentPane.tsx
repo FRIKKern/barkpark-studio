@@ -14,7 +14,7 @@ import {useParseErrors} from '../lib/parse-errors'
 import {useQueries, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {newDocHref, useInlineChanges, usePublishedPerspective} from '../lib/perspective'
 import {errorsOf, formOrder, worst, type Problem} from '../lib/validation'
-import {formCheck, refsToRead} from '../lib/publish-check'
+import {formCheck} from '../lib/publish-check'
 import {advisoryProblems} from '../lib/findings'
 import {docQuery, docTitle, isFixed, isSingleton, previewTitle, publishedQuery, refTypesOf, relatedQuery, schemaOf, schemasQuery, type DeskView, type Doc, type Field, type Schema} from '../lib/data'
 import {DocPreview, useTitleRefs} from './Preview'
@@ -134,7 +134,9 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     // A type with a fixed set of documents opens no new one, from a link either (lib/fixed-documents.ts).
     if (!pane.template || draftQ.data !== null || !schemas.length || isFixed(schemas, pane.type)) return
     const choice = choiceById(schemas, pane.type, pane.template, pane.templateParams)
-    if (choice) draftNew(qcHere, pane.type, pane.id, choice.id === pane.type ? {schema: choice.value} : {local: choice.value})
+    if (choice) draftNew(qcHere, pane.type, pane.id, choice.id === pane.type
+      ? {schema: choice.value}
+      : {local: choice.value, templateInitial: schemaOf(schemas, pane.type)?.initialValues})
   }, [pane.template, pane.templateParams, pane.type, pane.id, draftQ.data, schemas, qcHere])
   // The published version: for its perspective, and (J15) to see what the draft changed.
   const publishedQ = useQuery({...publishedQuery(pane.type, pane.id), enabled: viewingPublished || (!!draftQ.data?._draft && draftQ.data?._hasPublished !== false)})
@@ -192,12 +194,6 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     : doc && schemaForPane
       ? effectiveGroup(schemaForPane.fields, chosenGroup ?? defaultGroup, defaultGroup, doc, (f) => fieldState(schemaForPane.name, f, doc, user, studio.form?.conditions).hidden, schemaForPane.groups)
       : (chosenGroup ?? defaultGroup)
-  // J13: the schema's rules, checked as you type (the draft only; published is what it is).
-  // The docs this one's strong references point at, at any depth (cached already for their
-  // previews). A bare id or Sanity's {_ref} alike (an import).
-  const refs = useMemo(() => refsToRead(schemaForPane, doc), [schemaForPane, doc])
-  const targets = useQueries({queries: refs.map((r) => docQuery(refTypesOf(r.field), r.id))})
-  const byId = new Map(refs.map((r, i) => [r.id, targets[i].data]))
   // J18: a new doc nobody has typed in yet exists only here; Sanity checks nothing until the first edit.
   const pristine = isPristine(doc, useSaveState(pane.id).state)
   // D04: on a doc made here, fields stay quiet until someone types (its initial values or an
@@ -218,7 +214,16 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // the refs the check asked for are read below (one read each, kept), and it checks again then.
   const askedWidths = new Set<string>()
   const widthOf = (ref: string) => (askedWidths.add(ref), qcHere.getQueryData(fileInfoQuery(ref).queryKey))
-  const checked = doc && schemaForPane && !viewingPublished && !gone && !pristine ? formCheck(doc, schemaForPane, user, studio.form?.conditions, {target: (id) => byId.get(id), t, widthOf}) : []
+  // Collect strong reference reads at any depth during the form check. Use their cached
+  // values now, and subscribe below so the same check runs again when a target changes.
+  const askedRefs = new Map<string, ReturnType<typeof docQuery>>()
+  const target = (id: string, field: Field) => {
+    const query = askedRefs.get(id) ?? docQuery(refTypesOf(field), id)
+    askedRefs.set(id, query)
+    return qcHere.getQueryData(query.queryKey)
+  }
+  const checked = doc && schemaForPane && !viewingPublished && !gone && !pristine ? formCheck(doc, schemaForPane, user, studio.form?.conditions, {target, t, widthOf}) : []
+  useQueries({queries: [...askedRefs.values()].map((query) => ({...query, notifyOnChangeProps: ['data']}))})
   useQueries({queries: [...askedWidths].map(fileInfoQuery)})
   // J28: a slug another document of this type has (a duplicate's copied slug) is taken, as Sanity says.
   const slugTaken = useSlugInUse(doc, schemaForPane, !!doc && !!schemaForPane && !viewingPublished && !gone && !pristine, t)

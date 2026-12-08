@@ -227,13 +227,16 @@ export function referencePreset(schema: Pick<Schema, 'fields'> | undefined, by: 
 /**
  * "Add item"'s create uses the reference preset over the template's values. For the type's
  * own start, send only the preset so Barkpark fills the rest from the schema. If the zone is
- * unknown, Barkpark also fills any schema `$today` siblings left out of that preset. Null
- * when `by` is no reference field of the type.
+ * unknown, Barkpark also fills any schema `$today` siblings left out of that preset. A
+ * separate template start keeps omitted schema defaults empty. Null when `by` is no
+ * reference field of the type.
  */
-export function addItemStart(schema: Pick<Schema, 'fields'> | undefined, by: string, id: string, type: string, choice: {id: string; value: Record<string, unknown>}): Start | null {
+export function addItemStart(schema: Pick<Schema, 'fields' | 'initialValues'> | undefined, by: string, id: string, type: string, choice: {id: string; value: Record<string, unknown>}): Start | null {
   const preset = referencePreset(schema, by, id, choice.value)
   if (!preset) return null
-  return choice.id === type ? {schemaPreset: {values: preset, path: fieldPathOf(by)}} : {local: {...choice.value, ...preset}}
+  return choice.id === type
+    ? {schemaPreset: {values: preset, path: fieldPathOf(by)}}
+    : {local: {...choice.value, ...preset}, templateInitial: schema?.initialValues}
 }
 
 /** "Add item"'s choices: every way to start the type, or only the templates `creationAllowed` names; none when it is false. */

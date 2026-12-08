@@ -3,7 +3,7 @@ import type {QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {getRequest} from '@tanstack/react-start/server'
 import {bpFetch, dataset, requestToken, underPressure} from '../server/barkpark'
-import {writeFaultFor} from '../server/write-faults'
+import {writeFaultFor, writeRefusal} from '../server/write-faults'
 import {currentEditor, signOut} from '../server/auth'
 import {expectEcho, mutatedIds} from '../server/listen'
 import {docQuery, readServerDoc, schemasQuery, setUnsavedOverlay, type Doc, type Field, type ListPage, type Schema} from './data'
@@ -63,10 +63,10 @@ export const mutate = createServerFn({method: 'POST'})
     const arrived = Date.now()
     const patch = carriesPatch(data.mutations)
     const gone = patch ? clientGone(getRequest()) : null
-    const fault = writeFaultFor(data.mutations)
-    if (fault?.kind === '500') throw new Error('mutate 500: {"error":{"code":"internal_error","message":"Internal Server Error"}}')
-    if (fault?.kind === '412') throw new Error('mutate 412: {"error":{"code":"precondition_failed","message":"document revision mismatch"}}')
-    if (fault?.kind === '413') throw new Error('mutate 413: {"error":{"code":"payload_too_large","message":"The request body is larger than the limit"}}')
+    const ids = mutatedIds(data.mutations)
+    const fault = writeFaultFor(ids, {draftFirst: true})
+    const refusal = writeRefusal(fault)
+    if (refusal) throw new Error(`mutate ${refusal.status}: ${JSON.stringify(refusal.body)}`)
     if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
     if (gone && !patchMayGo(arrived, Date.now(), gone.aborted)) throw new Error('mutate 408: {"error":{"code":"patch_expired","message":"The save waited too long and was not sent"}}')
     // No wait on a 429 for it either (bpFetch's retry): the browser's queue sends it again.
@@ -98,7 +98,7 @@ export const mutate = createServerFn({method: 'POST'})
     }
     // e2e 'reset': the write landed, its answer is lost on the way back (a network error here).
     if (fault?.kind === 'reset') throw new Error('fetch failed (e2e: the answer was lost)')
-    expectEcho(requestToken(), mutatedIds(data.mutations))
+    expectEcho(requestToken(), ids)
     return body
   })
 
@@ -148,8 +148,8 @@ type DocEdits = Spots & {
   timer?: ReturnType<typeof setTimeout>
   /** A new doc that exists only here: its first write creates it with these values. */
   pendingCreate?: Record<string, unknown>
-  /** The type's own initial values (Start's `schema`): where a cleared field goes as null (lib/create-nulls). */
-  initial?: Record<string, unknown>
+  /** Type defaults for the first create (lib/create-nulls). */
+  initial?: Pick<Start, 'schema' | 'templateInitial'>
   /** Create even without fields; untouched lazy drafts still cost no write. */
   createRequested?: boolean
   /** The server rev our unsent edits are made against (sent as ifRevisionID). */
@@ -198,6 +198,8 @@ type DocEdits = Spots & {
  */
 type Change = {field: string; steps: {before: unknown; after: unknown}[]; at: number; body?: true}
 const UNDO_GROUP_MS = 600
+// Once a refusal has been shown, later presses can pass the step while the write is still locked.
+const refusedHistory = new WeakSet<Change>()
 
 /**
  * A body field's canvas, for the document's undo (Sanity's walks from the form into its
@@ -481,8 +483,11 @@ function write(qc: QueryClient, doc: Doc, field: string, value: unknown, record 
   if (record) {
     const step = {before: getPath(held, field), after: value}
     const last = e.undo.at(-1)
-    if (last?.field === field && Date.now() - last.at < UNDO_GROUP_MS) (last.steps.push(step), (last.at = Date.now()))
-    else e.undo.push({field, steps: [step], at: Date.now()})
+    if (last?.field === field && Date.now() - last.at < UNDO_GROUP_MS) {
+      last.steps.push(step)
+      last.at = Date.now()
+      refusedHistory.delete(last)
+    } else e.undo.push({field, steps: [step], at: Date.now()})
     e.redo = []
   }
   // What this edit is made against: the server's value (and rev) as this browser has it.
@@ -532,28 +537,43 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
   if (!writeAllowed('hand', id)) return // the step stays where it is, for when the doc is editable again
   const e = docs.get(id)
   const doc = qc.getQueryData<Doc>(['doc', id])
-  const list = back ? e?.undo : e?.redo
-  // A body step: the canvas takes it (its history report moves the marker) and the caret
-  // goes into it; one whose canvas is gone, or has nothing left, is passed over.
-  const top = list?.at(-1)
-  if (top?.body) {
-    const body = bodies.get(id)?.get(top.field)
-    if (body && (back ? body.undo() : body.redo())) return void body.focus()
-    if (list!.at(-1) === top) list!.pop()
-    return undo(qc, id, back)
+  if (!e) return
+  const list = back ? e.undo : e.redo
+  const blocked: string[] = []
+  for (let at = list.length - 1; at >= 0; at--) {
+    const change = list[at]!
+    // Keep overlapping steps in order, including other children of a skipped parent.
+    if (blocked.some((path) => within(change.field, path) || within(path, change.field))) {
+      blocked.push(change.field)
+      continue
+    }
+    // The canvas takes its own step and moves the marker in its history report.
+    if (change.body) {
+      const body = bodies.get(id)?.get(change.field)
+      if (body && (back ? body.undo() : body.redo())) return void body.focus()
+      if (list[at] === change) list.splice(at, 1)
+      continue
+    }
+    if (!doc) return
+    const steps = back ? [...change.steps].reverse().map((x) => [x.after, x.before] as const) : change.steps.map((x) => [x.before, x.after] as const)
+    const was = getPath(doc, change.field)
+    const now = revertSteps(steps, was)
+    if (refusedHistory.has(change) && !writeAllowed('hand', id, change.field, {value: now}, {announce: false})) {
+      blocked.push(change.field)
+      continue
+    }
+    // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
+    if (same(now, was)) return void list.splice(at, 1)
+    // edit tells the pane why it refused. Keep the step in place so it can be retried when editable.
+    const took = edit(qc, doc, change.field, now, false)
+    if (took === false) {
+      refusedHistory.add(change)
+      return
+    }
+    list.splice(at, 1)
+    ;(back ? e.redo : e.undo).push({...change, at: 0})
+    return change.field
   }
-  const change = list?.pop()
-  if (!e || !doc || !change) return
-  const steps = back ? [...change.steps].reverse().map((x) => [x.after, x.before] as const) : change.steps.map((x) => [x.before, x.after] as const)
-  const was = getPath(doc, change.field)
-  const now = revertSteps(steps, was)
-  // Someone else changed it since and none of it is still ours: theirs stays, and the step is gone.
-  if (same(now, was)) return
-  // Refused (it would change a value this person may not change now): the step stays where it was.
-  const took = edit(qc, doc, change.field, now, false)
-  if (took === false) return void list!.push(change)
-  ;(back ? e.redo : e.undo).push({...change, at: 0})
-  return change.field
 }
 
 /** Send whatever is waiting right away (field blur, pane close). */
@@ -1009,7 +1029,7 @@ export function draftNew(qc: QueryClient, type: string, id: string, start: Start
     const e = entry(id, type)
     if (qc.getQueryData(['doc', id])) return
     e.pendingCreate = values
-    e.initial = start.schema
+    e.initial = {schema: start.schema, templateInitial: start.templateInitial}
     qc.setQueryData(['doc', id], {_id: `drafts.${id}`, _publishedId: id, _type: type, _draft: true, _hasPublished: false, _rev: '', _updatedAt: '', ...values} as Doc)
   })
 }
@@ -1021,13 +1041,13 @@ export function draftNew(qc: QueryClient, type: string, id: string, start: Start
  * resolved here (lib/today-start), never in its `asIs` part (typed text, a copy).
  */
 export function createDoc(qc: QueryClient, type: string, id: string, start: Start): Promise<void> {
-  return new Promise((resolve, reject) => startValues(qc, localeQuery, start, (values) => void createNow(qc, type, id, values, start.schema).then(resolve, reject)))
+  return new Promise((resolve, reject) => startValues(qc, localeQuery, start, (values) => void createNow(qc, type, id, values, start).then(resolve, reject)))
 }
 
-async function createNow(qc: QueryClient, type: string, id: string, fields: Record<string, unknown>, initial?: Record<string, unknown>) {
+async function createNow(qc: QueryClient, type: string, id: string, fields: Record<string, unknown>, {schema, templateInitial}: Pick<Start, 'schema' | 'templateInitial'>) {
   const e = entry(id, type)
   e.pendingCreate = fields
-  e.initial = initial
+  e.initial = {schema, templateInitial}
   e.createRequested = true
   e.dirty = new Map(Object.entries(fields))
   writeCache(qc, id, type, {_id: `drafts.${id}`, _publishedId: id, _type: type, _draft: true, _hasPublished: false, _rev: '', _updatedAt: '', ...fields} as Doc)

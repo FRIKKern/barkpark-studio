@@ -8,7 +8,11 @@ import type {Person} from './conditions'
 import {pasteDocumentReading, pasteFieldReading, type PasteAsks} from './paste-locked'
 import {workspaceRolesQuery} from './workspace-roles-query'
 
-const readsOf = (qc: QueryClient) => ({schemas: () => qc.ensureQueryData(schemasQuery), roles: () => qc.ensureQueryData(workspaceRolesQuery)})
+const readsOf = (qc: QueryClient) => ({
+  schemas: () => qc.ensureQueryData(schemasQuery),
+  roles: () => qc.ensureQueryData(workspaceRolesQuery),
+  cachedSchemas: () => qc.getQueryData(schemasQuery.queryKey),
+})
 
 /** Paste document: what the copy writes, with the fields a rule locks for this person kept. */
 export const pasteDocumentWith = (qc: QueryClient, fields: Field[], values: Record<string, unknown>, user: Person, context: PasteAsks) => pasteDocumentReading(readsOf(qc), fields, values, user, context)

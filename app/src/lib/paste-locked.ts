@@ -30,6 +30,7 @@ function dialogOf(f: Field, kind: PtKind, type: string, all: unknown[], c: Paste
   return dialogFields(f, kind, type, all, c.schemas ?? [])
 }
 type Obj = Record<string, unknown>
+const hasConditions = (rules: PasteContext['rules']) => Object.keys(rules ?? {}).length > 0
 
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
 /** `sub` at `at`, in the document's object `was` and, when the paste writes one, the copy's object `now`. */
@@ -183,36 +184,42 @@ export function pasteField(f: Field, path: string, pasted: unknown, target: unkn
  * Paste document's writes: `values` (the copy's, field by field) less a top-level field that
  * is locked (pasteSkips), with keepLocked inside each. `named` are the read-only ones skipped
  * (Sanity's toast); one a role rule hides is never named. Refused, writing nothing, while the
- * schemas a Portable Text dialog needs are not loaded.
+ * schemas a Portable Text dialog needs to evaluate configured conditions are unavailable.
  */
-export function pasteDocument(fields: Field[], values: Obj, context: PasteContext): {writes: [string, unknown][]; named: string[]; refused?: 'schemas'} {
-  const c = {...context, after: {...context.doc, ...values}}
+export function pasteDocument(fields: Field[], values: Obj, context: PasteContext): {writes: [string, unknown][]; named: string[]; refused?: {reason: 'schemas'; field: string}} {
+  const schemas = hasConditions(context.rules) ? context.schemas : context.schemas ?? []
+  const c = {...context, schemas, after: {...context.doc, ...values}}
   const {skip, named} = pasteSkips(c.type, fields, c.doc, c.user, c.rules, c.after, c.roles)
   const writes: [string, unknown][] = []
   for (const f of fields) {
     if (!(f.name in values) || skip.has(f.name)) continue
     const out = pasteField(f, f.name, values[f.name], c.doc[f.name], c)
-    if ('refused' in out) return {writes: [], named: [], refused: out.refused}
+    if ('refused' in out) return {writes: [], named: [], refused: {reason: out.refused, field: f.title ?? f.name}}
     writes.push([f.name, out.value])
   }
   return {writes, named}
 }
 
 /**
- * What every paste reads first, both at once: the rich-text dialogs' schemas, and the roles the
- * workspace defines (lib/workspace-roles.ts) so a field shown only to a custom role is kept. A
- * failed read gives no schemas (a paste that needs them is refused) and today's roles.
+ * Reads for paste locks: the rich-text dialogs' schemas and the workspace's roles, fetched
+ * together when needed. A failed read gives no schemas and today's roles. A document paste
+ * without conditions uses schemas already in the cache for schema-defined read-only fields.
  */
-export type PasteReads = {schemas: () => Promise<SchemaLike[] | undefined>; roles: () => Promise<readonly string[] | null>}
+export type PasteReads = {
+  schemas: () => Promise<SchemaLike[] | undefined>
+  roles: () => Promise<readonly string[] | null>
+  cachedSchemas?: () => SchemaLike[] | undefined
+}
 /** The paste's context, less what it reads (PasteReads), so a caller cannot hand in roles of its own, and less the person, handed on its own. */
 export type PasteAsks = Omit<PasteContext, 'roles' | 'schemas' | 'user'>
 async function readFor(reads: PasteReads) {
   const [schemas, roles] = await Promise.all([reads.schemas().catch(() => undefined), reads.roles().catch(() => null)])
   return {schemas, roles: roles ?? undefined}
 }
-/** Paste document (DocHeaderMenu): pasteDocument with the schemas and the workspace's roles read. */
+/** Paste document (DocHeaderMenu): fetch schemas and roles when the config has conditions to evaluate. */
 export async function pasteDocumentReading(reads: PasteReads, fields: Field[], values: Obj, user: Person, context: PasteAsks) {
-  return pasteDocument(fields, values, {...context, user, ...(await readFor(reads))})
+  const read = hasConditions(context.rules) ? await readFor(reads) : {schemas: reads.cachedSchemas?.()}
+  return pasteDocument(fields, values, {...context, user, ...read})
 }
 /** Paste field (Fields.tsx): pasteField with the schemas and the workspace's roles read; no document yet, the value as pasted. */
 export async function pasteFieldReading(reads: PasteReads, f: Field, path: string, pasted: unknown, target: unknown, user: Person, context: PasteAsks | null) {

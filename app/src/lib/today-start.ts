@@ -24,6 +24,8 @@ export type Start = {
   schema?: Record<string, unknown>
   /** Schema defaults bundled with a field the Studio writes at `path`, such as an incoming reference. */
   schemaPreset?: {values: Record<string, unknown>; path: string}
+  /** Type defaults for a template start. Omitted paths go as null on create. */
+  templateInitial?: Record<string, unknown>
   /** A desk list's initialValues or a studio.config template's: only the Studio has them. */
   local?: Record<string, unknown>
   /** What the person typed (a reference's search text), or a copy: never resolved. */

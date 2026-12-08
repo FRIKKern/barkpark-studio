@@ -38,6 +38,8 @@ export const Route = createFileRoute('/api/e2e-listen')({
         else if (action === 'write-fault') {
           // A fault with no id would be set for the document "undefined" and never fire.
           if (typeof id !== 'string' || !id) return Response.json({error: 'write-fault needs an id'}, {status: 400})
+          if (kind === '500' && (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0))
+            return Response.json({error: 'write-fault 500 needs a positive duration in ms'}, {status: 400})
           setWriteFault(id, kind && kind !== 'none' ? {kind, ms, count} : null)
         } else if (action === 'deaf' || action === 'cut' || action === 'flip') e2eListen(action, ms)
         // A misspelled action must not fall through to e2eListen, which cuts every stream on anything else.

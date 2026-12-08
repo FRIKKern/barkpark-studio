@@ -3,6 +3,7 @@ import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
 import {sendBatches} from '../../../scripts/lib/batches.mjs'
 import {currentEditor} from '../server/auth'
+import {mutatedIds} from '../server/listen'
 import {COMMENT_TYPE, commentsOn, mentionsIn, readersMayComment, toggleReaction, type Comment, type CommentSelection, type CommentStatus, type CommentTarget} from './comment-threads'
 import {writeFaultFor} from '../server/write-faults'
 import {readCommentSchema} from '../server/schemas'
@@ -20,7 +21,7 @@ type Json = string | number | boolean | null | Json[] | {[k: string]: Json}
 
 async function write(mutations: Json[]) {
   // e2e only: a fault set for a comment this write names (server/write-faults.ts).
-  const fault = writeFaultFor(mutations)
+  const fault = writeFaultFor(mutatedIds(mutations))
   if (fault?.kind === '500') throw new Error('Could not save the comment (500)')
   if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
   // A long thread's delete goes in batches under Barkpark's cap (scripts/lib/batches.mjs).
