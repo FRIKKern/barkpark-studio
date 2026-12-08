@@ -1,4 +1,5 @@
 import type {QueryClient, QueryKey} from '@tanstack/react-query'
+import {getPath, setPath} from './paths.ts'
 import {hasToday, resolveToday} from './today.ts'
 import {keyedValue} from './template-resolve.ts'
 
@@ -13,12 +14,16 @@ import {keyedValue} from './template-resolve.ts'
 // within ZONE_WAIT_MS, or the browser is offline), the Studio does not guess: the schema's own
 // token fields are left out, and Barkpark fills them on create from the same initial values,
 // in its zone (it keeps a caller's values over its own, so absent means Barkpark's). A desk
-// list's or a template's values exist only here, so those read UTC then.
+// list's or a template's values exist only here, so those read UTC then. Barkpark merges
+// objects on create, so an Add item preset can leave schema token siblings out while
+// sending the nested reference.
 
 /** A new document's values, by where they come from. */
 export type Start = {
   /** The type's own initialValues: Barkpark has them too, and fills them on create. */
   schema?: Record<string, unknown>
+  /** Schema defaults bundled with a field the Studio writes at `path`, such as an incoming reference. */
+  schemaPreset?: {values: Record<string, unknown>; path: string}
   /** Type defaults for a template start. Omitted paths go as null on create. */
   templateInitial?: Record<string, unknown>
   /** A desk list's initialValues or a studio.config template's: only the Studio has them. */
@@ -39,11 +44,25 @@ export const zoneWait = {ms: 2000}
 /** The workspace's zone (UTC when it has none), or null when it cannot be known. */
 const zoneOf = (d: LocaleData): string | null => (!d || d.provisional || d.zoneUnknown ? null : (d.timeZone ?? UTC))
 
-/** `start` merged (schema, then local, then asIs) with "$today" resolved in `zone`; a list of objects in schema or local gets a `_key` on each (keyedValue). */
+/** Barkpark merges objects, so omit individual token fields. Arrays are replaced as a whole. */
+function deferToday(fields: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, value]) => {
+    if (!hasToday(value)) return [[key, value]]
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+    return [[key, deferToday(value as Record<string, unknown>)]]
+  }))
+}
+
+/** `start` merged in source order with "$today" resolved in `zone` and list items keyed (keyedValue). */
 export function startedWith(start: Start, zone: string | null, now: Date): Record<string, unknown> {
-  const {schema = {}, local = {}, asIs = {}} = start
+  const {schema = {}, schemaPreset, local = {}, asIs = {}} = start
   const own = zone ? resolveToday(schema, now, zone) : Object.fromEntries(Object.entries(schema).filter(([, v]) => !hasToday(v)))
-  return {...keyedValue(own), ...keyedValue(resolveToday(local, now, zone ?? UTC)), ...asIs}
+  let preset = schemaPreset?.values
+  if (schemaPreset && !zone) {
+    const {values, path} = schemaPreset
+    preset = setPath(deferToday(values), path, getPath(values, path))
+  }
+  return {...keyedValue(own), ...keyedValue(resolveToday({...preset, ...local}, now, zone ?? UTC)), ...asIs}
 }
 
 /**
@@ -51,7 +70,7 @@ export function startedWith(start: Start, zone: string | null, now: Date): Recor
  * has read it) or nothing holds a token; else after the locale read, or `zoneWait.ms`.
  */
 export function startValues(qc: QueryClient, read: LocaleRead, start: Start, put: (values: Record<string, unknown>) => void, now = new Date()): void {
-  if (!hasToday(start.schema) && !hasToday(start.local)) return put(startedWith(start, UTC, now))
+  if (!hasToday(start.schema) && !hasToday(start.schemaPreset?.values) && !hasToday(start.local)) return put(startedWith(start, UTC, now))
   const held = qc.getQueryData<LocaleData>(read.queryKey)
   if (held && !held.provisional) return put(startedWith(start, zoneOf(held), now))
   const answer = qc.fetchQuery({...(read as Parameters<QueryClient['fetchQuery']>[0]), staleTime: 0, retry: false}).then((d) => zoneOf(d as LocaleData), () => null)

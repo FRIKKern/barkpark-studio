@@ -127,6 +127,38 @@ test('"Add item" in incoming references: a $today beside the reference, in the s
   }
 })
 
+test('"Add item" with the type\'s own initial values leaves a nested $today sibling for Barkpark when the zone is unknown', async () => {
+  const initialValues = {meta: {dato: '$today'}, tittel: 'Nytt arrangement'}
+  const schema = {
+    fields: [{name: 'meta', type: 'object', fields: [{name: 'sak', type: 'reference'}, {name: 'dato', type: 'date'}]}],
+    initialValues,
+  } as never
+  const qc = page({zoneUnknown: true})
+  const id = newId()
+  const start = addItemStart(schema, 'meta.sak', 'sak-1', 'arrangement', {id: 'arrangement', value: initialValues})!
+  await E.createDoc(qc, 'arrangement', id, start)
+  const sent = creates.find((c) => c._id === id)!
+  assert.deepEqual(sent.meta, {sak: 'sak-1'})
+  assert.ok(!('tittel' in sent))
+})
+
+test('"Add item" from a template sends null for omitted type defaults and keeps explicit empty values', async () => {
+  const schema = {
+    fields: [{name: 'meta', type: 'object', fields: [{name: 'sak', type: 'reference'}, {name: 'dato', type: 'date'}]}],
+    initialValues: {meta: {dato: '$today', visible: true, rank: 1}, title: 'Ny', tags: ['ny'], summary: 'Ny', subtitle: 'Ny'},
+  } as never
+  const qc = page({zoneUnknown: true})
+  const id = newId()
+  const choice = {id: 'arrangement-mal', value: {meta: {visible: false, rank: 0}, tags: [], summary: '', subtitle: null}}
+  const start = addItemStart(schema, 'meta.sak', 'sak-1', 'arrangement', choice)!
+  await E.createDoc(qc, 'arrangement', id, start)
+  assert.deepEqual(creates.find((c) => c._id === id), {
+    _id: id, _type: 'arrangement',
+    meta: {sak: 'sak-1', dato: null, visible: false, rank: 0},
+    title: null, tags: [], summary: '', subtitle: null,
+  })
+})
+
 test("no workspace zone: $today is UTC, as on Barkpark, not the editor's zone", async () => {
   const was = process.env.TZ
   process.env.TZ = 'Pacific/Kiritimati'

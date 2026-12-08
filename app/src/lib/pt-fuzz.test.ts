@@ -65,14 +65,17 @@ function edit(rnd: () => number, letters: string, side: string): {blocks: B[]; d
       b.text = b.text.slice(0, at) + (kind === 'pasteOver' ? word() : '') + bs[j]!.text.slice(to)
       bs.splice(i + 1, j - i)
     } else if (kind === 'split') {
-      bs.splice(i + 1, 0, {key: key(), span: key(), text: b.text.slice(at)})
-      b.text = b.text.slice(0, at)
+      // Enter before any text inserts an empty block before the existing one.
+      if (at === 0 && b.text.length) bs.splice(i, 0, {key: key(), span: key(), text: ''})
+      else {
+        bs.splice(i + 1, 0, {key: key(), span: key(), text: b.text.slice(at)})
+        b.text = b.text.slice(0, at)
+      }
     } else if (kind === 'pasteParagraphs') {
       const parts = Array.from({length: 2 + int(2)}, word)
       const pieces = parts.map((p, k) => (k === 0 ? b.text.slice(0, at) : '') + p + (k === parts.length - 1 ? b.text.slice(at) : ''))
-      // The block's key stays on its first piece (Enter), or on its last (a paste at its start).
-      const keep = rnd() < 0.5 ? 0 : pieces.length - 1
-      bs.splice(i, 1, ...pieces.map((text, k) => (k === keep ? {...b, text} : {key: key(), span: key(), text})))
+      // A paragraph paste keeps the original block key on the first piece, even at offset 0.
+      bs.splice(i, 1, ...pieces.map((text, k) => (k === 0 ? {...b, text} : {key: key(), span: key(), text})))
     } else if (kind === 'join' && i > 0) {
       bs[i - 1]!.text += b.text
       bs.splice(i, 1)
@@ -80,6 +83,23 @@ function edit(rnd: () => number, letters: string, side: string): {blocks: B[]; d
   }
   return {blocks: bs, did}
 }
+
+test('a paragraph paste keeps the original block key on its first piece', () => {
+  // One paste, three paragraphs, at offset 5 in b1.
+  const {blocks} = edit(() => 0.6, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'a')
+  assert.deepEqual(blocks.map(({text}) => text), ['abcdefgh', 'ijklmABC', 'DEF', 'GHInop', 'qrstuvwx'])
+  assert.equal(blocks[1]!.key, 'b1')
+})
+
+test('Enter at the start of a nonempty block inserts a new block before it', () => {
+  // One edit, split, second block, offset 0.
+  const draws = [0.6, 0.5, 0.5, 0]
+  const {blocks} = edit(() => draws.shift()!, '', 'a')
+  assert.deepEqual(blocks.slice(1, 3), [
+    {key: 'a-1', span: 'a-2', text: ''},
+    BASE[1],
+  ])
+})
 
 const count = (s: string, ch: string) => s.split(ch).length - 1
 
@@ -152,10 +172,8 @@ function dmpOnto(field: ReturnType<typeof pt>, key: string, span: string, patch:
   return field.map((b) => (b._key !== key ? b : {...b, children: b.children.map((c) => (c._key !== span ? c : {...c, text: applyPatches(patch, c.text, {allowExceedingIndices: true})[0]}))}))
 }
 
-/** One pair of the span-text fuzz, drawn from `rnd`: what went wrong in it (none: right), and a line saying the case. */
-function spanCase(rnd: () => number, n: number) {
-  const A = typeInSpan(rnd)
-  const Bv = edit(rnd, 'αβγδεζηθικλμνξοπρστυφχψω', 'b')
+/** Check a pair of span-text edits and describe the result for failure reports. */
+function spanCase(A: ReturnType<typeof typeInSpan>, Bv: ReturnType<typeof edit>) {
   const base = pt(BASE)
   const b = pt(Bv.blocks)
   const {key, span, text: from} = BASE[A.i]!
@@ -187,7 +205,7 @@ function spanCase(rnd: () => number, n: number) {
   if (twice.length) why.push(`(c) twice ${twice.join('')}`)
   if (back.some((ch) => !untold(ch))) why.push(`deleted back ${back.filter((ch) => !untold(ch)).join('')}`)
   if (back.some(untold)) why.push(`kept, cannot tell ${back.filter(untold).join('')}`)
-  return {why, line: `#${n} A ${key} ${A.did} ${JSON.stringify(A.text)} B ${Bv.did.join(',')} ${JSON.stringify(texts(b))} -> ${JSON.stringify(first)} / ${JSON.stringify(second)}: ${why.join('; ')}`}
+  return {why, line: `A ${key} ${A.did} ${JSON.stringify(A.text)} B ${Bv.did.join(',')} ${JSON.stringify(texts(b))} -> ${JSON.stringify(first)} / ${JSON.stringify(second)}: ${why.join('; ')}`}
 }
 
 test(`seeded fuzz of the span-text save (seed ${SEED}, ${CASES} pairs): typing sent as a patch while the other edits the field, either order gives each block the same letters (where in its block a patch put them is Barkpark's), every added letter once, no base letter twice, a deleted letter back only where the merge cannot tell it from one typed again (counted, task-07ae5617e9cb054f)`, () => {
@@ -196,9 +214,9 @@ test(`seeded fuzz of the span-text save (seed ${SEED}, ${CASES} pairs): typing s
   const tally = {a: 0, b: 0, c: 0, back: 0, cannotTell: 0}
   const tag = {a: '(a)', b: '(b)', c: '(c)', back: 'deleted back', cannotTell: 'kept, cannot tell'} as const
   for (let n = 0; n < CASES; n++) {
-    const {why, line} = spanCase(rnd, n)
+    const {why, line} = spanCase(typeInSpan(rnd), edit(rnd, 'αβγδεζηθικλμνξοπρστυφχψω', 'b'))
     for (const k of Object.keys(tally) as (keyof typeof tally)[]) if (why.some((w) => w.startsWith(tag[k]))) tally[k]++
-    if (why.length && fails.length < 8) fails.push(line)
+    if (why.length && fails.length < 8) fails.push(`#${n} ${line}`)
   }
   const report = `span save: ${JSON.stringify(tally)}\n${fails.join('\n')}`
   if (process.env.FUZZ_LOG) console.log(report)
@@ -206,25 +224,34 @@ test(`seeded fuzz of the span-text save (seed ${SEED}, ${CASES} pairs): typing s
   assert.deepEqual({...tally, cannotTell: 0}, {a: 0, b: 0, c: 0, back: 0, cannotTell: 0}, report)
 })
 
-// task-39ac4770a54b587a: the other deletes a block break with letters around it and pastes or
-// splits there. Letters that stayed in their own base block read as the break moved, so a
-// deletion of them holds. In a new block (seed 8: a paste before "h" moved it to the paste's
-// last paragraph) or with their base block gone (seed 7), the same text is a letter typed again
-// after a paste over it: the merge cannot tell, so the letter is kept (pt-moved-letters.test.ts).
-const spanAt = (seed: number, at: number) => {
-  const rnd = prng(seed + 1)
-  for (let n = 0; n < at; n++) spanCase(rnd, n)
-  return spanCase(rnd, at)
-}
-test('task-39ac4770a54b587a: span fuzz seed 3 case 113 keeps a deleted letter deleted (it stayed in its own base block)', () => {
-  const {why, line} = spanAt(3, 113)
+// task-39ac4770a54b587a: retain the exact cases from the earlier span fuzz as fixtures
+// so changes to the generator cannot silently replace them with different edits.
+test('a span deletion holds when the letter stays in its own base block', () => {
+  // Seed 3, case 113. The other edit joins across the break and leaves p in b1.
+  const {why, line} = spanCase({i: 1, text: 'ijklmABno', did: 'ins@5,del@9+1'}, {
+    blocks: [
+      BASE[0]!,
+      {key: 'b-1', span: 'b-2', text: 'ijklmnoε ζ'},
+      {key: 'b-3', span: 'b-4', text: 'η θικ'},
+      {...BASE[1]!, text: 'λ μνξpαβγδwx'},
+    ],
+    did: ['pasteOver@b1:8', 'pasteParagraphs@b1:7'],
+  })
   assert.deepEqual(why, [], line)
 })
-test('task-39ac4770a54b587a: span fuzz seed 7 case 2631 and seed 8 case 532: where the merge cannot tell a moved letter from a new one, the letter is kept', () => {
-  for (const [seed, at, ch] of [[7, 2631, 'p'], [8, 532, 'h']] as const) {
-    const {why, line} = spanAt(seed, at)
-    assert.deepEqual(why, [`kept, cannot tell ${ch}`], `seed ${seed}: ${line}`)
-  }
+test('a span deletion keeps a letter that the other edit may have added in a different block', () => {
+  // Seed 7, case 2631. The block that held p is gone.
+  const p = spanCase({i: 1, text: 'ijklmno', did: 'del@7+1'}, {
+    blocks: [{...BASE[0]!, text: 'p'}, {key: 'b-1', span: 'b-2', text: ''}, BASE[2]!],
+    did: ['delete@b0:0', 'split@b0:1'],
+  })
+  assert.deepEqual(p.why, ['kept, cannot tell p'], p.line)
+  // Seed 8, case 532. A paste before h puts it in a new block.
+  const h = spanCase({i: 0, text: 'abcAdefg', did: 'del@7+1,ins@3'}, {
+    blocks: [{...BASE[0]!, text: 'abcdefgαβγ'}, {key: 'b-1', span: 'b-2', text: 'δ εh'}, {...BASE[1]!, text: 'uvwx'}],
+    did: ['delete@b1:0', 'pasteParagraphs@b0:7'],
+  })
+  assert.deepEqual(h.why, ['kept, cannot tell h'], h.line)
 })
 
 // task-39ac4770a54b587a: this editor deletes a letter; the other deletes the block break after
