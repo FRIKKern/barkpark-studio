@@ -1,7 +1,6 @@
-// task-eee5e04cf67a1b23: a slug check Barkpark cannot answer (the query refused) is "can't tell",
-// never "free". The footer's Publish (publish()) and «Publish selected» (runBulk with
-// slugsTakenAmong) both hold the draft and say the slug could not be checked; no publish is sent.
-// A real "taken" and a real "free" answer go exactly as before (the first two tests pass on main).
+// A refused slug query (task-eee5e04cf67a1b23) or a network failure (task-c76a951e5e5f1e8d)
+// holds the footer's Publish and «Publish selected» with the same field-specific message.
+// A "taken" answer still blocks publish and a "free" answer allows it.
 // lib/edits.ts and lib/slug-unique.ts against a Barkpark kept in memory (save-flow.hooks.mjs).
 import {test, after} from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,14 +9,15 @@ import {QueryClient} from '@tanstack/react-query'
 register('./save-flow.hooks.mjs', import.meta.url)
 Object.defineProperty(globalThis.navigator, 'onLine', {value: true, configurable: true})
 
-/** How Barkpark answers a slug query now: 'ok' (a document elsewhere holds «opptatt»), or a refusal. */
-let slugQuery: 'ok' | 503 = 'ok'
+/** How the slug query goes: a normal answer, a refusal, or a network failure. */
+let slugQuery: 'ok' | 503 | 'throw' = 'ok'
 /** The ids a publish was sent for. */
 const published: string[] = []
 ;(globalThis as Record<string, unknown>).saveFlowServer = {
   read: async () => null,
   fetch: async (_page: string, url: string, init: {body?: string}) => {
     if (url.startsWith('/v1/data/query/')) {
+      if (slugQuery === 'throw') throw new TypeError('fetch failed')
       if (slugQuery !== 'ok') return {ok: false, status: slugQuery, json: async () => ({error: {code: 'unavailable', message: 'Service Unavailable'}})}
       const documents = decodeURIComponent(url).includes('opptatt') ? [{_id: 'drafts.annen', _publishedId: 'annen', _type: 'side', lenke: {current: 'opptatt'}}] : []
       return {ok: true, status: 200, json: async () => ({result: {documents}})}
@@ -74,19 +74,20 @@ test('a slug Barkpark says is free publishes, and one it says is taken is refuse
   assert.deepEqual(await bulk([draft('fri', 'ledig'), draft('tatt', 'opptatt')]), {outcomes: [{kind: 'done'}, {kind: 'failed', reason: 'Lenke: Slug is already in use'}], published: ['fri']})
 })
 
-test('a slug query Barkpark refuses holds the publish and says the slug could not be checked: no publish is sent (footer and Publish selected)', async () => {
-  slugQuery = 503
-  try {
-    assert.deepEqual(await footer(draft('ukjent', 'ledig')), {said: 'Lenke: Slug could not be checked. Try again.', published: []})
-    // The one ask for all is refused, so each publish asks its own (the footer's), refused as well.
-    assert.deepEqual(await bulk([draft('a', 'ledig'), draft('b', 'opptatt')]), {
-      outcomes: [
-        {kind: 'failed', reason: 'Lenke: Slug could not be checked. Try again.'},
-        {kind: 'failed', reason: 'Lenke: Slug could not be checked. Try again.'},
-      ],
-      published: [],
-    })
-  } finally {
-    slugQuery = 'ok'
-  }
-})
+for (const [query, scenario] of [[503, 'Barkpark refuses'], ['throw', 'that throws on the network']] as const) {
+  test(`a slug query ${scenario} holds the publish and says the slug could not be checked: no publish is sent (footer and Publish selected)`, async () => {
+    slugQuery = query
+    try {
+      const single = await footer(draft('ukjent', 'ledig'))
+      // When the shared query fails, each publish checks its own slug.
+      const selected = await bulk([draft('a', 'ledig'), draft('b', 'opptatt')])
+      const reason = 'Lenke: Slug could not be checked. Try again.'
+      assert.deepEqual({single, selected}, {
+        single: {said: reason, published: []},
+        selected: {outcomes: [{kind: 'failed', reason}, {kind: 'failed', reason}], published: []},
+      })
+    } finally {
+      slugQuery = 'ok'
+    }
+  })
+}
