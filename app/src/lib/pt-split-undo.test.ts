@@ -659,6 +659,119 @@ test('redo and the next undo respect a collaborator paragraph moved while the pa
   assert.deepEqual(keys(), ['p1', 'p2', 'separate'])
 })
 
+test('split history keeps one Omega after a cache-only join of the head and middle', async (t) => {
+  const {mount, expectText, keys} = setup(t, [block('p1', 'Alpha Omega'), block('p2', 'Next line')])
+  const editor = await mount()
+  const collaborator = await mount()
+  await editor.caret('Alpha Omega', 'Alpha '.length)
+  await editor.paste(pasteLines)
+  const pasted = ['Alpha x', 'y', 'zOmega', 'Next line']
+  await expectText(editor, pasted)
+  await editor.draw()
+  await collaborator.draw()
+  await expectText(collaborator, pasted)
+
+  await collaborator.caret('Alpha x', 'Alpha x'.length)
+  await collaborator.deleteForward()
+  const joined = ['Alpha xy', 'zOmega', 'Next line']
+  await expectText(collaborator, joined)
+  const joinedKeys = keys()
+  await editor.caret('Next line', 0)
+  editor.hear()
+  assert.deepEqual(editor.shown(), pasted)
+
+  const undone = ['Alpha Omega', 'Next line']
+  await editor.history()
+  await expectText(editor, undone)
+  assert.deepEqual(keys(), ['p1', 'p2'])
+  await editor.history(true)
+  await expectText(editor, joined)
+  assert.deepEqual(keys(), joinedKeys)
+  await editor.history()
+  await expectText(editor, undone)
+  assert.deepEqual(keys(), ['p1', 'p2'])
+})
+
+test('split history keeps the tail paragraph empty after a collaborator clears it', async (t) => {
+  const {mount, expectText, keys} = setup(t, [block('p1', 'Alpha Omega'), block('p2', 'Next line')])
+  const editor = await mount()
+  const collaborator = await mount()
+  await editor.caret('Alpha Omega', 'Alpha '.length)
+  await editor.paste(pasteLines)
+  const pasted = ['Alpha x', 'y', 'zOmega', 'Next line']
+  await expectText(editor, pasted)
+  const splitKeys = keys()
+  await editor.draw()
+  await collaborator.draw()
+  await expectText(collaborator, pasted)
+
+  await collaborator.caret('zOmega', 0, 'zOmega'.length)
+  await collaborator.deleteForward()
+  const cleared = ['Alpha x', 'y', '', 'Next line']
+  await expectText(collaborator, cleared)
+  assert.deepEqual(keys(), splitKeys)
+  await editor.caret('Next line', 0)
+  editor.hear()
+  assert.deepEqual(editor.shown(), pasted)
+
+  const undone = ['Alpha ', 'Next line']
+  await editor.history()
+  await expectText(editor, undone)
+  await editor.history(true)
+  await expectText(editor, cleared)
+  assert.deepEqual(keys(), splitKeys)
+  await editor.history()
+  await expectText(editor, undone)
+})
+
+test('split history preserves a cache-only swap of two gap paragraphs', async (t) => {
+  const {mount, updateBody, expectText, keys} = setup(t, [block('p1', 'Start text'), block('p2', 'Next line')])
+  const editor = await mount()
+  await editor.caret('Start text', 0)
+  await editor.paste(pasteLines)
+  await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+  await editor.draw()
+  const first = block('first-added', 'First added.')
+  const second = block('second-added', 'Second added.')
+  updateBody(([head, middle, tail, next]) => [head!, first, middle!, second, tail!, next!])
+  await editor.draw()
+  await expectText(editor, ['x', 'First added.', 'y', 'Second added.', 'zStart text', 'Next line'])
+
+  await editor.history()
+  const undone = ['First added.', 'Second added.', 'Start text', 'Next line']
+  await expectText(editor, undone)
+  updateBody(([a, b, ...body]) => [b!, a!, ...body])
+  editor.hear()
+  assert.deepEqual(editor.shown(), undone)
+  await editor.history(true)
+  await expectText(editor, ['x', 'Second added.', 'y', 'First added.', 'zStart text', 'Next line'])
+  await editor.history()
+  await expectText(editor, ['Second added.', 'First added.', 'Start text', 'Next line'])
+  assert.deepEqual(keys(), ['second-added', 'first-added', 'p1', 'p2'])
+})
+
+test('split history preserves a cache-only swap of outer paragraphs', async (t) => {
+  const {mount, updateBody, expectText, keys} = setup(t, [
+    block('p0', 'Before line'), block('p1', 'Alpha Omega'), block('p2', 'Next line'), block('p3', 'Final line'),
+  ])
+  const editor = await mount()
+  await editor.caret('Alpha Omega', 'Alpha '.length)
+  await editor.paste(pasteLines)
+  await expectText(editor, ['Before line', 'Alpha x', 'y', 'zOmega', 'Next line', 'Final line'])
+  await editor.draw()
+  await editor.history()
+  const undone = ['Before line', 'Alpha Omega', 'Next line', 'Final line']
+  await expectText(editor, undone)
+  updateBody(([before, ...rest]) => [rest.at(-1)!, ...rest.slice(0, -1), before!])
+  editor.hear()
+  assert.deepEqual(editor.shown(), undone)
+  await editor.history(true)
+  await expectText(editor, ['Final line', 'Alpha x', 'y', 'zOmega', 'Next line', 'Before line'])
+  await editor.history()
+  await expectText(editor, ['Final line', 'Alpha Omega', 'Next line', 'Before line'])
+  assert.deepEqual(keys(), ['p3', 'p1', 'p2', 'p0'])
+})
+
 for (const typed of ['', '!']) {
   const mode = typed ? 'with typing before save' : 'without another edit'
   for (const deleted of [1, 2]) test(`undo after the first ${deleted} pasted block(s) are deleted in a one-paragraph field ${mode}`, async (t) => {

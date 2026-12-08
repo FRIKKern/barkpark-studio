@@ -49,9 +49,10 @@ function setup(initial: PortableTextBlock[], stored: PortableTextBlock[] = initi
   }
   const paste = {type: 'clipboard.paste'} as BehaviorEvent
   const set = (next: PortableTextBlock[]) => { value = next }
+  const setStored = (next: PortableTextBlock[]) => { stored = next }
   const undo = (next: PortableTextBlock[]) => run({type: 'history.undo'}, () => set(next))
   const redo = (next: PortableTextBlock[]) => run({type: 'history.redo'}, () => set(next))
-  return {history, run, paste, set, undo, redo}
+  return {history, run, paste, set, setStored, undo, redo}
 }
 
 test('a split undo includes the edits made before its save', () => {
@@ -96,6 +97,36 @@ test('undo and redo in one mutation keep the split and its words', () => {
   const change = history.take(withWords, history.valueForMutation(split), asStored)
   assert.equal(change?.changed, false)
   assert.deepEqual(change?.apply(withWords), withWords)
+})
+
+test('redo uses the tail content from the saved undo when storage advanced', () => {
+  const original = [block('a', 'Alpha Omega'), plain[1]!]
+  const pasted = [block('a', 'Alpha x'), block('middle', 'y'), block('tail', 'zOmega'), plain[1]!]
+  const cleared = [pasted[0]!, pasted[1]!, block('tail', ''), plain[1]!]
+  const {history, run, paste, set, setStored, undo, redo} = setup(original, pasted)
+  run(paste, () => set(pasted))
+  undo(original)
+  const change = history.take(pasted, history.valueForMutation(original), asStored)!
+  const saved = change.apply(cleared) as PortableTextBlock[]
+  assert.deepEqual(saved, [block('a', 'Alpha '), plain[1]])
+
+  set(saved)
+  setStored(saved)
+  redo(pasted)
+  assert.deepEqual(history.valueForMutation(pasted), cleared)
+})
+
+test('redo places an inserted paragraph between its live neighbors when undo removed the entire insertion', () => {
+  const inserted = [plain[0]!, block('new', 'Inserted paragraph.'), plain[1]!]
+  const {history, run, paste, set, setStored, undo, redo} = setup(plain, inserted)
+  run(paste, () => set(inserted))
+  undo(plain)
+  const change = history.take(inserted, history.valueForMutation(plain), asStored)!
+  assert.deepEqual(change.apply(inserted), plain)
+
+  setStored(plain)
+  redo(inserted)
+  assert.deepEqual(history.valueForMutation(inserted), inserted)
 })
 
 test('two split undos in one mutation keep words from both splits', () => {
