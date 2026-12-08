@@ -29,6 +29,7 @@ with, so any change needs a new deployment.
 | `STUDIO_LOCALE` | no | `nb-NO` or `en` forces the interface language; otherwise the workspace's |
 | `STUDIO_DESK_ID` | no | The published `deskStructure` document this studio's desk is (default `deskStructure`), e.g. `deskStructure.pensum` for a second studio on the same dataset. Letters, digits, `_ . -`, no `drafts.`; another value is refused: the desk read fails with the reason (the schemas still load). A non-default desk needs Barkpark's `/v1/structure?desk=`; without it the desk shows an error, never the other studio's desk |
 | `VITE_STUDIO_TITLE` | no | The studio's name in the navbar and the browser tab |
+| `VITE_STUDIO_BRAND_*`, `VITE_STUDIO_SSO_*` | no | The sign-in page's look, below ([Brand](#brand)) |
 | `VITE_STUDIO_TOOLS` | no | e.g. `structure,vision`: only these tools, in this order. Ids: `structure`, `dashboard`, `presentation`, `vision`, `media`, `releases`, a config tool's name. Left out, a tool has no navbar entry; `dashboard` left out also answers `/dashboard` with Not Found |
 | `VITE_PREVIEW_ORIGIN_OVERRIDE` | no | Swaps the origin of every schema's `desk.preview` template |
 | `VITE_FORM_VIEW_TITLE`, `VITE_HIDE_JSON_VIEW=1` | no | The form tab's name; drop the JSON tab |
@@ -99,6 +100,21 @@ List the studio's production origin in `BARKPARK_STUDIO_SSO_ORIGINS`: your domai
 `https://<project>.vercel.app`. The deployment URL `vercel deploy` prints first,
 `https://<project>-<hash>-<team>.vercel.app`, changes with every deployment. Restart Barkpark
 after the change, then run `bp instance check --env-file <file> --studio-url <origin>`.
+
+## Brand
+
+The sign-in page shows Barkpark Studio's mark and neutral colours unless the deployment
+names its own (`app/src/lib/brand.ts`). All are build variables; a value of the wrong shape is ignored.
+
+| Variable | What |
+|---|---|
+| `VITE_STUDIO_BRAND_LOGO`, `_LOGO_DARK` | Logo on the card, an `https://` URL or a path. With no dark logo the card stays light in dark mode |
+| `VITE_STUDIO_BRAND_NAME` | The logo's alt text |
+| `VITE_STUDIO_BRAND_INK`, `_INK_DARK`, `_PAPER`, `_PAPER_DARK` | Hex colours for the card's words and buttons, and its ground |
+| `VITE_STUDIO_BRAND_FONT`, `_HEADING_FONT` | Font-family lists for the card and its title |
+| `VITE_STUDIO_BRAND_FONT_CSS` | A stylesheet with the fonts' `@font-face` rules, hosted by whoever holds their licence. Never commit font files here |
+| `VITE_STUDIO_SSO_PROVIDER` | The SSO button reads "Sign in with <provider>"; unset, "Sign in with your work account" |
+| `VITE_STUDIO_SSO_LOGO` | `microsoft` draws Microsoft's sign-in button and four-square logo; or an `https://` URL or path to another provider's logo |
 
 ## Vercel
 

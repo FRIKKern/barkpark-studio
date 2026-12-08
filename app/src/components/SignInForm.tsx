@@ -6,6 +6,7 @@ import {useT} from '../lib/i18n'
 import {announceSession} from '../lib/session-channel'
 import {useScopedHref} from './PaneLink'
 import {HandoffLink} from './LoginScreen'
+import {brand} from '../lib/brand'
 
 /**
  * The sign-in fields (server/auth.ts says which way in): a Barkpark account's email and
@@ -47,7 +48,9 @@ export function SignInForm({idPrefix, className, heading, above, redirect, autoF
       <div className={className}>
         {heading}
         {above}
-        <HandoffLink href={`/auth/cloud/start?redirect=${encodeURIComponent(scoped(redirect ?? here))}`}>{t('Sign in with your work account')}</HandoffLink>
+        <HandoffLink href={`/auth/cloud/start?redirect=${encodeURIComponent(scoped(redirect ?? here))}`} logo={brand.ssoLogo}>
+          {brand.ssoProvider ? t('Sign in with {provider}', {provider: brand.ssoProvider}) : t('Sign in with your work account')}
+        </HandoffLink>
       </div>
     )
   if (reset)
