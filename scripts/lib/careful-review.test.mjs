@@ -39,6 +39,11 @@ for (const [loader, file, source] of [
     import {createRequire} from 'node:module'
     createRequire(new URL('../../app/package.json', import.meta.url))('../scripts/lib/key-shims.mjs')
   `],
+  ['createRequire with a directory file URL', 'scripts/lib/load.mjs', `
+    import {createRequire} from 'node:module'
+    import {pathToFileURL} from 'node:url'
+    createRequire(pathToFileURL(import.meta.dirname + '/'))('./key-shims.mjs')
+  `],
   ['a bare import', 'scripts/lib/load.mjs', "import './key-shims.mjs'"],
   ['import() with a concatenated path', 'scripts/lib/load.mjs', "await import('./work' + 'flow-keys.mjs')"],
   ['import() with a path in a variable', 'scripts/lib/load.mjs', [
@@ -50,6 +55,80 @@ for (const [loader, file, source] of [
     import {join} from 'node:path'
     await import(join(import.meta.dirname, 'key-shims.mjs'))
   `],
+  ['fileURLToPath()', 'scripts/lib/load.mjs', `
+    import {join} from 'node:path'
+    import {fileURLToPath} from 'node:url'
+    await import(join(fileURLToPath(new URL('.', import.meta.url)), 'key-shims.mjs'))
+  `],
+  ['pathToFileURL()', 'scripts/lib/load.mjs', `
+    import {join} from 'node:path'
+    import {pathToFileURL} from 'node:url'
+    await import(pathToFileURL(join(import.meta.dirname, 'key-shims.mjs')))
+  `],
+  ['pathToFileURL().href', 'scripts/lib/load.mjs', `
+    import {join} from 'node:path'
+    import {pathToFileURL} from 'node:url'
+    await import(pathToFileURL(join(import.meta.dirname, 'key-shims.mjs')).href)
+  `],
+  ['path.resolve()', 'app/src/load.mjs', `
+    import path from 'node:path'
+    await import(path.resolve('scripts/lib', 'key-shims.mjs'))
+  `],
+  ['path.dirname()', 'scripts/lib/load.mjs', `
+    import * as path from 'node:path'
+    await import(path.dirname(import.meta.filename) + '/key-shims.mjs')
+  `],
+  ['import.meta.resolve()', 'scripts/lib/load.mjs', `
+    await import(import.meta.resolve('./key-shims.mjs'))
+  `],
+  ['__dirname', 'scripts/lib/load.cjs', "require(__dirname + '/key-shims.mjs')"],
+  ['__filename', 'scripts/lib/load.cjs', `
+    const {createRequire} = require('node:module')
+    createRequire(__filename)('./key-shims.mjs')
+  `],
+  ['a let binding', 'scripts/lib/load.mjs', `
+    let guardPath = './key-shims.mjs'
+    await import(guardPath)
+  `],
+  ['a var binding', 'scripts/lib/load.cjs', `
+    var guardPath = './key-shims.mjs'
+    require(guardPath)
+  `],
+  ['aliases of a createRequire result', 'scripts/lib/load.mjs', `
+    import {createRequire} from 'node:module'
+    const first = createRequire(import.meta.url)
+    let second = first
+    var load = second
+    load('./key-shims.mjs')
+  `],
+  ['a TypeScript assertion', 'scripts/lib/load.ts', "void import('./key-shims.mjs' as const)"],
+  ['a TypeScript satisfies expression', 'scripts/lib/load.ts', "void import('./key-shims.mjs' satisfies string)"],
+  ['a TypeScript non-null assertion', 'scripts/lib/load.ts', `
+    const guardPath = './key-shims.mjs'
+    void import(guardPath!)
+  `],
+  ['a parenthesized path', 'scripts/lib/load.ts', "void import(('./key-shims.mjs'))"],
+  ['TypeScript import equals', 'scripts/lib/load.cts', "import guard = require('./key-shims.mjs')"],
+  ['a destructured node:path helper', 'scripts/lib/load.cjs', `
+    const {join: combine} = require('node:path')
+    require(combine(__dirname, 'key-shims.mjs'))
+  `],
+  ['helpers on a CommonJS path binding', 'scripts/lib/load.cjs', `
+    const path = require('path')
+    require(path.resolve(path.dirname(__filename), 'key-shims.mjs'))
+  `],
+  ['helpers on a CommonJS module binding', 'scripts/lib/load.cjs', `
+    const moduleAPI = require('module')
+    moduleAPI.createRequire(__filename)('./key-shims.mjs')
+  `],
+  ['CommonJS URL helpers', 'scripts/lib/load.cjs', `
+    const {fileURLToPath} = require('node:url')
+    const url = require('url')
+    const {createRequire} = require('module')
+    const load = createRequire(fileURLToPath(url.pathToFileURL(__filename)))
+    load('./key-shims.mjs')
+  `],
+  ['a backslash-separated path', 'app/src/load.cjs', "require('..\\\\..\\\\scripts\\\\lib\\\\key-shims.mjs')"],
   ['new URL', 'scripts/lib/load.mjs', "new URL('key-shims.mjs', import.meta.url)"],
 ]) {
   test(`${loader} makes a file missing from the careful-review list red`, () => {
@@ -57,6 +136,68 @@ for (const [loader, file, source] of [
     assert.deepEqual(gaps({guardFiles: [...repo.guardFiles, ...guardFiles]}), [`${file}: a guard, but not on the careful-review list in ${DOC}`])
   })
 }
+
+for (const extension of ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs']) {
+  test(`extensionless imports and requires follow a .${extension} guard through a directory index`, () => {
+    const file = `app/src/nested/helper.${extension}`
+    const index = `app/src/nested/index.${extension}`
+    const guardFiles = guards({
+      'app/load.cjs': "require('./src/entry')",
+      'app/src/entry.ts': "export * from './nested'",
+      [index]: "export * from './helper'",
+      [file]: "import '../../../scripts/lib/key-shims.mjs'",
+    })
+    assert.deepEqual(guardFiles.filter((path) => path.startsWith('app/')).sort(),
+      ['app/load.cjs', 'app/src/entry.ts', file, index].sort())
+  })
+}
+
+for (const [specifier, extension] of [
+  ['.js', '.ts'], ['.js', '.tsx'], ['.js', '.mts'], ['.js', '.cts'], ['.js', '.jsx'],
+  ['.jsx', '.tsx'], ['.mjs', '.mts'], ['.cjs', '.cts'],
+]) {
+  test(`an import ending in ${specifier} can reach a ${extension} guard`, () => {
+    const guardFiles = guards({
+      'app/src/load.ts': `import './helper${specifier}'`,
+      [`app/src/helper${extension}`]: "import '../../scripts/lib/key-shims.mjs'",
+    })
+    assert.ok(guardFiles.includes('app/src/load.ts'))
+  })
+}
+
+test('an exact import takes precedence over alternate source files', () => {
+  const guardFiles = guards({
+    'app/src/load.ts': "import './helper.js'",
+    'app/src/helper.js': '',
+    'app/src/helper.ts': "import '../../scripts/lib/key-shims.mjs'",
+  })
+  assert.ok(!guardFiles.includes('app/src/load.ts'))
+})
+
+test('reassigned bindings, cyclic aliases and shadowed built-ins do not add a guard', () => {
+  const file = 'scripts/lib/load.cjs'
+  const guardFiles = guards({[file]: `
+    let target = './key-shims.mjs'
+    target = './other.mjs'
+    require(target)
+    const first = second
+    const second = first
+    first('./key-shims.mjs')
+    function use(require, __dirname) {
+      const {join} = require('node:path')
+      import(join(__dirname, 'key-shims.mjs'))
+    }
+    function load(__filename) {
+      require(require('node:path').dirname(__filename) + '/key-shims.mjs')
+    }
+  `})
+  assert.ok(!guardFiles.includes(file))
+})
+
+test('a type-only import equals does not add a guard', () => {
+  const file = 'scripts/lib/load.cts'
+  assert.ok(!guards({[file]: "import type guard = require('./key-shims.mjs')"}).includes(file))
+})
 
 test('guard names in comments, strings and calls to a local require function do not add a guard', () => {
   const guardFiles = guards({'scripts/lib/example.mjs': `
