@@ -117,8 +117,10 @@ function setup(t: TestContext, body: PtBlock[] = initial) {
       editable().dispatchEvent(new win.KeyboardEvent('keydown', {key: 'z', code: 'KeyZ', ctrlKey: !apple, metaKey: apple, shiftKey: redo, bubbles: true, cancelable: true}))
     })
     const shown = () => [...(editable()?.children ?? [])].map((el) => el.textContent!.replaceAll('\uFEFF', ''))
-    return {draw, hear, select, caret, paste, deleteForward, type, history, shown}
+    const chip = (key: string) => editable().querySelector(`[data-key="${key}"].pt-inline-object`)?.closest('[data-pt-block]')
+    return {draw, hear, select, caret, paste, deleteForward, type, history, shown, chip}
   }
+  const updateBody = (update: (body: PtBlock[]) => PtBlock[]) => { stored = {body: update(stored.body)} }
   const addWords = (index: number, {prefix = '', suffix = ' one two three'} = {}) => {
     const item = stored.body[index]!
     const span = (item.children as {_key: string; text: string}[]).at(-1)!
@@ -130,7 +132,7 @@ function setup(t: TestContext, body: PtBlock[] = initial) {
     assert.deepEqual(storedText(), want, 'stored text')
     assert.deepEqual(editor.shown(), want, 'text in the editor that pasted')
   })
-  return {mount, addWords, storedText, expectText, writes: () => writes, keys: () => stored.body.map((block) => block._key), body: () => stored.body}
+  return {mount, addWords, updateBody, storedText, expectText, writes: () => writes, keys: () => stored.body.map((block) => block._key), body: () => stored.body}
 }
 
 for (const order of ['split first', 'words first']) test(`undo a split paste with another editor’s words (${order})`, async (t) => {
@@ -397,6 +399,75 @@ for (const {name, end, tail} of [
 })
 
 type TestEditor = Awaited<ReturnType<ReturnType<typeof setup>['mount']>>
+
+for (const typed of ['', '!']) {
+  const afterUndo = typed ? 'with typing in the same save' : 'on its own'
+  test(`split undo ${afterUndo} after a collaborator deletes a pasted paragraph`, async (t) => {
+    const {mount, addWords, updateBody, expectText, writes, keys} = setup(t, [block('p1', 'Start text'), block('p2', 'Next line')])
+    const editor = await mount()
+    await editor.caret('Start text', 0)
+    await editor.paste('x\n\ny\n\nz')
+    await expectText(editor, ['x', 'y', 'zStart text', 'Next line'])
+    await editor.draw()
+    addWords(2)
+    updateBody((body) => body.filter((_, i) => i !== 1))
+    await editor.draw()
+    await expectText(editor, ['x', 'zStart text one two three', 'Next line'])
+
+    const before = writes()
+    await editor.history()
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before, 'history and any typing are waiting for the same save')
+    await expectText(editor, [`Start text${typed} one two three`, 'Next line'])
+    assert.equal(writes(), before + 1)
+    assert.deepEqual(keys(), ['p1', 'p2'])
+    if (!typed) {
+      await editor.history(true)
+      await expectText(editor, ['x', 'zStart text one two three', 'Next line'])
+      await editor.history()
+      await expectText(editor, ['Start text one two three', 'Next line'])
+    }
+  })
+
+  test(`split undo ${afterUndo} after a collaborator edits a moved inline object`, async (t) => {
+    const chip = {_type: 'chip', _key: 'color-chip', label: 'Green', tone: 2}
+    const updated = {_type: 'chip', _key: 'color-chip', label: 'Black'}
+    const first = block('p1', 'Start text')
+    const original = {...first, children: [...first.children, chip, {...first.children[0]!, _key: 'tail', text: ' and more'}]}
+    const {mount, body, updateBody, writes, storedText} = setup(t, [original, block('p2', 'Next line')])
+    const editor = await mount()
+    const shownChip = () => editor.chip(chip._key)?.textContent?.replaceAll('\uFEFF', '')
+    await editor.caret('Start text', 0)
+    await editor.paste('x\n\ny\n\nz')
+    await until(() => {
+      assert.deepEqual(storedText(), ['x', 'y', 'zStart text and more', 'Next line'])
+      assert.match(shownChip() ?? '', /zStart text.*Green.* and more/)
+    })
+    await editor.draw()
+    updateBody((blocks) => blocks.map((b, i) => i !== 2 ? b : {
+      ...b, children: (b.children as {_key: string}[]).map((child) => child._key === chip._key ? updated : child),
+    }))
+    await editor.draw()
+    await until(() => assert.match(shownChip() ?? '', /zStart text.*Black.* and more/))
+
+    const before = writes()
+    await editor.history()
+    if (typed) {
+      await editor.caret('Start text', 'Start text'.length)
+      await editor.type(typed)
+    }
+    assert.equal(writes(), before, 'history and any typing are waiting for the same save')
+    await until(() => {
+      assert.deepEqual(storedText(), [`Start text${typed} and more`, 'Next line'])
+      assert.deepEqual((body()[0]!.children as {_key: string}[]).find((child) => child._key === chip._key), updated)
+      assert.equal(shownChip(), `Start text${typed}Chip: Black and more`)
+    })
+    assert.equal(writes(), before + 1)
+  })
+}
 
 for (const {name, edit, expected} of [
   {name: 'forward Delete', edit: (e: TestEditor) => e.deleteForward(), expected: ['Start textone two three', 'Next line']},

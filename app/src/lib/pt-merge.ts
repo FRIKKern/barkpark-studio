@@ -219,6 +219,31 @@ export function textMerge3(base: string, mine: string, theirs: string, keys?: {b
 const markDefsOf = (block: Obj): MarkDef[] =>
   Array.isArray(block.markDefs) ? block.markDefs.filter((d): d is MarkDef => !!keyOf(d)) : []
 
+function inlineObjects(blocks: Block[]) {
+  const objects = new Map<string, {block: Block; child: Obj} | undefined>()
+  for (const block of blocks) for (const child of block.children) {
+    const key = keyOf(child)
+    if (key && !isSpan(child)) objects.set(key, objects.has(key) ? undefined : {block, child})
+  }
+  return objects
+}
+
+/** A text merge locates a moved object as one character. Keep its live fields by key. */
+function movedInlineEdits(base: Block[], mine: Block[], theirs: Block[]) {
+  const edits = new Map<string, Obj>()
+  const original = inlineObjects(base)
+  if (!original.size) return edits
+  const live = inlineObjects(theirs)
+  for (const [key, moved] of inlineObjects(mine)) {
+    const was = original.get(key)
+    const now = live.get(key)
+    if (moved && was && now && keyOf(moved.block) !== keyOf(was.block) && same(moved.child, was.child) && now.child._type === was.child._type) {
+      edits.set(key, now.child)
+    }
+  }
+  return edits
+}
+
 /** The newly added annotations on each letter of a side's text. */
 function addedMarksAt(blocks: Block[], added: Set<string>): MarkPositions {
   if (!added.size) return []
@@ -470,12 +495,18 @@ export function withTheirWords(base: unknown[], mine: unknown[], theirs: unknown
     const addedKeys = new Set([...ours, ...their].flatMap(markDefsOf).map((d) => d._key).filter((k) => !baseDefs.has(k)))
     const added = {keys: addedKeys, mine: addedMarksAt(ours, addedKeys), theirs: addedMarksAt(their, addedKeys)}
     const merged = textMerge3(was.map(textOf).join(SEP), text, now, {base: group, mine: ours.map(keyOf), theirs: their.map(keyOf)}, added)
+    const inlineEdits = movedInlineEdits(was, ours, their)
     for (const x of their) if (!inBase.has(keyOf(x)!)) consumed.add(keyOf(x)!)
     for (const x of [...ours, ...their]) taken.add(keyOf(x)!)
     // A base block they removed, or one out of the base's order here, keeps no key of its own: the
     // list merge would drop it (words and all) or put it back in its old place.
     let last = -1
     const blocks = (!addedKeys.size && merged.text === text && merged.ops.every((o) => o.op === 0) ? ours : cut(ours, merged.ops, their, now, added)).map((b) => {
+      if (inlineEdits.size && isText(b)) {
+        const prior = b.children
+        const children = prior.map((child) => isSpan(child) ? child : inlineEdits.get(keyOf(child) ?? '') ?? child)
+        if (children.some((child, i) => child !== prior[i])) b = {...b, children}
+      }
       const at = order.get(keyOf(b))
       if (at === undefined) return b
       if (at > last && inTheirs.has(keyOf(b)!)) return (last = at), b

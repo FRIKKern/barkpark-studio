@@ -1,0 +1,61 @@
+diff --git a/lib/index.js b/lib/index.js
+index 99c9aeb20ced58388c2965d7f04c0fe8fa9b88e4..e17e24a0aae8d17ba28e087a695c208e05280485 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -11711,10 +11711,14 @@ function pluginRedoing(editor, fn) {
+ * are stable across insertions and removals. Only text offsets within
+ * the same node need adjustment (diffMatchPatch).
+ */
+-function transformOperation(editor, patch, operation) {
++function transformOperation(editor, patch, operation, undoing = false) {
+ 	let snapshot = editor.snapshot, transformedOperation = { ...operation };
+ 	if (patch.type === "insert") return debug.history(`No path adjustment needed for '${transformedOperation.type}' operation and patch '${patch.type}' (keyed paths)`), [transformedOperation];
+-	if (patch.type === "unset" && patch.path.length > 0) return "path" in transformedOperation && Array.isArray(transformedOperation.path) && pathContains(patch.path, transformedOperation.path) ? (debug.history("Skipping transformation that targeted removed block"), []) : [transformedOperation];
++	if (patch.type === "unset" && patch.path.length > 0) {
++		// Undoing an insert removes the inserted node, independently of its former anchor.
++		const path = undoing && operation.type === "insert" ? operation.inverse?.path : "path" in operation ? operation.path : undefined;
++		return Array.isArray(path) && pathContains(patch.path, path) ? (debug.history("Skipping transformation that targeted removed block"), []) : [transformedOperation];
++	}
+ 	if (patch.type === "unset" && patch.path.length === 0) return debug.history(`Adjusting selection for unset everything patch and ${operation.type} operation`), [];
+ 	if (patch.type === "diffMatchPatch") {
+ 		let operationTargetBlock = findOperationTargetBlock(snapshot, editor, transformedOperation), patchTargetBlock = getEnclosingBlock(snapshot, patch.path);
+@@ -11748,12 +11752,29 @@ function findOperationTargetBlock(snapshot, editor, operation) {
+ 	if (operation.type === "set.selection" && editor.snapshot.context.selection) return getEnclosingBlock(snapshot, editor.snapshot.context.selection.focus.path)?.node;
+ 	if ("path" in operation) return getEnclosingBlock(snapshot, operation.path)?.node;
+ }
++function rebaseRedoInserts(operations, remotePatches) {
++	const removed = remotePatches.filter(({ patch }) => patch.type === "unset" && patch.path.length > 0);
++	if (removed.length === 0) return operations;
++	const skipped = [];
++	return operations.flatMap((op) => {
++		if (op.type !== "insert") return [op];
++		// An insert anchored to a skipped insert goes in the gap that insert would have filled.
++		const anchor = skipped.find(({ target }) => pathEquals(target, op.path));
++		const rebased = anchor ? { ...op, path: anchor.path, position: anchor.position } : op;
++		const target = op.inverse?.path;
++		if (target && removed.some(({ patch }) => pathContains(patch.path, target))) {
++			skipped.push({ target, path: rebased.path, position: rebased.position });
++			return [];
++		}
++		return [rebased];
++	});
++}
+ const historyRedoOperationImplementation = ({ operation }) => {
+ 	let editor = operation.editor, { redos } = editor.history;
+ 	if (redos.length > 0) {
+ 		let step = redos[redos.length - 1];
+ 		if (step.operations.length > 0) {
+-			let otherPatches = editor.remotePatches.filter((item) => item.time >= step.timestamp), transformedOperations = step.operations;
++			let otherPatches = editor.remotePatches.filter((item) => item.time >= step.timestamp), transformedOperations = rebaseRedoInserts(step.operations, otherPatches);
+ 			otherPatches.forEach((item) => {
+ 				transformedOperations = transformedOperations.flatMap((op) => transformOperation(editor, item.patch, op));
+ 			});
+@@ -11863,7 +11884,7 @@ const historyUndoOperationImplementation = ({ operation }) => {
+ 		if (step.operations.length > 0) {
+ 			let otherPatches = editor.remotePatches.filter((item) => item.time >= step.timestamp), transformedOperations = step.operations;
+ 			otherPatches.forEach((item) => {
+-				transformedOperations = transformedOperations.flatMap((op) => transformOperation(editor, item.patch, op));
++				transformedOperations = transformedOperations.flatMap((op) => transformOperation(editor, item.patch, op, true));
+ 			});
+ 			let reversedOperations = transformedOperations.map(inverseOperation).reverse();
+ 			try {

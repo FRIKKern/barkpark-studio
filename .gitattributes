@@ -1,1 +1,2 @@
 conformance/pack/** -text
+app/patches/*.patch whitespace=-space-before-tab
