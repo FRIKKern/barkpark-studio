@@ -636,7 +636,7 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
     drawn.current = next
     const splitChange = pasteHistory.take(base, event.value, asStored)
     const history = editPath && splitChange
-    if (history && equal(history.from, history.to)) {
+    if (history && !history.changed) {
       show(next, base, new Map(spanTexts(next)))
       return void release.current()
     }
@@ -721,7 +721,7 @@ function Saver({id, tables, stored, incoming, onChange, editPath, onInvalid, onR
       editPath(id, (now: unknown) => {
         // The inverse of the paste is measured from the paste itself. The editor's own
         // undo value can already have lost words that landed in a block it removed.
-        saved = history ? freshItems(history.from, history.to, now) : freshItems(base, next ?? [], now, (b) => theirs(b._key as string, b))
+        saved = history ? history.apply(now) : freshItems(base, next ?? [], now, (b) => theirs(b._key as string, b))
         return saved
       })
     } else onChange(next)

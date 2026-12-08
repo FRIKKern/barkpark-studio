@@ -1,14 +1,38 @@
 import type {Editor, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
 import {defineBehavior, effect, forward} from '@portabletext/editor/behaviors'
 import {isText, keyOf} from './pt-merge.ts'
-import {equal, freshItems} from './pt-value.ts'
+import {equal, freshItems, spanTextChanges} from './pt-value.ts'
 
-type Change = {from: PortableTextBlock[]; to: PortableTextBlock[]}
-type Step = {before: PortableTextBlock[]; value: PortableTextBlock[]; change: Change; keys: string[]; undoing: boolean}
+type Paste = {from: PortableTextBlock[]; to: PortableTextBlock[]; added: string[]; removed: string[]}
+type Step = {before: PortableTextBlock[]; value: PortableTextBlock[]; paste: Paste; undoing: boolean}
+type Edit = {from: unknown[]; to: unknown[]; keepTail: boolean}
 
-// Copy just the edits between two editor values onto the value used for the save.
-function applyChange(from: unknown[], to: unknown[], onto: unknown[]) {
-  return equal(from, to) ? onto : freshItems(from, to, onto)
+// An edit after undo can end exactly where the undo recovered another editor's text.
+// Keep that text after the edit, including after any punctuation the edit adds.
+function applyEdit({from, to, keepTail}: Edit, onto: unknown[]) {
+  if (!keepTail) return freshItems(from, to, onto)
+  const before = new Map(from.map((block) => [keyOf(block), block]))
+  const held = new Map(onto.map((block) => [keyOf(block), block]))
+  const rebased = new Map<string, unknown>()
+  const next = to.map((block) => {
+    const key = keyOf(block)
+    const old = before.get(key)
+    const now = held.get(key)
+    if (!key || !isText(old) || !isText(block) || !isText(now) ||
+      !spanTextChanges(old, block)?.length || !spanTextChanges(old, now)?.length) return block
+    const children = now.children.map((child, i) => {
+      const was = old.children[i]?.text
+      const edit = block.children[i]?.text
+      if (was === edit || child.text === edit) return child
+      if (typeof was !== 'string' || typeof edit !== 'string' ||
+        typeof child.text !== 'string' || !child.text.startsWith(was)) return undefined
+      return {...child, text: edit + child.text.slice(was.length)}
+    })
+    if (children.includes(undefined)) return block
+    rebased.set(key, now)
+    return {...block, children}
+  })
+  return freshItems(from.map((block) => rebased.get(keyOf(block) ?? '') ?? block), next, onto)
 }
 
 function newKeys(from: PortableTextBlock[], to: PortableTextBlock[]): string[] {
@@ -18,7 +42,7 @@ function newKeys(from: PortableTextBlock[], to: PortableTextBlock[]): string[] {
 
 /** The editor's structural undo drops whole split blocks, including words added to them since. */
 export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'registerBehavior'>) {
-  const pastes = new Map<string, Change>()
+  const pastes = new Map<string, Paste>()
   const pending: Step[] = []
   let pasting = false
   const value = () => editor.getSnapshot().context.value ?? []
@@ -36,9 +60,10 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         pasting = false
         const from = snapshot.context.value ?? []
         const to = value()
-        const keys = newKeys(from, to)
-        if (!keys.length || newKeys(to, from).length) return
-        pastes.set(JSON.stringify(keys), {from, to})
+        const added = newKeys(from, to)
+        if (!added.length) return
+        const removed = newKeys(to, from)
+        pastes.set(JSON.stringify([added, removed]), {from, to, added, removed})
         // Match the editor's limit on history steps.
         if (pastes.size > 1000) pastes.delete(pastes.keys().next().value!)
       }),
@@ -67,10 +92,8 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
         const to = value()
         const undoing = type === 'history.undo'
         const [unsplit, split] = undoing ? [to, from] : [from, to]
-        if (newKeys(split, unsplit).length) return
-        const keys = newKeys(unsplit, split)
-        const paste = pastes.get(JSON.stringify(keys))
-        if (paste) pending.push({before: from, value: to, change: undoing ? {from: paste.to, to: paste.from} : paste, keys, undoing})
+        const paste = pastes.get(JSON.stringify([newKeys(unsplit, split), newKeys(split, unsplit)]))
+        if (paste) pending.push({before: from, value: to, paste, undoing})
       }),
     ]],
   })
@@ -82,37 +105,53 @@ export function splitPasteHistory(editor: Pick<Editor, 'getSnapshot' | 'register
     take(base: unknown, next: PortableTextBlock[] | undefined, asStored: (value: PortableTextBlock[]) => unknown[]) {
       const steps = pending.splice(0)
       if (!steps.length) return
-      const prior = Array.isArray(base) ? base : []
+      const prior: unknown[] = Array.isArray(base) ? base : []
       const had = new Set(prior.map(keyOf))
       const has = new Set((next ?? []).map(keyOf))
-      const splits = new Map<string, Step>()
-      for (const step of steps) {
-        const key = JSON.stringify(step.keys)
-        splits.delete(key)
-        splits.set(key, step)
-      }
-      const changes = [...splits.values()].filter(({keys, undoing}) =>
-        keys.every((key) => had.has(key) === undoing && has.has(key) !== undoing))
-      const [first, ...rest] = changes
-      const after = asStored(next ?? [])
-      if (!first) {
-        if (steps.length === splits.size || steps.some(({keys}) => keys.some((key) => had.has(key) !== has.has(key)))) return
-        // An undo and redo can leave the same keys but lose words in a reinserted block.
-        // Keep the value before the pair and use the native result only to measure later edits.
-        return {from: prior, to: applyChange(asStored(steps.at(-1)!.value), after, asStored(steps[0]!.before))}
+      const unmatched = new Map<Paste, number>()
+      const pairs = new Map<number, number>()
+      for (const [i, step] of steps.entries()) {
+        const previous = unmatched.get(step.paste)
+        if (previous !== undefined && steps[previous]!.undoing !== step.undoing) {
+          pairs.set(previous, i)
+          unmatched.delete(step.paste)
+        } else unmatched.set(step.paste, i)
       }
 
-      // Use the original paste for the split itself and the editor's snapshots for any
-      // edits on either side of it. A mutation can include more than one history step.
-      const from = applyChange(asStored(first.before), prior, asStored(first.change.from))
-      let to = asStored(first.change.to)
-      let value = asStored(first.value)
-      for (const step of rest) {
-        to = applyChange(value, asStored(step.before), to)
-        to = applyChange(asStored(step.change.from), asStored(step.change.to), to)
-        value = asStored(step.value)
+      const edits: Edit[] = []
+      const add = (from: unknown[], to: unknown[], keepTail: boolean) => {
+        if (!equal(from, to)) edits.push({from, to, keepTail})
       }
-      return {from, to: applyChange(value, after, to)}
+      const touched = new Set<string>()
+      let before = prior
+      for (let i = 0; i < steps.length; i++) {
+        const {before: start, paste, undoing} = steps[i]!
+        const [inserted, deleted] = undoing ? [paste.removed, paste.added] : [paste.added, paste.removed]
+        const paired = pairs.get(i)
+        if (paired !== undefined) i = paired
+        // A paste that was never saved can be undone in the same batch as a saved paste.
+        // Leave its net effect in the ordinary edits around the saved paste.
+        if (inserted.some((key) => had.has(key)) || deleted.some((key) => !had.has(key))) continue
+
+        add(before, asStored(start), touched.size > 0)
+        for (const key of [...inserted, ...deleted]) touched.add(key)
+        if (paired === undefined) {
+          for (const key of inserted) had.add(key)
+          for (const key of deleted) had.delete(key)
+          const {from, to} = paste
+          add(asStored(undoing ? to : from), asStored(undoing ? from : to), false)
+        }
+        // Undo and redo cancel, including the history between them. Measure later edits
+        // from what the editor actually showed, which may have lost another editor's text.
+        before = asStored(steps[i]!.value)
+      }
+      if (!touched.size || [...touched].some((key) => had.has(key) !== has.has(key))) return
+      add(before, asStored(next ?? []), true)
+
+      return {
+        changed: edits.length > 0,
+        apply: (now: unknown) => edits.reduce<unknown[]>((onto, edit) => applyEdit(edit, onto), Array.isArray(now) ? now : prior),
+      }
     },
   }
 }

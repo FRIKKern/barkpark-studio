@@ -83,14 +83,15 @@ function setup(t: TestContext) {
     await draw()
     await until(() => assert.ok(box.querySelector('.pt-input[data-ready]')))
     const editable = () => box.querySelector<InstanceType<typeof win.HTMLElement>>('[contenteditable="true"]')!
-    const caret = (text: string, offset: number, end = offset) => act(async () => {
+    const select = (text: string, offset: number, endText: string, end: number) => act(async () => {
       const el = editable()
       el.focus()
-      const node = [...el.querySelectorAll('*')].find((e) => e.childElementCount === 0 && e.textContent === text)!.firstChild!
-      win.getSelection()!.setBaseAndExtent(node, offset, node, end)
+      const node = (text: string) => [...el.querySelectorAll('*')].find((e) => e.childElementCount === 0 && e.textContent === text)!.firstChild!
+      win.getSelection()!.setBaseAndExtent(node(text), offset, node(endText), end)
       win.document.dispatchEvent(new win.Event('selectionchange'))
       await tick(50)
     })
+    const caret = (text: string, offset: number, end = offset) => select(text, offset, text, end)
     const paste = (text: string) => act(async () => {
       const data = new win.DataTransfer()
       data.setData('text/plain', text)
@@ -100,7 +101,7 @@ function setup(t: TestContext) {
       editable().dispatchEvent(new win.KeyboardEvent('keydown', {key: 'z', code: 'KeyZ', ctrlKey: !apple, metaKey: apple, shiftKey: redo, bubbles: true, cancelable: true}))
     })
     const shown = () => [...(editable()?.children ?? [])].map((el) => el.textContent)
-    return {draw, hear, caret, paste, history, shown}
+    return {draw, hear, select, caret, paste, history, shown}
   }
   const addWords = (index: number) => {
     const item = stored.body[index]!
@@ -113,7 +114,7 @@ function setup(t: TestContext) {
     assert.deepEqual(storedText(), want, 'stored text')
     assert.deepEqual(editor.shown(), want, 'text in the editor that pasted')
   })
-  return {mount, addWords, storedText, expectText, writes: () => writes}
+  return {mount, addWords, storedText, expectText, writes: () => writes, keys: () => stored.body.map((block) => block._key)}
 }
 
 for (const order of ['split first', 'words first']) test(`undo a split paste with another editor’s words (${order})`, async (t) => {
@@ -210,6 +211,67 @@ test('undo and redo a split before either is saved', async (t) => {
   await act(async () => { await tick(1100) })
   assert.equal(writes(), before, 'the split stayed in place')
   await expectText(editor, split)
+})
+
+test('undo, redo and undo a split before saving any of them', async (t) => {
+  const {mount, addWords, expectText, writes} = setup(t)
+  const editor = await mount()
+  await editor.caret('Start text', 0)
+  await editor.paste('x\n\ny\n\nz ')
+  await expectText(editor, ['Kettle on.', 'x', 'y', 'zStart text', 'Cups out.'])
+  addWords(3)
+  await editor.draw()
+  await expectText(editor, ['Kettle on.', 'x', 'y', 'zStart text one two three', 'Cups out.'])
+
+  const before = writes()
+  await editor.history()
+  await act(async () => { await tick(100) })
+  await editor.history(true)
+  await act(async () => { await tick(100) })
+  await editor.history()
+  assert.equal(writes(), before, 'all three steps are waiting for the same save')
+  await expectText(editor, ['Kettle on.', 'Start text one two three', 'Cups out.'])
+  assert.equal(writes(), before + 1)
+})
+
+test('undo a split paste over a selection across two paragraphs', async (t) => {
+  const {mount, addWords, expectText, keys} = setup(t)
+  const editor = await mount()
+  await editor.select('Start text', 5, 'Cups out.', 4)
+  await editor.paste('x\n\ny\n\nz')
+  await expectText(editor, ['Kettle on.', 'Startx', 'y', 'z out.'])
+  const splitKeys = keys()
+  addWords(3)
+  await editor.draw()
+  const split = ['Kettle on.', 'Startx', 'y', 'z out. one two three']
+  await expectText(editor, split)
+
+  await editor.history()
+  await expectText(editor, ['Kettle on.', 'Start text', 'Cups out. one two three'])
+  assert.deepEqual(keys(), ['p0', 'p1', 'p2'])
+  await editor.history(true)
+  await expectText(editor, split)
+  assert.deepEqual(keys(), splitKeys)
+})
+
+for (const wait of [false, true]) test(`replace text ${wait ? 'after' : 'before'} the split undo saves`, async (t) => {
+  const {mount, addWords, expectText, writes} = setup(t)
+  const editor = await mount()
+  await editor.caret('Start text', 0)
+  await editor.paste('x\n\ny\n\nz ')
+  await expectText(editor, ['Kettle on.', 'x', 'y', 'zStart text', 'Cups out.'])
+  addWords(3)
+  await editor.draw()
+  await expectText(editor, ['Kettle on.', 'x', 'y', 'zStart text one two three', 'Cups out.'])
+
+  await editor.history()
+  if (wait) await expectText(editor, ['Kettle on.', 'Start text one two three', 'Cups out.'])
+  const before = writes()
+  await editor.caret(wait ? 'Start text one two three' : 'Start text', 0, 'Start text'.length)
+  await editor.paste('Replacement.')
+  assert.equal(writes(), before, 'the replacement is waiting to save')
+  await expectText(editor, ['Kettle on.', 'Replacement. one two three', 'Cups out.'])
+  assert.equal(writes(), before + 1)
 })
 
 for (const {name, end, tail} of [

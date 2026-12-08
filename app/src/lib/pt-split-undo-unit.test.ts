@@ -3,7 +3,6 @@ import {test} from 'node:test'
 import type {Editor, PortableTextBlock, PortableTextTextBlock} from '@portabletext/editor'
 import type {Behavior, BehaviorEvent} from '@portabletext/editor/behaviors'
 import {splitPasteHistory} from './pt-split-undo.ts'
-import {freshItems} from './pt-value.ts'
 
 const block = (key: string, text: string): PortableTextTextBlock => ({
   _type: 'block', _key: key, style: 'normal', markDefs: [],
@@ -57,8 +56,8 @@ test('a split undo includes the edits made before its save', () => {
   undo(plain)
   const next = [block('a', '!Start text'), plain[1]!]
   const change = history.take(withWords, next, asStored)
-  assert.deepEqual(change, {from: split, to: next})
-  assert.deepEqual(freshItems(change!.from, change!.to, withWords), [block('a', '!Start text from another editor'), plain[1]])
+  assert.ok(change?.changed)
+  assert.deepEqual(change.apply(withWords), [block('a', '!Start text from another editor'), plain[1]])
   assert.equal(history.take(withWords, plain, asStored), undefined)
 })
 
@@ -76,7 +75,10 @@ test('undo and redo in one mutation keep the split and its words', () => {
   set(withWords)
   undo(plain)
   redo(split)
-  assert.deepEqual(history.take(withWords, split, asStored), {from: withWords, to: withWords})
+  const change = history.take(withWords, split, asStored)
+  assert.ok(change)
+  assert.equal(change.changed, false)
+  assert.deepEqual(change.apply(withWords), withWords)
 })
 
 test('two split undos in one mutation keep words from both splits', () => {
@@ -89,9 +91,23 @@ test('two split undos in one mutation keep words from both splits', () => {
   undo(withWords)
   undo(plain)
   const change = history.take(remote, plain, asStored)!
-  assert.deepEqual(freshItems(change.from, change.to, remote), [
+  assert.deepEqual(change.apply(remote), [
     block('a', 'Start text from another editor'), block('b', 'More text from a second editor'),
   ])
+})
+
+test('a canceled undo keeps its words while another split undo saves', () => {
+  const {history, run, paste, set, undo, redo} = setup(plain)
+  const twice = [...split.slice(0, 2), block('b', 'y'), block('newer', 'More text')]
+  const remote = [...withWords.slice(0, 2), twice[2]!, block('newer', 'More text from a second editor')]
+  run(paste, () => set(split))
+  run(paste, () => set(twice))
+  set(remote)
+  undo(withWords)
+  undo(plain)
+  redo(split)
+  const change = history.take(remote, split, asStored)!
+  assert.deepEqual(change.apply(remote), [...withWords.slice(0, 2), block('b', 'More text from a second editor')])
 })
 
 test('an ordinary undo before the split undo is included in the same mutation', () => {
@@ -102,7 +118,7 @@ test('an ordinary undo before the split undo is included in the same mutation', 
   undo(withWords)
   undo(plain)
   const change = history.take(edited, plain, asStored)!
-  assert.deepEqual(freshItems(change.from, change.to, edited), [block('a', 'Start text from another editor'), plain[1]])
+  assert.deepEqual(change.apply(edited), [block('a', 'Start text from another editor'), plain[1]])
 })
 
 test('a throwing clipboard paste leaves later block inserts alone', async () => {
