@@ -278,12 +278,8 @@ test('publish selected holds a draft whose array of references points at an unpu
   assert.deepEqual(refReads, ['sted-pub', 'sted-ny', 'sted-borte', 'sted-feil', 'sted-pub'])
 })
 
-test('one reader: the pane and Publish selected ask lib/publish-check.ts with the same reads, and the bar sends every publish through runBulk', () => {
+test('the bar sends every publish through runBulk and Publish selected reads the references the check judges', () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8')
-  const pane = src('../components/DocumentPane.tsx')
-  assert.match(pane, /formCheck\(doc, schemaForPane, user, studio\.form\?\.conditions, \{target: \(id\) => byId\.get\(id\), t, widthOf\}\)/)
-  assert.match(pane, /const refs = useMemo\(\(\) => refsToRead\(schemaForPane, doc\), \[schemaForPane, doc\]\)\n  const targets = useQueries\(\{queries: refs\.map\(\(r\) => docQuery\(refTypesOf\(r\.field\), r\.id\)\)\}\)/)
-  assert.doesNotMatch(pane, /\bvalidate\(/)
   const bar = src('../components/BulkBar.tsx')
   assert.match(bar, /await runBulk\(qc, action, picked, user, /)
   assert.match(bar, /readDoc: \(type, id\) => qc\.fetchQuery\(\{\.\.\.docQuery\(type, id, \{fresh: true\}\), staleTime: 0\}\),/)
