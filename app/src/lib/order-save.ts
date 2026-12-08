@@ -41,7 +41,7 @@ export const saveRanks = createServerFn({method: 'POST'})
     const writes = data.writes.filter((w) => typeof w.id === 'string' && !w.id.startsWith('drafts.') && isRank(w.rank))
     if (writes.length !== data.writes.length) throw new Error('mutate 400: {"error":{"code":"bad_request","message":"not a rank"}}')
     // e2e only: a fault set for a document this write names (server/write-faults.ts).
-    const fault = writeFaultFor(writes.map((w) => ({patch: {id: w.id}})))
+    const fault = writeFaultFor(writes.map((w) => w.id))
     if (fault?.kind === '500') throw new Error('mutate 500: {"error":{"code":"internal_error","message":"Internal Server Error"}}')
     if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
     const drafts = new Set(writes.filter((w) => !w.direct).map((w) => w.id))

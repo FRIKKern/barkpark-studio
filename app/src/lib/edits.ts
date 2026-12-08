@@ -3,7 +3,7 @@ import type {QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {getRequest} from '@tanstack/react-start/server'
 import {bpFetch, dataset, requestToken, underPressure} from '../server/barkpark'
-import {writeFaultFor} from '../server/write-faults'
+import {writeFaultFor, writeRefusal} from '../server/write-faults'
 import {currentEditor, signOut} from '../server/auth'
 import {expectEcho, mutatedIds} from '../server/listen'
 import {docQuery, readServerDoc, schemasQuery, setUnsavedOverlay, type Doc, type Field, type ListPage, type Schema} from './data'
@@ -62,10 +62,10 @@ export const mutate = createServerFn({method: 'POST'})
     const arrived = Date.now()
     const patch = carriesPatch(data.mutations)
     const gone = patch ? clientGone(getRequest()) : null
-    const fault = writeFaultFor(data.mutations)
-    if (fault?.kind === '500') throw new Error('mutate 500: {"error":{"code":"internal_error","message":"Internal Server Error"}}')
-    if (fault?.kind === '412') throw new Error('mutate 412: {"error":{"code":"precondition_failed","message":"document revision mismatch"}}')
-    if (fault?.kind === '413') throw new Error('mutate 413: {"error":{"code":"payload_too_large","message":"The request body is larger than the limit"}}')
+    const ids = mutatedIds(data.mutations)
+    const fault = writeFaultFor(ids, {draftFirst: true})
+    const refusal = writeRefusal(fault)
+    if (refusal) throw new Error(`mutate ${refusal.status}: ${JSON.stringify(refusal.body)}`)
     if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
     if (gone && !patchMayGo(arrived, Date.now(), gone.aborted)) throw new Error('mutate 408: {"error":{"code":"patch_expired","message":"The save waited too long and was not sent"}}')
     // No wait on a 429 for it either (bpFetch's retry): the browser's queue sends it again.
@@ -97,7 +97,7 @@ export const mutate = createServerFn({method: 'POST'})
     }
     // e2e 'reset': the write landed, its answer is lost on the way back (a network error here).
     if (fault?.kind === 'reset') throw new Error('fetch failed (e2e: the answer was lost)')
-    expectEcho(requestToken(), mutatedIds(data.mutations))
+    expectEcho(requestToken(), ids)
     return body
   })
 
