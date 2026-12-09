@@ -51,14 +51,15 @@ PortableDoc types can open in the shared canvas. Configured types can switch bet
 ## News
 
 <!-- news:start -->
+**Tuesday 8 December.** 32 pull requests merged in Barkpark Studio. Validation jumps open the right rich-text block, and the visual editor keeps unsaved words when a field disappears. Deployments can brand sign-in and narrow the workspace menu to places they serve. [The full day](docs/news/2026-12-08.md)
+- **Editing:** Keep the caret with a remote paste, preserve the other editor’s words on undo, and restore unsaved Freeform text. ([#1760](https://github.com/FRIKKern/barkpark-studio/pull/1760), [#1761](https://github.com/FRIKKern/barkpark-studio/pull/1761), [#1744](https://github.com/FRIKKern/barkpark-studio/pull/1744))
+- **Validation:** Open the matching block from a validation result and keep drafts unpublished when the slug check fails. ([#1740](https://github.com/FRIKKern/barkpark-studio/pull/1740), [#1745](https://github.com/FRIKKern/barkpark-studio/pull/1745), [#1752](https://github.com/FRIKKern/barkpark-studio/pull/1752))
+- **Sign-in and workspace access:** Brand the sign-in card, name the sign-in provider and restrict the workspace menu where configured. ([#1767](https://github.com/FRIKKern/barkpark-studio/pull/1767), [#1768](https://github.com/FRIKKern/barkpark-studio/pull/1768), [#1769](https://github.com/FRIKKern/barkpark-studio/pull/1769))
+
 **Monday 7 December.** 13 pull requests merged in Barkpark Studio. Classic previews and read-only bodies moved to the shared PortableDoc React renderer. Imported slugs keep their shape when cleared and retyped, links survive concurrent saves, and the Validation panel shows errors when every affected field is hidden. [The full day](docs/news/2026-12-07.md)
 - **Reading and previews:** Presentation, version comparisons and read-only bodies use the shared renderer. Structure starts independent row preview reads alongside level-1 reference reads. ([#1731](https://github.com/FRIKKern/barkpark-studio/pull/1731), [#1236](https://github.com/FRIKKern/barkpark-studio/pull/1236), [#1497](https://github.com/FRIKKern/barkpark-studio/pull/1497))
 - **Editing and validation:** Keep imported slugs and concurrent links intact, respect read-only annotation and canvas fields, and surface hidden-field errors. ([#1729](https://github.com/FRIKKern/barkpark-studio/pull/1729), [#1738](https://github.com/FRIKKern/barkpark-studio/pull/1738), [#1732](https://github.com/FRIKKern/barkpark-studio/pull/1732), [#1734](https://github.com/FRIKKern/barkpark-studio/pull/1734), [#1735](https://github.com/FRIKKern/barkpark-studio/pull/1735))
 - **Fixture and test tools:** Keep production seeding read-only, consolidate rate-limit retries, and add an integer radio field to the fixture schema. ([#1736](https://github.com/FRIKKern/barkpark-studio/pull/1736), [#1730](https://github.com/FRIKKern/barkpark-studio/pull/1730), [#1348](https://github.com/FRIKKern/barkpark-studio/pull/1348))
-
-**Sunday 6 December.** Two pull requests merged on Sunday, between 07:56 and 08:39 Oslo time: Saturday's News and one change to the shared browser test rig. On the desk target (Barkpark's Phoenix desk), a spec holding `**/_serverFn/**` now intercepts the desk's real reference-search GET (/v1/data/search/:dataset) instead of waiting in vain, letting J08's Searching... step run unchanged against the desk. [The full day](docs/news/2026-12-06.md)
-- **Desk test rig:** on desk pages only, page.route translates a `**/_serverFn/**` hold to the desk's reference-search GET (excluding /suggestions), leaving studio pages and spec steps unchanged ([#1505](https://github.com/FRIKKern/barkpark-studio/pull/1505))
-- **News:** the News for 5 December ([#1727](https://github.com/FRIKKern/barkpark-studio/pull/1727))
 <!-- news:end -->
 
 ## Project guide
