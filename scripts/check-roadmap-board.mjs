@@ -1,17 +1,24 @@
-// Uses the same journey lists as generate-roadmap.mjs and counts every board row.
-import { freeformJourneys, journeyPhases, nativeJourneys, tasks } from './lib/board.mjs';
+import { roadmapJourneys, tasks } from './lib/board.mjs';
 
-const ids = [...Object.keys(journeyPhases()), ...freeformJourneys(), ...nativeJourneys()];
-if (ids.length === 0) throw new Error('No roadmap journeys found in JOURNEYS.md');
+async function checkRoadmap() {
+  const journeys = roadmapJourneys();
+  const board = new Set((await tasks())
+    .filter(({ status }) => status !== 'cancelled')
+    .map(({ url }) => url.toLowerCase()));
 
-const counts = new Map(ids.map((id) => [id, 0]));
-for (const { id } of await tasks()) {
-  if (counts.has(id)) counts.set(id, counts.get(id) + 1);
+  const mismatches = [];
+  for (const { id, issueUrls } of journeys) {
+    const count = issueUrls.filter((url) => board.has(url)).length;
+    if (count !== 1) mismatches.push(`${id}: ${count === 0 ? 'missing' : 'duplicate'} (${count} board tasks)`);
+  }
+  console.log(`journeys in the roadmap: ${journeys.length}; with one board task: ${journeys.length - mismatches.length}`);
+  for (const mismatch of mismatches) console.error(mismatch);
+  return mismatches.length ? 1 : 0;
 }
 
-const mismatches = [...counts].filter(([, count]) => count !== 1);
-console.log(`journeys in the roadmap: ${counts.size}; with one board task: ${counts.size - mismatches.length}`);
-for (const [id, count] of mismatches) {
-  console.error(`${id}: ${count === 0 ? 'missing' : 'duplicate'} (${count} board tasks)`);
+try {
+  process.exitCode = await checkRoadmap();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
 }
-if (mismatches.length) process.exitCode = 1;
