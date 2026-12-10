@@ -9,6 +9,8 @@ const receipt = {
 const version = {rev: 'old', title: 'First guide', action: 'publish', inserted_at: '2026-12-01T00:00:00Z', actor: {kind: 'user', id: 'a', label: null}}
 const historicalFile = {path: 'notes/å.txt', contentType: 'text/plain', size: 2, text: 'å'}
 const snapshot = {id: 'a', rev: 'old', title: 'First guide', entry: '<p>Old</p>', description: null, icon: null, files: [historicalFile]}
+const index = {path: 'index.html', contentType: 'text/html', size: snapshot.entry.length, text: snapshot.entry}
+const revision = {doc_id: 'a', type: 'barkifact', rev: 'old', action: 'publish', title: snapshot.title}
 const detail = {...receipt, files: [], entry: '<p>Now</p>', capabilities: null, contract: null, typeRef: null}
 
 function rig(...replies: Response[]) {
@@ -97,28 +99,43 @@ test('only inline files can be published or updated, with size measured in UTF-8
   ])
 })
 
-test('rollback restores historical files, deletes later files and uses the revision the editor saw', async () => {
-  const live = {...detail, files: [{path: 'later.txt', contentType: 'text/plain', size: 1, text: 'x'}]}
+test('rollback restores HTML through entry and sends only changes to other files', async () => {
+  const liveIndex = {...index, text: detail.entry}
+  const live = {...detail, files: [liveIndex, {path: 'later.txt', contentType: 'text/plain', size: 1, text: 'x'}]}
   const {api, requests} = rig(Response.json({...receipt, rev: 'restored'}))
   await assert.rejects(api.rollback(live, {...snapshot, id: 'other'}), BarkifactError)
-  assert.equal((await api.rollback(live, snapshot)).rev, 'restored')
+  const saved = {...snapshot, files: [liveIndex, ...snapshot.files]}
+  assert.equal((await api.rollback(live, saved)).rev, 'restored')
   assert.deepEqual(requests, [{path: '/v1/barkifacts/a', method: 'PUT', body: {
     ifRev: 'live', title: snapshot.title, entry: snapshot.entry, description: null, icon: null,
     files: [{path: 'later.txt', text: null}, historicalFile],
   }}])
 })
 
+test('history reads legacy entry-only revisions and prefers entry to index.html', () => {
+  const body = (content: unknown) => ({revision: {...revision, content}})
+  assert.deepEqual(readBarkifactSnapshot(body({entry: snapshot.entry}), 'a', 'old'), {...snapshot, files: []})
+  assert.deepEqual(readBarkifactSnapshot(body({entry: '', files: [index, historicalFile]}), 'a', 'old'), {...snapshot, entry: ''})
+})
+
+test('history reads inline index.html and lists only the other files', () => {
+  const body = (files: unknown[]) => ({revision: {...revision, content: {files}}})
+  assert.deepEqual(readBarkifactSnapshot(body([index, historicalFile]), 'a', 'old'), snapshot)
+  assert.deepEqual(readBarkifactSnapshot(body([index]), 'a', 'old'), {...snapshot, files: []})
+  assert.deepEqual(readBarkifactSnapshot(body([historicalFile, index]), 'a', 'old'), snapshot)
+})
+
 test('history accepts only complete snapshots of that published Barkifact revision', () => {
-  const revision = {doc_id: 'a', type: 'barkifact', rev: 'old', action: 'publish', title: snapshot.title, content: {
+  const saved = {...revision, content: {
     entry: snapshot.entry, files: snapshot.files,
   }}
-  assert.deepEqual(readBarkifactSnapshot({revision}, 'a', 'old'), snapshot)
-  assert.equal(readBarkifactSnapshot({revision}, 'b', 'old'), null)
-  assert.equal(readBarkifactSnapshot({revision}, 'a', 'other'), null)
-  assert.equal(readBarkifactSnapshot({revision: {...revision, type: 'post'}}, 'a', 'old'), null)
-  assert.equal(readBarkifactSnapshot({revision: {...revision, action: 'delete'}}, 'a', 'old'), null)
-  assert.equal(readBarkifactSnapshot({revision: {...revision, content: {entry: snapshot.entry}}}, 'a', 'old'), null)
-  assert.equal(readBarkifactSnapshot({revision: {...revision, content: {entry: snapshot.entry, files: receipt.files}}}, 'a', 'old'), null)
+  assert.deepEqual(readBarkifactSnapshot({revision: saved}, 'a', 'old'), snapshot)
+  assert.equal(readBarkifactSnapshot({revision: saved}, 'b', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision: saved}, 'a', 'other'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...saved, type: 'post'}}, 'a', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...saved, action: 'delete'}}, 'a', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...saved, content: {files: receipt.files}}}, 'a', 'old'), null)
+  assert.equal(readBarkifactSnapshot({revision: {...saved, content: {entry: snapshot.entry, files: [{path: 'missing.txt'}]}}}, 'a', 'old'), null)
 })
 
 test('capability discovery only shows the tool for the Barkifact plugin noun', () => {

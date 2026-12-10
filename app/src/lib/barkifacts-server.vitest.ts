@@ -187,3 +187,41 @@ it('returns snapshots only after checking that the current Barkifact is readable
   expect(bpFetch).toHaveBeenNthCalledWith(3, '/v1/data/revision/release/old', {}, 'synthetic-token', {at: release})
   await expect(response.json()).resolves.toEqual({id: 'a', rev: 'old', title: 'First guide', description: null, icon: null, ...content})
 })
+
+const savedEntry = '<p>Saved HTML</p>'
+const storedIndex = {path: 'index.html', contentType: 'text/html', size: savedEntry.length}
+
+function assetRevision(rev: string, assetRef: string) {
+  return Response.json({revision: {
+    doc_id: 'a', rev, type: 'barkifact', action: 'publish', title: 'First guide',
+    content: {files: [{...storedIndex, assetRef}]},
+  }})
+}
+
+it('reads an asset-backed historical index by path when both revisions refer to the same asset', async () => {
+  const release = {...other, dataset: 'release'}
+  scope.mockReturnValue(release)
+  bpFetch.mockResolvedValueOnce(Response.json({rev: 'live', entry: savedEntry}))
+    .mockResolvedValueOnce(assetRevision('old', 'asset-1'))
+    .mockResolvedValueOnce(assetRevision('live', 'asset-1'))
+    .mockResolvedValueOnce(Response.json({...storedIndex, text: savedEntry}))
+
+  const response = await barkifactProxy(new Request('https://studio.example/api/barkifacts/a/versions/old'), 'a/versions/old')
+  expect(bpFetch).toHaveBeenNthCalledWith(4, '/v1/barkifacts/a?path=index.html&dataset=release', {}, 'synthetic-token', {at: release, fresh: true})
+  expect(response.status).toBe(200)
+  await expect(response.json()).resolves.toEqual({id: 'a', rev: 'old', title: 'First guide', entry: savedEntry, description: null, icon: null, files: []})
+})
+
+it.each([
+  ['a replaced asset', 'asset-2', savedEntry, 3],
+  ['a publish during the path read', 'asset-1', '<p>Newer HTML</p>', 4],
+])('does not return current HTML for a historical snapshot after %s', async (_case, liveAsset, text, calls) => {
+  bpFetch.mockResolvedValueOnce(Response.json({rev: 'live', entry: savedEntry}))
+    .mockResolvedValueOnce(assetRevision('old', 'asset-1'))
+    .mockResolvedValueOnce(assetRevision('live', liveAsset))
+    .mockResolvedValueOnce(Response.json({...storedIndex, text}))
+
+  const response = await barkifactProxy(new Request('https://studio.example/api/barkifacts/a/versions/old'), 'a/versions/old')
+  expect(response.status).toBe(404)
+  expect(bpFetch).toHaveBeenCalledTimes(calls)
+})

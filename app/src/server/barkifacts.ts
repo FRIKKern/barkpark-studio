@@ -79,11 +79,34 @@ async function relay(request: Request, path: string, at: Scope, token: string): 
 }
 
 async function historical(id: string, rev: string, at: Scope, token: string): Promise<Response> {
+  const item = BARKIFACTS_PATH + '/' + id
+  const revision = (hash: string) => bpFetch('/v1/data/revision/' + encodeURIComponent(at.dataset) + '/' + encodeURIComponent(hash), {}, token, {at})
+  const notFound = () => errorResponse(404, 'not_found', 'Not found')
   // The Barkifact controller checks private visibility before the generic snapshot read.
-  const readable = await bpFetch(withDataset(BARKIFACTS_PATH + '/' + id, at), {}, token, {at, fresh: true})
+  const readable = await bpFetch(withDataset(item, at), {}, token, {at, fresh: true})
   if (!readable.ok) return new Response(readable.body, {status: readable.status, headers: jsonHeaders})
-  const res = await bpFetch('/v1/data/revision/' + encodeURIComponent(at.dataset) + '/' + rev, {}, token, {at})
+  const res = await revision(rev)
   if (!res.ok) return new Response(res.body, {status: res.status, headers: jsonHeaders})
   const snapshot = readBarkifactSnapshot(await res.json(), id, rev)
-  return snapshot ? Response.json(snapshot, {headers: jsonHeaders}) : errorResponse(404, 'not_found', 'Not found')
+  if (!snapshot) return notFound()
+  if ('entry' in snapshot) return Response.json(snapshot, {headers: jsonHeaders})
+
+  const {entryAssetRef, ...saved} = snapshot
+  const live = await readable.json()
+  if (typeof live?.rev !== 'string' || typeof live.entry !== 'string') return notFound()
+
+  // Path reads serve the current revision. Its immutable history row must name the same blob.
+  if (live.rev !== rev) {
+    const current = await revision(live.rev)
+    if (!current.ok) return new Response(current.body, {status: current.status, headers: jsonHeaders})
+    const liveSnapshot = readBarkifactSnapshot(await current.json(), id, live.rev)
+    if (!liveSnapshot || !('entryAssetRef' in liveSnapshot) || liveSnapshot.entryAssetRef !== entryAssetRef) return notFound()
+  }
+
+  const file = await bpFetch(withDataset(item, at, new URLSearchParams({path: 'index.html'})), {}, token, {at, fresh: true})
+  if (!file.ok) return new Response(file.body, {status: file.status, headers: jsonHeaders})
+  const index = await file.json()
+  // The detail response contains the HTML from the same read as live.rev. Check for a racing publish.
+  if (index?.path !== 'index.html' || index.text !== live.entry) return notFound()
+  return Response.json({...saved, entry: index.text}, {headers: jsonHeaders})
 }
