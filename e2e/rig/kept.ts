@@ -57,7 +57,11 @@ export const stored = (page: Page, id: string, field: string, value: string) =>
 
 /** A title typed while saves fail, then the tab dies (kept-edits.spec's crash): the edit is kept in the browser. */
 export async function keptTitle(context: BrowserContext, t: Target, id: string) {
-  const seed = [{create: {_id: id, _type: 'fieldTypes', title: 'Kept'}}, {publish: {id, type: 'fieldTypes'}}, {patch: {id, type: 'fieldTypes', set: {title: 'Kept draft'}}}]
+  const seed = [
+    {create: {_id: id, _type: 'fieldTypes', title: 'Kept', handle: id.replace(/^fieldTypes-/, '')}},
+    {publish: {id, type: 'fieldTypes'}},
+    {patch: {id, type: 'fieldTypes', set: {title: 'Kept draft'}}},
+  ]
   await Promise.all([bpMutate(seed), t.prepare(context)])
   const page = await context.newPage()
   await page.addInitScript(() => (navigator.sendBeacon = () => true))

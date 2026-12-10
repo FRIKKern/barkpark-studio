@@ -1,5 +1,5 @@
 import {expect, test} from '../rig/test'
-import {BACKEND_POLL, signInIfAsked, target, closeAndSettle} from '../rig/targets'
+import {BACKEND_POLL, bpMutate, signInIfAsked, target, closeAndSettle} from '../rig/targets'
 
 // J39, broken values: a draft written by another client with values the schema
 // doesn't allow — a number and a boolean stored as strings, a field the schema
@@ -59,8 +59,8 @@ test.describe('post-broken', () => {
 
     await field('body').getByRole('button', {name: 'Reset value'}).click()
     await expect.poll(() => t.docValue(ID, 'body'), BACKEND_POLL).toBeUndefined()
-    // Rich text from another client with a block the canvas can't draw (no id).
-    await t.patch(ID, {body: {blocks: [{type: 'paragraph', content: [{type: 'text', value: 'Kept text'}]}]}})
+    // Keep the malformed PortableDoc in the draft so the editor can repair its missing id.
+    await bpMutate([{patch: {id: ID, type: 'post', set: {body: {blocks: [{type: 'paragraph', content: [{type: 'text', value: 'Kept text'}]}]}}}}])
     await page.getByRole('button', {name: 'Add missing block ids'}).click()
     await expect.poll(async () => ((await t.docValue(ID, 'body')) as {blocks: {id?: string}[]}).blocks[0]?.id, BACKEND_POLL).toMatch(/\w{12}/)
     await expect(page.getByText('Kept text')).toBeVisible()
@@ -75,7 +75,8 @@ test.describe('post-broken', () => {
     test.skip(t.name === 'sanity', 'the shapes are Sanity\'s own there')
     await t.prepare(context)
     const body = [{_key: 'p1', _type: 'block', style: 'normal', markDefs: [], children: [{_key: 's1', _type: 'span', marks: [], text: 'Sanity paragraph'}]}]
-    await t.patch(ID, {author: {_type: 'reference', _ref: 'author-ada'}, slug: {_type: 'slug', current: 'broken-post'}, body})
+    // The imported draft intentionally holds legacy values in the PortableDoc field.
+    await bpMutate([{patch: {id: ID, type: 'post', set: {author: {_type: 'reference', _ref: 'author-ada'}, slug: {_type: 'slug', current: 'broken-post'}, body}}}])
     await page.goto(t.docPath('post', ID))
     await signInIfAsked(page)
     await t.settle(page)
