@@ -21,7 +21,7 @@ test('the Published view writes nothing: a paste on Show all, an array item dial
   await Promise.all([
     t.draftOnly(SRC, 'fieldTypes', {title: 'Source', handle: `ro-src-${stamp}`, sections: sections(' (src)')}),
     t.draftOnly(ID, 'fieldTypes', {title: 'Read only', handle: `ro-${stamp}`}).then(() => t.restore(ID, {sections: sections('')}, 'fieldTypes')),
-    t.draftOnly(POST, 'post', {title: 'Read only body'}).then(() => t.restore(POST, {body: {blocks: [para('p1', 'Published words.')]}}, 'post')),
+    t.draftOnly(POST, 'post', {title: 'Read only body', slug: `ro-${stamp}`}).then(() => t.restore(POST, {body: {blocks: [para('p1', 'Published words.')]}}, 'post')),
     t.prepare(page.context()),
     page.context().grantPermissions(['clipboard-read', 'clipboard-write']),
   ])
