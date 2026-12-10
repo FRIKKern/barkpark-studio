@@ -4,7 +4,7 @@
 name: housekeeping
 on:
   schedule:
-    - cron: '17 4 * * *' # daily refresh
+    - cron: '10 5 * * *' # daily refresh
     - cron: '23 5 * * 1' # weekly hygiene, Mondays
   workflow_dispatch:
 permissions: {}
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   # Regenerates the roadmap with no key and a read-only token; hands the picture to `push`.
   refresh:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event.schedule == '10 5 * * *'
     runs-on: ubuntu-latest
     permissions: { contents: read }
     outputs:

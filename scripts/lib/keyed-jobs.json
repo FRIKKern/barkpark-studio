@@ -2,14 +2,14 @@
   "jobs": [
     {
       "job": "housekeeping.yml hygiene",
-      "sha256": "c174457aa42d8f434a3bd5e82c20ba2de5782c316a342222692018af10fdb400",
+      "sha256": "10c25a6e772d9b1838db621b3dc4deda8bed1758ad1e52f0f05926dd2e45267a",
       "runs": {
         "scripts/check-docs.mjs": "37a8c5f09926e2badf5273be3e298fdc540a123a502042347dba5c6236448f6a"
       }
     },
     {
       "job": "housekeeping.yml push",
-      "sha256": "1040be981e96a32428f977d32abdbe344e6cd5f0ae5de281b8dd34f68f3e0746",
+      "sha256": "3b512b04402d82bb286562b597aa8ef84263ab0424b30b57d2371439031337f2",
       "runs": {
         "scripts/housekeeping-push.sh": "dda2110c20fb3410c2f04439f5118678b269072736b52a76b338a3903a453e0a",
         "scripts/lib/deploy-push.sh": "16149248f006123f94d50b8e31749b928f5a1157a33dd55e3bd3f3a52da3abe9",
