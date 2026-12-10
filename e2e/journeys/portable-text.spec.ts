@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {expect, test} from '../rig/test'
 import {bpMutate, closeAndSettle, savesLanded, target} from '../rig/targets'
-import {BODY, field, openBody, readDoc, selectWarm} from '../rig/portable-text'
+import {BODY, field, openBody, openPtBody, readDoc, seedPortableTextPost, selectWarm} from '../rig/portable-text'
 
 // S4a (task-7f77f41c95cc6d9f): a rich text field holding Portable Text edits in place
 // with @portabletext/editor. Opening and closing it writes nothing; custom blocks, inline
@@ -15,7 +15,7 @@ const open = (page: import('@playwright/test').Page, info: import('@playwright/t
 test.setTimeout(45_000)
 test.beforeEach(async ({}, info) => {
   test.skip(target(info).name === 'sanity', 'ours: Sanity has its own Portable Text input')
-  await bpMutate([{createOrReplace: {_id: ID, _type: 'post', title: 'Tea notes', body: BODY}}, {publish: {id: ID, type: 'post'}}])
+  await seedPortableTextPost(ID)
 })
 test.afterEach(async ({page}) => (await closeAndSettle(page), await bpMutate([{delete: {id: ID, type: 'post', force: true}}]).catch(() => {})))
 
@@ -36,7 +36,7 @@ test('Portable Text: opening, clicking in and closing writes nothing', async ({p
   await page.close()
   const after = await read('drafts')
   expect(after?._rev).toBe(before?._rev)
-  expect(JSON.stringify(after?.body)).toBe(JSON.stringify(before?.body))
+  expect(JSON.stringify(after?.ptBody)).toBe(JSON.stringify(before?.ptBody))
 })
 
 
@@ -61,7 +61,7 @@ test('@local Portable Text: styles, lists and decorators edit from the toolbar',
   await savesLanded(page)
   await expect
     .poll(async () => {
-      const body = ((await read('drafts'))?.body ?? []) as typeof BODY
+      const body = ((await read('drafts'))?.ptBody ?? []) as typeof BODY
       return [body[3]?.style, body[4]?.listItem ?? null, body[0]?.children.find((c) => c.text === 'Brew')?.marks]
     }, {timeout: 10_000})
     .toEqual(['h3', null, ['strong']])
@@ -72,17 +72,17 @@ test('@local Portable Text: styles, lists and decorators edit from the toolbar',
 // that markDef only; Remove takes the annotation off its text.
 test('@local Portable Text: add a link, change a reference annotation\'s target, remove it; only those markDefs change', async ({page}, info) => {
   test.setTimeout(90_000)
-  const stored = ((await read('published'))!.body ?? []) as typeof BODY
+  const stored = ((await read('published'))!.ptBody ?? []) as typeof BODY
   const editor = await open(page, info)
   // Add: select a word, the Link button, its URL, close.
   await selectWarm(page, editor)
   await field(page).getByRole('button', {name: 'Link', exact: true}).click()
   const link = page.getByRole('dialog', {name: 'Link'})
-  await link.locator('[id="body.link.href"]').fill('https://example.com/kettles')
+  await link.locator('[id="ptBody.link.href"]').fill('https://example.com/kettles')
   await link.getByRole('button', {name: 'Close dialog'}).click()
   await savesLanded(page)
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).toContain('https://example.com/kettles')
-  let draft = (await read('drafts'))!.body as typeof BODY
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).toContain('https://example.com/kettles')
+  let draft = (await read('drafts'))!.ptBody as typeof BODY
   const added = (draft[0].markDefs as {_key: string; _type: string; href?: string}[])[0]
   expect(added).toEqual({_key: expect.stringMatching(/^[0-9a-f]{12}$/), _type: 'link', href: 'https://example.com/kettles'})
   expect(draft[0].children.find((c) => c.text === 'warm')?.marks).toEqual([added._key])
@@ -95,13 +95,13 @@ test('@local Portable Text: add a link, change a reference annotation\'s target,
   const wiki = page.getByRole('dialog', {name: 'Wikilink'})
   await wiki.getByRole('button', {name: 'Reference actions'}).click()
   await page.getByRole('menuitem', {name: 'Replace'}).click()
-  await wiki.locator('[id="body.wikilink.author"]').fill('Grace')
+  await wiki.locator('[id="ptBody.wikilink.author"]').fill('Grace')
   await page.getByRole('option').filter({hasText: 'Grace Hopper'}).first().click()
   await wiki.getByRole('button', {name: 'Close dialog'}).click()
   await savesLanded(page)
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).toContain('author-grace')
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).toContain('author-grace')
   const before = draft
-  draft = (await read('drafts'))!.body as typeof BODY
+  draft = (await read('drafts'))!.ptBody as typeof BODY
   expect(draft[5].markDefs).toEqual([{_key: 'wk1', _type: 'wikilink', author: {_ref: 'author-grace', _type: 'reference'}, shelf: {row: 2}}])
   expect(JSON.stringify(draft[5].children)).toBe(JSON.stringify(before[5].children))
   for (const i of [0, 1, 2, 3, 4]) expect(JSON.stringify(draft[i])).toBe(JSON.stringify(before[i]))
@@ -112,7 +112,7 @@ test('@local Portable Text: add a link, change a reference annotation\'s target,
   await field(page).getByRole('button', {name: 'Edit Wikilink'}).click()
   await page.getByRole('dialog', {name: 'Wikilink'}).getByRole('button', {name: 'Remove Wikilink'}).click()
   await savesLanded(page)
-  await expect.poll(async () => JSON.stringify(((await read('drafts'))?.body as typeof BODY)[5].children), {timeout: 10_000}).not.toContain('wk1')
+  await expect.poll(async () => JSON.stringify(((await read('drafts'))?.ptBody as typeof BODY)[5].children), {timeout: 10_000}).not.toContain('wk1')
 })
 
 // S4c (custom blocks and inline objects): Insert adds a declared custom block or inline
@@ -120,10 +120,10 @@ test('@local Portable Text: add a link, change a reference annotation\'s target,
 // changes the fields edited and nothing else.
 test('@local Portable Text: insert a custom block and an inline object, edit stored ones; only those change', async ({page}, info) => {
   test.setTimeout(90_000)
-  const stored = ((await read('published'))!.body ?? []) as typeof BODY
+  const stored = ((await read('published'))!.ptBody ?? []) as typeof BODY
   const editor = await open(page, info)
   type Item = Record<string, unknown> & {_key: string; _type: string}
-  const body = async () => ((await read('drafts'))?.body ?? []) as (Item & {children?: Item[]})[]
+  const body = async () => ((await read('drafts'))?.ptBody ?? []) as (Item & {children?: Item[]})[]
 
   // A callout after "Cups", its tone and text set in the dialog.
   await editor.getByText('Cups').click()
@@ -131,8 +131,8 @@ test('@local Portable Text: insert a custom block and an inline object, edit sto
   // Sanity's named insert buttons (at 1440 both fit; a narrow bar folds them behind Show more).
   await insert(page, 'Callout', 'block')
   const callout = page.getByRole('dialog', {name: 'Callout'})
-  await callout.locator('[id="body.callout.tone"]').selectOption({label: 'Warning'})
-  await callout.locator('[id="body.callout.text"]').fill('Mind the steam')
+  await callout.locator('[id="ptBody.callout.tone"]').selectOption({label: 'Warning'})
+  await callout.locator('[id="ptBody.callout.text"]').fill('Mind the steam')
   await callout.getByRole('button', {name: 'Close dialog'}).click()
   await savesLanded(page)
   // The block lands first, its dialog's fields a save later.
@@ -146,7 +146,7 @@ test('@local Portable Text: insert a custom block and an inline object, edit sto
   await page.waitForTimeout(150)
   await insert(page, 'Chip', 'inline')
   const chip = page.getByRole('dialog', {name: 'Chip'})
-  await chip.locator('[id="body.chip.text"]').fill('Hot')
+  await chip.locator('[id="ptBody.chip.text"]').fill('Hot')
   await chip.getByRole('button', {name: 'Close dialog'}).click()
   await savesLanded(page)
   await expect.poll(async () => JSON.stringify((await body()).find((b) => b._key === 'p4')?.children), {timeout: 10_000}).toContain('"chip"')
@@ -160,7 +160,7 @@ test('@local Portable Text: insert a custom block and an inline object, edit sto
   await editor.locator('.pt-object[data-type="kettleCallout"]').getByRole('button', {name: 'Open menu'}).click()
   await page.getByRole('menuitem', {name: 'Edit'}).click()
   const kettle = page.getByRole('dialog', {name: 'Kettle Callout'})
-  await kettle.locator('[id="body.kettleCallout.tone"]').fill('cold')
+  await kettle.locator('[id="ptBody.kettleCallout.tone"]').fill('cold')
   await kettle.getByRole('button', {name: 'Close dialog'}).click()
   await savesLanded(page)
   await expect.poll(async () => (await body()).find((b) => b._key === 'c1')?.tone, {timeout: 10_000}).toBe('cold')
@@ -174,7 +174,7 @@ test('@local Portable Text: insert a custom block and an inline object, edit sto
   await editor.locator('.pt-inline-object[data-type="teaChip"] [role="button"]').click()
   await page.locator('.pt-inline-pop').getByRole('button', {name: 'Edit object'}).click()
   const tea = page.getByRole('dialog', {name: 'Tea Chip'})
-  await tea.locator('[id="body.teaChip.label"]').fill('Black')
+  await tea.locator('[id="ptBody.teaChip.label"]').fill('Black')
   await tea.getByRole('button', {name: 'Close dialog'}).click()
   await savesLanded(page)
   await expect.poll(async () => JSON.stringify((await body()).find((b) => b._key === 'p2')?.children), {timeout: 10_000}).toContain('Black')
@@ -233,7 +233,7 @@ test('@local Portable Text: Markdown shortcuts, smart typography and a pasted UR
   type Block = {style?: string; markDefs?: {_key: string; _type: string; href?: string}[]; children: {text: string; marks?: string[]}[]}
   await expect
     .poll(async () => {
-      const body = ((await read('drafts'))?.body ?? []) as Block[]
+      const body = ((await read('drafts'))?.ptBody ?? []) as Block[]
       const link = body[0]?.markDefs?.find((d) => d._type === 'link')
       return [
         body[1]?.style,
@@ -263,7 +263,7 @@ test('@local Portable Text: the popover over an annotation opens its dialog and 
   type Block = {markDefs?: unknown[]; children: {text: string; marks?: string[]}[]}
   await expect
     .poll(async () => {
-      const b = ((await read('drafts'))?.body ?? []) as Block[]
+      const b = ((await read('drafts'))?.ptBody ?? []) as Block[]
       return [b[5]?.markDefs, b[5]?.children?.map((c) => c.text).join(''), b[5]?.children?.some((c) => c.marks?.length)]
     }, {timeout: 10_000})
     .toEqual([[], 'Ask the tea maker', false])
@@ -295,26 +295,26 @@ test('@local Portable Text: Expand editor and back keeps the caret; Cmd/Ctrl+Ent
   await expect(box).not.toHaveAttribute('data-expanded')
   await expect(editor).toBeFocused()
   await savesLanded(page)
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).toContain('Cups and saucers')
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).toContain('Cups and saucers')
 })
 
 // task-2a1286a4e3d569de: a custom block's … menu, as Sanity's: Edit and Remove.
 test('@local Portable Text: a custom block\'s menu removes it; every other block stays as stored', async ({page}, info) => {
-  const stored = ((await read('published'))!.body ?? []) as typeof BODY
+  const stored = ((await read('published'))!.ptBody ?? []) as typeof BODY
   const editor = await open(page, info)
   await editor.locator('.pt-object[data-type="kettleCallout"]').getByRole('button', {name: 'Open menu'}).click()
   await expect(page.getByRole('menuitem')).toHaveText(['Edit', 'Remove'])
   await page.getByRole('menuitem', {name: 'Remove'}).click()
   await expect(editor.locator('.pt-object[data-type="kettleCallout"]')).toHaveCount(0)
   await savesLanded(page)
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).not.toContain('kettleCallout')
-  const draft = (await read('drafts'))!.body as typeof BODY
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).not.toContain('kettleCallout')
+  const draft = (await read('drafts'))!.ptBody as typeof BODY
   expect(JSON.stringify(draft)).toBe(JSON.stringify(stored.filter((b) => b._key !== 'c1')))
 })
 
 // task-65c50f82aed32ea8: an image block inserts as Sanity's, its image picked in the image input.
 test('@local Portable Text: Insert Image puts an image block in, its image picked from the library', async ({page}, info) => {
-  const stored = ((await read('published'))!.body ?? []) as typeof BODY
+  const stored = ((await read('published'))!.ptBody ?? []) as typeof BODY
   const editor = await open(page, info)
   await editor.getByText('Cups').click()
   await page.waitForTimeout(150)
@@ -329,8 +329,8 @@ test('@local Portable Text: Insert Image puts an image block in, its image picke
   await savesLanded(page)
   type Img = {_key: string; _type: string; asset?: {_type: string; _ref: string}}
   // The block lands first, its image a save later.
-  await expect.poll(async () => ((await read('drafts'))?.body as unknown as Img[] | undefined)?.find((b) => b._type === 'image')?.asset?._ref, {timeout: 10_000}).toBeTruthy()
-  const draft = (await read('drafts'))!.body as unknown as Img[]
+  await expect.poll(async () => ((await read('drafts'))?.ptBody as unknown as Img[] | undefined)?.find((b) => b._type === 'image')?.asset?._ref, {timeout: 10_000}).toBeTruthy()
+  const draft = (await read('drafts'))!.ptBody as unknown as Img[]
   const image = draft.find((b) => b._type === 'image')!
   expect(image).toEqual({_key: expect.stringMatching(/^[0-9a-f]{12}$/), _type: 'image', asset: {_type: 'reference', _ref: expect.any(String)}})
   // After "Cups"; every other block as stored.
@@ -364,7 +364,7 @@ test('@local Portable Text: the toolbar is one Tab stop; arrows, Home and End mo
 
 // task-e76b738c90624a72: a custom block's card drags to another place, as Sanity's does.
 test('@local Portable Text: a custom block card dropped in place writes nothing; below the next block, only the order changes', async ({page}, info) => {
-  const stored = ((await read('published'))!.body ?? []) as typeof BODY
+  const stored = ((await read('published'))!.ptBody ?? []) as typeof BODY
   const editor = await open(page, info)
   const cups = editor.getByText('Cups', {exact: true})
   const box = (await cups.boundingBox())!
@@ -378,16 +378,16 @@ test('@local Portable Text: a custom block card dropped in place writes nothing;
   // Onto the lower half of "Cups": the card goes after it.
   await card.dragTo(cups, {targetPosition: {x: 5, y: box.height - 4}})
   await savesLanded(page)
-  const order = async () => (((await read('drafts'))?.body ?? []) as typeof BODY).map((b) => b._key)
+  const order = async () => (((await read('drafts'))?.ptBody ?? []) as typeof BODY).map((b) => b._key)
   await expect.poll(order, {timeout: 10_000}).toEqual(['p1', 'p2', 'p3', 'c1', 'p4', 'p5'])
-  const draft = ((await read('drafts'))!.body ?? []) as typeof BODY
+  const draft = ((await read('drafts'))!.ptBody ?? []) as typeof BODY
   for (const b of stored) expect(JSON.stringify(draft.find((x) => x._key === b._key))).toBe(JSON.stringify(b))
 })
 
 // task-9514965bfed38750: an image file pasted into the text comes in as an image block (Sanity's).
 // The fixture image's bytes are already in the library: no upload, the same asset back.
 test('@local Portable Text: a pasted image file becomes an image block after the caret\'s block; a failed upload adds nothing', async ({page}, info) => {
-  const stored = ((await read('published'))!.body ?? []) as typeof BODY
+  const stored = ((await read('published'))!.ptBody ?? []) as typeof BODY
   const editor = await open(page, info)
   const png = readFileSync(new URL('../../fixtures/assets/fixture-image.png', import.meta.url)).toString('base64')
   const paste = () =>
@@ -409,8 +409,8 @@ test('@local Portable Text: a pasted image file becomes an image block after the
   await expect(editor.locator('.pt-object[data-type="image"] .pt-image-view img')).toBeVisible()
   await savesLanded(page)
   type Img = {_key: string; _type: string; asset?: {_type: string; _ref: string}}
-  await expect.poll(async () => ((await read('drafts'))?.body as unknown as Img[] | undefined)?.find((b) => b._type === 'image')?.asset?._ref, {timeout: 10_000}).toBeTruthy()
-  const draft = (await read('drafts'))!.body as unknown as Img[]
+  await expect.poll(async () => ((await read('drafts'))?.ptBody as unknown as Img[] | undefined)?.find((b) => b._type === 'image')?.asset?._ref, {timeout: 10_000}).toBeTruthy()
+  const draft = (await read('drafts'))!.ptBody as unknown as Img[]
   const image = draft.find((b) => b._type === 'image')!
   expect(image).toEqual({_key: expect.stringMatching(/^[0-9a-f]{12}$/), _type: 'image', asset: {_type: 'reference', _ref: expect.any(String)}})
   expect(draft[draft.indexOf(image) - 1]._key).toBe('p3')
@@ -427,7 +427,7 @@ test('@local Portable Text: typing in a block saves that block by its key, not t
   await selectWarm(page, editor)
   await page.keyboard.type('hot')
   await savesLanded(page)
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).toContain('Brew the tea with hot water.')
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).toContain('Brew the tea with hot water.')
   const typed = saves.filter((s) => s.includes('hot'))
   expect(typed.length).toBeGreaterThan(0)
   for (const s of typed) {
@@ -443,12 +443,12 @@ test('@local Portable Text: typing in a block saves that block by its key, not t
   await page.keyboard.type('Cool')
   await savesLanded(page)
   // The block splits at the caret ("…with hot" | " water."), the new one typed into.
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).toContain('Cool water.')
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).toContain('Cool water.')
   const whole = saves.find((s) => s.includes('Cups') && s.includes('the tea maker'))
   expect(whole).toBeTruthy()
   expect(one).toBeLessThan(whole!.length)
   // What is stored: the typed words where they were typed, every key kept.
-  const body = ((await read('drafts'))!.body ?? []) as typeof BODY
+  const body = ((await read('drafts'))!.ptBody ?? []) as typeof BODY
   expect(body.map((b) => b._key).filter((k) => !/^[0-9a-f]{12}$/.test(k))).toEqual(['p1', 'p2', 'c1', 'p3', 'p4', 'p5'])
   expect(body[0]!.children[0]!.text).toBe('Brew the tea with hot')
   expect(body[1]!.children.map((c) => c.text).join('')).toBe('Cool water.')
@@ -475,7 +475,7 @@ test('@local Portable Text: a block another editor removes mid-typing comes back
   await caretAtEnd(page, editor, 'Cups')
   await page.keyboard.type(' and')
   await savesLanded(page)
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).toContain('Cups and')
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).toContain('Cups and')
   // This editor's next save held on its way while the other editor (the rig's own token)
   // removes that block from the draft.
   let release = () => {}
@@ -483,15 +483,15 @@ test('@local Portable Text: a block another editor removes mid-typing comes back
   await page.route(/_serverFn/, async (route) => (route.request().method() === 'POST' && (route.request().postData() ?? '').includes(ID) ? (await held, route.continue()) : route.continue()))
   await page.keyboard.type(' saucers')
   await page.waitForTimeout(500)
-  await bpMutate([{patch: {id: ID, type: 'post', unset: ['body[_key=="p3"]']}}])
-  await expect.poll(async () => JSON.stringify((await read('drafts'))?.body), {timeout: 10_000}).not.toContain('Cups')
+  await bpMutate([{patch: {id: ID, type: 'post', unset: ['ptBody[_key=="p3"]']}}])
+  await expect.poll(async () => JSON.stringify((await read('drafts'))?.ptBody), {timeout: 10_000}).not.toContain('Cups')
   release()
   await savesLanded(page)
   type Block = {_key: string; children?: {text: string}[]}
   await expect
-    .poll(async () => (((await read('drafts'))?.body ?? []) as Block[]).find((b) => b._key === 'p3')?.children?.map((c) => c.text).join(''), {timeout: 15_000})
+    .poll(async () => (((await read('drafts'))?.ptBody ?? []) as Block[]).find((b) => b._key === 'p3')?.children?.map((c) => c.text).join(''), {timeout: 15_000})
     .toBe('Cups and saucers')
-  const keys = (((await read('drafts'))!.body ?? []) as Block[]).map((b) => b._key)
+  const keys = (((await read('drafts'))!.ptBody ?? []) as Block[]).map((b) => b._key)
   expect(keys).toEqual(['p1', 'p2', 'c1', 'p3', 'p4', 'p5'])
   await page.unrouteAll({behavior: 'ignoreErrors'})
 })
@@ -514,7 +514,7 @@ test('@local Portable Text: two editors typing in different blocks at once both 
     ])
     await Promise.all([savesLanded(page), savesLanded(b)])
     type Block = {_key: string; children?: {text: string}[]}
-    const text = async (key: string) => (((await read('drafts'))?.body ?? []) as Block[]).find((x) => x._key === key)?.children?.map((c) => c.text).join('')
+    const text = async (key: string) => (((await read('drafts'))?.ptBody ?? []) as Block[]).find((x) => x._key === key)?.children?.map((c) => c.text).join('')
     await expect.poll(() => text('p4'), {timeout: 15_000}).toBe('Pour slowly from a height')
     await expect.poll(() => text('p3'), {timeout: 15_000}).toBe('Cups and fine saucers')
     // Live, as Sanity's: each sees the other's words while still typing (focus kept), and
@@ -560,7 +560,7 @@ test('@local Portable Text: two editors typing in one block at once both keep th
     ])
     await Promise.all([savesLanded(page), savesLanded(b)])
     type Block = {_key: string; children?: {text: string}[]}
-    const text = async () => (((await read('drafts'))?.body ?? []) as Block[]).find((x) => x._key === 'p4')?.children?.map((c) => c.text).join('')
+    const text = async () => (((await read('drafts'))?.ptBody ?? []) as Block[]).find((x) => x._key === 'p4')?.children?.map((c) => c.text).join('')
     await expect.poll(text, {timeout: 15_000}).toBe('Pour gently and slowly from a height')
     await expect(edA).toContainText('Pour gently and slowly from a height')
     await expect(edB).toContainText('Pour gently and slowly from a height')
@@ -661,23 +661,21 @@ test('@local Portable Text: another editor\'s caret shows where they type and go
 // not the wrong-type card (it offered Reset value); typing into it saves blocks.
 test('@local Portable Text: a body stored as [] opens the empty editor and takes typing', async ({page}, info) => {
   await bpMutate([{patch: {id: ID, type: 'post', set: {ptBody: []}}}, {publish: {id: ID, type: 'post'}}])
-  await open(page, info)
-  const pt = page.locator('[id="ptBody"][contenteditable="true"]')
+  const pt = await openPtBody(page, info, ID)
   await expect(pt).toBeVisible()
   await expect(page.getByText('Invalid property value')).toHaveCount(0)
   await pt.click()
   await page.keyboard.type('First words', {delay: 30})
   await savesLanded(page)
   type Block = {children?: {text: string}[]}
-  await expect.poll(async () => (((await read('drafts')) as {ptBody?: Block[]} | undefined)?.ptBody ?? []).map((b) => b.children?.map((c) => c.text).join('')), {timeout: 15_000}).toEqual(['First words'])
+  await expect.poll(async () => (((await read('drafts'))?.ptBody as Block[] | undefined) ?? []).map((b) => b.children?.map((c) => c.text).join('')), {timeout: 15_000}).toEqual(['First words'])
 })
 
 // task-fdcba3b9c695bf15: an empty Portable Text input shows Sanity's grey "Empty" placeholder,
 // gone on the first keystroke and never stored.
 test('@local Portable Text: an empty body shows the Empty placeholder until typed in', async ({page}, info) => {
   await bpMutate([{patch: {id: ID, type: 'post', unset: ['ptBody']}}, {publish: {id: ID, type: 'post'}}])
-  await open(page, info)
-  const pt = page.locator('[id="ptBody"][contenteditable="true"]')
+  const pt = await openPtBody(page, info, ID)
   const placeholder = pt.locator('.pt-placeholder')
   await expect(placeholder).toHaveText('Empty')
   expect(await placeholder.evaluate((e) => getComputedStyle(e).color)).toBe('rgb(148, 153, 173)')
@@ -689,14 +687,13 @@ test('@local Portable Text: an empty body shows the Empty placeholder until type
   expect(await pt.getByText('Words').evaluate((e) => e.getBoundingClientRect().x)).toBeCloseTo(at, 0)
   await savesLanded(page)
   type Block = {children?: {text: string}[]}
-  await expect.poll(async () => (((await read('drafts')) as {ptBody?: Block[]} | undefined)?.ptBody ?? []).map((b) => b.children?.map((c) => c.text).join('')), {timeout: 15_000}).toEqual(['Words'])
+  await expect.poll(async () => (((await read('drafts'))?.ptBody as Block[] | undefined) ?? []).map((b) => b.children?.map((c) => c.text).join('')), {timeout: 15_000}).toEqual(['Words'])
 })
 
 // task-94186a5d3563bcf0: the editor is described by its field's description, as Sanity's
 // (aria-describedby), so a screen reader reads it on entering the text.
 test('@local Portable Text: the editor is described by its field description', async ({page}, info) => {
-  await open(page, info)
-  const pt = page.locator('[id="ptBody"][contenteditable="true"]')
+  const pt = await open(page, info)
   await expect(pt).toHaveAccessibleDescription('Stored as Portable Text, as Sanity stores it.')
   await expect(pt).toHaveAccessibleName('Portable Text body')
 })
@@ -740,7 +737,7 @@ test('@local Portable Text: with another editor in the text, a URL pasted over a
     type Block = {_key: string; markDefs?: {_key: string; _type: string; href?: string}[]; children: {text: string; marks?: string[]}[]}
     await expect
       .poll(async () => {
-        const body = ((await read('drafts'))?.body ?? []) as Block[]
+        const body = ((await read('drafts'))?.ptBody ?? []) as Block[]
         const p1 = body.find((x) => x._key === 'p1')
         const link = p1?.markDefs?.find((d) => d._type === 'link')
         return [link?.href, p1?.children?.find((c) => c.text === 'water')?.marks?.includes(link?._key ?? '-'), body.filter((x) => x.markDefs?.some((d) => d._type === 'link')).length]
