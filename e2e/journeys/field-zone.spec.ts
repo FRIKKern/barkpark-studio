@@ -8,7 +8,8 @@ import {schemaHasField} from '../rig/schema'
 // Europe/Oslo moves the shown time and writes nothing; a time typed on Oslo's clock stores its UTC
 // instant. The browser is in Tokyo, so neither zone is this computer's. A dataset whose fieldTypes
 // has no meetsAt yet (the CI pool until reseeded with --schemas) skips: its form has no such field.
-const ID = `fieldTypes-zone-${Date.now().toString(36)}`
+const HANDLE = `zone-${Date.now().toString(36)}`
+const ID = `fieldTypes-${HANDLE}`
 const AT = '2026-07-01T13:00:00.000Z'
 
 test.use({timezoneId: 'Asia/Tokyo', locale: 'en-US'})
@@ -18,7 +19,7 @@ test.afterEach(async ({page}, info) => (await closeAndSettle(page), await target
 test('J31 datetime zones: displayTimeZone shows New York, a switch to Oslo moves the time and writes nothing', async ({page}, info) => {
   const t = target(info)
   test.skip(!(await schemaHasField('fieldTypes', 'meetsAt')), "this dataset's fieldTypes schema has no meetsAt yet (reseed with --schemas)")
-  await Promise.all([t.draftOnly(ID, 'fieldTypes', {title: 'Zones', meetsAt: AT}), t.prepare(page.context())])
+  await Promise.all([t.draftOnly(ID, 'fieldTypes', {title: 'Zones', handle: HANDLE, meetsAt: AT}), t.prepare(page.context())])
   await page.goto(t.docPath('fieldTypes', ID))
   await signInIfAsked(page)
   await t.settle(page)
@@ -57,7 +58,10 @@ test('J31 an integer list as radios: 4 outside the list stays, is said and can b
   const t = target(info)
   test.skip(!(await schemaHasField('fieldTypes', 'perPage')), "this dataset's fieldTypes schema has no perPage yet (reseed with --schemas)")
   // Published, as a document whose list changed later is: a draft never edited stays quiet (D04).
-  await Promise.all([t.draftOnly(ID, 'fieldTypes', {title: 'Per page', perPage: 4}).then(() => t.patch(ID, {title: 'Per page'}, 'fieldTypes')), t.prepare(page.context())])
+  await Promise.all([
+    t.draftOnly(ID, 'fieldTypes', {title: 'Per page', handle: HANDLE, perPage: 4}).then(() => t.patch(ID, {title: 'Per page'}, 'fieldTypes')),
+    t.prepare(page.context()),
+  ])
   await page.goto(t.docPath('fieldTypes', ID))
   await signInIfAsked(page)
   await t.settle(page)
