@@ -88,7 +88,7 @@ test('a scheduled doc writes nothing: the Freeform canvas, Paste document', asyn
 
 test('Cmd+Z in a history revision leaves the draft alone', async ({page}, info) => {
   const t = target(info)
-  await Promise.all([t.draftOnly(DOC, 'fieldTypes', {title: 'Undo'}).then(() => t.restore(DOC, {}, 'fieldTypes')), t.prepare(page.context())])
+  await Promise.all([t.draftOnly(DOC, 'fieldTypes', {title: 'Undo', handle: `lock-${stamp}`}).then(() => t.restore(DOC, {}, 'fieldTypes')), t.prepare(page.context())])
   await page.goto(t.docPath('fieldTypes', DOC))
   await t.settle(page)
   await t.field(page, 'title').fill('Undo A')
