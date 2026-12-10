@@ -187,3 +187,55 @@ it('returns snapshots only after checking that the current Barkifact is readable
   expect(bpFetch).toHaveBeenNthCalledWith(3, '/v1/data/revision/release/old', {}, 'synthetic-token', {at: release})
   await expect(response.json()).resolves.toEqual({id: 'a', rev: 'old', title: 'First guide', description: null, icon: null, ...content})
 })
+
+const savedEntry = '<p>Saved HTML</p>'
+const storedIndex = {path: 'index.html', contentType: 'text/html', size: savedEntry.length}
+const storedPhoto = {path: 'photo.png', contentType: 'image/png', size: 100}
+const inlineNotes = {path: 'notes.txt', contentType: 'text/plain', size: 3, text: 'old'}
+
+function historyRevision(rev: string, index: {text: string} | {assetRef: string}) {
+  return Response.json({revision: {
+    doc_id: 'a', rev, type: 'barkifact', action: 'publish', title: 'First guide',
+    content: {files: [{...storedIndex, ...index}, {...storedPhoto, assetRef: 'photo-asset'}, inlineNotes]},
+  }})
+}
+
+it('omits asset references from the browser snapshot when the index is inline', async () => {
+  bpFetch.mockResolvedValueOnce(Response.json({rev: 'live'}))
+    .mockResolvedValueOnce(historyRevision('old', {text: savedEntry}))
+
+  const response = await barkifactProxy(new Request('https://studio.example/api/barkifacts/a/versions/old'), 'a/versions/old')
+  expect(response.status).toBe(200)
+  await expect(response.json()).resolves.toEqual({
+    id: 'a', rev: 'old', title: 'First guide', entry: savedEntry, description: null, icon: null, files: [storedPhoto, inlineNotes],
+  })
+})
+
+it('returns the detail HTML and omits asset references when both revisions share the stored index', async () => {
+  const release = {...other, dataset: 'release'}
+  scope.mockReturnValue(release)
+  bpFetch.mockResolvedValueOnce(Response.json({rev: 'live', entry: savedEntry}))
+    .mockResolvedValueOnce(historyRevision('old', {assetRef: 'index-asset'}))
+    .mockResolvedValueOnce(historyRevision('live', {assetRef: 'index-asset'}))
+
+  const response = await barkifactProxy(new Request('https://studio.example/api/barkifacts/a/versions/old'), 'a/versions/old')
+  expect(bpFetch).toHaveBeenNthCalledWith(3, '/v1/data/revision/release/live', {}, 'synthetic-token', {at: release})
+  expect(bpFetch).toHaveBeenCalledTimes(3)
+  expect(response.status).toBe(200)
+  await expect(response.json()).resolves.toEqual({
+    id: 'a', rev: 'old', title: 'First guide', entry: savedEntry, description: null, icon: null, files: [storedPhoto, inlineNotes],
+  })
+})
+
+it.each([
+  ['a different asset', {assetRef: 'new-index-asset'}],
+  ['inline text', {text: savedEntry}],
+] as const)('returns 404 when the stored historical index was replaced by %s', async (_case, liveIndex) => {
+  bpFetch.mockResolvedValueOnce(Response.json({rev: 'live', entry: savedEntry}))
+    .mockResolvedValueOnce(historyRevision('old', {assetRef: 'index-asset'}))
+    .mockResolvedValueOnce(historyRevision('live', liveIndex))
+
+  const response = await barkifactProxy(new Request('https://studio.example/api/barkifacts/a/versions/old'), 'a/versions/old')
+  expect(response.status).toBe(404)
+  expect(bpFetch).toHaveBeenCalledTimes(3)
+})

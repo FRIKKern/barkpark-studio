@@ -5,10 +5,9 @@ type Json = string | number | boolean | null | Json[] | {[key: string]: Json}
 type JsonObject = {[key: string]: Json}
 type Visibility = 'private' | 'workspace'
 
-export type BarkifactFileInfo = {path: string; contentType: string; size: number; assetRef?: string}
+export type BarkifactFileInfo = {path: string; contentType: string; size: number}
 export type BarkifactTextFile = BarkifactFileInfo & {text: string}
-type FileSource = {text: string} | {assetRef: string}
-export type BarkifactFile = BarkifactFileInfo & FileSource
+export type BarkifactFile = BarkifactFileInfo & {text?: string}
 export type BarkifactReceipt = {
   id: string
   rev: string
@@ -35,6 +34,9 @@ export type BarkifactVersion = {
   actor: {kind: string | null; id: string | null; label: string | null}
 }
 export type BarkifactSnapshot = Pick<Barkifact, 'id' | 'rev' | 'title' | 'entry' | 'description' | 'icon' | 'files'>
+type StoredFile = BarkifactFile & {assetRef?: string}
+type StoredSnapshot = Omit<BarkifactSnapshot, 'entry' | 'files'> & {files: StoredFile[]} &
+  ({entry: string} | {entryAssetRef: string})
 type InlineFile = {path: string; contentType: string; text: string; assetRef?: never}
 type FileChange = InlineFile | {path: string; text: null}
 type Publish = {entry: string; title?: string; files?: InlineFile[]} &
@@ -121,10 +123,11 @@ export function createBarkifactsClient(fetch: Transport, base = BARKIFACTS_PATH)
     async rollback(live: Barkifact, snapshot: BarkifactSnapshot) {
       if (snapshot.id !== live.id || snapshot.rev === live.rev)
         throw new BarkifactError('Choose a previous revision of this Barkifact', 422, 'invalid_input')
-      const historical = new Set(snapshot.files.map(({path}) => path))
+      const savedFiles = snapshot.files.filter(({path}) => path !== 'index.html')
+      const historical = new Set(savedFiles.map(({path}) => path))
       const removed = live.files.filter(({path}) => path !== 'index.html' && !historical.has(path))
-      const saved = snapshot.files.map((file) => {
-        if (!('text' in file))
+      const saved = savedFiles.map((file) => {
+        if (typeof file.text !== 'string')
           throw new BarkifactError('A saved file uses an asset reference. Barkpark currently restores inline files only.', 422, 'invalid_input')
         return {path: file.path, contentType: file.contentType, text: file.text}
       })
@@ -152,21 +155,32 @@ export function advertisesBarkifacts(manifest: unknown): boolean {
       (noun.enabled === undefined || noun.enabled === true))
 }
 
-const snapshotFile = (value: unknown): value is BarkifactFile =>
-  object(value) && typeof value.path === 'string' && value.path !== 'index.html' &&
+const isIndexFile = (value: unknown): value is Record<string, unknown> => object(value) && value.path === 'index.html'
+
+const snapshotFile = (value: unknown): value is StoredFile =>
+  object(value) && typeof value.path === 'string' &&
   typeof value.contentType === 'string' && typeof value.size === 'number' &&
   (typeof value.text === 'string' || typeof value.assetRef === 'string')
 
 /** The general history API wraps revision content and keeps the title beside it. */
-export function readBarkifactSnapshot(body: unknown, id: string, rev: string): BarkifactSnapshot | null {
+export function readBarkifactSnapshot(body: unknown, id: string, rev: string): StoredSnapshot | null {
   if (!object(body) || !object(body.revision)) return null
   const row = body.revision
   if (row.doc_id !== id || row.rev !== rev || row.type !== 'barkifact' || row.action !== 'publish' || typeof row.title !== 'string') return null
   const content = row.content
-  if (!object(content) || typeof content.entry !== 'string' || !Array.isArray(content.files) || !content.files.every(snapshotFile)) return null
-  return {
-    id, rev, title: row.title, entry: content.entry, files: content.files,
+  if (!object(content)) return null
+  const storedFiles = content.files ?? []
+  if (!Array.isArray(storedFiles)) return null
+  const files = storedFiles.filter((file) => !isIndexFile(file))
+  if (!files.every(snapshotFile)) return null
+  const snapshot = {
+    id, rev, title: row.title, files,
     description: typeof content.description === 'string' ? content.description : null,
     icon: typeof content.icon === 'string' ? content.icon : null,
   }
+  if (typeof content.entry === 'string') return {...snapshot, entry: content.entry}
+  const index = storedFiles.find(isIndexFile)
+  if (typeof index?.text === 'string') return {...snapshot, entry: index.text}
+  if (typeof index?.assetRef === 'string') return {...snapshot, entryAssetRef: index.assetRef}
+  return null
 }

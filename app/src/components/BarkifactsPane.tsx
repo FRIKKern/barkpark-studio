@@ -218,6 +218,7 @@ function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; re
     enabled: !!older,
     staleTime: Infinity,
   })
+  const saved = snapshot.data
   const restore = useMutation({
     mutationFn: (saved: BarkifactSnapshot) => barkifacts.rollback(artifact, saved),
     onSuccess: (receipt, saved) => {
@@ -257,13 +258,17 @@ function VersionHistory({artifact, reload, onRestored}: {artifact: Barkifact; re
       ) : null}
       {older && snapshot.isPending && <p role="status">{t('Loading saved HTML…')}</p>}
       {snapshot.isError && <Retry retry={snapshot.refetch}>{t('Could not load saved HTML.')}</Retry>}
-      {snapshot.data === null && <p>{t('Saved HTML is not available for this version.')}</p>}
-      {snapshot.data && (
+      {saved === null && <p>{t('Saved HTML is not available for this version.')}</p>}
+      {saved && (
         <>
-          <EntryDiff past={snapshot.data.entry} current={artifact.entry} />
-          <button type="button" disabled={restore.isPending || !!conflict || reloading} onClick={() => snapshot.data && restore.mutate(snapshot.data)}>
-            {restore.isPending ? t('Restoring…') : t('Restore this version')}
-          </button>
+          <EntryDiff past={saved.entry} current={artifact.entry} />
+          {saved.files.some((file) => typeof file.text !== 'string') ? (
+            <p>{t("This version has stored files that Studio can't restore yet.")}</p>
+          ) : (
+            <button type="button" disabled={restore.isPending || !!conflict || reloading} onClick={() => restore.mutate(saved)}>
+              {restore.isPending ? t('Restoring…') : t('Restore this version')}
+            </button>
+          )}
         </>
       )}
       {conflict ? (
