@@ -34,6 +34,7 @@ export default {
   'Loading saved HTML…': 'Laster lagret HTML…',
   'Could not load saved HTML.': 'Kunne ikke laste lagret HTML.',
   'Saved HTML is not available for this version.': 'Lagret HTML er ikke tilgjengelig for denne versjonen.',
+  "This version has stored files that Studio can't restore yet.": 'Denne versjonen har lagrede filer som Studio ikke kan gjenopprette ennå.',
   'Restoring…': 'Gjenoppretter…',
   'Restore this version': 'Gjenopprett denne versjonen',
   'A newer version was published. Reload before restoring.': 'En nyere versjon er publisert. Last inn på nytt før du gjenoppretter.',

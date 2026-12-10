@@ -24,6 +24,7 @@ const current = {
   files: [], capabilities: null, contract: null, typeRef: null, createdAt: '2026-11-01T10:00:00Z', updatedAt: '2026-11-02T10:00:00Z',
 }
 const old = {id: 'guide', rev: 'r1', title: 'Guide', entry: '<p>One</p>', description: null, icon: null, files: []}
+const storedFilesMessage = "This version has stored files that Studio can't restore yet."
 const prior = {rev: 'r1', title: 'Guide', inserted_at: current.createdAt, action: 'publish', actor: {label: null}}
 const older = {...current, id: 'older', title: 'Older'}
 
@@ -158,6 +159,38 @@ describe('Barkifacts pane', () => {
     await click('Restore this version')
     expect(api.rollback).toHaveBeenLastCalledWith(fresh, old)
     await until(() => expect(node.querySelector('iframe')?.getAttribute('srcdoc')).toContain(old.entry))
+  })
+
+  it('shows when saved HTML has become unavailable and hides Restore', async () => {
+    api.snapshot.mockResolvedValue(null)
+    await render(createElement(BarkifactsPane))
+    await click('<Guide>')
+    await click('Version history')
+    await click('r1')
+    await until(() => expect(node.textContent).toContain('Saved HTML is not available for this version.'))
+    expect([...node.querySelectorAll('button')].some((b) => b.textContent === 'Restore this version')).toBe(false)
+  })
+
+  it('keeps the diff and hides Restore when a saved file is stored separately', async () => {
+    api.snapshot.mockResolvedValue({...old, files: [{path: 'photo.png', contentType: 'image/png', size: 100}]})
+    await render(createElement(BarkifactsPane))
+    await click('<Guide>')
+    await click('Version history')
+    await click('r1')
+    await until(() => expect(node.textContent).toContain(storedFilesMessage))
+    expect(node.querySelector('del')?.textContent).toContain('<p>One</p>')
+    expect(node.querySelector('ins')?.textContent).toContain('<p>Two</p>')
+    expect([...node.querySelectorAll('button')].some((b) => b.textContent === 'Restore this version')).toBe(false)
+  })
+
+  it('offers Restore when all saved files have inline text, including empty text', async () => {
+    api.snapshot.mockResolvedValue({...old, files: [{path: 'notes.txt', contentType: 'text/plain', size: 0, text: ''}]})
+    await render(createElement(BarkifactsPane))
+    await click('<Guide>')
+    await click('Version history')
+    await click('r1')
+    await until(() => expect(button('Restore this version').disabled).toBe(false))
+    expect(node.textContent).not.toContain(storedFilesMessage)
   })
 
   it.each([

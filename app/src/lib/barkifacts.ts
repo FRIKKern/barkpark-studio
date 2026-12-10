@@ -5,10 +5,9 @@ type Json = string | number | boolean | null | Json[] | {[key: string]: Json}
 type JsonObject = {[key: string]: Json}
 type Visibility = 'private' | 'workspace'
 
-export type BarkifactFileInfo = {path: string; contentType: string; size: number; assetRef?: string}
+export type BarkifactFileInfo = {path: string; contentType: string; size: number}
 export type BarkifactTextFile = BarkifactFileInfo & {text: string}
-type FileSource = {text: string} | {assetRef: string}
-export type BarkifactFile = BarkifactFileInfo & FileSource
+export type BarkifactFile = BarkifactFileInfo & {text?: string}
 export type BarkifactReceipt = {
   id: string
   rev: string
@@ -35,7 +34,9 @@ export type BarkifactVersion = {
   actor: {kind: string | null; id: string | null; label: string | null}
 }
 export type BarkifactSnapshot = Pick<Barkifact, 'id' | 'rev' | 'title' | 'entry' | 'description' | 'icon' | 'files'>
-type StoredSnapshot = BarkifactSnapshot | (Omit<BarkifactSnapshot, 'entry'> & {entryAssetRef: string})
+type StoredFile = BarkifactFile & {assetRef?: string}
+type StoredSnapshot = Omit<BarkifactSnapshot, 'entry' | 'files'> & {files: StoredFile[]} &
+  ({entry: string} | {entryAssetRef: string})
 type InlineFile = {path: string; contentType: string; text: string; assetRef?: never}
 type FileChange = InlineFile | {path: string; text: null}
 type Publish = {entry: string; title?: string; files?: InlineFile[]} &
@@ -126,7 +127,7 @@ export function createBarkifactsClient(fetch: Transport, base = BARKIFACTS_PATH)
       const historical = new Set(savedFiles.map(({path}) => path))
       const removed = live.files.filter(({path}) => path !== 'index.html' && !historical.has(path))
       const saved = savedFiles.map((file) => {
-        if (!('text' in file))
+        if (typeof file.text !== 'string')
           throw new BarkifactError('A saved file uses an asset reference. Barkpark currently restores inline files only.', 422, 'invalid_input')
         return {path: file.path, contentType: file.contentType, text: file.text}
       })
@@ -156,7 +157,7 @@ export function advertisesBarkifacts(manifest: unknown): boolean {
 
 const isIndexFile = (value: unknown): value is Record<string, unknown> => object(value) && value.path === 'index.html'
 
-const snapshotFile = (value: unknown): value is BarkifactFile =>
+const snapshotFile = (value: unknown): value is StoredFile =>
   object(value) && typeof value.path === 'string' &&
   typeof value.contentType === 'string' && typeof value.size === 'number' &&
   (typeof value.text === 'string' || typeof value.assetRef === 'string')

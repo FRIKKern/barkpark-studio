@@ -112,6 +112,14 @@ test('rollback restores HTML through entry and sends only changes to other files
   }}])
 })
 
+test('rollback rejects saved files without inline text even when the proxy omits asset references', async () => {
+  const {api, requests} = rig()
+  const storedFile = {path: 'photo.png', contentType: 'image/png', size: 100}
+  await assert.rejects(api.rollback(detail, {...snapshot, files: [storedFile]}),
+    (error) => error instanceof BarkifactError && error.status === 422 && error.code === 'invalid_input')
+  assert.deepEqual(requests, [])
+})
+
 test('history reads legacy entry-only revisions and prefers entry to index.html', () => {
   const body = (content: unknown) => ({revision: {...revision, content}})
   assert.deepEqual(readBarkifactSnapshot(body({entry: snapshot.entry}), 'a', 'old'), {...snapshot, files: []})
@@ -123,6 +131,13 @@ test('history reads inline index.html and lists only the other files', () => {
   assert.deepEqual(readBarkifactSnapshot(body([index, historicalFile]), 'a', 'old'), snapshot)
   assert.deepEqual(readBarkifactSnapshot(body([index]), 'a', 'old'), {...snapshot, files: []})
   assert.deepEqual(readBarkifactSnapshot(body([historicalFile, index]), 'a', 'old'), snapshot)
+})
+
+test('history returns the entry asset reference for a stored index.html', () => {
+  const {entry: _entry, ...saved} = snapshot
+  const storedIndex = {path: index.path, contentType: index.contentType, size: index.size, assetRef: 'index-asset'}
+  const body = {revision: {...revision, content: {files: [storedIndex, historicalFile]}}}
+  assert.deepEqual(readBarkifactSnapshot(body, 'a', 'old'), {...saved, entryAssetRef: 'index-asset'})
 })
 
 test('history accepts only complete snapshots of that published Barkifact revision', () => {

@@ -89,13 +89,16 @@ async function historical(id: string, rev: string, at: Scope, token: string): Pr
   if (!res.ok) return new Response(res.body, {status: res.status, headers: jsonHeaders})
   const snapshot = readBarkifactSnapshot(await res.json(), id, rev)
   if (!snapshot) return notFound()
-  if ('entry' in snapshot) return Response.json(snapshot, {headers: jsonHeaders})
+  const files = snapshot.files.map(({path, contentType, size, text}) => ({
+    path, contentType, size, ...(typeof text === 'string' && {text}),
+  }))
+  if ('entry' in snapshot) return Response.json({...snapshot, files}, {headers: jsonHeaders})
 
   const {entryAssetRef, ...saved} = snapshot
   const live = await readable.json()
   if (typeof live?.rev !== 'string' || typeof live.entry !== 'string') return notFound()
 
-  // Path reads serve the current revision. Its immutable history row must name the same blob.
+  // The detail response pairs the HTML with its revision. That revision must name the same blob.
   if (live.rev !== rev) {
     const current = await revision(live.rev)
     if (!current.ok) return new Response(current.body, {status: current.status, headers: jsonHeaders})
@@ -103,10 +106,5 @@ async function historical(id: string, rev: string, at: Scope, token: string): Pr
     if (!liveSnapshot || !('entryAssetRef' in liveSnapshot) || liveSnapshot.entryAssetRef !== entryAssetRef) return notFound()
   }
 
-  const file = await bpFetch(withDataset(item, at, new URLSearchParams({path: 'index.html'})), {}, token, {at, fresh: true})
-  if (!file.ok) return new Response(file.body, {status: file.status, headers: jsonHeaders})
-  const index = await file.json()
-  // The detail response contains the HTML from the same read as live.rev. Check for a racing publish.
-  if (index?.path !== 'index.html' || index.text !== live.entry) return notFound()
-  return Response.json({...saved, entry: index.text}, {headers: jsonHeaders})
+  return Response.json({...saved, entry: live.entry, files}, {headers: jsonHeaders})
 }
