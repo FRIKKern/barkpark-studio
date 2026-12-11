@@ -5,12 +5,15 @@ import {loadEnvFile} from 'node:process'
 import {spawnSync} from 'node:child_process'
 import {LANE_RESET_USAGE, laneResetRefusal} from '../scripts/lib/seed-plan.mjs'
 import {fileURLToPath} from 'node:url'
+import {assertBrowserAllowed} from './rig/no-browser.mjs'
 
 const [mode, ...args] = process.argv.slice(2)
 if (!['test', 'desk', 'baseline', 'evidence', 'reference', 'recording', 'reset'].includes(mode)) {
   console.error('Usage: node run.mjs test|desk|baseline|evidence|reference|recording|reset [arguments]')
   process.exit(1)
 }
+// Every mode but `reset` opens a browser: refuse before any server, lock or Sanity CLI starts.
+if (mode !== 'reset') assertBrowserAllowed()
 // `desk`: the same specs against Barkpark's own Phoenix desk (rig/desk-proxy.mjs), on its
 // own lane dataset so a run never meets `pnpm test`'s writes.
 if (mode === 'desk') {
