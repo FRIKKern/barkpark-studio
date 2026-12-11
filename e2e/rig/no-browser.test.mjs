@@ -1,12 +1,12 @@
 // The no-browser guard (rig/no-browser.mjs): node only, temp files only, never starts a browser.
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {homedir, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {after, test} from 'node:test'
 import {fileURLToPath} from 'node:url'
-import {assertBrowserAllowed, NO_BROWSER_MESSAGE} from './no-browser.mjs'
+import {assertBrowserAllowed, NO_BROWSER_MARKERS, NO_BROWSER_MESSAGE, noBrowserMessage} from './no-browser.mjs'
 
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const temp = mkdtempSync(join(tmpdir(), 'studio-no-browser-'))
@@ -21,21 +21,37 @@ const markedHome = () => {
 const runMjs = (home, ...args) =>
   spawnSync(process.execPath, [join(repo, 'e2e/run.mjs'), ...args], {encoding: 'utf8', env: {HOME: home, PATH: process.env.PATH}})
 
-test('a marked machine refuses with FLEET_NO_BROWSER and points to mac-run.sh on the Mac mini', () => {
-  const marker = join(markedHome(), '.config', 'fleet', 'no-browser')
-  assert.throws(() => assertBrowserAllowed(marker), (e) => e.code === 'FLEET_NO_BROWSER' && e.message === NO_BROWSER_MESSAGE)
-  assert.match(NO_BROWSER_MESSAGE, /mac-run\.sh mac-mini/)
+const refuses = (markers, hit) =>
+  assert.throws(() => assertBrowserAllowed(markers), (e) =>
+    e.code === 'FLEET_NO_BROWSER' && e.marker === hit && e.message === noBrowserMessage(hit) && /mac-run\.sh mac-mini/.test(e.message))
+
+test('the machine-wide marker comes first, so a runner with its own HOME refuses too', () => {
+  const shared = join(temp, 'shared-no-browser')
+  writeFileSync(shared, '')
+  refuses([shared, join(markedHome(), '.config', 'fleet', 'no-browser')], shared)
+  refuses([shared, join(temp, 'no-home-marker')], shared)
+  assert.deepEqual(NO_BROWSER_MARKERS, ['/Users/Shared/fleet/no-browser', join(homedir(), '.config', 'fleet', 'no-browser')])
+})
+
+test('only the home marker still refuses as before', () => {
+  const home = join(markedHome(), '.config', 'fleet', 'no-browser')
+  refuses([join(temp, 'no-shared-marker'), home], home)
+  refuses(home, home)
+  assert.match(NO_BROWSER_MESSAGE, /merket med ~\/\.config\/fleet\/no-browser .*mac-run\.sh mac-mini/)
 })
 
 test('an unmarked machine passes the guard', () => {
+  assert.equal(assertBrowserAllowed([join(temp, 'no-shared-marker'), join(temp, 'no-marker-here')]), undefined)
   assert.equal(assertBrowserAllowed(join(temp, 'no-marker-here')), undefined)
 })
 
+// Where /Users/Shared/fleet/no-browser exists (the Studio) it is named instead of the home marker.
 test('run.mjs test on a marked home stops before it spawns Playwright', () => {
   const r = runMjs(markedHome(), 'test')
   assert.notEqual(r.status, 0)
   assert.equal(r.stdout, '')
-  assert.ok(r.stderr.includes(NO_BROWSER_MESSAGE), r.stderr)
+  const shared = NO_BROWSER_MARKERS[0]
+  assert.ok(r.stderr.includes(existsSync(shared) ? noBrowserMessage(shared) : NO_BROWSER_MESSAGE), r.stderr)
   assert.match(r.stderr, /FLEET_NO_BROWSER/)
 })
 
