@@ -1,5 +1,11 @@
 import {defineConfig} from '@playwright/test'
 import {CAP_S} from './time-cap.mjs'
+import {assertBrowserAllowed} from './rig/no-browser.mjs'
+
+// No browser on a machine marked ~/.config/fleet/no-browser (rig/no-browser.mjs). Here, at config
+// load, so it stops before the web servers too (Playwright starts them before globalSetup), and
+// reference.config.ts and studio-react-body.config.ts, which import this file, stop as well.
+assertBrowserAllowed()
 
 // Two targets, same specs: `sanity` (reference/sanity, the bar) and `studio` (app/, ours).
 // Ours runs its own server on :3100 against BARKPARK_DATASET — `e2e-local` from

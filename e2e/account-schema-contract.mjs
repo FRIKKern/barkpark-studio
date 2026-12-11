@@ -8,6 +8,9 @@ import {randomBytes} from 'node:crypto'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import {chromium, expect} from '@playwright/test'
+import {assertBrowserAllowed} from './rig/no-browser.mjs'
+
+assertBrowserAllowed()
 
 const port = Number(process.env.ACCOUNT_CONTRACT_PORT || 3014)
 const origin = `http://127.0.0.1:${port}`

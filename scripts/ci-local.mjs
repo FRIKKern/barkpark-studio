@@ -7,6 +7,9 @@ import {execSync} from 'node:child_process'
 import fs from 'node:fs'
 import {createRequire} from 'node:module'
 import {acquire, release} from './ci-lease.mjs'
+import {assertBrowserAllowed} from '../e2e/rig/no-browser.mjs'
+// Every shard opens Chrome: refuse on a machine marked no-browser before the lock, build or lease.
+assertBrowserAllowed()
 const primary = process.env.CI_LOCAL_ENV ?? new URL('../.env', import.meta.url)
 const base = Object.fromEntries(fs.readFileSync(primary, 'utf8').split('\n').filter((l) => /^BARKPARK_(URL|WORKSPACE|PROJECT|TOKEN)=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
 // As the workflow: schemas from Barkpark, or from the checkout when this branch changes them.

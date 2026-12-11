@@ -9,6 +9,9 @@ import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import {chromium, expect} from '@playwright/test'
+import {assertBrowserAllowed} from './rig/no-browser.mjs'
+
+assertBrowserAllowed()
 
 const port = Number(process.env.SSO_CONTRACT_PORT || 3015)
 const origin = `http://127.0.0.1:${port}`

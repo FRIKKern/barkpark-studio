@@ -13,6 +13,9 @@ import {mkdir, readFile, readdir, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {chromium, expect} from '@playwright/test'
+import {assertBrowserAllowed} from './rig/no-browser.mjs'
+
+assertBrowserAllowed()
 
 const required = (name) => process.env[name] || (() => { throw new Error(`${name} is required`) })()
 const candidateDir = path.resolve(required('STUDIO_EDITOR_CANDIDATE_DIR'))

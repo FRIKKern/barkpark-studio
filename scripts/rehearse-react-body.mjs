@@ -7,6 +7,10 @@ import {createHash} from 'node:crypto'
 import {mkdir, readFile, rename, rm, rmdir, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {assertBrowserAllowed} from '../e2e/rig/no-browser.mjs'
+
+// Its last step runs the journeys in Chrome: refuse before swapping node_modules.
+assertBrowserAllowed()
 
 const required = (name) => process.env[name] || (() => { throw new Error(`${name} is required`) })()
 const repo = fileURLToPath(new URL('../', import.meta.url))
