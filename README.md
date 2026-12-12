@@ -51,13 +51,14 @@ PortableDoc types can open in the shared canvas. Configured types can switch bet
 ## News
 
 <!-- news:start -->
+**Friday 11 December.** Three pull requests merged in Barkpark Studio, none in the app. Every script that starts a browser or Playwright now stops at once on a machine marked no-browser and says where to run instead. The README gained Thursday’s recap. [The full day](docs/news/2026-12-11.md)
+- **No browser on the owner’s machine:** Browser tests, screenshots and the local CI fallback refuse to start on a machine marked no-browser, checking a machine-wide marker first. ([#1777](https://github.com/FRIKKern/barkpark-studio/pull/1777), [#1779](https://github.com/FRIKKern/barkpark-studio/pull/1779))
+- **Documentation:** Read Thursday’s recap from the README. ([#1778](https://github.com/FRIKKern/barkpark-studio/pull/1778))
+
 **Thursday 10 December.** Four pull requests merged in Barkpark Studio. Version history for Barkifacts now reads pages saved in Barkpark’s new file layout, and Restore stays off where an older picture or file cannot be read back safely. The browser tests seed content that Barkpark can publish, and roadmap housekeeping runs once a day. [The full day](docs/news/2026-12-10.md)
 - **Barkifact history:** Open and restore saved HTML from the new file layout, with Restore kept off where an older asset is gone. ([#1774](https://github.com/FRIKKern/barkpark-studio/pull/1774))
 - **Tests and housekeeping:** Seed publishable test content for the browser journeys and refresh the roadmap once a day. ([#1775](https://github.com/FRIKKern/barkpark-studio/pull/1775), [#1772](https://github.com/FRIKKern/barkpark-studio/pull/1772))
 - **Documentation:** Read Wednesday’s recap from the README. ([#1776](https://github.com/FRIKKern/barkpark-studio/pull/1776))
-
-**Wednesday 9 December.** Studio’s sole merge adds Tuesday’s recap to the README. Open it for the editing, validation and sign-in changes documented in that edition, with links to their pull requests. [The full day](docs/news/2026-12-09.md)
-- **Documentation:** Read Tuesday’s recap from the README. ([#1771](https://github.com/FRIKKern/barkpark-studio/pull/1771))
 <!-- news:end -->
 
 ## Project guide
