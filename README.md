@@ -51,12 +51,11 @@ PortableDoc types can open in the shared canvas. Configured types can switch bet
 ## News
 
 <!-- news:start -->
+**Sunday 13 December.** One pull request merged in Barkpark Studio, and it is documentation only. The README now carries Saturday’s recap, the day only the news itself changed. Nothing in the app changed on Sunday. [The full day](docs/news/2026-12-13.md)
+- **Documentation:** Read Saturday’s recap from the README. ([#1781](https://github.com/FRIKKern/barkpark-studio/pull/1781))
+
 **Saturday 12 December.** One pull request merged in Barkpark Studio, and it is documentation only. The README now carries Friday’s recap: browser tests, screenshots and the local CI fallback refuse to start on a machine marked no-browser. Nothing in the app changed on Saturday. [The full day](docs/news/2026-12-12.md)
 - **Documentation:** Read Friday’s recap from the README. ([#1780](https://github.com/FRIKKern/barkpark-studio/pull/1780))
-
-**Friday 11 December.** Three pull requests merged in Barkpark Studio, none in the app. Every script that starts a browser or Playwright now stops at once on a machine marked no-browser and says where to run instead. The README gained Thursday’s recap. [The full day](docs/news/2026-12-11.md)
-- **No browser on the owner’s machine:** Browser tests, screenshots and the local CI fallback refuse to start on a machine marked no-browser, checking a machine-wide marker first. ([#1777](https://github.com/FRIKKern/barkpark-studio/pull/1777), [#1779](https://github.com/FRIKKern/barkpark-studio/pull/1779))
-- **Documentation:** Read Thursday’s recap from the README. ([#1778](https://github.com/FRIKKern/barkpark-studio/pull/1778))
 <!-- news:end -->
 
 ## Project guide
