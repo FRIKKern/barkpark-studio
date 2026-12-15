@@ -23,7 +23,7 @@
 
 - One fact, one home. Link, never copy. No status in docs: it lives on the board.
 - Size caps are checked in CI: `node scripts/check-docs.mjs`.
-- README's timeline and `docs/images/roadmap.svg` are generated. Don't edit them.
+- The [daily news](docs/decisions/0008-daily-news.md) and roadmap are automated. Regenerate the README hero with `node scripts/generate-hero.mjs` and verify the page with `node scripts/check-readme.mjs` (Node 22 and Python 3).
 
 ## Bugs and "feels off"
 

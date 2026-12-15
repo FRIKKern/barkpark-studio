@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="246" viewBox="0 0 760 246" role="img" aria-labelledby="bp-title bp-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="118" viewBox="0 0 830 118" role="img" aria-labelledby="bp-title bp-desc">
   <title id="bp-title">Barkpark Studio · Milestones</title>
-  <desc id="bp-desc">5 of 8 phases complete. 0 Foundation (done), 1 Panes + refs (in motion), 2 Forms (next), 3 Live (done), 4 Arrays (done), 5 Rich text + media (done), 6 History (done), After Plugins + Presentation (upcoming).</desc>
+  <desc id="bp-desc">Foundation, live editing, arrays, rich text and media, and history have passed side-by-side checks. Panes and references are in review. Forms come next, followed by plugins and Presentation.</desc>
   <style>
 text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
 .bp-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -39,67 +39,19 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
     .f11 { animation-name: studio-frame-11; }
     @keyframes studio-frame-11 { 0% { opacity: 0; } 84% { opacity: 1; } 100% { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) {
-      .frames &gt; g { animation: none; }
+      .frames &gt; g { animation: none !important; }
     }
 @media (prefers-reduced-motion: reduce) {
-  .bp-halo { animation: none; opacity: .55; }
-  [data-emblem] [data-frame] { animation: none; opacity: 0; }
+  .bp-halo { animation: none !important; opacity: .55; }
+  [data-emblem] [data-frame] { animation: none !important; opacity: 0; }
   [data-emblem] [data-rest] { opacity: 1; }
 }
 </style>
-  <g shape-rendering="crispEdges" aria-hidden="true">
-    <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4z" fill="#141210" />
-    <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4zM6 1h748v2h4v3h1v234h-1v3h-4v2H6v-2H2v-3H1V6h1V3h4z" fill="#2d2824" fill-rule="evenodd" />
-    <rect x="28" y="27" width="6" height="6" fill="#e5577a" />
-    <rect x="78" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="88" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="98" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="108" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="118" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="128" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="138" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="168" y="148" width="21" height="2" fill="#e5577a" />
-    <rect x="195" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="205" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="215" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="225" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="257" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="267" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="277" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="287" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="297" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="307" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="317" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="347" y="148" width="66" height="2" fill="#f3eee4" />
-    <rect x="437" y="148" width="66" height="2" fill="#f3eee4" />
-    <rect x="527" y="148" width="65" height="2" fill="#f3eee4" />
-    <rect x="616" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="626" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="636" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="646" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="656" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="666" y="148" width="4" height="2" fill="#675f57" />
-    <rect x="676" y="148" width="4" height="2" fill="#675f57" />
-    <path d="M60 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
-    <rect x="64" y="147" width="4" height="4" fill="#141210" />
-    <path d="M146 135h20v4h4v20h-4v4h-20v-4h-4v-20h4zM148 137h16v4h4v16h-4v4h-16v-4h-4v-16h4z" fill="#e5577a" class="bp-halo" fill-rule="evenodd" />
-    <path d="M150 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
-    <path d="M152 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#141210" />
-    <rect x="154" y="147" width="4" height="4" fill="#e5577a" />
-    <path d="M239 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#675f57" />
-    <path d="M241 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#141210" />
-    <path d="M329 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
-    <rect x="333" y="147" width="4" height="4" fill="#141210" />
-    <path d="M419 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
-    <rect x="423" y="147" width="4" height="4" fill="#141210" />
-    <path d="M509 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
-    <rect x="513" y="147" width="4" height="4" fill="#141210" />
-    <path d="M598 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#f3eee4" />
-    <rect x="602" y="147" width="4" height="4" fill="#141210" />
-    <path d="M688 141h12v2h2v12h-2v2h-12v-2h-2v-12h2z" fill="#675f57" />
-    <path d="M690 143h8v2h2v8h-2v2h-8v-2h-2v-8h2z" fill="#141210" />
-  </g>
-  <g data-emblem="" shape-rendering="crispEdges" aria-hidden="true" transform="translate(126 73) scale(3)">
+  <path fill="#141210" d="M6 0h818v2h4v4h2v106h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4z"/>
+  <text x="24" y="28" fill="#cec5bd" class="bp-mono" font-weight="600" font-size="12">JOURNEY SIGN-OFF</text>
+  <path d="M66 50H458" fill="none" stroke="#f3eee4" stroke-width="2"/>
+  <path d="M458 50H756" fill="none" stroke="#786e66" stroke-width="2" stroke-dasharray="4 6"/>
+  <g data-emblem="" shape-rendering="crispEdges" aria-hidden="true" transform="translate(526 -10) scale(3)">
     <g class="desk">
       <rect x="4" y="5" width="3" height="9" fill="#214536" />
       <rect x="9" y="5" width="6" height="1" fill="#f3eee4" />
@@ -221,52 +173,52 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
       </g>
     </g>
   </g>
-  <text x="42" y="34" fill="#f3eee4" font-size="14" font-weight="700" text-anchor="start">Barkpark Studio · Milestones</text>
-  <text x="42" y="52" fill="#a69e94" font-size="12" font-weight="400" text-anchor="start">51 of 66 journeys signed off</text>
-  <text x="732" y="35" fill="#f3eee4" font-size="18" font-weight="700" text-anchor="end" class="bp-mono">5<tspan fill="#a69e94" font-weight="400"> / 8</tspan>
-  </text>
-  <text x="732" y="52" fill="#a69e94" font-size="11.5" font-weight="400" text-anchor="end">phases complete</text>
-  <g data-milestone-labels="">
-    <g data-milestone="0">
-      <text x="66" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">0</text>
-      <text x="66" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Foundation</text>
-      <text x="66" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
-    </g>
-    <g data-milestone="1">
-      <text x="156" y="180" fill="#e5577a" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">1</text>
-      <text x="156" y="198" fill="#f3eee4" font-size="12.5" font-weight="700" text-anchor="middle">Panes + refs</text>
-      <text x="156" y="229" fill="#e5577a" font-size="10.5" font-weight="600" text-anchor="middle">in motion</text>
-    </g>
-    <g data-milestone="2">
-      <text x="245" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">2</text>
-      <text x="245" y="198" fill="#a69e94" font-size="12.5" font-weight="600" text-anchor="middle">Forms</text>
-      <text x="245" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">next</text>
-    </g>
-    <g data-milestone="3">
-      <text x="335" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">3</text>
-      <text x="335" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Live</text>
-      <text x="335" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
-    </g>
-    <g data-milestone="4">
-      <text x="425" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">4</text>
-      <text x="425" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Arrays</text>
-      <text x="425" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
-    </g>
-    <g data-milestone="5">
-      <text x="515" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">5</text>
-      <text x="515" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">Rich text</text>
-      <text x="515" y="212" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">+ media</text>
-      <text x="515" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
-    </g>
-    <g data-milestone="6">
-      <text x="604" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">6</text>
-      <text x="604" y="198" fill="#f3eee4" font-size="12.5" font-weight="600" text-anchor="middle">History</text>
-      <text x="604" y="229" fill="#a69e94" font-size="10.5" font-weight="400" text-anchor="middle">done</text>
-    </g>
-    <g data-milestone="After">
-      <text x="694" y="180" fill="#a69e94" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">After</text>
-      <text x="694" y="198" fill="#a69e94" font-size="12.5" font-weight="600" text-anchor="middle">Plugins +</text>
-      <text x="694" y="212" fill="#a69e94" font-size="12.5" font-weight="600" text-anchor="middle">Presentation</text>
-    </g>
+  <g transform="translate(66 50)" text-anchor="middle">
+    <path d="M-6 -6h12v12h-12z" fill="#f3eee4"/>
+    <path d="M-4 -1h2v2h2v-2h2v-2h2v2h-2v2h-2v2h-2v-2h-2z" fill="#141210"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">Foundation</text>
+    <text y="54" fill="#cec5bd" font-size="12" class="bp-mono">done</text>
+  </g>
+  <g transform="translate(164 50)" text-anchor="middle">
+    <path d="M-6 -6h12v12h-12z" fill="#f3eee4"/>
+    <path d="M-4 -1h2v2h2v-2h2v-2h2v2h-2v2h-2v2h-2v-2h-2z" fill="#141210"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">Live editing</text>
+    <text y="54" fill="#cec5bd" font-size="12" class="bp-mono">done</text>
+  </g>
+  <g transform="translate(262 50)" text-anchor="middle">
+    <path d="M-6 -6h12v12h-12z" fill="#f3eee4"/>
+    <path d="M-4 -1h2v2h2v-2h2v-2h2v2h-2v2h-2v2h-2v-2h-2z" fill="#141210"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">Arrays</text>
+    <text y="54" fill="#cec5bd" font-size="12" class="bp-mono">done</text>
+  </g>
+  <g transform="translate(360 50)" text-anchor="middle">
+    <path d="M-6 -6h12v12h-12z" fill="#f3eee4"/>
+    <path d="M-4 -1h2v2h2v-2h2v-2h2v2h-2v2h-2v2h-2v-2h-2z" fill="#141210"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">Rich text</text>
+    <text y="54" fill="#cec5bd" font-size="12" class="bp-mono">done</text>
+  </g>
+  <g transform="translate(458 50)" text-anchor="middle">
+    <path d="M-6 -6h12v12h-12z" fill="#f3eee4"/>
+    <path d="M-4 -1h2v2h2v-2h2v-2h2v2h-2v2h-2v2h-2v-2h-2z" fill="#141210"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">History</text>
+    <text y="54" fill="#cec5bd" font-size="12" class="bp-mono">done</text>
+  </g>
+  <g transform="translate(556 50)" text-anchor="middle">
+    <path d="M-10 -12h20v2h2v20h-2v2h-20v-2h-2v-20h2z" fill="none" stroke="#e5577a" stroke-width="2" class="bp-halo"/>
+    <path d="M-6 -6h12v12h-12z" fill="#e5577a"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">Panes + refs</text>
+    <text y="54" fill="#ff94ab" font-size="12" class="bp-mono">in review</text>
+  </g>
+  <g transform="translate(654 50)" text-anchor="middle">
+    <path d="M-6 -6h12v12h-12z" fill="#786e66"/>
+    <rect x="-4" y="-4" width="8" height="8" fill="#141210"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">Forms</text>
+    <text y="54" fill="#cec5bd" font-size="12" class="bp-mono">next</text>
+  </g>
+  <g transform="translate(756 50)" text-anchor="middle">
+    <path d="M-6 -6h12v12h-12z" fill="#786e66"/>
+    <rect x="-4" y="-4" width="8" height="8" fill="#141210"/>
+    <text y="34" fill="#f3eee4" font-size="14" font-weight="600">Plugins + preview</text>
+    <text y="54" fill="#cec5bd" font-size="12" class="bp-mono">later</text>
   </g>
 </svg>
