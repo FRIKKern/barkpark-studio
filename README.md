@@ -57,11 +57,11 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Monday 14 December.** Monday’s one merge added Sunday’s recap to the README. The Studio app and its tests stayed the same. [The full day](docs/news/2026-12-14.md)
+- **News:** Open the recap for 13 December from the project front page. ([#1782](https://github.com/FRIKKern/barkpark-studio/pull/1782))
+
 **Sunday 13 December.** One pull request merged in Barkpark Studio, and it is documentation only. The README now carries Saturday’s recap, the day only the news itself changed. Nothing in the app changed on Sunday. [The full day](docs/news/2026-12-13.md)
 - **Documentation:** Read Saturday’s recap from the README. ([#1781](https://github.com/FRIKKern/barkpark-studio/pull/1781))
-
-**Saturday 12 December.** One pull request merged in Barkpark Studio, and it is documentation only. The README now carries Friday’s recap: browser tests, screenshots and the local CI fallback refuse to start on a machine marked no-browser. Nothing in the app changed on Saturday. [The full day](docs/news/2026-12-12.md)
-- **Documentation:** Read Friday’s recap from the README. ([#1780](https://github.com/FRIKKern/barkpark-studio/pull/1780))
 <!-- news:end -->
 
 ## Barkpark family
