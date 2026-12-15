@@ -2,6 +2,11 @@
 
 Code ported from other projects, with the license it came under.
 
+## Geist and Geist Mono
+
+The README artwork embeds the Latin variable fonts in `scripts/hero/`.
+Copyright 2024 The Geist Project Authors. [SIL Open Font License 1.1](scripts/hero/Geist-OFL.txt).
+
 ## Sanity (sanity 6.17.0, MIT; @sanity/icons 5.2.3, MIT; @sanity/locale-nb-no 1.1.39, MIT)
 
 Ported: `app/src/lib/layout.ts` (pane collapse rule from
