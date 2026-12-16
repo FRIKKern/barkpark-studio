@@ -40,23 +40,32 @@ export const ENTER_GRACE_MS = 60_000
 /** While opening: how often to ask who is signed in again. */
 export const ENTER_POLL_MS = 3_000
 
+/** An accepted invitation: when, and the requests already there then, which it settles. */
+export type Accepted = {at: number; requests: ReadonlySet<string>}
+
 /**
  * The screen for what Barkpark answered. The server already kept only this workspace's
  * rows; the newest request decides. A pending invitation comes first: accepting it is the
  * way in, no request needed. `entered`: approved requests the page already let in, and
  * when: still here a minute after (ENTER_GRACE_MS), the seat has since gone, so ask again.
- * `accepted`: when this page accepted an invitation; it opens for the same minute. `askAgain`: the person chose to ask again after a decline.
+ * `accepted`: this page accepted an invitation; it opens for the same minute, then the
+ * requests from before it no longer decide (the plain form, unless one was asked since).
+ * While opening, a failed read of the rows keeps it opening. `askAgain`: the person chose
+ * to ask again after a decline.
  */
-export function screenFor(view: AccessView | undefined, {entered, accepted, now = Date.now(), askAgain}: {entered?: ReadonlyMap<string, number>; accepted?: number; now?: number; askAgain?: boolean} = {}): Screen {
+export function screenFor(view: AccessView | undefined, {entered, accepted, now = Date.now(), askAgain}: {entered?: ReadonlyMap<string, number>; accepted?: Accepted; now?: number; askAgain?: boolean} = {}): Screen {
   const opening = (since: number | undefined) => since !== undefined && now - since < ENTER_GRACE_MS
-  if (opening(accepted) && view?.kind === 'ok') return {view: 'opening'}
+  if (opening(accepted?.at) && (view?.kind === 'ok' || view?.kind === 'error')) return {view: 'opening'}
   if (!view) return {view: 'loading'}
   if (view.kind === 'unavailable') return {view: 'unavailable'}
   if (view.kind === 'signed_out') return {view: 'loading'}
-  if (view.kind === 'error') return {view: 'failed'}
+  if (view.kind === 'error') {
+    const still = [...(entered ?? [])].find(([, since]) => opening(since))
+    return still ? {view: 'approved', id: still[0]} : {view: 'failed'}
+  }
   const invitation = view.invitations[0]
   if (invitation) return {view: 'invited', invitation}
-  const last = newest(view.requests)
+  const last = newest(accepted ? view.requests.filter((r) => !accepted.requests.has(r.id)) : view.requests)
   if (!last) return {view: 'form'}
   if (last.status === 'pending') return {view: 'pending', id: last.id, sentAt: last.inserted_at, note: last.note}
   if (last.status === 'denied') return askAgain ? {view: 'form', again: 'denied'} : {view: 'denied', decidedAt: last.decided_at}
