@@ -55,10 +55,11 @@ test('the Published view writes nothing: a paste on Show all, an array item dial
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await sectionsField.getByRole('button', {name: 'Show fewer items'}).focus()
   await page.keyboard.press('ControlOrMeta+v')
-  // (t.versions reads posts only: the fieldTypes doc is checked by its sections, as editors see them.)
+  // The sections as editors see them, and (below) that no draft of the fieldTypes doc exists at all.
   const seen = () => t.docValue(ID, 'sections', 'fieldTypes')
   for (const until = Date.now() + 1200; Date.now() < until && JSON.stringify(await seen()) === JSON.stringify(sections('')); ) await page.waitForTimeout(150)
   await page.waitForFunction(() => !(window as unknown as {__savesPending: () => boolean}).__savesPending())
   expect.soft(await seen(), 'the paste wrote a draft').toEqual(sections(''))
+  expect.soft((await t.versions(ID)).draft, 'the paste wrote a draft').toBeUndefined()
   expect.soft((await t.versions(POST)).draft, 'the body canvas wrote a draft').toBeUndefined()
 })
