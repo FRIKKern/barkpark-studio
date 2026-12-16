@@ -109,16 +109,23 @@ export function formPathIn(path: string, doc: unknown): string {
 }
 
 /**
+ * A cross rule's summary past the cap (Barkpark's cross_validator.ex): `params.more` when it
+ * sends the count, else the message's " (N more item(s))" ending, which it sends today.
+ */
+const capSummary = (f: Finding) =>
+  f.code === 'cross_validation' && (typeof f.params?.more === 'number' || / \(\d+ more items?\)$/.test(f.message))
+
+/**
  * Findings on list items, named as the form keys those items in the document they were found in,
  * so a finding the studio already flags there (a page builder's item, lib/validation) is the same
  * problem. A cross rule's (lib/cross-rules) past the cap is at the rule's `each` ("/meny/under"):
  * a label, not a pointer, so it lands on the outer field (`meny`), never resolved.
- * A plain rule's finding is one step ("/side"), so it is neither.
+ * Any other finding with no index ("/side", "/seo/metaTitle") keeps its own path.
  */
 export const keyedAt = (findings: Finding[], saved: unknown): Finding[] =>
   findings.map((f) => {
     if (/\/\d+(\/|$)/.test(f.path)) return {...f, at: formPathIn(f.path, saved)}
-    if (f.code !== 'cross_validation') return f
+    if (!capSummary(f)) return f
     const [outer, ...rest] = f.path.replace(/^\/+/, '').split('/')
     return rest.length ? {...f, at: outer!} : f
   })

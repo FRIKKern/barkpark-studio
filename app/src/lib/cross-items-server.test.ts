@@ -25,7 +25,7 @@ test('the studio shows each item rule on the item Barkpark names (fixtures/cross
   const wrong = cases.flatMap((c) => {
     const studio = crossProblems(docOf(c), schemaOf(c.rule)).map((p) => p.path)
     // Barkpark's paths as a save names them (keyedAt); a rule Barkpark cannot evaluate is no finding.
-    const want = c.server === 'skip' ? [] : keyedAt(c.server.map((path) => ({path, message: '', code: 'cross_validation'})), c.doc).map((f) => f.at ?? formPath(f.path))
+    const want = c.server === 'skip' ? [] : keyedAt(c.server.map((path, i) => ({path, message: i === ITEM_CAP ? 'x (2 more items)' : 'x', code: 'cross_validation'})), c.doc).map((f) => f.at ?? formPath(f.path))
     return JSON.stringify(studio) === JSON.stringify(want) ? [] : [`${c.name}: studio ${JSON.stringify(studio)}, Barkpark ${JSON.stringify(want)}`]
   })
   assert.deepEqual(wrong, [])
@@ -71,4 +71,14 @@ test('past 50 broken items, one problem on the list says how many more', () => {
   const label: Finding = {path: '/meny/under', message: 'x (10 more items)', code: 'cross_validation'}
   assert.equal(keyedAt([label], nested.doc)[0]!.at, 'meny')
   assert.equal(keyedAt([{path: '/side', message: 'x', code: 'cross_validation'}], nested.doc)[0]!.at, undefined)
+})
+
+test('keyedAt moves only the cap summary to the outer field, not every index-free nested path', () => {
+  const seo: Finding = {path: '/seo/metaTitle', message: 'x', code: 'cross_validation'}
+  assert.equal(keyedAt([seo], {})[0]!.at, undefined)
+  const seoSchema = {name: 't', title: 'T', fields: [{name: 'seo', title: 'SEO', type: 'composite', fields: [{name: 'metaTitle', title: 'Meta title', type: 'string'}]}]} as unknown as Schema
+  assert.equal(advisoryProblems(keyedAt([seo], {}), seoSchema, [], (s) => s)[0]!.path, 'seo.metaTitle')
+  // The summary as Barkpark words it today (cross_validator.ex), one item or many, and with params.more.
+  for (const message of ['x (1 more item)', 'x (10 more items)']) assert.equal(keyedAt([{path: '/meny/under', message, code: 'cross_validation'}], {})[0]!.at, 'meny')
+  assert.equal(keyedAt([{path: '/meny/under', message: 'x', code: 'cross_validation', params: {more: 3}}], {})[0]!.at, 'meny')
 })
