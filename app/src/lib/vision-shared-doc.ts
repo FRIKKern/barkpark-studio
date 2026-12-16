@@ -3,6 +3,8 @@
 // (lib/vision-queries.ts) it keeps its params, the Params pane's JSON text; one shared
 // before params were kept has none and reads as '{}'.
 
+import type {SavedQuery} from './vision-queries'
+
 export type SharedQuery = {key: string; title: string; query: string; params: string; perspective: string; dataset: string; savedAt: string; author: string | null; mine: boolean}
 
 export type SharedDoc = {_id: string; _publishedId?: string; title?: string; query?: string; params?: string; perspective?: string; dataset?: string; savedAt?: string; authorEmail?: string | null}
@@ -47,3 +49,14 @@ export const sharedChange = (set: SharedChange): SharedChange =>
       .map((k) => [k, k === 'title' ? set[k]!.trim() : set[k]] as const)
       .filter(([k, v]) => k !== 'title' || v !== ''),
   )
+
+/** Unshare, or "copy to personal": the personal query a shared one becomes, params and all. */
+export const personalFromShared = (q: SharedQuery, key: string, savedAt: string): SavedQuery => ({
+  key,
+  title: q.title,
+  query: q.query,
+  params: q.params,
+  perspective: q.perspective,
+  dataset: q.dataset,
+  savedAt,
+})

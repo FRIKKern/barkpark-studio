@@ -24,8 +24,12 @@ test('J37: Vision saves, renames, loads, shares, unshares and deletes a query, a
   await ready()
   const saved = page.getByRole('complementary', {name: 'Saved queries'})
   const row = saved.getByRole('listitem').filter({hasText: marker})
+  // Its Params are kept too, shared or not (#1706, #35780).
+  const params = page.getByRole('textbox', {name: 'Params', exact: true})
+  const slug = '{"slug": "hello"}'
   await query.fill(text)
   await expect(query).toHaveText(text)
+  await params.fill(slug)
   await saved.getByRole('button', {name: 'Save query'}).click()
   await expect(page.getByText('Query saved')).toBeVisible()
   await row.getByRole('button', {name: 'Untitled', exact: true}).click()
@@ -62,11 +66,19 @@ test('J37: Vision saves, renames, loads, shares, unshares and deletes a query, a
   await expect(page.getByText('Shared query saved')).toBeVisible({timeout: 10_000})
   await saved.getByRole('tab', {name: 'Shared'}).click()
   await expect(row.getByText('Shared', {exact: true})).toBeVisible()
+  // Picking the shared one brings its Params back.
+  await params.fill('{}')
+  await row.getByRole('button', {name: `Load query Mine ${marker}`}).click()
+  await expect(params).toHaveText(slug)
   await row.getByRole('button', {name: 'Query actions'}).click()
   await page.getByRole('menuitem', {name: 'Unshare'}).click()
   await expect(page.getByText('Query moved to personal')).toBeVisible()
   await expect(row).toHaveCount(0)
   await saved.getByRole('tab', {name: 'Personal'}).click()
+  // Unshared, it keeps them.
+  await params.fill('{}')
+  await row.getByRole('button', {name: `Load query Mine ${marker}`}).click()
+  await expect(params).toHaveText(slug)
   await row.getByRole('button', {name: 'Query actions'}).click()
   await page.getByRole('menuitem', {name: 'Delete'}).click()
   await expect(row).toHaveCount(0)

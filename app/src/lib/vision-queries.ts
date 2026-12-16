@@ -9,6 +9,11 @@ export type QueryState = Pick<SavedQuery, 'query' | 'perspective' | 'dataset'> &
 
 export const QUERIES_PREF = 'vision-queries'
 
+/** The Params pane, empty: what a saved query's '{}' (no params) fills it with. */
+export const NO_PARAMS = '{\n  \n}'
+/** The Params pane's text for a picked saved query, personal or shared. */
+export const paneParams = (params: string) => (params.trim() === '{}' ? NO_PARAMS : params)
+
 // This browser's copy, where the server keeps no prefs (shared sign-in), in the pref's shape.
 const LOCAL = 'bp-vision-queries'
 export function readLocalQueries(): unknown {
