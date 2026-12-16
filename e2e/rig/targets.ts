@@ -74,7 +74,10 @@ export type Target = {
   weakRef(id: string, type?: string): unknown
   /** Create a doc that exists only as a draft (never published). */
   draftOnly(id: string, type: string, set: Record<string, unknown>): Promise<void>
-  /** Titles of both versions, straight from the backend (undefined = no such version). */
+  /**
+   * Titles of both versions of a doc of any type, straight from the backend, read by id
+   * (undefined = no such version; '' = the version is there but has no title, as an author).
+   */
   versions(id: string): Promise<{draft?: string; published?: string}>
   /** A field as editors now see it (draft if there is one, else published). */
   docValue(id: string, field: string, type?: string): Promise<unknown>
@@ -292,8 +295,7 @@ const sanity: Target = {
     const r = await fetch(`https://ecu57yeh.api.sanity.io/v2025-02-19/data/query/${SANITY_DATASET}?query=${q}&perspective=raw`, {
       headers: {authorization: `Bearer ${need('SANITY_TOKEN')}`},
     }).then(ok)
-    const rows = ((await r.json()) as {result: {_id: string; title: string}[]}).result
-    return {draft: rows.find((x) => x._id.startsWith('drafts.'))?.title, published: rows.find((x) => x._id === id)?.title}
+    return versionsOf(id, ((await r.json()) as {result: VersionRow[]}).result)
   },
   docValue: async (id, field) => {
     const q = encodeURIComponent(`coalesce(*[_id == "drafts.${id}"][0], *[_id == "${id}"][0]).${field}`)
@@ -365,6 +367,25 @@ function bpRead(url: string): Promise<Response> {
   return fetch(url, {headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`}})
 }
 
+type VersionRow = {_id: string; title?: unknown}
+/** Both versions out of raw rows (`<id>` and `drafts.<id>`); a version with no string title reads ''. */
+const versionsOf = (id: string, rows: VersionRow[]) => {
+  const title = (row?: VersionRow) => (row ? (typeof row.title === 'string' ? row.title : '') : undefined)
+  return {draft: title(rows.find((x) => x._id === `drafts.${id}`)), published: title(rows.find((x) => x._id === id))}
+}
+
+/**
+ * Both versions of a Barkpark doc, whatever its type: one raw read by id of `<id>` and
+ * `drafts.<id>` (Barkpark's Sanity-style …/data/doc/<dataset>/<ids>, api groq_controller.ex
+ * `documents`). It was the typed …/doc/<dataset>/post/<id>, which answered "no such version"
+ * for every author, note or fieldTypes doc (barkpark#26579). A failed read throws.
+ */
+export async function bpVersions(id: string): Promise<{draft?: string; published?: string}> {
+  const ids = [id, `drafts.${id}`].map(encodeURIComponent).join(',')
+  const res = await bpRead(`${bpBase()}/v1/data/doc/${bpDataset()}/${ids}?perspective=raw`).then(ok)
+  return versionsOf(id, ((await res.json()) as {documents: VersionRow[]}).documents)
+}
+
 /**
  * A scratch doc gone for good, draft and published, and checked after: a failure throws.
  * A swallowed one left drafts that other journeys' lists then counted (J01, J47).
@@ -414,14 +435,7 @@ const studio: Target = {
     await bpMutate([{delete: {id, type}}]).catch(() => {}) // a leftover from an earlier run
     await bpMutate(draftOnlyWrite(id, type, set))
   },
-  versions: async (id) => {
-    const get = async (p: string) => {
-      const r = await fetch(`${bpBase()}/v1/data/doc/${bpDataset()}/post/${id}?perspective=${p}`, {headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`}})
-      return r.ok ? ((await r.json()) as {result: {_draft: boolean; title: string}}).result : undefined
-    }
-    const [d, p] = await Promise.all([get('drafts'), get('published')])
-    return {draft: d?._draft ? d.title : undefined, published: p?.title}
-  },
+  versions: (id) => bpVersions(id),
   docValue: async (id, field, type = 'post') => {
     const r = await fetch(`${bpBase()}/v1/data/doc/${bpDataset()}/${type}/${encodeURIComponent(id)}?perspective=drafts`, {headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`}})
     return r.ok ? ((await r.json()) as {result: Record<string, unknown>}).result[field] : undefined
@@ -437,12 +451,7 @@ const studio: Target = {
     const asset = await seedRefs([doc], {base: bpBase(), dataset, token: need('BARKPARK_TOKEN')})
     await bpMutate([{createOrReplace: {_id: id, _type: type, ...toBarkpark(doc, asset)}, publish: true}])
   },
-  publishedTitle: async (id) => {
-    const r = await fetch(`${bpBase()}/v1/data/doc/${bpDataset()}/post/${id}?perspective=published`, {
-      headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`},
-    }).then(ok)
-    return ((await r.json()) as {result?: {title?: string}}).result?.title
-  },
+  publishedTitle: async (id) => (await bpVersions(id)).published,
   // force: a never-published draft goes too (a plain delete leaves it). Gone already is fine.
   deleteDoc: (id, type) => bpMutate([{delete: {id, type, force: true}}]).then(() => {}, () => {}),
   // Barkpark: a patch on a published doc writes its draft; publish lands it like an HTTP client would.
