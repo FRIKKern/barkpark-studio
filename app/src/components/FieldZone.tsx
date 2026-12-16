@@ -59,9 +59,15 @@ function keep(key: string, zone: string) {
   void putPref({data: {key, value: {zone}}}).catch(() => {})
 }
 
-/** The zone a datetime field shows (undefined: none of its own, local time as before), and how to pick another. */
-export function useFieldZone(path: string, options: unknown, value: unknown) {
-  const docId = useContext(DocIdContext)
+/**
+ * The editor's own pick for a datetime field in document `docId` (null: none, or switching is off),
+ * as the box reads it. Review changes asks with the draft's id: it renders beside the form, outside DocIdContext.
+ */
+export function usePickedZone(docId: string | null | undefined, path: string, options: unknown) {
+  return usePick(docId, path, options).mine
+}
+
+function usePick(docId: string | null | undefined, path: string, options: unknown) {
   const o = zoneOptions(options as ZoneOptions | undefined)
   const on = !!docId && o.button
   const key = on ? zoneKey(zoneScope(docId, path, o.allowSwitch)) : undefined
@@ -69,7 +75,6 @@ export function useFieldZone(path: string, options: unknown, value: unknown) {
   const remembered = on && o.allowSwitch ? key : undefined
   const mine = useSyncExternalStore(subscribe, () => (remembered ? picked(remembered) : null), () => null)
   // The editor's pick from Barkpark (another browser's), unless they picked here already.
-  const qc = useQueryClient()
   const {data: kept} = useQuery({
     queryKey: ['pref', remembered],
     queryFn: async () => ((await getPref({data: remembered!}).catch(() => null)) as {zone?: unknown} | null)?.zone ?? null,
@@ -84,6 +89,14 @@ export function useFieldZone(path: string, options: unknown, value: unknown) {
     } catch {}
     notify()
   }, [remembered, kept])
+  return {o, on, key, mine}
+}
+
+/** The zone a datetime field shows (undefined: none of its own, local time as before), and how to pick another. */
+export function useFieldZone(path: string, options: unknown, value: unknown) {
+  const docId = useContext(DocIdContext)
+  const {o, on, key, mine} = usePick(docId, path, options)
+  const qc = useQueryClient()
   const zone = on ? fieldZoneName(mine, o.display) : undefined
   const at = typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value) : undefined
   return {zone, at, button: on, allowSwitch: o.allowSwitch, pick: (next: string) => key && (keep(key, next), qc.setQueryData(['pref', key], next))}

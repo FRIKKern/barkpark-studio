@@ -25,6 +25,7 @@ import {sizeLabel} from '../lib/image-meta'
 import {useFileInfo} from './FileInput'
 import {useLocale, useT, type T} from '../lib/i18n'
 import {reviewText} from '../lib/review-value'
+import {usePickedZone} from './FieldZone'
 
 // Sanity's "Review changes" (J15): every field the draft changed since it was last
 // published, with who changed it, the change itself (text as a word diff), a
@@ -116,7 +117,7 @@ export function ReviewChanges({schema, draft, published, onRevert}: {schema: Sch
                 </div>
                 <div className="review-body">
                   {/* Each array item, or sub-field of an object or image, reverts on its own; the field keeps its own revert. */}
-                  <ChangeView change={c} author={c.authors[0]} revert={offer === 'hidden' ? undefined : {locked, onRevert: (key) => onRevert([{...c, before: revertPart(c, key)}])}} />
+                  <ChangeView change={c} docId={draft._publishedId} author={c.authors[0]} revert={offer === 'hidden' ? undefined : {locked, onRevert: (key) => onRevert([{...c, before: revertPart(c, key)}])}} />
                   {offer !== 'hidden' && (
                     <Revert label={t('Revert changes to {field}', {field: c.field.title ?? c.field.name})} locked={locked} onConfirm={() => onRevert([c])}>
                       <Undo />
@@ -162,9 +163,11 @@ export function ImageSide({asset, alt}: {asset: string; alt: string}) {
   )
 }
 
-/** One field's change; text is tinted with its author's colour, as Sanity's. */
-function ChangeView({change, author, revert}: {change: FieldChange; author?: string; revert?: SubRevert}) {
+/** One field's change; text is tinted with its author's colour, as Sanity's. `docId`: the document's, for the editor's zone pick. */
+export function ChangeView({change, docId, author, revert}: {change: FieldChange; docId?: string; author?: string; revert?: SubRevert}) {
   const t = useT()
+  // A datetime reads in the zone its input shows: the editor's pick for this field, else its displayTimeZone.
+  const picked = usePickedZone(docId, change.field.name, change.field.type === 'datetime' ? change.field.options : undefined)
   const by = (what: string) => (author ? t(`${what} by {author}`, {author}) : t(what))
   // A code object: its code line by line.
   if (isCodeField(change.field)) return <div style={userColorVars(author ?? 'unknown')}><CodeChanges before={change.before} after={change.after} options={codeOptions(change.field)} by={by} /></div>
@@ -235,8 +238,8 @@ function ChangeView({change, author, revert}: {change: FieldChange; author?: str
   }
   // A number, a yes/no, a date or a picked option: what it was → what it is, as Sanity's
   // Number, Boolean, Datetime and option-list String diffs (not a diff of their text).
-  const was = valueLabel(change.field, change.before, t)
-  const now = valueLabel(change.field, change.after, t)
+  const was = valueLabel(change.field, change.before, t, picked)
+  const now = valueLabel(change.field, change.after, t, picked)
   if (was !== undefined || now !== undefined)
     return (
       <p className="review-diff review-fromto" style={userColorVars(author ?? 'unknown')}>
@@ -283,7 +286,7 @@ function ChangeView({change, author, revert}: {change: FieldChange; author?: str
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 /** How a from → to field shows one side of its change (undefined: not such a field, or no value). */
-function valueLabel(field: Field, v: unknown, t: T): ReactNode | undefined {
+function valueLabel(field: Field, v: unknown, t: T, picked?: string | null): ReactNode | undefined {
   if (field.type === 'boolean' && typeof v === 'boolean')
     // Sanity's: the switch as it was and as it is.
     return (
@@ -292,7 +295,7 @@ function valueLabel(field: Field, v: unknown, t: T): ReactNode | undefined {
         <span />
       </span>
     )
-  return reviewText(field, v)
+  return reviewText(field, v, picked)
 }
 
 /** A referenced document by its preview title. */
