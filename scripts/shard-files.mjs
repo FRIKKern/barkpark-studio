@@ -16,8 +16,15 @@ import {execSync} from 'node:child_process'
 import {writeFileSync} from 'node:fs'
 import {DURATIONS, plan, specFiles} from './lib/shard-plan.mjs'
 
+const USAGE = 'usage: shard-files.mjs <shard> <shards> | --update <run>[:<attempt>] [<run>[:<attempt>]…]'
+
 if (process.argv[2] === '--update') {
   const runs = process.argv.slice(3)
+  // No runs would record every spec as 0 s and wipe the times CI shards by.
+  if (!runs.length) {
+    console.error(`shard-files: --update needs at least one run id (<run> or <run>:<attempt>); e2e/durations.json is unchanged\n${USAGE}`)
+    process.exit(1)
+  }
   // Every spec is recorded, 0 when CI runs none of its tests.
   const secs = Object.fromEntries(specFiles().map((f) => [f, 0]))
   const seen = {}
@@ -51,7 +58,7 @@ if (process.argv[2] === '--update') {
 }
 
 const [n, of] = process.argv.slice(2).map(Number)
-if (!(n >= 1 && n <= of)) throw new Error('usage: shard-files.mjs <shard> <shards> | --update <run id>')
+if (!(n >= 1 && n <= of)) throw new Error(USAGE)
 const {groups, unknown, median} = plan(of)
 if (unknown.length) console.error(`shard-files: not recorded yet (or recorded 0 s, with a CI test now), counted as ${median} s each: ${unknown.join(', ')}`)
 console.log(groups[n - 1].files.join(' '))
