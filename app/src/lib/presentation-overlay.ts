@@ -11,6 +11,7 @@ import {focusPane, publishedId, type Perspective} from './presentation-comlink'
 import {applyArrayOp, arrayField, fits, holds, MUTATES_A_MINUTE, pageEdit, putBackIn, SNAPSHOTS_A_MINUTE, type PageEdit, type PageTally} from './presentation-mutate'
 import {previewSchema, unionTypes} from './presentation-schema'
 import {scheduleQuery} from './schedules'
+import {SCHEDULED_REASON} from './write-lock'
 import {meQuery} from './session'
 import {personOf} from './person-source'
 import studio from '../studio.config'
@@ -188,12 +189,13 @@ export function overlayEditing({visual, qc, perspective, pageDocs, read, panelDo
 
   // ── A change made on the page: checked, then made here as a form edit ──
   let putBackTimer: ReturnType<typeof setTimeout> | undefined
-  const notSaved = (why: string) => {
+  /** `why` for the console; `say`, when the person can act on it, in the toast (else: the page shows what is saved). */
+  const notSaved = (why: string, say?: string) => {
     console.warn(`Presentation did not save a change made on the preview page: ${why}.`)
     // One put-back is on its way already: it covers this one too.
     if (stopped || putBackTimer) return
     const go = () => {
-      toast({key: 'presentation-put-back', tone: 'caution', title: (t) => t('A change made on the page was not saved'), description: (t) => t('The page shows what is saved.')})
+      toast({key: 'presentation-put-back', tone: 'caution', title: (t) => t('A change made on the page was not saved'), description: (t) => (say ? `${t(say)} ` : '') + t('The page shows what is saved.')})
       putBack()
     }
     const wait = putBackIn(tally, Date.now())
@@ -250,7 +252,7 @@ export function overlayEditing({visual, qc, perspective, pageDocs, read, panelDo
     if (!type || !read(id) || served.get(id)?.type !== type) return notSaved('not a document on this page')
     const schedule = await qc.fetchQuery(scheduleQuery(id, type)).catch(() => undefined)
     if (stopped) return
-    if (!schedule || schedule.schedule?.status === 'scheduled') return notSaved('the document is scheduled, or its schedule could not be read')
+    if (!schedule || schedule.schedule?.status === 'scheduled') return notSaved('the document is scheduled, or its schedule could not be read', schedule ? SCHEDULED_REASON : undefined)
     // After every wait: the document as the form holds it now, the perspective as it is now.
     if (!make(asked, type)) return
     // A new item opens in the panel; so does a document the panel is not showing, at the

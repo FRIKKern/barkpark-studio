@@ -2,7 +2,9 @@ import {useRef, useState, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {isFixed, schemaOf, schemasQuery, type Doc} from '../lib/data'
+import {docLocked} from '../lib/doc-lock'
 import {edit, reasonOf} from '../lib/edits'
+import {afterWrite} from '../lib/write-lock'
 import {t as tt, useT} from '../lib/i18n'
 import {useLive} from '../lib/live'
 import {openAfter, type Pane} from '../lib/panes'
@@ -76,9 +78,10 @@ export function TranslationsMenu({doc, config, panes, index, readOnly, reason}: 
   }
   const choose = (language: Language) => {
     close()
-    // Said only when made: the save refuses a field read-only for this person, and says so itself.
-    if (edit(qc, doc, config.languageField, language.id) === false) return
-    toast({title: tt('Set document language to {language}', {language: language.title})})
+    // Said only when made. Refused, the pane names a field read-only for this person itself; a
+    // locked document (a schedule that came after the menu opened) is said here, with its reason.
+    const said = afterWrite(edit(qc, doc, config.languageField, language.id), tt('Set document language to {language}', {language: language.title}), {locked: docLocked(doc._publishedId), reason}, tt)
+    if (said) toast(said)
   }
 
   return (

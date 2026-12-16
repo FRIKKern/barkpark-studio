@@ -77,6 +77,7 @@ import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncI
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
 import {actionMenuItem} from '../lib/plugins'
+import {afterWrite, paneWriteLock} from '../lib/write-lock'
 import {ActionModal} from './ActionModal'
 import {footerActions, type FooterActionId} from '../lib/footer-actions'
 import {resolveDocumentActions, resolveDocumentBadges} from '../lib/plugin-resolvers'
@@ -414,6 +415,8 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const publishingKey = useRef(false)
   // A read-only form (lib/form-lock.ts) refuses every edit, however it was reached.
   const lockState = {published: viewingPublished, revision: !!pane.rev, gone, scheduled: scheduleLocked, canWrite}
+  // The header's controls outside the form (Translations): the seat, then the schedule, each with its reason.
+  const paneLock = paneWriteLock({canWrite, editReason, scheduled: scheduleLocked}, t)
   const locked = formLocked(lockState)
   const lockedNow = useRef(locked)
   lockedNow.current = locked
@@ -875,7 +878,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         </span>
         {doc && !pristine && !gone && <DocShareMenu doc={doc} />}
         {/* Document translations (the schema's desk.translations): the language badge and the Translations menu. */}
-        {doc && schema?.translations && !gone && <TranslationsMenu doc={doc} config={schema.translations} panes={panes} index={index} readOnly={viewingPublished || !!pane.rev || !canWrite} reason={editReason} />}
+        {doc && schema?.translations && !gone && <TranslationsMenu doc={doc} config={schema.translations} panes={panes} index={index} readOnly={viewingPublished || !!pane.rev || !paneLock.canWrite} reason={paneLock.reason} />}
         {/* Sanity shows it only when there is something to show (an info alone: a check). */}
         {!viewingPublished && (problems.length > 0 || inspecting) && (
           <button
@@ -1415,6 +1418,8 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const scheduleQ = useQuery(scheduleQuery(doc._publishedId, doc._type))
   const schedule = scheduleQ.data?.schedule ?? null
   const paused = schedule?.status === 'paused'
+  // J40: the studio config's actions write the draft, which a schedule locks until Pause to edit.
+  const actionLock = paneWriteLock({canWrite, editReason, scheduled: schedule?.status === 'scheduled'}, t)
   // The menu's built-in actions, in Sanity's order, each disabled with its reason (lib/footer-actions.ts).
   // The studio config's resolver may drop built-ins for this type (Sanity's `(prev, context)`).
   const resolved = resolveDocumentActions(studio.document?.actions, {schemaType: doc._type, documentId: doc._publishedId})
@@ -1440,7 +1445,14 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
     </button>
   ))
   // An action's set is the action's code, not an edit by hand: the document lock only (lib/doc-lock.ts).
-  const set = (field: string, value: unknown) => setByAction(qc, doc, field, value) !== false
+  // Refused all the same (the lock came after the click): said, so the action is not taken to have done it.
+  const set = (field: string, value: unknown) => {
+    const result = setByAction(qc, doc, field, value)
+    if (result !== false) return true
+    const said = afterWrite(result, '', {locked: true, reason: actionLock.reason}, tt)
+    if (said) toast({key: `action-refused:${doc._publishedId}`, ...said})
+    return false
+  }
   const actions = resolved.custom.flatMap((action) => action({doc, set, onComplete: () => setConfirming(undefined)}) ?? [])
   // An action's `shortcut` does what its menu item's click does. A disabled one takes the key and does nothing, as Sanity's.
   useEffect(() => {
@@ -1448,7 +1460,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
       const action = actions.find((a) => a.shortcut && matchesHotkey(a.shortcut, e))
       if (!action) return
       e.preventDefault()
-      const item = actionMenuItem(action, canWrite, editReason)
+      const item = actionMenuItem(action, actionLock.canWrite, actionLock.reason)
       if (item.disabled) return
       setMenu(false)
       if (item.confirm || item.modal) setConfirming(item)
@@ -1582,7 +1594,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
             {menuItems}
             {/* J65: the studio config's actions, after Sanity's built-in ones and before Delete. */}
             {actions.map((action) => {
-              const item = actionMenuItem(action, canWrite, editReason)
+              const item = actionMenuItem(action, actionLock.canWrite, actionLock.reason)
               return (
                 <button key={item.label} type="button" role="menuitem" className={item.className} disabled={item.disabled} title={item.title} onClick={() => (setMenu(false), item.confirm || item.modal ? setConfirming(item) : action.onHandle())}>
                   {item.label}
