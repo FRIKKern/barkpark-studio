@@ -67,7 +67,7 @@ import {ActorAvatar, AvatarStack, PresenceHints, useDocPresence} from './Presenc
 import {toast} from './Toasts'
 import {useFocusRescue} from '../lib/focus-rescue'
 import {focusIntoForm} from '../lib/focus'
-import {intlTag, t as tt, useLocale, useT, type Locale} from '../lib/i18n'
+import {intlTag, t as tt, useLocale, useT, useWorkspaceZone, type Locale} from '../lib/i18n'
 import {messageText} from '../lib/localized-message'
 import {BoundDatasetCard, ReadErrorCard, RefusedTokenCard} from './PaneError'
 import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, scheduleQuery, type Schedule} from '../lib/schedules'
@@ -426,8 +426,10 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // field by field as the form judges them (the one rule), on the doc at the write, for this person.
   const lockHolder = useRef({}).current
   // The schemas too: a rich-text object of a named type is judged by its dialog's fields (none until they load).
-  const judged = useRef({schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined})
-  judged.current = {schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined}
+  // The zone: "$today" in an added item's start, as the form's Add item resolves it (task-4a676e4c83835f8f).
+  const zone = useWorkspaceZone()
+  const judged = useRef({schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined, zone})
+  judged.current = {schema, doc, rules: studio.form?.conditions, canvas: canvasMode, schemas: schemas.length ? schemas : undefined, zone}
   const fieldLock = useMemo(
     () =>
       paneFieldLock(

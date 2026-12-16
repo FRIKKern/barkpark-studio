@@ -1,6 +1,7 @@
 import type {Field, Group} from './data'
 import {getPath, keyedPath, segments, setPath} from './paths.ts'
 import {memberFor, membersOf} from './array-members.ts'
+import {memberStart} from './today-start.ts'
 import {declaredEntry, dialogFields, objectFields, usesSchemas, type PtKind, type SchemaLike} from './pt-value.ts'
 
 // The person (task-4ffed14fbf52dc47). What this guards: a change anywhere in the app that would
@@ -607,9 +608,10 @@ function memberAt(fields: Field[], doc: Record<string, unknown>, path: string): 
  * its count. An item the write adds starts from its member's initialValue, as the form adds
  * one, so a locked field it holds there passes. As in Sanity, a lock protects a field's value,
  * not the item holding it: removing a whole item passes, and so does adding one that copies an
- * item the document holds (a duplicate, a copy and paste; keys aside).
+ * item the document holds (a duplicate, a copy and paste; keys aside). `zone`: the workspace's,
+ * which "$today" in an added item's start reads, as the form's Add item resolves it (lib/today-start's memberStart).
  */
-export function writeChangesLocked(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, next: unknown, schemas?: SchemaLike[]): boolean {
+export function writeChangesLocked(type: string, fields: Field[], doc: Record<string, unknown>, who: Person, rules: Record<string, FieldConditions> | undefined, path: string, next: unknown, schemas?: SchemaLike[], zone?: string): boolean {
   const person = checked(who)
   if (pathReadOnly(type, fields, doc, person, rules, path, schemas)) return true
   // Every object item under the path gets a key of its own, on both sides alike: one without a
@@ -623,8 +625,9 @@ export function writeChangesLocked(type: string, fields: Field[], doc: Record<st
   const fresh = (at: string, item: Record<string, unknown>) => {
     const member = memberAt(fields, after, at)
     // As newMemberItem adds one: an image member without its starting values; a list of objects in
-    // them keyed afresh (template-resolve.ts keyedValue), so each takes the key the item gave it there.
-    return keyedAs({...(member?.type !== 'image' && member?.initialValue), ...('_type' in item && {_type: item._type}), _key: item._key}, item)
+    // them keyed afresh (template-resolve.ts keyedValue), so each takes the key the item gave it there;
+    // "$today" in them resolved in the workspace zone (task-4a676e4c83835f8f).
+    return keyedAs({...(member?.type !== 'image' && memberStart(member?.initialValue, zone)), ...('_type' in item && {_type: item._type}), _key: item._key}, item)
   }
   const changes = (p: string, a: unknown, b: unknown, added: boolean, top = false): boolean => {
     if (same(a, b)) return false

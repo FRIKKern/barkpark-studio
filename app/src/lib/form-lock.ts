@@ -17,7 +17,7 @@ export const formLocked = (s: FormState) => s.published || s.revision || s.gone 
 
 /** What the canvas writes, to judge it by, with the person (lib/conditions.ts Person, handed on its own): the type, the draft, the config's `form.conditions`. */
 /** `schemas`: the studio's, for a rich-text object of a named type (conditions.ts pathReadOnly); undefined while not loaded. */
-export type CanvasBody = {schema: Schema | undefined; doc: Record<string, unknown> | null | undefined; rules: Record<string, FieldConditions> | undefined; schemas?: SchemaLike[]}
+export type CanvasBody = {schema: Schema | undefined; doc: Record<string, unknown> | null | undefined; rules: Record<string, FieldConditions> | undefined; schemas?: SchemaLike[]; zone?: string}
 
 /**
  * The fields the whole-document canvas shows and writes: its layout's, the body regions and
@@ -87,11 +87,11 @@ export function freeformReadOnlyReason(s: FormState, user: Person, body: CanvasB
  */
 export const paneFieldLock = (now: () => CanvasBody & {canvas: ReturnType<typeof freeformCanvas>}, user: Person, refused: (path: string) => void): FieldLock => ({
   readOnly: (path, next) => {
-    const {schema, doc, rules, schemas} = now()
+    const {schema, doc, rules, schemas, zone} = now()
     if (!schema || !doc || pathReadOnly(schema.name, schema.fields, doc, user, rules, path, schemas)) return true
     if (!next) return false
     const value = typeof next.value === 'function' ? (next.value as (v: unknown, d: unknown) => unknown)(getPath(doc, path), doc) : next.value
-    return writeChangesLocked(schema.name, schema.fields, doc, user, rules, path, value, schemas)
+    return writeChangesLocked(schema.name, schema.fields, doc, user, rules, path, value, schemas, zone)
   },
   checksCanvasBatch: (path) => {
     const {schema, rules} = now()

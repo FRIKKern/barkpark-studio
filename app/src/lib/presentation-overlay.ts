@@ -215,10 +215,11 @@ export function overlayEditing({visual, qc, perspective, pageDocs, read, panelDo
     const person = personOf()
     const schemas = qc.getQueryData(schemasQuery.queryKey)
     if (!schema || pathReadOnly(type, schema.fields, doc, person, studio.form?.conditions, path, schemas)) return notSaved('the field is read-only for this person'), false
-    const result = applyArrayOp(getPath(doc, path), op, field, heldZone(qc, localeQuery))
+    const zone = heldZone(qc, localeQuery)
+    const result = applyArrayOp(getPath(doc, path), op, field, zone)
     if ('refused' in result) return notSaved(result.refused), false
     // An insert must not bring a value this person may not change (a remove or a duplicate passes, as in Sanity).
-    if (!result.same && writeChangesLocked(type, schema.fields, doc, person, studio.form?.conditions, path, result.next, schemas)) return notSaved('the change would alter a field read-only for this person'), false
+    if (!result.same && writeChangesLocked(type, schema.fields, doc, person, studio.form?.conditions, path, result.next, schemas, zone)) return notSaved('the change would alter a field read-only for this person'), false
     if (!result.same && edit(qc, doc, path, result.next) === false) return notSaved('the document is read-only here'), false
     return true
   }
