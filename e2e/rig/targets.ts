@@ -347,8 +347,11 @@ export const bpDataset = () => process.env.BARKPARK_DATASET || 'production'
 const barkparkWriteDataset = () => requireSeedWriteDataset(bpDataset())
 /** Delete a media asset: the one way specs do it, so a seed file's cached id is forgotten (rig/seed-asset-cache.ts). */
 export const deleteAsset = (id: string) => deleteMedia(id, {base: bpBase(), dataset: bpDataset(), token: need('BARKPARK_TOKEN')})
-// Deletes go in batches under Barkpark's cap (scripts/lib/batches.mjs).
-export const bpMutate = async (mutations: unknown[]): Promise<Response> => ok((await sendBatches(mutations, (part) => bpSend(part)))!)
+// Deletes go in batches under Barkpark's cap (scripts/lib/batches.mjs). Nothing to send sends nothing.
+export const bpMutate = async (mutations: unknown[]): Promise<Response | undefined> => {
+  const res = await sendBatches(mutations, (part) => bpSend(part))
+  return res && ok(res)
+}
 const bpSend = (mutations: unknown[]): Promise<Response> =>
   fetch(`${bpBase()}/v1/data/mutate/${barkparkWriteDataset()}`, {
     method: 'POST',

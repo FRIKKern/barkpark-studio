@@ -33,6 +33,11 @@ test('Barkpark rig requests stop when the global 429 wrapper gives up', async (t
   })
   const {bpMutate, bpRemove} = await import('./targets.ts').finally(() => hooks.deregister())
 
+  await t.test('bpMutate with no mutations resolves without a request', async () => {
+    await bpMutate([])
+    assert.equal(fetch.mock.callCount(), 0)
+  })
+
   await t.test('bpSend makes one fetch for a rate-limited batch', async () => {
     await assert.rejects(bpMutate([{delete: {id: 'scratch', type: 'post'}}]), /429/)
     assert.equal(fetch.mock.callCount(), 1)
