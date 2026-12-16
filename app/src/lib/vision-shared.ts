@@ -1,19 +1,19 @@
 import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
 import {currentEditor} from '../server/auth'
+import {sharedChange, sharedDoc, sharedFromDoc, type SharedChange, type SharedDoc, type SharedFields, type SharedQuery} from './vision-shared-doc'
 
 // J37, Vision's shared queries, as Sanity keeps them: documents in the dataset that
 // everyone in the workspace sees (Sanity: `vision.sharedQuery`), here of the hidden
 // studio type `studioVisionQuery` (fixtures/barkpark-schema, kept out of the desk,
 // lists and search like comments and tasks). Personal ones stay in prefs
 // (lib/vision-queries.ts). Only the author renames, unshares or deletes one; the author
-// is stamped here on the server from the signed-in editor, never sent by the page.
+// is stamped here on the server from the signed-in editor, never sent by the page. Each
+// keeps its params, as a personal one does (lib/vision-shared-doc.ts).
 
 export const SHARED_TYPE = 'studioVisionQuery'
 
-export type SharedQuery = {key: string; title: string; query: string; perspective: string; dataset: string; savedAt: string; author: string | null; mine: boolean}
-
-type Doc = {_id: string; _publishedId?: string; title?: string; query?: string; perspective?: string; dataset?: string; savedAt?: string; authorEmail?: string | null}
+export type {SharedQuery}
 
 async function write(mutations: unknown[]) {
   const res = await bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations})})
@@ -25,24 +25,16 @@ const me = () => currentEditor()?.email ?? null
 export const listSharedQueries = createServerFn({method: 'GET'}).handler(async (): Promise<SharedQuery[]> => {
   const res = await bpFetch(`/v1/data/query/${dataset()}/${SHARED_TYPE}?perspective=published&order=savedAt:desc&limit=200`)
   if (!res.ok) throw new Error(`Could not load the shared queries (${res.status})`)
-  const docs = ((await res.json()) as {result: {documents: Doc[]}}).result.documents
-  return docs.map((d) => ({
-    key: d._publishedId ?? d._id,
-    title: d.title ?? '',
-    query: d.query ?? '',
-    perspective: d.perspective ?? 'drafts',
-    dataset: d.dataset ?? '',
-    savedAt: d.savedAt ?? '',
-    author: d.authorEmail ?? null,
-    mine: (d.authorEmail ?? null) === me(),
-  }))
+  const docs = ((await res.json()) as {result: {documents: SharedDoc[]}}).result.documents
+  const editor = me()
+  return docs.map((d) => sharedFromDoc(d, editor))
 })
 
 export const shareQuery = createServerFn({method: 'POST'})
-  .validator((d: {title: string; query: string; perspective: string; dataset: string}) => d)
+  .validator((d: SharedFields) => d)
   .handler(async ({data}) => {
     const id = `vq-${crypto.randomUUID()}`
-    const doc = {_id: id, _type: SHARED_TYPE, title: data.title, query: data.query, perspective: data.perspective, dataset: data.dataset, authorEmail: me(), savedAt: new Date().toISOString()}
+    const doc = {...sharedDoc(data, id, me(), new Date().toISOString()), _type: SHARED_TYPE}
     await write([{create: doc}, {publish: {id, type: SHARED_TYPE}}])
     return {key: id}
   })
@@ -51,23 +43,15 @@ export const shareQuery = createServerFn({method: 'POST'})
 async function own(id: string) {
   const res = await bpFetch(`/v1/data/doc/${dataset()}/${SHARED_TYPE}/${encodeURIComponent(id)}?perspective=published`)
   if (!res.ok) throw new Error(`Shared query not found (${res.status})`)
-  if ((((await res.json()) as {result: Doc}).result.authorEmail ?? null) !== me()) throw new Error('Only the author can change a shared query.')
+  if ((((await res.json()) as {result: SharedDoc}).result.authorEmail ?? null) !== me()) throw new Error('Only the author can change a shared query.')
 }
-
-type Change = Partial<Pick<SharedQuery, 'title' | 'query' | 'perspective' | 'dataset' | 'savedAt'>>
-const CHANGEABLE = ['title', 'query', 'perspective', 'dataset', 'savedAt'] as const
 
 /** Rename, or Sanity's "Update" (the query being edited, saved now). Never the author. */
 export const updateSharedQuery = createServerFn({method: 'POST'})
-  .validator((d: {key: string; set: Change}) => d)
+  .validator((d: {key: string; set: SharedChange}) => d)
   .handler(async ({data}) => {
     await own(data.key)
-    // A title that trims to nothing keeps the old one, as renameQuery does for personal ones.
-    const set = Object.fromEntries(
-      CHANGEABLE.filter((k) => typeof data.set[k] === 'string')
-        .map((k) => [k, k === 'title' ? data.set[k]!.trim() : data.set[k]] as const)
-        .filter(([k, v]) => k !== 'title' || v !== ''),
-    )
+    const set = sharedChange(data.set)
     if (Object.keys(set).length === 0) return {ok: true}
     await write([{patch: {id: data.key, type: SHARED_TYPE, set}}, {publish: {id: data.key, type: SHARED_TYPE}}])
     return {ok: true}

@@ -4,10 +4,15 @@
 // Shared ones: lib/vision-shared.ts.
 
 export type SavedQuery = {key: string; title: string; query: string; params: string; perspective: string; dataset: string; savedAt: string}
-/** What makes two saved queries the same one. A shared one keeps no params: it reads as '{}'. */
+/** What makes two saved queries the same one. No params reads as '{}'. */
 export type QueryState = Pick<SavedQuery, 'query' | 'perspective' | 'dataset'> & {params?: string}
 
 export const QUERIES_PREF = 'vision-queries'
+
+/** The Params pane, empty: what a saved query's '{}' (no params) fills it with. */
+export const NO_PARAMS = '{\n  \n}'
+/** The Params pane's text for a picked saved query, personal or shared. */
+export const paneParams = (params: string) => (params.trim() === '{}' ? NO_PARAMS : params)
 
 // This browser's copy, where the server keeps no prefs (shared sign-in), in the pref's shape.
 const LOCAL = 'bp-vision-queries'
