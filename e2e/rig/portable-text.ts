@@ -1,4 +1,4 @@
-import {expect, type Locator, type Page, type TestInfo} from '@playwright/test'
+import {expect, type Locator, type Page, type TestInfo} from './test'
 import {bpBase, bpDataset, bpMutate, target} from './targets'
 
 // The Portable Text field's fixture, for portable-text.spec and portable-text-edit.spec
