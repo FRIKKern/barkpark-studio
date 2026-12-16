@@ -7,7 +7,7 @@ import '@tanstack/react-start/server-only'
 import {currentEditor, forgetToken, loginSessionMode} from './auth'
 import {scope} from './barkpark'
 import {accessStub, stubAnswer} from './access-stub'
-import type {AccessView, Answer, Invitation, OwnRequest} from '../lib/access-request'
+import {NOTE_MAX, type AccessView, type Answer, type Invitation, type OwnRequest} from '../lib/access-request'
 
 export type Called = {status: number; body?: unknown; retryAfter?: number}
 
@@ -78,8 +78,14 @@ async function act(run: (who: {token: string; workspace: string}) => Promise<Cal
   return ok(c) ? {ok: true} : {ok: false, answer}
 }
 
-/** Ask for a seat in this workspace, with an optional note (Barkpark keeps 500 characters). */
-export const askForAccess = (note: string | undefined) => act((who) => call(who.token, 'POST', '/access-requests', {workspace: who.workspace, ...(note && {note})}))
+// Characters as Barkpark counts them (Ecto's validate_length: graphemes, untrimmed).
+const graphemes = new Intl.Segmenter()
+const noteLength = (note: string) => [...graphemes.segment(note)].length
+const noteTooLong: Done = {ok: false, answer: {status: 422, code: 'unprocessable', message: `note must be text of at most ${NOTE_MAX} characters`}}
+
+/** Ask for a seat in this workspace, with an optional note: longer than Barkpark keeps, refused here with its answer. */
+export const askForAccess = (note: string | undefined) =>
+  note && noteLength(note) > NOTE_MAX ? Promise.resolve(noteTooLong) : act((who) => call(who.token, 'POST', '/access-requests', {workspace: who.workspace, ...(note && {note})}))
 
 const uuid = /^[0-9a-f-]{36}$/i
 const badId: Done = {ok: false, answer: {status: 404, code: 'not_found'}}
