@@ -77,3 +77,16 @@ export function startValues(qc: QueryClient, read: LocaleRead, start: Start, put
   const late = new Promise<null>((go) => setTimeout(go, zoneWait.ms, null))
   void Promise.race([answer, late]).then((zone) => put(startedWith(start, zone, now)))
 }
+
+/**
+ * A new array item's starting values: its member's `initialValue` with "$today" resolved in
+ * the workspace `zone` (task-4a676e4c83835f8f). An item goes into an existing document as a
+ * patch, so Barkpark cannot fill it later: a zone not known (undefined) reads UTC, Barkpark's
+ * own fallback. Not an object: no values.
+ */
+export function memberStart(initial: unknown, zone: string | undefined, now = new Date()): Record<string, unknown> {
+  return initial && typeof initial === 'object' && !Array.isArray(initial) ? resolveToday(initial as Record<string, unknown>, now, zone ?? UTC) : {}
+}
+
+/** The workspace's zone as the locale read holds it now, for a value made at once (an array item); undefined when not known. */
+export const heldZone = (qc: QueryClient, read: LocaleRead): string | undefined => zoneOf(qc.getQueryData<LocaleData>(read.queryKey)) ?? undefined

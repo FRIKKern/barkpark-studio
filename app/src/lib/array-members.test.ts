@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import type {Field, Schema} from './data.ts'
 import {choiceOptions, guessedPreview, isObjectMembers, isReferenceMembers, memberChoices, memberFor, memberName, memberPreview, membersOf, mergedReference, newMemberItem, primitiveEditor, referenceHeads, toggleChoice} from './array-members.ts'
 
@@ -121,4 +122,25 @@ test('array of primitives: number checkboxes keep their values numbers, in the l
   assert.deepEqual(toggleChoice(choices, ['2'], 1, true), [1, 2])
   // Strings stay strings.
   assert.deepEqual(toggleChoice(['a', {value: 'b', title: 'B'}], ['b'], 'a', true), ['a', 'b'])
+})
+
+// task-4a676e4c83835f8f: an Add item resolves "$today" in the member's initialValue as a new
+// document does (lib/today-start.ts), in the workspace zone. Barkpark's answers for member rows
+// are in fixtures/today-cases.json ("array member: …").
+type Case = {name: string; now: string; zone: string | null; value: Record<string, unknown>; server: Record<string, unknown>}
+const {cases} = JSON.parse(readFileSync(new URL('../../../fixtures/today-cases.json', import.meta.url), 'utf8')) as {cases: Case[]}
+
+test('a new array member starts with today from of[].initialValue $today', () => {
+  const rad: Field = {name: 'rad', type: 'composite', fields: [{name: 'dato', type: 'date'}], initialValue: {dato: '$today'}}
+  // 23:30 UTC on 20 November: Oslo (UTC+1) is already on the 21st, UTC is not.
+  const at = new Date('2026-11-20T23:30:00Z')
+  assert.deepEqual(newMemberItem(rad, 'k1', 'Europe/Oslo', at), {dato: '2026-11-21', _type: 'rad', _key: 'k1'})
+  // A workspace with no zone reads UTC, as Barkpark does.
+  assert.deepEqual(newMemberItem(rad, 'k2', undefined, at), {dato: '2026-11-20', _type: 'rad', _key: 'k2'})
+  const rows = cases.filter((c) => c.name.startsWith('array member:'))
+  assert.ok(rows.length >= 1, 'no array member rows in fixtures/today-cases.json')
+  for (const c of rows) {
+    const {_type, _key, ...values} = newMemberItem({name: 'rad', type: 'composite', initialValue: c.value}, 'k', c.zone ?? undefined, new Date(c.now))
+    assert.deepEqual(values, c.server, c.name)
+  }
 })

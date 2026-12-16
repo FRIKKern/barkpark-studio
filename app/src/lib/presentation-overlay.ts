@@ -5,7 +5,7 @@ import {pathReadOnly, writeChangesLocked} from './conditions'
 import {anyDocQuery, deskQuery, docQuery, previewTitle, schemaOf, schemasQuery, type Doc} from './data'
 import type {DeskNode} from './desk'
 import {edit, saveStateOf} from './edits'
-import {t} from './i18n'
+import {localeQuery, t} from './i18n'
 import {getPath, keyedPath} from './paths'
 import {focusPane, publishedId, type Perspective} from './presentation-comlink'
 import {applyArrayOp, arrayField, fits, holds, MUTATES_A_MINUTE, pageEdit, putBackIn, SNAPSHOTS_A_MINUTE, type PageEdit, type PageTally} from './presentation-mutate'
@@ -16,6 +16,7 @@ import {personOf} from './person-source'
 import studio from '../studio.config'
 import {iconBody} from '../components/DeskIcon'
 import {toast} from '../components/Toasts'
+import {heldZone} from './today-start'
 
 /**
  * What Sanity's Presentation gives a page's overlays beyond click-to-edit (sanity's
@@ -214,7 +215,7 @@ export function overlayEditing({visual, qc, perspective, pageDocs, read, panelDo
     const person = personOf()
     const schemas = qc.getQueryData(schemasQuery.queryKey)
     if (!schema || pathReadOnly(type, schema.fields, doc, person, studio.form?.conditions, path, schemas)) return notSaved('the field is read-only for this person'), false
-    const result = applyArrayOp(getPath(doc, path), op, field)
+    const result = applyArrayOp(getPath(doc, path), op, field, heldZone(qc, localeQuery))
     if ('refused' in result) return notSaved(result.refused), false
     // An insert must not bring a value this person may not change (a remove or a duplicate passes, as in Sanity).
     if (!result.same && writeChangesLocked(type, schema.fields, doc, person, studio.form?.conditions, path, result.next, schemas)) return notSaved('the change would alter a field read-only for this person'), false
