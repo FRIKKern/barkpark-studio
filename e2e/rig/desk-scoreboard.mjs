@@ -83,5 +83,5 @@ console.log('| journey | passing | test | what stops it | owner: what is missing
 console.log('|---|---|---|---|---|')
 for (const id of ids) {
   const list = journeys.get(id)
-  list.forEach((t, i) => console.log(`| ${i ? '' : id} | ${i ? '' : `${count(list, 'passed')}/${list.length}`} | ${mark[t.status] ?? 'FAIL'} \`${t.key.replace('journeys/', '')}\` ${t.title.replace(/\|/g, '\\|').slice(0, 70)} | ${t.why} | ${t.status === 'passed' ? '' : (notes[t.key] ?? '')} |`))
+  list.forEach((t, i) => console.log(`| ${i ? '' : id} | ${i ? '' : `${count(list, 'passed')}/${list.length}`} | ${mark[t.status] ?? 'FAIL'} \`${t.key.replace('journeys/', '')}\` ${t.title.replace(/\|/g, '\\|').slice(0, 70)} | ${t.why} | ${t.status === 'passed' ? '' : (notes[t.key] ?? '').replace(/\|/g, '\\|')} |`))
 }
