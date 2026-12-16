@@ -1,6 +1,6 @@
 import {existsSync} from 'node:fs'
 import path from 'node:path'
-import type {Plugin} from 'vite'
+import {normalizePath, type Plugin} from 'vite'
 
 // task-ce9678a57c464e2f: one build per customer, each with its own studio config (rules,
 // templates, actions, inputs, structure items) and no fork of src/studio.config.tsx.
@@ -25,20 +25,22 @@ export function studioConfigFile(name: string | undefined, src: string): string 
 
 /** Vite plugin: imports of src/studio.config.tsx resolve to the selected customer config. */
 export function selectStudio(name: string | undefined, src: string): Plugin {
-  const demo = path.join(src, 'studio.config.tsx')
-  const file = studioConfigFile(name, src)
+  // Vite's ids are forward-slashed on every OS.
+  const demo = normalizePath(path.join(src, 'studio.config.tsx'))
+  const chosen = studioConfigFile(name, src)
+  const file = chosen && normalizePath(chosen)
   return {
     name: 'select-studio-config',
     enforce: 'pre',
-    // Every import is resolved first, so an alias or a `?raw` / `?url` import of the demo config
-    // is caught too; its query goes with it.
+    // Every import is resolved first, so an alias, a `?raw` / `?url` import or a `#fragment` of
+    // the demo config is caught too; its suffix goes with it.
     async resolveId(source, importer, options) {
       if (!file) return null
       const resolved = await this.resolve(source, importer, {...options, skipSelf: true})
       if (!resolved || resolved.external) return resolved
-      const at = resolved.id.indexOf('?')
-      const [id, query] = at < 0 ? [resolved.id, ''] : [resolved.id.slice(0, at), resolved.id.slice(at)]
-      return path.normalize(id) === demo ? {...resolved, id: file + query} : resolved
+      const at = resolved.id.search(/[?#]/)
+      const [id, suffix] = at < 0 ? [resolved.id, ''] : [resolved.id.slice(0, at), resolved.id.slice(at)]
+      return normalizePath(id) === demo ? {...resolved, id: file + suffix} : resolved
     },
   }
 }

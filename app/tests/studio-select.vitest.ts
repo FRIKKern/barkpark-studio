@@ -1,5 +1,5 @@
 import path from 'node:path'
-import {createServer, type ViteDevServer} from 'vite'
+import {createServer, normalizePath, type ViteDevServer} from 'vite'
 import {afterAll, describe, expect, test} from 'vitest'
 import {selectStudio, studioConfigFile} from '../src/lib/studio-select'
 import type {DeskNode} from '../src/lib/desk'
@@ -55,7 +55,7 @@ describe('STUDIO_CONFIG', () => {
     expect(() => selectStudio('nobody', src)).toThrow(/there is no/)
     expect(() => studioConfigFile('../studio.config', src)).toThrow(/is not a studio name/)
     expect(studioConfigFile(undefined, src)).toBeNull()
-    expect(studioConfigFile('example', src)).toBe(path.join(src, 'studios', 'example.tsx'))
+    expect(normalizePath(studioConfigFile('example', src)!)).toBe(normalizePath(path.join(src, 'studios', 'example.tsx')))
   })
 
   test('set but empty or blank (STUDIO_CONFIG= in a deploy env) stops the build too', () => {
@@ -65,18 +65,24 @@ describe('STUDIO_CONFIG', () => {
     }
   })
 
-  test('an alias or a query-suffixed import of the demo config gets the customer config, query kept', async () => {
+  test('an alias, a query or a fragment on an import of the demo config gets the customer config, suffix kept', async () => {
     const demo = path.join(src, 'studio.config.tsx')
-    const customer = path.join(src, 'studios', 'example.tsx')
+    // Compared forward-slashed, as Vite's ids are on every OS.
+    const customer = normalizePath(path.join(src, 'studios', 'example.tsx'))
     const server = await createServer({configFile: false, root: path.dirname(src), logLevel: 'silent', appType: 'custom', server: {middlewareMode: true, hmr: false, ws: false}, resolve: {alias: {'@studio-cfg': demo}}, plugins: [selectStudio('example', src)]})
     servers.push(server)
     const importer = path.join(src, 'lib', 'structure-config.ts')
-    const resolve = async (id: string) => (await server.environments.ssr.pluginContainer.resolveId(id, importer))?.id
+    const resolve = async (id: string) => {
+      const out = (await server.environments.ssr.pluginContainer.resolveId(id, importer))?.id
+      return out && normalizePath(out)
+    }
     expect(await resolve('@studio-cfg')).toBe(customer)
     expect(await resolve('../studio.config')).toBe(customer)
     expect(await resolve('../studio.config.tsx?raw')).toBe(`${customer}?raw`)
     expect(await resolve('/src/studio.config.tsx?url')).toBe(`${customer}?url`)
+    expect(await resolve('../studio.config.tsx#demo')).toBe(`${customer}#demo`)
+    expect(await resolve('../studio.config.tsx?raw#demo')).toBe(`${customer}?raw#demo`)
     // Anything else resolves as it would without the plugin.
-    expect(await resolve('./desk')).toBe(path.join(src, 'lib', 'desk.ts'))
+    expect(await resolve('./desk')).toBe(normalizePath(path.join(src, 'lib', 'desk.ts')))
   })
 })
