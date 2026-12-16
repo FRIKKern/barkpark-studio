@@ -85,6 +85,16 @@ test('a picked asset keeps the legacy shape only where the content uses it', () 
   // Canonical content (and the older bare {asset: {_ref}}) gets Sanity's shape on a new pick.
   assert.deepEqual(pickedImage({asset: {_ref: 'asset-a'}, alt: 'B'}, 'asset-b', '/x.jpg'), {alt: 'B', _type: 'image', asset: {_type: 'reference', _ref: 'asset-b'}})
   assert.deepEqual(pickedImage({}, 'asset-c'), {_type: 'image', asset: {_type: 'reference', _ref: 'asset-c'}})
+  // A named image member's item (an arrayOf whose member is `bildeMedAlt`, type image) keeps
+  // the `_type` its member gives it, as Sanity does; only a value without one gets 'image'.
+  assert.deepEqual(pickedImage({_type: 'bildeMedAlt', _key: 'k1', alt: 'C', asset: {_type: 'reference', _ref: 'asset-a'}, hotspot: {x: 0.5, y: 0.5, width: 1, height: 1}}, 'asset-d'), {
+    _type: 'bildeMedAlt',
+    _key: 'k1',
+    alt: 'C',
+    asset: {_type: 'reference', _ref: 'asset-d'},
+  })
+  assert.deepEqual(pickedImage({_type: 'bildeMedAlt', _key: 'k2'}, 'asset-e'), {_type: 'bildeMedAlt', _key: 'k2', asset: {_type: 'reference', _ref: 'asset-e'}})
+  for (const blank of ['', '  ', null, 7, {}]) assert.deepEqual(pickedImage({_type: blank}, 'asset-f'), {_type: 'image', asset: {_type: 'reference', _ref: 'asset-f'}}, `_type ${JSON.stringify(blank)}`)
   // Both shapes read the same.
   assert.equal(imageRef({asset: {_ref: 'asset-a'}}), imageRef({_type: 'image', asset: {_type: 'reference', _ref: 'asset-a'}}))
 })

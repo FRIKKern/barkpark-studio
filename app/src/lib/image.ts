@@ -44,8 +44,15 @@ export function imageFileName(src: string | undefined, alt: string | undefined, 
 }
 
 /**
+ * The `_type` an image value keeps: its own, as a named image member's item carries it
+ * (`bildeMedAlt` in an arrayOf, as Sanity writes it), else 'image'.
+ */
+export const imageType = (v: Record<string, unknown>): string => (typeof v._type === 'string' && v._type.trim() ? v._type : 'image')
+
+/**
  * The value to store for a newly picked asset: Sanity's canonical shape, {_type: 'image',
- * asset: {_type: 'reference', _ref}}, as our file field stores {_type: 'file', …}. Content
+ * asset: {_type: 'reference', _ref}}, as our file field stores {_type: 'file', …}; a named
+ * image member's item keeps its own `_type` (imageType). Content
  * in the legacy shape (migrated twins read `url` on their site) keeps that shape alongside
  * the ref, so the site still finds the file. Only a pick writes this: an image left alone
  * keeps whatever shape it has (no rewrite, no surprise diff).
@@ -55,7 +62,7 @@ export function pickedImage(prev: Record<string, unknown>, ref: string, url?: st
   const legacy = typeof prev.assetId === 'string' || typeof prev.url === 'string'
   for (const k of LEGACY_IMAGE_KEYS) delete keep[k]
   if (legacy) return url ? {...keep, asset: {_ref: ref}, assetId: ref.replace(/^asset-/, ''), url} : {...keep, asset: {_ref: ref}}
-  return {...keep, _type: 'image', asset: {_type: 'reference', _ref: ref}}
+  return {...keep, _type: imageType(prev), asset: {_type: 'reference', _ref: ref}}
 }
 
 /** Where the studio serves an asset's bytes (routes/api/media/$id/index.ts). */
