@@ -3,7 +3,7 @@ import {DialogBox, PaneOverlay} from './FocusScopes'
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query'
 import {anyDocQuery, cachedDoc, docQuery, previewTitle, refId, refTypesOf, schemaOf, schemasQuery, type Field, type Schema} from '../lib/data'
 import {firstMedia, formatPreview, mediaRefs, previewRefs, readPath, textRefs, type PreviewText} from '../lib/preview'
-import {imageRef, pickedImage, type ImageValue} from '../lib/image'
+import {imageRef, imageType, pickedImage, type ImageValue} from '../lib/image'
 import {uploadFile, UploadError} from '../lib/upload'
 import {uploadMeta} from '../lib/image-meta'
 import {useFileInfo} from '../lib/file-info'
@@ -150,14 +150,14 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
   const dropImages = (files: File[]) => {
     const queued = files.map((file) => ({file, key: newKey(), stop: new AbortController(), preview: URL.createObjectURL(file)}))
     setUploads((m) => new Map([...m, ...queued.map((q) => [q.key, {name: q.file.name, progress: 0, preview: q.preview, cancel: () => q.stop.abort()}] as const)]))
-    onChange([...latest.current, ...queued.map((q) => ({_type: 'image', _key: q.key}))])
+    onChange([...latest.current, ...queued.map((q) => ({_type: imageType({_type: memberName(of)}), _key: q.key}))])
     const one = async ({file, key, stop, preview}: (typeof queued)[number]) => {
       try {
         if (stop.signal.aborted) throw new DOMException('Upload cancelled', 'AbortError')
         const ref = await uploadFile(file, (progress) => track(key, (u) => ({...u, progress})), stop.signal, uploadMeta(of.options))
         // Into its own item, by path: uploads finishing together never undo one another.
         if (editPath) editPath(`${id}[_key=="${key}"].asset`, {_ref: ref})
-        else onChange(latest.current.map((it) => (it._key === key ? {...pickedImage(it, ref), _type: 'image', _key: key} : it)))
+        else onChange(latest.current.map((it) => (it._key === key ? {...pickedImage(it, ref), _key: key} : it)))
       } catch (err) {
         onChange(latest.current.filter((it) => it._key !== key))
         if ((err as Error).name !== 'AbortError')
@@ -492,7 +492,7 @@ function ItemFields({item, of, named, path, readOnly, openRef, onChange}: ItemPr
       <ParentContext.Provider value={item}>
         {of.type === 'image' ? (
           // An array of images: the item is the image (upload, select, hotspot and crop, its fields).
-          <FieldView field={{...of, name: 'image', title: t('Image')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _type: named ? memberName(of) : 'image', _key: item._key})} />
+          <FieldView field={{...of, name: 'image', title: t('Image')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _type: named ? memberName(of) : imageType({...item, ...((v as Item | undefined) ?? {})}), _key: item._key})} />
         ) : isCodeField(of) || isTableField(of) ? (
           // A code item is the code editor itself, not its four subfields; a table item its grid.
           <FieldView field={{...of, name: memberName(of), title: of.title ?? t(isTableField(of) ? 'Table' : 'Code')}} path={path} value={item} openRef={openRef} onChange={(v) => onChange({...((v as Item | undefined) ?? {}), _key: item._key})} />
