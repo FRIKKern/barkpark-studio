@@ -1,4 +1,4 @@
-import {expect, type Locator, type Page} from '@playwright/test'
+import {expect, type Locator, type Page} from './test'
 
 // Review footage needs a readable hold after real content arrives. These waits
 // only apply to review recordings, never to the ordinary CI suite.
