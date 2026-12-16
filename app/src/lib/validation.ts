@@ -7,6 +7,7 @@ import {crossProblems} from './cross-rules.ts'
 import {slugText} from './slug-shape.ts'
 import {outsideList} from './list-options.ts'
 import {narrowImage, type WidthOf} from './image-min-width.ts'
+import {imageRef} from './image.ts'
 import {isReferenceMembers, memberFor, memberName, membersOf, mergedReference} from './array-members.ts'
 import type {T} from './i18n'
 
@@ -107,7 +108,9 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
   // Sanity: an empty row in an array of references is an error on that row, one reference member or several.
   if ((field.of?.type === 'reference' || isReferenceMembers(membersOf(field))) && Array.isArray(value))
     value.forEach((it, i) => refId(it) || out.push({path: itemPath(path, it, i), title, message: t('Must be a reference to a document'), level: 'error', ...(parents.length ? {parents} : {}), group}))
-  if (field.type === 'composite' && !isCodeField(field) && !isTableField(field))
+  // An image's own fields (alt, caption) as an object's, once it has a file: Sanity asks
+  // nothing of an empty image's alt. An image item in a list comes here too (checkItems).
+  if ((field.type === 'composite' && !isCodeField(field) && !isTableField(field)) || (field.type === 'image' && imageRef(value)))
     for (const f of field.fields ?? []) check(f, (value as Record<string, unknown>)?.[f.name], `${path}.${f.name}`, [...parents, title], group, out, target, t, {ask: at.ask, parent: value as Record<string, unknown>, shut, widthOf: at.widthOf})
   // An array's items are checked too (Sanity's "Links / External link / URL"): an object
   // item's fields under the item's kind, a plain item by its type's own rule. A page builder's
