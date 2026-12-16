@@ -25,20 +25,31 @@ export type Screen =
   | {view: 'pending'; id: string; sentAt: string; note: string | null}
   | {view: 'denied'; decidedAt: string | null}
   | {view: 'approved'; id: string}
+  | {view: 'opening'}
 
 /** Barkpark's AccessRequest.note_max: the longest note it keeps, in characters. */
 export const NOTE_MAX = 500
 /** While a request waits: how often the screen asks whether it was decided. */
 export const POLL_MS = 15_000
+/**
+ * After an approval or an accepted invitation: how long the screen keeps opening. A server
+ * forgets its cached who-am-I for this token (server/auth.ts forgetToken), but another
+ * instance may still answer no_seat for up to its minute's cache.
+ */
+export const ENTER_GRACE_MS = 60_000
+/** While opening: how often to ask who is signed in again. */
+export const ENTER_POLL_MS = 3_000
 
 /**
  * The screen for what Barkpark answered. The server already kept only this workspace's
  * rows; the newest request decides. A pending invitation comes first: accepting it is the
- * way in, no request needed. `entered`: approved requests the page already let in once
- * (refreshed who is signed in); still here after that, the seat has since gone, so ask
- * again. `askAgain`: the person chose to ask again after a decline.
+ * way in, no request needed. `entered`: approved requests the page already let in, and
+ * when: still here a minute after (ENTER_GRACE_MS), the seat has since gone, so ask again.
+ * `accepted`: when this page accepted an invitation; it opens for the same minute. `askAgain`: the person chose to ask again after a decline.
  */
-export function screenFor(view: AccessView | undefined, {entered, askAgain}: {entered?: ReadonlySet<string>; askAgain?: boolean} = {}): Screen {
+export function screenFor(view: AccessView | undefined, {entered, accepted, now = Date.now(), askAgain}: {entered?: ReadonlyMap<string, number>; accepted?: number; now?: number; askAgain?: boolean} = {}): Screen {
+  const opening = (since: number | undefined) => since !== undefined && now - since < ENTER_GRACE_MS
+  if (opening(accepted) && view?.kind === 'ok') return {view: 'opening'}
   if (!view) return {view: 'loading'}
   if (view.kind === 'unavailable') return {view: 'unavailable'}
   if (view.kind === 'signed_out') return {view: 'loading'}
@@ -49,7 +60,7 @@ export function screenFor(view: AccessView | undefined, {entered, askAgain}: {en
   if (!last) return {view: 'form'}
   if (last.status === 'pending') return {view: 'pending', id: last.id, sentAt: last.inserted_at, note: last.note}
   if (last.status === 'denied') return askAgain ? {view: 'form', again: 'denied'} : {view: 'denied', decidedAt: last.decided_at}
-  if (last.status === 'approved') return entered?.has(last.id) ? {view: 'form', again: 'removed'} : {view: 'approved', id: last.id}
+  if (last.status === 'approved') return !entered?.has(last.id) || opening(entered.get(last.id)) ? {view: 'approved', id: last.id} : {view: 'form', again: 'removed'}
   return {view: 'form'}
 }
 
@@ -58,6 +69,8 @@ const newest = (rows: OwnRequest[]) => [...rows].sort((a, b) => Date.parse(b.ins
 
 /** Poll while a request waits, so an approval lets the person in without a reload. */
 export const pollEvery = (screen: Screen): number | false => (screen.view === 'pending' ? POLL_MS : false)
+/** Ask who is signed in again while opening; the grace's end turns the screen and stops it. */
+export const askMeEvery = (screen: Screen): number | false => (screen.view === 'approved' || screen.view === 'opening' ? ENTER_POLL_MS : false)
 
 export type Action = 'ask' | 'withdraw' | 'accept' | 'decline' | 'load'
 /** What follows a refusal: ask who is signed in again (they may be in, or out), read the rows again, or stay. */

@@ -2,7 +2,7 @@ import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {useNavigate, useRouter, useRouterState} from '@tanstack/react-router'
 import {accessQuery, answerInvite, askAccess, withdrawAccess} from '../lib/access-calls'
-import {NOTE_MAX, noteToSend, pollEvery, refusal, roleWords, screenFor, type Action, type Words} from '../lib/access-request'
+import {askMeEvery, NOTE_MAX, noteToSend, pollEvery, refusal, roleWords, screenFor, type Action, type Words} from '../lib/access-request'
 import {dateTitle, useLocale, useT} from '../lib/i18n'
 import {useZone} from '../lib/now'
 import {signOutHere} from '../lib/sign-out'
@@ -25,7 +25,10 @@ export function RequestAccess({email}: {email: string}) {
   const router = useRouter()
   const locale = useLocale()
   const zone = useZone()
-  const [entered, setEntered] = useState<ReadonlySet<string>>(new Set())
+  // When this page let an approval in, or accepted an invitation: it keeps opening a minute.
+  const [entered, setEntered] = useState<ReadonlyMap<string, number>>(new Map())
+  const [accepted, setAccepted] = useState<number>()
+  const [now, setNow] = useState(Date.now)
   const [askAgain, setAskAgain] = useState(false)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState<Action>()
@@ -33,9 +36,9 @@ export function RequestAccess({email}: {email: string}) {
   const [declining, setDeclining] = useState(false)
   // One call at a time: a slow answer never sends the same ask (or withdraw) twice.
   const sending = useRef(false)
-  const access = useQuery({...accessQuery, refetchInterval: (q) => pollEvery(screenFor(q.state.data, {entered, askAgain}))})
+  const access = useQuery({...accessQuery, refetchInterval: (q) => pollEvery(screenFor(q.state.data, {entered, accepted, now, askAgain}))})
   // The studio's own call failed (its server unreachable): say so, not "Checking…" for ever.
-  const screen = access.isError && !access.data ? ({view: 'failed'} as const) : screenFor(access.data, {entered, askAgain})
+  const screen = access.isError && !access.data ? ({view: 'failed'} as const) : screenFor(access.data, {entered, accepted, now, askAgain})
   const heading = useRef<HTMLHeadingElement>(null)
   const shown = useRef(screen.view)
 
@@ -54,12 +57,23 @@ export function RequestAccess({email}: {email: string}) {
   }, [])
   // The server found no session: whoAmI says so too, and the gate shows the sign-in screen.
   useEffect(() => void (access.data?.kind === 'signed_out' && qc.invalidateQueries({queryKey: ['me']})), [access.data, qc])
-  // Approved: let in once. Still here after that, the seat has gone since: ask again.
+  // Approved: let in. Another server may still say no seat for its minute's cache, so keep
+  // asking who is signed in; still here a minute later, the seat has gone since: ask again.
   const approvedId = screen.view === 'approved' ? screen.id : undefined
   useEffect(() => {
-    if (!approvedId) return
-    void enter().finally(() => setEntered((s) => new Set(s).add(approvedId)))
+    if (!approvedId || entered.has(approvedId)) return
+    setEntered((m) => new Map(m).set(approvedId, Date.now()))
+    void enter()
   }, [approvedId])
+  const askMe = askMeEvery(screen)
+  useEffect(() => {
+    if (askMe === false) return
+    const id = setInterval(() => {
+      setNow(Date.now())
+      void qc.invalidateQueries({queryKey: ['me']})
+    }, askMe)
+    return () => clearInterval(id)
+  }, [askMe, qc])
   // A new state (sent, withdrawn, decided): focus its heading, never lost to a removed button.
   useEffect(() => {
     if (shown.current !== screen.view) heading.current?.focus()
@@ -141,7 +155,7 @@ export function RequestAccess({email}: {email: string}) {
           </>
         ) : (
           <>
-            <button type="button" className="publish access-wide" disabled={!!busy} onClick={() => void run('accept', () => answerInvite({data: {id: invitation.id, accept: true}}), enter)}>
+            <button type="button" className="publish access-wide" disabled={!!busy} onClick={() => void run('accept', () => answerInvite({data: {id: invitation.id, accept: true}}), () => (setAccepted(Date.now()), setNow(Date.now()), enter()))}>
               {busy === 'accept' ? t('Accepting…') : t('Accept invitation')}
             </button>
             <button type="button" className="btn" disabled={!!busy} onClick={() => (setNotice(undefined), setDeclining(true))}>
@@ -180,7 +194,7 @@ export function RequestAccess({email}: {email: string}) {
         </button>
       </>
     )
-  else if (screen.view === 'approved')
+  else if (screen.view === 'approved' || screen.view === 'opening')
     body = (
       <>
         {title('Access approved')}
