@@ -1,5 +1,4 @@
 import {readFileSync} from 'node:fs'
-import {bpBase, bpDataset} from './targets'
 
 // A test for a field or option the CI pool's datasets don't have until someone reseeds them
 // (--schemas) skips. Asked here, before its page loads, it skips in one Barkpark read: asked of
@@ -17,7 +16,20 @@ export function studioSchema(type: string): Promise<Schema | undefined> {
 }
 
 async function readSchema(type: string): Promise<Schema | undefined> {
-  if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') return JSON.parse(readFileSync(new URL(`../../fixtures/barkpark-schema/${type}.json`, import.meta.url), 'utf8')) as Schema
+  if (process.env.BARKPARK_SCHEMA_SOURCE === 'fixtures') {
+    let text: string
+    try {
+      text = readFileSync(new URL(`../../fixtures/barkpark-schema/${type}.json`, import.meta.url), 'utf8')
+    } catch (err) {
+      // No fixture file: the checkout has no such type. Any other read error is real.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw err
+    }
+    return JSON.parse(text) as Schema
+  }
+  // Loaded here, not at the top: targets pulls in Playwright, and the fixture branch runs under
+  // plain node (schema.test.ts).
+  const {bpBase, bpDataset} = await import('./targets.ts')
   const r = await fetch(`${bpBase()}/v1/schemas/${bpDataset()}`, {headers: {authorization: `Bearer ${process.env.BARKPARK_TOKEN}`}})
   // Not read: say yes, and the page's own check decides (as before).
   if (!r.ok) return {name: type, fields: undefined}
