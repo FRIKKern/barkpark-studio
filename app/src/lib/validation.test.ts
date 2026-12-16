@@ -156,3 +156,54 @@ test('number bounds: min and max on integer and float fields', () => {
   assert.deepEqual(of({stars: 0}), ['stars error: Must be greater than or equal to 1'])
   assert.deepEqual(of({stars: 3, ratio: 1.5}), [])
 })
+
+// task-94827583bf3ba96c: an image's own fields (alt, caption) are checked as you type, as
+// Sanity's are, but only once the image has a file: an empty image asks nothing of its alt.
+const altRules = [{name: 'alt', title: 'Alt', type: 'string', validation: [{required: true}, {max: 10}]}]
+const pictured: Schema = {
+  name: 'post',
+  title: 'Post',
+  fields: [
+    {name: 'cover', title: 'Cover', type: 'image', fields: altRules},
+    {name: 'gallery', title: 'Gallery', type: 'arrayOf', of: {name: 'image', type: 'image', fields: altRules}},
+    {name: 'bilder', title: 'Bilder', type: 'arrayOf', of: {name: 'bildeMedAlt', type: 'image', fields: altRules}},
+  ],
+} as never
+const picked = (extra: Record<string, unknown> = {}) => ({_type: 'image', asset: {_type: 'reference', _ref: 'image-a-10x10-jpg'}, ...extra})
+const pictures = (fields: Record<string, unknown>) => validate(doc(fields), pictured).map((p) => `${p.path} ${[...(p.parents ?? []), p.title].join(' / ')}: ${p.message}`)
+
+test("an image with a file checks its own fields: an empty required alt is one error at <field>.alt", () => {
+  assert.deepEqual(pictures({cover: picked()}), ['cover.alt Cover / Alt: Required'])
+  assert.deepEqual(pictures({cover: picked({alt: 'far too long text'})}), ['cover.alt Cover / Alt: Must be at most 10 characters long'])
+  assert.deepEqual(pictures({cover: picked({alt: 'A dog'})}), [])
+})
+
+test("an image item in a list checks its own fields at the item's path, a plain or a named image member", () => {
+  assert.deepEqual(pictures({gallery: [{_key: 'g1', ...picked()}, {_key: 'g2', ...picked({alt: 'ok'})}], bilder: [{_key: 'b1', ...picked({_type: 'bildeMedAlt'})}]}), [
+    'gallery[_key=="g1"].alt Gallery / Alt: Required',
+    'bilder[_key=="b1"].alt Bilder / Alt: Required',
+  ])
+  // An item without a key is named by its index.
+  assert.deepEqual(pictures({gallery: [picked()]}), ['gallery[0].alt Gallery / Alt: Required'])
+})
+
+test('an image with no file asks nothing of its alt, on a field or in a list', () => {
+  assert.deepEqual(pictures({cover: {_type: 'image'}, gallery: [{_key: 'g1', _type: 'image'}], bilder: [{_key: 'b1', _type: 'bildeMedAlt', asset: {_type: 'reference'}}]}), [])
+  assert.deepEqual(pictures({cover: {_type: 'image', alt: 'far too long text'}}), [])
+})
+
+test('a block in a multi-member list with an empty required field is an error at that field', () => {
+  const builder: Schema = {
+    name: 'page',
+    title: 'Page',
+    fields: [{name: 'blocks', title: 'Blocks', type: 'arrayOf', of: [
+      {name: 'quote', title: 'Quote', type: 'composite', fields: [{name: 'text', title: 'Text', type: 'text', validation: {required: true}}]},
+      {name: 'photo', title: 'Photo', type: 'image', fields: altRules},
+    ]}],
+  } as never
+  const got = validate(doc({blocks: [{_key: 'q', _type: 'quote', text: ''}, {_key: 'p', ...picked({_type: 'photo'})}, {_key: 'e', _type: 'photo'}]}), builder)
+  assert.deepEqual(got.map((p) => `${p.path} ${[...(p.parents ?? []), p.title].join(' / ')}: ${p.message}`), [
+    'blocks[_key=="q"].text Blocks / Quote / Text: Required',
+    'blocks[_key=="p"].alt Blocks / Alt: Required',
+  ])
+})
