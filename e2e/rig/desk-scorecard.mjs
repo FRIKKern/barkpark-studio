@@ -19,23 +19,31 @@ const verdict = (side, n) => {
   return row ? `${row.pass ? 'PASS' : 'FAIL'}: ${row.summary}` : 'not run'
 }
 
-/** Rows 1 and 7 also compare the two sides: the same panes per URL, the same strips per width. */
+/** Rows 1 and 7 also compare the two sides: the same panes per URL, the same strips per width.
+ *  Both ways: a URL or layout only one side recorded is a difference too. */
 function alike(n) {
   const a = desk?.rows?.[n]
   const b = ours?.rows?.[n]
   if (!a || !b) return ''
+  /** The keys whose value is missing on one side or not the same on both, in first-seen order. */
+  const differing = (mine, theirs) => [...new Set([...mine.keys(), ...theirs.keys()])].filter((k) => !mine.has(k) || !theirs.has(k) || mine.get(k) !== theirs.get(k))
   if (n === 1) {
     // Strips are masked: ours draws a strip without its kind.
-    const kinds = (u) => u.kinds.map((k) => (k.endsWith('(strip)') ? 'strip' : k)).join(' ')
-    const theirs = new Map((b.urls ?? []).map((u) => [u.url, u]))
-    const differ = (a.urls ?? []).filter((u) => !theirs.has(u.url) || kinds(theirs.get(u.url)) !== kinds(u))
-    return differ.length ? `differ: ${differ.map((u) => u.url).join(', ')}` : `same panes, ${(a.urls ?? []).length} URLs`
+    const kinds = (u) => (u.kinds ?? []).map((k) => (k.endsWith('(strip)') ? 'strip' : k)).join(' ')
+    const byUrl = (side) => new Map((side.urls ?? []).map((u) => [u.url, kinds(u)]))
+    const mine = byUrl(a)
+    const differ = differing(mine, byUrl(b))
+    return differ.length ? `differ: ${differ.join(', ')}` : `same panes, ${mine.size} URLs`
   }
   if (n === 7) {
-    const key = (l) => `${l.url} @${l.width}`
-    const theirs = new Map((b.layouts ?? []).map((l) => [key(l), l.strips.join()]))
-    const differ = (a.layouts ?? []).filter((l) => theirs.get(key(l)) !== l.strips.join())
-    return differ.length ? `differ at ${differ.map((l) => `${l.width}px`).join(', ')}` : `same strips, ${(a.layouts ?? []).length} layouts`
+    const byKey = (side) => new Map((side.layouts ?? []).map((l) => [`${l.url} @${l.width}`, l]))
+    const strips = (l) => (l.strips ?? []).join()
+    const mine = byKey(a)
+    const theirs = byKey(b)
+    const toText = (m) => new Map([...m].map(([k, l]) => [k, strips(l)]))
+    const differ = differing(toText(mine), toText(theirs))
+    const widths = [...new Set(differ.map((k) => `${(mine.get(k) ?? theirs.get(k)).width}px`))]
+    return differ.length ? `differ at ${widths.join(', ')}` : `same strips, ${mine.size} layouts`
   }
   return ''
 }
