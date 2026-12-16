@@ -67,7 +67,7 @@ const fetchLocale = createServerFn({method: 'GET'}).handler(async (): Promise<Lo
 const dictionaries: Partial<Record<Locale, Record<string, string>>> = {}
 const register = (d: LocaleData | undefined) => void (d?.strings && (dictionaries[d.locale] ??= d.strings))
 
-/** The workspace's locale; a scope switch reloads the page, so it is read once. */
+/** The workspace's locale; a scope switch reloads the page, so it is read once (a new document asks again for its zone: lib/today-start's zoneFresh). */
 export const localeQuery = queryOptions({
   queryKey: ['locale'],
   queryFn: async () => {

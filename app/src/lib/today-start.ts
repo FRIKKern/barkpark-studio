@@ -41,6 +41,13 @@ const UTC = 'Etc/UTC'
 /** How long a new document waits for the real locale read: then it opens with the fallback. */
 export const zoneWait = {ms: 2000}
 
+/**
+ * How long a held zone counts for a new document. The locale read is held for the tab
+ * (localeQuery's staleTime: Infinity), so a zone changed in the workspace, or a read that
+ * failed (`zoneUnknown`), would hold until a reload: past this, a new document asks again.
+ */
+export const zoneFresh = {ms: 60_000}
+
 /** The workspace's zone (UTC when it has none), or null when it cannot be known. */
 const zoneOf = (d: LocaleData): string | null => (!d || d.provisional || d.zoneUnknown ? null : (d.timeZone ?? UTC))
 
@@ -66,15 +73,17 @@ export function startedWith(start: Start, zone: string | null, now: Date): Recor
 }
 
 /**
- * Hands `put` the new document's values: at once when the zone is known (the root loader
- * has read it) or nothing holds a token; else after the locale read, or `zoneWait.ms`.
+ * Hands `put` the new document's values: at once when the zone is known and fresh (the root
+ * loader, or a new document within `zoneFresh.ms`, has read it) or nothing holds a token; else
+ * after the locale read, or `zoneWait.ms`. A read that fails or is late keeps a held zone.
  */
 export function startValues(qc: QueryClient, read: LocaleRead, start: Start, put: (values: Record<string, unknown>) => void, now = new Date()): void {
   if (!hasToday(start.schema) && !hasToday(start.schemaPreset?.values) && !hasToday(start.local)) return put(startedWith(start, UTC, now))
   const held = qc.getQueryData<LocaleData>(read.queryKey)
-  if (held && !held.provisional) return put(startedWith(start, zoneOf(held), now))
-  const answer = qc.fetchQuery({...(read as Parameters<QueryClient['fetchQuery']>[0]), staleTime: 0, retry: false}).then((d) => zoneOf(d as LocaleData), () => null)
-  const late = new Promise<null>((go) => setTimeout(go, zoneWait.ms, null))
+  const known = zoneOf(held)
+  if (known && Date.now() - qc.getQueryState(read.queryKey)!.dataUpdatedAt < zoneFresh.ms) return put(startedWith(start, known, now))
+  const answer = qc.fetchQuery({...(read as Parameters<QueryClient['fetchQuery']>[0]), staleTime: 0, retry: false}).then((d) => zoneOf(d as LocaleData) ?? known, () => known)
+  const late = new Promise<string | null>((go) => setTimeout(go, zoneWait.ms, known))
   void Promise.race([answer, late]).then((zone) => put(startedWith(start, zone, now)))
 }
 
