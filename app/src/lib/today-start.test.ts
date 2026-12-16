@@ -20,7 +20,7 @@ g.saveFlowServer = {
   },
 }
 const E = await import('./edits.ts')
-const {zoneWait, startValues} = await import('./today-start.ts')
+const {zoneWait, zoneFresh, startValues} = await import('./today-start.ts')
 const {dateIn} = await import('./today.ts')
 const {addItemStart} = await import('./incoming-refs.ts')
 after(() => E.forgetEdits())
@@ -136,7 +136,12 @@ test('"Add item" with the type\'s own initial values leaves a nested $today sibl
   const qc = page({zoneUnknown: true})
   const id = newId()
   const start = addItemStart(schema, 'meta.sak', 'sak-1', 'arrangement', {id: 'arrangement', value: initialValues})!
-  await E.createDoc(qc, 'arrangement', id, start)
+  g.saveFlowLocale = () => Promise.reject(new Error('down')) // asked again, still failing
+  try {
+    await E.createDoc(qc, 'arrangement', id, start)
+  } finally {
+    delete g.saveFlowLocale
+  }
   const sent = creates.find((c) => c._id === id)!
   assert.deepEqual(sent.meta, {sak: 'sak-1'})
   assert.ok(!('tittel' in sent))
@@ -192,11 +197,19 @@ test("a zoned workspace waits for the real zone when the server render's locale 
 
 test("a failed locale read: the schema's token fields are left for Barkpark to fill in its zone; a desk's or template's read UTC", async () => {
   // fetchLocale's answer when Barkpark fails (i18n.tsx): the zone is not known.
+  // The held failure is asked again (a later test): here that read fails too.
   const qc = page({locale: 'en', zoneUnknown: true})
   const id = newId()
-  const {days} = await today('Etc/UTC', async () => E.draftNew(qc, 'sak', id, {schema: {publisert: '$today', tittel: 'Ny sak'}, local: {frist: '$today'}}))
+  g.saveFlowLocale = () => Promise.reject(new Error('down'))
+  let sent: Record<string, unknown>
+  let days: string[]
+  try {
+    ;({days} = await today('Etc/UTC', async () => E.draftNew(qc, 'sak', id, {schema: {publisert: '$today', tittel: 'Ny sak'}, local: {frist: '$today'}})))
+    sent = await firstCreate(qc, id)
+  } finally {
+    delete g.saveFlowLocale
+  }
   assert.equal(held(qc, id)!.publisert, undefined, 'no guessed date on screen')
-  const sent = await firstCreate(qc, id)
   assert.ok(!('publisert' in sent), 'Barkpark fills it from the same initial values')
   assert.equal(sent.tittel, 'Ny sak')
   assert.ok(days.includes(sent.frist as string), 'only the Studio has the desk value: UTC')
@@ -220,6 +233,69 @@ test('a failed locale read is asked once, not retried, whatever the client\'s de
     zoneWait.ms = was
     delete g.saveFlowLocale
   }
+})
+
+// task-366549f41c97f57f: the locale read is held for the tab (staleTime: Infinity), so a held
+// answer that says nothing of the zone, or one held a while, is asked again for a new document.
+const NIGHT = new Date('2026-11-20T23:30:00Z') // Oslo's 21st, UTC's and New York's 20th
+async function startedAt(qc: QueryClient, answer: () => Promise<unknown>) {
+  let asked = 0
+  let out: Record<string, unknown> | undefined
+  startValues(qc, {queryKey: ['locale'], queryFn: () => (asked++, answer())}, {local: {d: '$today'}}, (v) => (out = v), NIGHT)
+  for (let i = 0; i < 100 && !out; i++) await tick(5)
+  return {out, asked}
+}
+
+test("after a failed locale read, the next new document asks again and resolves $today in the workspace's zone", async () => {
+  const qc = page({locale: 'en', zoneUnknown: true})
+  const {out, asked} = await startedAt(qc, async () => ({locale: 'en', timeZone: 'Europe/Oslo'}))
+  assert.equal(asked, 1, 'asked again, no reload')
+  assert.equal(out?.d, '2026-11-21', 'in Oslo, not UTC')
+  assert.equal(qc.getQueryData<{timeZone?: string}>(['locale'])?.timeZone, 'Europe/Oslo', 'the answer is held for the next one')
+})
+
+test("a zone changed in the workspace: a new document after the held read's fresh window resolves $today in the new zone", async () => {
+  const qc = new QueryClient()
+  qc.setQueryData(['locale'], {locale: 'en', timeZone: 'America/New_York'}, {updatedAt: Date.now() - zoneFresh.ms - 1})
+  const {out, asked} = await startedAt(qc, async () => ({locale: 'en', timeZone: 'Europe/Oslo'}))
+  assert.equal(asked, 1)
+  assert.equal(out?.d, '2026-11-21', 'in Oslo, not New York')
+})
+
+test('a fresh held zone is used at once, not asked again', async () => {
+  const qc = page({locale: 'en', timeZone: 'Europe/Oslo'})
+  let out: Record<string, unknown> | undefined
+  let asked = 0
+  startValues(qc, {queryKey: ['locale'], queryFn: () => (asked++, Promise.resolve({locale: 'en'}))}, {local: {d: '$today'}}, (v) => (out = v), NIGHT)
+  assert.equal(out?.d, '2026-11-21', 'at once')
+  assert.equal(asked, 0)
+})
+
+test('a held zone past its fresh window whose new read fails keeps the held zone', async () => {
+  const was = zoneWait.ms
+  zoneWait.ms = 40
+  try {
+    const qc = new QueryClient()
+    qc.setQueryData(['locale'], {locale: 'en', timeZone: 'Europe/Oslo'}, {updatedAt: Date.now() - zoneFresh.ms - 1})
+    const {out, asked} = await startedAt(qc, () => Promise.reject(new Error('down')))
+    assert.equal(asked, 1)
+    assert.equal(out?.d, '2026-11-21', 'Oslo, as last known, not UTC')
+  } finally {
+    zoneWait.ms = was
+  }
+})
+
+test("a stale held zone whose new read answers zoneUnknown (fetchLocale's failure) keeps the held locale in the cache", async () => {
+  const qc = new QueryClient()
+  const good = {locale: 'nb-NO', timeZone: 'Europe/Oslo'}
+  qc.setQueryData(['locale'], good, {updatedAt: Date.now() - zoneFresh.ms - 1})
+  const blip = async () => ({locale: 'en', zoneUnknown: true})
+  const first = await startedAt(qc, blip)
+  assert.equal(first.asked, 1)
+  assert.equal(first.out?.d, '2026-11-21', 'the first document: Oslo, as last known')
+  assert.deepEqual(qc.getQueryData(['locale']), good, 'the Studio stays Norwegian, its zone kept')
+  const second = await startedAt(qc, blip)
+  assert.equal(second.out?.d, '2026-11-21', 'the next document too')
 })
 
 test('the wait is capped: a locale read that never answers still opens the new document, with the fallback', async () => {
