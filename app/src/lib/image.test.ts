@@ -2,7 +2,7 @@
 // moves (measured 2026-10-06 on reference/sanity, e2e/journeys/image.spec.ts).
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assetUrl, cropView, dragCrop, fitHotspot, frame, hotspotPreview, imageAccept, imageFileName, imageRef, mayTakeImage, takesImage, pickedImage, sanityImageId, sanityImagePath, moveCrop, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot} from './image.ts'
+import {assetUrl, cropView, dragCrop, fitHotspot, frame, hotspotPreview, imageAccept, imageFileName, imageRef, imageType, mayTakeImage, takesImage, pickedImage, sanityImageId, sanityImagePath, moveCrop, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot} from './image.ts'
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≉ ${b}`)
 
@@ -95,6 +95,10 @@ test('a picked asset keeps the legacy shape only where the content uses it', () 
   })
   assert.deepEqual(pickedImage({_type: 'bildeMedAlt', _key: 'k2'}, 'asset-e'), {_type: 'bildeMedAlt', _key: 'k2', asset: {_type: 'reference', _ref: 'asset-e'}})
   for (const blank of ['', '  ', null, 7, {}]) assert.deepEqual(pickedImage({_type: blank}, 'asset-f'), {_type: 'image', asset: {_type: 'reference', _ref: 'asset-f'}}, `_type ${JSON.stringify(blank)}`)
+  // A dropped image's first _type (ObjectArrayInput): the member's name, a blank one 'image'.
+  assert.equal(imageType({_type: 'bildeMedAlt'}), 'bildeMedAlt')
+  assert.equal(imageType({_type: 'image'}), 'image')
+  for (const blank of ['', '   ', '\t\n', undefined]) assert.equal(imageType({_type: blank}), 'image')
   // Both shapes read the same.
   assert.equal(imageRef({asset: {_ref: 'asset-a'}}), imageRef({_type: 'image', asset: {_type: 'reference', _ref: 'asset-a'}}))
 })

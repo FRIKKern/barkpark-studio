@@ -150,7 +150,7 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
   const dropImages = (files: File[]) => {
     const queued = files.map((file) => ({file, key: newKey(), stop: new AbortController(), preview: URL.createObjectURL(file)}))
     setUploads((m) => new Map([...m, ...queued.map((q) => [q.key, {name: q.file.name, progress: 0, preview: q.preview, cancel: () => q.stop.abort()}] as const)]))
-    onChange([...latest.current, ...queued.map((q) => ({_type: memberName(of), _key: q.key}))])
+    onChange([...latest.current, ...queued.map((q) => ({_type: imageType({_type: memberName(of)}), _key: q.key}))])
     const one = async ({file, key, stop, preview}: (typeof queued)[number]) => {
       try {
         if (stop.signal.aborted) throw new DOMException('Upload cancelled', 'AbortError')
