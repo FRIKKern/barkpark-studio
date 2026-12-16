@@ -63,7 +63,17 @@ function itemScoped(pred: unknown): unknown {
   return pred.scope === 'document' ? pred : {...pred, scope: 'parent'}
 }
 
-type Found = {item: Body; path: string; lists: Field[]}
+type Found = {item: Body; path: string; lists: Field[]; own: Field[] | undefined}
+
+/** A list item's fields: its row's (`of.fields`), or a richText block's, declared under `blocks.of` by its `_type`. */
+function rowFields(field: Field | undefined, row: unknown): Field[] | undefined {
+  const blocks = field?.blocks?.of
+  if (Array.isArray(blocks) && isMap(row)) {
+    const decl = blocks.find((b): b is {name: string; fields: Field[]} => isMap(b) && b.name === row._type && Array.isArray(b.fields))
+    if (decl) return decl.fields
+  }
+  return field?.of?.fields
+}
 /**
  * The objects in the list `each` ends at (cross_validator.ex `items`), each with its form path
  * (`meny[_key=="b"]`, by index when it has no _key) and the list fields on the way. A list on
@@ -76,10 +86,9 @@ function items(node: unknown, segs: string[], path: string, fields: Field[] | un
   const field = fields?.find((f) => f.name === seg)
   const value = node[seg]
   if (Array.isArray(value)) {
-    const inner = field?.of?.fields
     const on = field ? [...lists, field] : lists
-    if (!rest.length) return value.flatMap((it, i) => (isMap(it) ? [{item: it, path: itemPath(here, it, i), lists: on}] : []))
-    return value.flatMap((it, i) => items(it, rest, itemPath(here, it, i), inner, on))
+    if (!rest.length) return value.flatMap((it, i) => (isMap(it) ? [{item: it, path: itemPath(here, it, i), lists: on, own: rowFields(field, it)}] : []))
+    return value.flatMap((it, i) => items(it, rest, itemPath(here, it, i), rowFields(field, it), on))
   }
   return isMap(value) && rest.length ? items(value, rest, here, field?.fields, lists) : []
 }
@@ -146,11 +155,10 @@ function itemProblems(r: CrossRule, doc: Doc, schema: Schema, fields: string[], 
   const broken = items(doc, segs, '', schema.fields, []).filter(({item}) => !((r.type !== undefined && r.type !== null && item._type !== r.type) || holds(body, doc as Record<string, unknown>, item)))
   const more = broken.length - ITEM_CAP
   const summary: Problem[] = more > 0 ? [{path: segs[0]!, title: outer?.title ?? segs[0]!, ...(group ? {group} : {}), message: `${message} (${more === 1 ? t('1 more item') : t('{n} more items', {n: more})})`, level}] : []
-  return broken.slice(0, ITEM_CAP).flatMap(({path, lists}) => {
+  return broken.slice(0, ITEM_CAP).flatMap(({path, lists, own}) => {
     const parents = lists.map((f) => f.title ?? f.name)
     const at = {...(group ? {group} : {}), message, level}
     if (!fields.length) return [{path, title: parents.pop() ?? '', ...(parents.length ? {parents} : {}), ...at}]
-    const own = lists.at(-1)?.of?.fields
     return fields.map((f) => ({path: `${path}.${f}`, title: own?.find((x) => x.name === f)?.title ?? f, parents, ...at}))
   }).concat(summary)
 }

@@ -82,3 +82,12 @@ test('keyedAt moves only the cap summary to the outer field, not every index-fre
   for (const message of ['x (1 more item)', 'x (10 more items)']) assert.equal(keyedAt([{path: '/meny/under', message, code: 'cross_validation'}], {})[0]!.at, 'meny')
   assert.equal(keyedAt([{path: '/meny/under', message: 'x', code: 'cross_validation', params: {more: 3}}], {})[0]!.at, 'meny')
 })
+
+test("an item rule on Portable Text blocks titles its problem by the block field's title (barkpark#28050)", () => {
+  // A richText field declares its block types under `blocks.of`, not `of.fields`.
+  const body = {name: 'body', title: 'Body', type: 'richText', blocks: {of: [{name: 'callout', title: 'Callout', fields: [{name: 'tone', title: 'Tone', type: 'string'}]}]}} as unknown as Field
+  const rule = {name: 'callout-tone', title: 'Pick a tone', each: 'body', type: 'callout', fields: ['tone'], rule: {field: 'tone', operator: 'non_empty'}}
+  const schema = {name: 't', title: 'T', fields: [body], crossValidations: [rule]} as unknown as Schema
+  const doc = {_id: 'x', _type: 't', body: [{_key: 'c1', _type: 'callout', tone: 'info'}, {_key: 'b1', _type: 'block', children: []}, {_key: 'c2', _type: 'callout'}]} as unknown as Doc
+  assert.deepEqual(crossProblems(doc, schema), [{path: 'body[_key=="c2"].tone', title: 'Tone', parents: ['Body'], message: 'Pick a tone', level: 'error'}])
+})
