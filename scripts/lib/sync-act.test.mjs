@@ -125,14 +125,16 @@ function borrower(lenders, refs) {
 }
 
 /**
- * One `git fast-import` into `dir`: commits {name, from, merge, files}, where files maps a path to its text,
- * [mode, text] or null (deleted), and from/merge name a commit of this batch or a sha. Returns name → sha.
+ * One `git fast-import` into `dir`: commits {name, from, merge, files, by, msg}, where files maps a path to its
+ * text, [mode, text] or null (deleted), from/merge name a commit of this batch or a sha, `by` is the author
+ * and committer (default t <t@t>) and `msg` the message (default the name). Returns name → sha.
  */
 function fastImport(dir, commits) {
   const marks = new Map(commits.map((c, i) => [c.name, `:${i + 1}`]))
   const data = (text) => `data ${Buffer.byteLength(text)}\n${text}`
   const input = commits.map((c, i) => {
-    const lines = [`commit refs/fixtures/${c.name}`, `mark :${i + 1}`, 'committer t <t@t> 1700000000 +0000', data(c.name)]
+    const by = `${c.by ?? 't <t@t>'} 1700000000 +0000`
+    const lines = [`commit refs/fixtures/${c.name}`, `mark :${i + 1}`, ...(c.by ? [`author ${by}`] : []), `committer ${by}`, data(c.msg ?? c.name)]
     if (c.from) lines.push(`from ${marks.get(c.from) ?? c.from}`)
     if (c.merge) lines.push(`merge ${marks.get(c.merge) ?? c.merge}`)
     for (const [path, f] of Object.entries(c.files ?? {})) {
@@ -206,6 +208,8 @@ const REFUSED = [
   ['SOURCE.md naming no commit', {...pack('{"v": 2}\n', B.b2), 'conformance/pack/SOURCE.md': 'hand-written\n'}, /SOURCE\.md names no Barkpark commit/],
 ]
 
+// The sync job's own name on its commits (sync-pack.yml's plan, sync-act.sh's push).
+const JOB = 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
 // The studio: main (the pack from b0, SOURCE.md naming it, the report, an app file, a workflow) and every
 // commit the cases plan, push or hold on the sync branch.
 const STUDIO = join(base, 'studio.git')
@@ -222,6 +226,13 @@ const S = importNow(STUDIO, [
   {name: 'on-head', from: 'hand', files: pack('{"v": 3}\n', B.b3)},
   {name: 'main-2', from: 'main', files: {'app/x.ts': 'moved\n'}},
   {name: 'main-3', from: 'main-2', files: {'app/x.ts': 'main again\n', 'README.md': 'r\n'}},
+  // A sync branch of the job's commits alone (its sync commit, the one that starts the checks, main merged in),
+  // its pack the same as `later`'s; then a hand commit on it, and one by hand under the job's own message.
+  {name: 'job', from: 'main', by: JOB, msg: `PortableDoc pack: sync from Barkpark ${B.b2.slice(0, 12)}`, files: pack('{"v": 2}\n', B.b2)},
+  {name: 'job-start', from: 'job', by: JOB, msg: 'Start the checks'},
+  {name: 'job-merged', from: 'job-start', merge: 'later', by: JOB, msg: `Merge main into ${BRANCH}`},
+  {name: 'job-hand', from: 'job-merged', files: {'conformance/barkpark-studio.json': '{"rows": "accepted"}\n'}},
+  {name: 'job-posing', from: 'job-merged', msg: 'Start the checks'},
 ])
 const DOT_DOT_AT = REFUSED.findIndex(([name]) => name === DOT_DOT)
 S[`refused-${DOT_DOT_AT}`] = dotDot(S.main)
@@ -301,7 +312,8 @@ const act = (w, runnerTemp, prs = [], urgent = false, {plant, lose} = {}) => {
     // --no-local: the checkout holds only what origin's refs reach, never the objects origin borrows.
     await gitRun(base, ['clone', '-q', '--no-local', w.origin, checkout])
     const out = join(dir, 'out')
-    const r = await run(BASH, [ACT], {cwd: checkout, env: {...env, PATH: `${BIN}:${shim.dir}`, ACT_DIR: dir, KEY_SEEN_LOG: seenLog, ACT_PLANT: plant ?? '', ACT_LOSE: lose ? '1' : '', RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: out, BARKPARK_GIT: w.barkpark, DEPLOY_KEY: KEY, DEPLOY_PUSH_URL: w.origin}})
+    const summary = join(dir, 'summary.md')
+    const r = await run(BASH, [ACT], {cwd: checkout, env: {...env, PATH: `${BIN}:${shim.dir}`, ACT_DIR: dir, KEY_SEEN_LOG: seenLog, ACT_PLANT: plant ?? '', ACT_LOSE: lose ? '1' : '', RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, BARKPARK_GIT: w.barkpark, DEPLOY_KEY: KEY, DEPLOY_PUSH_URL: w.origin}})
     const seen = shim.seen(seenLog)
     assert.deepEqual(seen, [], `a child process saw the deploy key (${seen.join(', ')}): ${r.stdout + r.stderr}`)
     const lost = shim.seen(shim.fallback)
@@ -313,6 +325,7 @@ const act = (w, runnerTemp, prs = [], urgent = false, {plant, lose} = {}) => {
       status: r.status,
       err: r.stdout + r.stderr,
       writes: calls.filter((c) => !/^pr (list|view)/.test(c)),
+      summary: lines('summary.md'),
       keyWhile: lines('key-while.log'),
       pushedWith: lines('pushed-key.log'),
       temp: runnerTemp,
@@ -444,10 +457,16 @@ earlyTest('act finds the sync PR itself: a plan naming another PR is refused for
     assert.match(r.err, /#9's pack differs from main's/)
     assert.deepEqual(r.writes, [])
   }
-  const closes = async () => {
-    const r = await act(world(S.main, S.hand), await plan({action: 'close', number: 9}), [syncPr(9)])
-    assert.deepEqual(r.writes, ['pr close 9 --comment main already carries these files: nothing left to sync.'], 'the branch stays')
+  // Closed, its branch deleted only when every commit on it that main lacks is the job's own: its name and one
+  // of its three messages. A hand commit keeps the branch, and the run summary names it.
+  const KEEP = 'pr close 9 --comment main already carries these files: nothing left to sync. The branch stays: it holds a commit the sync job did not make.'
+  const closes = async (main, branch, writes, summary) => {
+    const r = await act(world(main, branch), await plan({action: 'close', number: 9}), [syncPr(9)])
+    assert.equal(r.status, 0, r.err)
+    assert.deepEqual(r.writes, [writes])
+    assert.deepEqual(r.summary, [summary])
   }
+  const kept = (name) => `#9 closed; ${BRANCH} stays: ${S[name].slice(0, 12)} on it is not the sync job's (a hand commit is kept, never deleted).`
   // And merged by its own number.
   const lands = async () => {
     const r = await act(world(S.main, S.hand), await plan({action: 'land', number: 9, head: S.main}), [syncPr(9)])
@@ -458,7 +477,10 @@ earlyTest('act finds the sync PR itself: a plan naming another PR is refused for
     ['a fork', fork()],
     ...[{action: 'close'}, {action: 'land', head: S.main}].map((j) => [`${j.action}, no sync PR`, none(j)]),
     ['close, pack differs', differs()],
-    ['close', closes()],
+    ['close, a hand commit', closes(S.main, S.hand, KEEP, kept('hand'))],
+    ['close, the job\'s commits alone', closes(S.later, S['job-merged'], 'pr close 9 --delete-branch --comment main already carries these files: nothing left to sync.', `#9 closed; ${BRANCH} deleted: every commit on it was the sync job's.`)],
+    ['close, a hand commit on the job\'s', closes(S.later, S['job-hand'], KEEP, kept('job-hand'))],
+    ['close, a hand commit under the job\'s message', closes(S.later, S['job-posing'], KEEP, kept('job-posing'))],
     ['land', lands()],
   ])
 })
