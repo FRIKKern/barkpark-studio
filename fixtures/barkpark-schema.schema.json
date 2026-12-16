@@ -328,6 +328,29 @@
         "assetRequired": {
           "description": "Studio only: image, file: a value must hold an asset (alt text alone is not one).",
           "type": "boolean"
+        },
+        "uri": {
+          "description": "Studio only: url: {scheme, allowRelative} (Sanity's Rule.uri). scheme: the schemes it takes instead of http and https (\"mailto\" or [\"https\", \"mailto\", \"tel\"], any case); allowRelative: true also takes a relative address such as /om-oss (never //host). Barkpark's own url check still takes http and https only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scheme": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "allowRelative": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },

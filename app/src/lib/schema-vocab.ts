@@ -87,6 +87,7 @@ export const RULE_KEYS = {
   name: 'Studio only: pattern: the name its message uses instead of the regex.',
   invert: 'Studio only: pattern: the text must NOT match. Barkpark still checks the pattern itself on a save (it reads no invert), so a save is refused or warned on the opposite values until it does.',
   assetRequired: 'Studio only: image, file: a value must hold an asset (alt text alone is not one).',
+  uri: 'Studio only: url: {scheme, allowRelative} (Sanity\'s Rule.uri). scheme: the schemes it takes instead of http and https ("mailto" or ["https", "mailto", "tel"], any case); allowRelative: true also takes a relative address such as /om-oss (never //host). Barkpark\'s own url check still takes http and https only.',
 } satisfies Record<keyof Rule, string>
 export const RULE_LEVELS = ['error', 'warning', 'warn', 'info']
 
@@ -162,6 +163,7 @@ export function fixtureJsonSchema(): JsonSchema {
     properties: described(RULE_KEYS, {
       required: flag, min: bound, max: bound, pattern: {type: 'string', format: 'regex'}, unique: flag, level: {enum: RULE_LEVELS}, message: {type: 'string'},
       length: num, precision: num, greaterThan: num, lessThan: num, positive: flag, negative: flag, lowercase: flag, uppercase: flag, name: {type: 'string'}, invert: flag, assetRequired: flag,
+      uri: {type: 'object', additionalProperties: false, properties: {scheme: {anyOf: [{type: 'string'}, {type: 'array', items: {type: 'string'}}]}, allowRelative: flag}},
     }),
   }
   const field = {

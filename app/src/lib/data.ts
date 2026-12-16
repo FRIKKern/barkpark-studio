@@ -38,7 +38,12 @@ export type Rule = {
   required?: boolean; min?: number | string; max?: number | string; pattern?: string; unique?: boolean; level?: string; message?: string
   length?: number; precision?: number; greaterThan?: number; lessThan?: number; positive?: boolean; negative?: boolean
   lowercase?: boolean; uppercase?: boolean; name?: string; invert?: boolean; assetRequired?: boolean
+  /** A url field's Rule.uri: its schemes replace http and https; `allowRelative` takes `/om-oss` (never `//host`). */
+  uri?: UriRule
 }
+
+/** Sanity's Rule.uri({scheme, allowRelative}): `scheme` one name or a list, any case, colon or not. */
+export type UriRule = {scheme?: string | string[]; allowRelative?: boolean}
 
 export type Field = {
   name: string
