@@ -156,7 +156,9 @@ export async function canvasFocusSettled(page: Page) {
 /**
  * A list row, rendered. Sanity's list is virtual (about 25 rows drawn) and sorted by
  * last edit, so after a few runs a fixture post can sit below the drawn rows: scroll
- * the list until the row exists. Ours renders every row, so this returns at once.
+ * the list until the row exists. Ours draws every row of a short list, so there this
+ * returns at once; a list longer than WINDOW_FROM (150) draws only the rows near the
+ * view (RowWindow in app/src/components/Structure.tsx), so the scroll matters there too.
  */
 export async function reveal(item: Locator) {
   const page = item.page()
