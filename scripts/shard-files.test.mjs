@@ -103,3 +103,57 @@ test('the plan counts one cold start per shard that has a spec', async () => {
   assert.equal(p.median, 3.1, 'the cold start is not a spec: the median is of specs only')
   assert.deepEqual(plan(5, {_coldStart: COLD, ...TRUE}, specs, () => true).groups.map((g) => g.secs).at(-1), 0, 'a shard with no spec pays no cold start')
 })
+
+// error-listener.spec's test.fail() tests pass by failing, and the list reporter marks them ✘
+// like a real failure. Those count; a real failure (one the reporter numbers, "1) [studio] › …")
+// does not. The lines are from CI's e2e run 49817951069 (ci-1): 0.9 s of wall time, 0.2 s
+// recorded when every ✘ was left out.
+const at = (s) => `2026-12-16T14:19:${s}Z`
+const result = (s, mark, n, where, title) => `${at(s)}   ${mark}  ${n} [studio] › journeys/${where} › ${title}`
+const ERROR_LISTENER = [
+  `${at('42.7134928')} Running 19 tests using 1 worker`,
+  result('47.1213353', '✓', 1, 'dashboard.spec.ts:9:1', 'dashboard: widgets show their rows (4.3s)'),
+  result('47.4010310', '✘', 2, 'error-listener.spec.ts:14:6', 'rig: an uncaught page error fails the test (226ms)'),
+  result('47.6510234', '✘', 3, 'error-listener.spec.ts:20:6', "rig: the studio's error screen fails the test (225ms)"),
+  result('47.8215568', '✓', 4, 'error-listener.spec.ts:25:1', 'rig: an error the test allows does not fail it (142ms)'),
+  result('48.0561065', '✘', 5, 'error-listener.spec.ts:33:6', 'rig: an error thrown as the test ends fails it (206ms)'),
+  result('49.7462835', '✓', 6, 'footer-live.spec.ts:41:1', 'a toast sits in exactly one live region (1.7s)'),
+]
+
+test("an expected failure's ✘ (test.fail) counts to its spec: error-listener records its 0.9 s wall time", async () => {
+  const {specTimes} = await import(new URL('lib/shard-plan.mjs', import.meta.url))
+  const {times} = specTimes(`${ERROR_LISTENER.join('\n')}\n${at('50.0000000')}   19 passed (53.6s)\n`)
+  near(times['error-listener.spec.ts'], 0.93, 'error-listener.spec.ts')
+  assert.ok(times['error-listener.spec.ts'] >= 0.9, `error-listener.spec.ts: ${times['error-listener.spec.ts']} s, want its 0.9 s wall time, not 0.2 s`)
+})
+
+test('a real failure in a failing shard is still left out, an expected failure beside it still counts', async () => {
+  const {specTimes} = await import(new URL('lib/shard-plan.mjs', import.meta.url))
+  const log = [
+    ...ERROR_LISTENER,
+    result('59.7462835', '✘', 7, 'save-faults.spec.ts:8:1', 'a save times out (10.0s)'),
+    `${at('59.8000000')}   1) [studio] › journeys/save-faults.spec.ts:8:1 › a save times out `,
+    `${at('59.8000001')}     Error: Timed out 10000ms`,
+    `${at('59.9000000')}   1 failed`,
+    `${at('59.9000001')}     [studio] › journeys/save-faults.spec.ts:8:1 › a save times out `,
+    `${at('59.9000002')}   18 passed (57.2s)`,
+  ].join('\n')
+  const {times} = specTimes(log)
+  assert.ok(!('save-faults.spec.ts' in times), `a failed test is not its spec's time: ${times['save-faults.spec.ts']} s`)
+  assert.ok(times['error-listener.spec.ts'] >= 0.9, `error-listener.spec.ts: ${times['error-listener.spec.ts']} s`)
+  near(times['footer-live.spec.ts'], 1.7, 'footer-live.spec.ts')
+})
+
+test('a test the global timeout interrupts (listed under "1 interrupted", not numbered) is left out', async () => {
+  const {specTimes} = await import(new URL('lib/shard-plan.mjs', import.meta.url))
+  const log = [
+    ...ERROR_LISTENER,
+    result('59.7462835', '✘', 7, 'save-faults.spec.ts:8:1', 'a save times out (10.0s)'),
+    `${at('59.9000000')}   1 interrupted`,
+    `${at('59.9000001')}     [studio] › journeys/save-faults.spec.ts:8:1 › a save times out `,
+    `${at('59.9000002')}   18 passed (60.0s)`,
+  ].join('\n')
+  const {times} = specTimes(log)
+  assert.ok(!('save-faults.spec.ts' in times), `an interrupted test is not its spec's time: ${times['save-faults.spec.ts']} s`)
+  assert.ok(times['error-listener.spec.ts'] >= 0.9, `error-listener.spec.ts: ${times['error-listener.spec.ts']} s`)
+})
