@@ -99,6 +99,42 @@ test('url: http(s) only, no username or password, absolute', () => {
   assert.deepEqual(of('http://x.com'), [])
 })
 
+// Sanity's Rule.uri({scheme, allowRelative}) as Barkpark keeps it: `validation: {uri: {scheme, allowRelative}}`.
+// A url field that names its schemes takes those instead of http and https.
+test('url: a declared scheme list replaces http(s); a relative address only when allowed', () => {
+  const field = (uri: object): Schema => ({name: 'post', title: 'Post', fields: [{name: 'site', type: 'url', validation: {uri}}]})
+  const of = (schema: Schema, site: string) => validate(doc({site}), schema).map((p) => p.message)
+  const mail = field({scheme: ['mailto']})
+  assert.deepEqual(of(mail, 'mailto:post@example.org'), [])
+  assert.deepEqual(of(mail, 'ftp://x'), ['Does not match allowed protocols/schemes'])
+  assert.deepEqual(of(mail, 'https://x.com'), ['Does not match allowed protocols/schemes'])
+  assert.deepEqual(of(mail, '/om-oss'), ['Not a valid URL'])
+  // Scheme names match whatever their case, with or without the colon.
+  assert.deepEqual(of(field({scheme: 'MAILTO:'}), 'MailTo:post@example.org'), [])
+  const wide = field({scheme: ['http', 'https', 'mailto', 'tel'], allowRelative: true})
+  for (const ok of ['mailto:post@example.org', 'tel:+4712345678', '/om-oss', '/om-oss?a=1#b', 'https://x.com']) assert.deepEqual(of(wide, ok), [], ok)
+  assert.deepEqual(of(wide, 'javascript:alert(1)'), ['Does not match allowed protocols/schemes'])
+  assert.deepEqual(of(wide, 'ftp://x'), ['Does not match allowed protocols/schemes'])
+  // A protocol-relative address points at another host: it is never a relative one.
+  for (const bad of ['//evil.com', '/\\evil.com', '\\\\evil.com']) assert.deepEqual(of(wide, bad), ['Not a valid URL'], bad)
+  assert.deepEqual(of(wide, 'https://user:pw@x.com'), ['Username/password not allowed'])
+  // allowRelative alone keeps http and https.
+  const rel = field({allowRelative: true})
+  assert.deepEqual(of(rel, '/om-oss'), [])
+  assert.deepEqual(of(rel, 'mailto:post@example.org'), ['Does not match allowed protocols/schemes'])
+  // The rule's own message and level speak for it.
+  const worded: Schema = {name: 'post', title: 'Post', fields: [{name: 'site', type: 'url', validation: {uri: {scheme: ['mailto']}, message: 'E-post only', level: 'warning'}}]}
+  assert.deepEqual(validate(doc({site: 'ftp://x'}), worded).map((p) => [p.message, p.level]), [['E-post only', 'warning']])
+})
+
+test('url: no scheme declared stays http(s) only, absolute', () => {
+  const linked: Schema = {name: 'post', title: 'Post', fields: [{name: 'site', type: 'url', validation: {required: true}}]}
+  const of = (site: string) => validate(doc({site}), linked).map((p) => p.message)
+  for (const bad of ['mailto:a@b.no', 'tel:+4712345678', 'ftp://x', 'javascript:alert(1)']) assert.deepEqual(of(bad), ['Does not match allowed protocols/schemes'], bad)
+  for (const bad of ['/om-oss', '//evil.com']) assert.deepEqual(of(bad), ['Not a valid URL'], bad)
+  assert.deepEqual(of('https://x.com'), [])
+})
+
 test("an array item's fields are checked, named as Sanity's (Links / External link / URL)", () => {
   const links: Schema = {
     name: 'post',

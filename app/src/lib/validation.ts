@@ -1,4 +1,4 @@
-import type {Doc, Field, Rule, Schema} from './data'
+import type {Doc, Field, Rule, Schema, UriRule} from './data'
 import {itemPath, refId} from './refs.ts'
 import {isCodeField} from './code-input.ts'
 import {isTableField, tableBlank} from './table-input.ts'
@@ -86,8 +86,10 @@ function check(field: Field, value: unknown, path: string, parents: string[], gr
     for (const message of sanityRules(field, r, value, t)) push(r, message)
   }
   // Sanity's field types carry rules of their own: a URL, an email, a whole number, a date.
-  const wrongShape = typeRule(field.type, value, t)
-  if (wrongShape) push({}, wrongShape)
+  // A url field's `uri` rule (Sanity's Rule.uri) speaks for its shape with its own message and level.
+  const uriRule = field.type === 'url' ? rules.find((r) => r.uri && typeof r.uri === 'object') : undefined
+  const wrongShape = typeRule(field.type, value, t, uriRule?.uri)
+  if (wrongShape) push(uriRule ?? {}, wrongShape)
   // Sanity's rule from options.list (`valid(list)`): a value the list doesn't hold is said, and kept.
   // On a field the editor can't change here (readOnly or hidden for this document) it is a
   // warning, never blocking Publish: a list that changed must not lock anyone out (unlike Sanity).
@@ -204,13 +206,25 @@ function checkItems(members: Field[], typed: boolean, value: unknown[], path: st
 
 const narrowWarning = (p: Problem) => (narrowWarnings.add(p), p)
 
-/** A value of the wrong shape for its type, in Sanity's words (its url, email, number and date validators). */
-function typeRule(type: string, value: unknown, t: T): string | undefined {
+// A scheme name as the URL parser gives it: lower case, the colon dropped.
+const schemeName = (s: string) => s.trim().toLowerCase().replace(/:$/, '')
+// A relative address: a path, query or fragment on this site. Never one that names a scheme
+// or starts with two slashes (`//evil.com`, `/\\evil.com`: the browser reads those as another host).
+const relative = (v: string) => !/^[a-z][a-z0-9+.-]*:/i.test(v) && !/^[\\/]{2}/.test(v) && !/[\s\u0000-\u001f]/.test(v) && URL.canParse(v, 'https://relative.invalid/')
+
+/**
+ * A value of the wrong shape for its type, in Sanity's words (its url, email, number and date validators).
+ * `uri`: a url field's own `uri` rule (Sanity's Rule.uri): the schemes it takes and whether a relative address is allowed.
+ */
+function typeRule(type: string, value: unknown, t: T, uri?: UriRule): string | undefined {
   if (type === 'url' && typeof value === 'string') {
-    // Sanity's url type: absolute, http or https only, no username or password in it.
+    // Sanity's url type: absolute, http or https only unless the field names its schemes, no username or password in it.
+    if (uri?.allowRelative && relative(value)) return undefined
     const url = URL.canParse(value) ? new URL(value) : null
     if (!url) return t('Not a valid URL')
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return t('Does not match allowed protocols/schemes')
+    const named = uri?.scheme === undefined ? [] : (Array.isArray(uri.scheme) ? uri.scheme : [uri.scheme]).filter((s) => typeof s === 'string').map(schemeName)
+    const schemes = named.length ? named : ['http', 'https']
+    if (!schemes.includes(schemeName(url.protocol))) return t('Does not match allowed protocols/schemes')
     if (url.username || url.password) return t('Username/password not allowed')
   }
   if (type === 'email' && typeof value === 'string' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return t('Must be a valid email address')
