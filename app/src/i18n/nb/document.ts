@@ -377,6 +377,10 @@ export default {
   'Delete schedule': 'Slett tidsplan',
   'Select a date in the future.': 'Velg en dato i fremtiden.',
   'Pause to edit': 'Sett på pause for å redigere',
+  // Controls outside the form (Translations, the studio config's actions) refused by the schedule (lib/write-lock.ts).
+  'This document is scheduled to be published. Pause to edit to change it.': 'Dokumentet er planlagt publisert. Sett det på pause for å redigere det.',
+  'The document is read-only here.': 'Dokumentet er skrivebeskyttet her.',
+  'Nothing was changed': 'Ingenting ble endret',
   'Could not pause the schedule': 'Kunne ikke sette tidsplanen på pause',
   'Edit schedule': 'Rediger tidsplan',
   'Could not change the schedule': 'Kunne ikke endre tidsplanen',
