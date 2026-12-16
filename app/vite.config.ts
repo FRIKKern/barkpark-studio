@@ -6,6 +6,7 @@ import {tanstackStart} from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import {nitro} from 'nitro/vite'
 import {parseChanges} from './src/lib/whats-new'
+import {selectStudio} from './src/lib/studio-select'
 
 // Cold-load scout (2026-10-09): the production server sent its content-hashed
 // /assets/* with `no-cache`, so a warm load fetched all ~230 KB of JS again. A hashed
@@ -188,6 +189,7 @@ export default defineConfig(({mode}) => {
     environments: {client: {build: {manifest: true, rolldownOptions: {output: {codeSplitting: {groups: [{name: routeChunk, includeDependenciesRecursively: false}]}}}}}},
     define: {__STUDIO_BUILD__: JSON.stringify(build), __STUDIO_CHANGES__: JSON.stringify(changes)},
     // Server-only modules (src/server) imported into client code fail the build, not mock silently.
-    plugins: [warmAtBoot(), immutableAssets(), compressHtml(), preloadEditors(), tanstackStart({importProtection: {behavior: 'error', client: {files: ['**/src/server/**']}}}), viteReact(), ...vercel()],
+    // STUDIO_CONFIG=<name>: a customer's src/studios/<name>.tsx in place of the demo config (docs/DEPLOY.md).
+    plugins: [selectStudio(process.env.STUDIO_CONFIG, path.resolve(import.meta.dirname, 'src')), warmAtBoot(), immutableAssets(), compressHtml(), preloadEditors(), tanstackStart({importProtection: {behavior: 'error', client: {files: ['**/src/server/**']}}}), viteReact(), ...vercel()],
   }
 })

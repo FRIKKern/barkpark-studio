@@ -2,7 +2,8 @@
 
 One app, two hosts. A client deployment is configured by environment variables alone:
 no fork of `app/src/studio.config.tsx`. Its desk and types live in Barkpark (a published
-`deskStructure` document and the dataset's schemas, [EXTENDING](EXTENDING.md)).
+`deskStructure` document and the dataset's schemas, [EXTENDING](EXTENDING.md)). Its own
+code (rules, templates, actions, inputs) goes in a customer config, [below](#a-customers-studio-config).
 
 | Host | Build | Output | Serve |
 |---|---|---|---|
@@ -29,6 +30,7 @@ with, so any change needs a new deployment.
 | `STUDIO_LOCALE` | no | `nb-NO` or `en` forces the interface language; otherwise the workspace's |
 | `STUDIO_DESK_ID` | no | The published `deskStructure` document this studio's desk is (default `deskStructure`), e.g. `deskStructure.pensum` for a second studio on the same dataset. Letters, digits, `_ . -`, no `drafts.`; another value is refused: the desk read fails with the reason (the schemas still load). A non-default desk needs Barkpark's `/v1/structure?desk=`; without it the desk shows an error, never the other studio's desk |
 | `STUDIO_DATASETS` | no | More places the workspace menu offers, comma-separated: `development` is a dataset in `BARKPARK_WORKSPACE` / `BARKPARK_PROJECT`, `ws/project/dataset` one elsewhere. The menu lists a place only when the editor's token lists it too. Set, or with a `BARKPARK_TOKEN` bound to one dataset, the menu offers only the studio's own place and these; unset with an unbound token, every place the editor's token lists. List only places this deployment's token reads: the desk, the people pickers and the sign-in screen use it. With one place the menu shows no list, only the head and **Manage project** (Barkpark's own `/studio/org-admin`, where the editor signs in to Barkpark itself) |
+| `STUDIO_CONFIG` | no | Read at build. `acme` builds `app/src/studios/acme.tsx` in place of the demo config, [below](#a-customers-studio-config) |
 | `VITE_STUDIO_TITLE` | no | The studio's name in the navbar and the browser tab |
 | `VITE_STUDIO_BRAND_*`, `VITE_STUDIO_SSO_*` | no | The sign-in page's look, below ([Brand](#brand)) |
 | `VITE_STUDIO_TOOLS` | no | e.g. `structure,vision`: only these tools, in this order. Ids: `structure`, `dashboard`, `presentation`, `vision`, `media`, `releases`, a config tool's name. Left out, a tool has no navbar entry; `dashboard` left out also answers `/dashboard` with Not Found |
@@ -37,6 +39,25 @@ with, so any change needs a new deployment.
 
 Never set `STUDIO_DEV_LOGIN` or `BARKPARK_ADMIN_TOKEN` on a deployment: a production build
 refuses dev sign-in.
+
+## A customer's studio config
+
+The shipped `app/src/studio.config.tsx` is the demo's: its Stats tool, dashboard, templates,
+`Posts by author` and `Editorial` desk items, post rules and actions. A customer's own
+(`document.validation`, `document.actions`, `templates`, `form.inputs`, `structure.items`, …)
+goes in a file of its own beside the example, same shape (`defineStudio`, `app/src/lib/plugins.ts`):
+
+```sh
+cp app/src/studios/example.tsx app/src/studios/acme.tsx   # then edit it
+STUDIO_CONFIG=acme pnpm --dir app build                    # or build:vercel, or the repo-root .env
+```
+
+That build has `acme.tsx` in every place the studio reads its config, and nothing of the demo
+config's: no demo item on the desk, no demo rule, template or action. Unset, the build is the
+demo config, unchanged. A name with no such file (lowercase letters, digits, `-`, `_`) stops
+the build with the reason: it never falls back to the demo config. It is chosen at build, like
+`VITE_*`: change it, deploy again. On Vercel set it as an environment variable of the project.
+Code: `app/src/lib/studio-select.ts`, test `app/tests/studio-select.vitest.ts`.
 
 ## Sign in with Barkpark Cloud
 

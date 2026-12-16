@@ -13,7 +13,7 @@ import {shortcutCaps} from './hotkeys.ts'
 
 // J65, the plugin surface, after Sanity's: a studio config names extra tools,
 // custom field inputs, document actions, document badges and a preview URL.
-// The config itself is app/src/studio.config.tsx; this file is its shape.
+// The config itself is app/src/studio.config.tsx (or a customer's app/src/studios/<name>.tsx, lib/studio-select.ts); this file is its shape.
 
 /** A navbar tool: `/name` opens `component` under the navbar. */
 export type Tool = {name: string; title: string; component: ComponentType}
