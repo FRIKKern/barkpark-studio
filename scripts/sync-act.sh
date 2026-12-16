@@ -31,11 +31,27 @@ asked=$(jq -r '.number // "" | tostring' "$plan/plan.json")
 case "$action" in
   close)
     [ -n "$number" ] || { echo 'no sync PR open: nothing to close'; exit 0; }
-    # Only while the PR's head holds main's pack, byte for byte. The branch stays: it may carry a hand
-    # commit (accepted rows) worth keeping.
+    # Only while the PR's head holds main's pack, byte for byte. The branch goes too only when every commit
+    # on it that main lacks is the job's own: github-actions[bot] as author and committer, and one of the
+    # job's three messages. Anything else is a hand commit (accepted rows, say): the branch stays, and the
+    # run summary names the commit.
     git fetch -q origin "+refs/heads/main:refs/sync-pack/main" "+refs/heads/$branch:refs/sync-pack/head" || fail "#$number's head cannot be fetched"
     git diff --quiet refs/sync-pack/main refs/sync-pack/head -- conformance/pack || fail "#$number's pack differs from main's: not closed"
-    gh pr close "$number" --comment 'main already carries these files: nothing left to sync.'
+    bot='41898282+github-actions[bot]@users.noreply.github.com'
+    re_job="^(PortableDoc pack: sync from Barkpark [0-9a-f]{12}|Start the checks|Merge main into $branch)\$"
+    hand=''
+    while IFS=$'\t' read -r sha author committer subject; do
+      [ "$author" = "$bot" ] && [ "$committer" = "$bot" ] && [[ $subject =~ $re_job ]] || hand+="${hand:+, }${sha:0:12}"
+    done < <(git log --format='%H%x09%ae%x09%ce%x09%s' refs/sync-pack/main..refs/sync-pack/head)
+    if [ -z "$hand" ]; then
+      gh pr close "$number" --delete-branch --comment 'main already carries these files: nothing left to sync.'
+      said="#$number closed; $branch deleted: every commit on it was the sync job's."
+    else
+      gh pr close "$number" --comment 'main already carries these files: nothing left to sync. The branch stays: it holds a commit the sync job did not make.'
+      said="#$number closed; $branch stays: $hand on it is not the sync job's (a hand commit is kept, never deleted)."
+    fi
+    echo "$said"
+    printf '%s\n' "$said" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     ;;
   land)
     [ -n "$number" ] || { echo 'no sync PR open: nothing to land'; exit 0; }

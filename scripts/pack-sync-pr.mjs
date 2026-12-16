@@ -70,7 +70,7 @@ if (here.lines.some((l) => l.startsWith('source '))) fail(`Barkpark's pack is no
 if (!here.real) {
   say(here.lines.length ? `${PACK_DIR}: only the stamp differs from Barkpark; it rides along with the next real change` : `${PACK_DIR}: same as Barkpark`)
   if (!number) plan({action: 'none'})
-  say(`would: gh pr close ${number} (main already carries these files; the branch stays)`)
+  say(`would: gh pr close ${number} (main already carries these files; act deletes the branch only if every commit on it is the sync job's)`)
   plan({action: 'close', number})
 }
 
