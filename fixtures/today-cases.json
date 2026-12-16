@@ -923,6 +923,19 @@
         "publisert": "2026-01-01",
         "tittel": "Ny sak"
       }
+    },
+    {
+      "name": "array member: of[].initialValue {dato: $today}, Oslo 23:30 UTC on the 20th is the 21st",
+      "now": "2026-11-20T23:30:00.000Z",
+      "zone": "Europe/Oslo",
+      "value": {
+        "dato": "$today",
+        "tittel": "Ny rad"
+      },
+      "server": {
+        "dato": "2026-11-21",
+        "tittel": "Ny rad"
+      }
     }
   ]
 }

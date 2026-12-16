@@ -22,6 +22,7 @@ import {unknownObjectFields} from '../lib/broken'
 import {UnknownFields} from './BrokenValues'
 import {codeOptions, codePreview, isCodeField} from '../lib/code-input'
 import {isTableField, tablePreview} from '../lib/table-input'
+import {memberStart} from '../lib/today-start'
 import {guessedPreview, memberChoices, memberFor, memberName, memberPreview, membersOf, newMemberItem, referenceHeads} from '../lib/array-members'
 import {ArrayTree, isNested, JumpContext, live, newJump, TreeRootContext, useSidebar, useTreeNodes, type Jump, type TreeRoot} from './ArrayTree'
 import type {Titles} from '../lib/array-tree'
@@ -68,6 +69,8 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
   // Each member's type icon, for the insert menu's list and grid (Sanity's).
   const choices = multi ? memberChoices(members, schemas).map((c, i) => ({...c, icon: members[i]!.namedType ? schemaOf(schemas, members[i]!.namedType!) : undefined})) : typing?.types
   const deref = cachedDoc(useQueryClient())
+  // "$today" in a member's initialValue reads the workspace's zone (task-4a676e4c83835f8f).
+  const zone = useWorkspaceZone()
   const primed = usePrimed(
     items.flatMap((it) => [
       ...itemRefs(it, memberOf(it), schemas).flatMap((r) => (r.id && r.types.length ? [{types: r.types, id: r.id}] : [])),
@@ -212,10 +215,10 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
         itemId={(it, i) => (it._key ? `${id}[_key=="${it._key}"]` : `${id}[${i}]`)}
         blank={(type) =>
           multi
-            ? newMemberItem(members.find((m) => memberName(m) === type) ?? of, newKey())
+            ? newMemberItem(members.find((m) => memberName(m) === type) ?? of, newKey(), zone)
             : of.type === 'image'
-              ? newMemberItem(of, newKey())
-              : {...of.initialValue, ...(typing && type ? {[typing.field]: type} : {}), _key: newKey()}
+              ? newMemberItem(of, newKey(), zone)
+              : {...memberStart(of.initialValue, zone), ...(typing && type ? {[typing.field]: type} : {}), _key: newKey()}
         }
         types={choices}
         options={field.options}

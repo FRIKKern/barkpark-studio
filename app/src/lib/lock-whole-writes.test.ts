@@ -198,3 +198,16 @@ test('an added item whose start holds a list of objects with a locked field pass
   const forged = {...added, cells: (added.cells as Record<string, unknown>[]).map((c) => ({...c, label: 'y'}))}
   assert.equal(writeChangesLocked('grid', fields, {}, editor, {}, 'rows', [forged]), true)
 })
+
+test('an added item whose start holds "$today" in a read-only field passes, resolved in the workspace zone (task-4a676e4c83835f8f)', () => {
+  const rad = {name: 'rad', type: 'object', initialValue: {dato: '$today'}, fields: [{name: 'dato', type: 'date', readOnly: true}]} as unknown as Field
+  const fields = [{name: 'rader', type: 'array', of: [rad]}] as unknown as Field[]
+  // A zone on another date than UTC's at this hour, so a check that read UTC goes red.
+  const zone = new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago'
+  // As the form's Add item makes it (ObjectArrayInput): today's date, not the token.
+  const added = newMemberItem(rad, 'k1', zone)
+  assert.notEqual(added.dato, '$today')
+  assert.equal(writeChangesLocked('dag', fields, {}, editor, {}, 'rader', [added], undefined, zone), false)
+  // Another date in the locked field is still refused.
+  assert.equal(writeChangesLocked('dag', fields, {}, editor, {}, 'rader', [{...added, dato: '1999-01-01'}], undefined, zone), true)
+})

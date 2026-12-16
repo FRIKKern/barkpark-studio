@@ -22,6 +22,7 @@
 import type {Field, Schema} from './data'
 import {memberFor, memberName, membersOf, newMemberItem} from './array-members.ts'
 import {pathSteps} from './presentation-comlink.ts'
+import {memberStart} from './today-start.ts'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -215,18 +216,19 @@ export function arrayField(schema: Pick<Schema, 'fields'> | undefined, path: str
 }
 
 /** A new, empty item of `member`, as the form's "Add item" makes one (components/ObjectArrayInput, RefArrayInput). */
-function blankItem(members: Field[], member: Field, key: string): Obj {
+function blankItem(members: Field[], member: Field, key: string, zone: string | undefined): Obj {
   if (member.type === 'reference') return {_key: key, _type: 'reference'}
-  if (members.length > 1) return newMemberItem(member, key)
-  return member.type === 'image' ? {_type: 'image', _key: key} : {...member.initialValue, _key: key}
+  if (members.length > 1) return newMemberItem(member, key, zone)
+  return member.type === 'image' ? {_type: 'image', _key: key} : {...memberStart(member.initialValue, zone), _key: key}
 }
 
 /**
  * `op` done on the studio's own array `value` (of `field`): the next array, or why not.
  * `same`: nothing to write (the item is already there). A key the array no longer has is
  * `stale`: the item went meanwhile (another editor, the form), and the page is told so.
+ * `zone`: the workspace's, which "$today" in a new item's member initialValue reads.
  */
-export function applyArrayOp(value: unknown, op: ArrayOp, field: Field): {next: Obj[]; same?: true} | Refusal {
+export function applyArrayOp(value: unknown, op: ArrayOp, field: Field, zone?: string): {next: Obj[]; same?: true} | Refusal {
   if (!Array.isArray(value) || !value.every((x): x is Obj => isObj(x) && typeof x._key === 'string')) return no('not an array of keyed items')
   const items = value as Obj[]
   const at = (key: string) => items.findIndex((x) => x._key === key)
@@ -247,7 +249,7 @@ export function applyArrayOp(value: unknown, op: ArrayOp, field: Field): {next: 
   if (at(op.ref) < 0) return gone('the item it was added beside')
   const members = membersOf(field)
   const member = members.length === 1 ? members[0] : members.find((m) => memberName(m) === op.member)
-  return member ? {next: beside(items, op.ref, op.position, blankItem(members, member, op.newKey))} : no('not a member of the array')
+  return member ? {next: beside(items, op.ref, op.position, blankItem(members, member, op.newKey, zone))} : no('not a member of the array')
 }
 
 /**

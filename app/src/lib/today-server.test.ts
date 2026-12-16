@@ -27,7 +27,7 @@ test("a new sak starts with today's date from initialValues $today", () => {
 })
 
 test("the studio gives Barkpark's answer for every $today case (fixtures/today-cases.json)", () => {
-  assert.equal(cases.length, 46)
+  assert.equal(cases.length, 47)
   assert.ok(cases.filter((c) => c.zone === null).length >= 4, 'no-zone rows')
   for (const c of cases) assert.deepEqual(start(c.zone, c.value, new Date(c.now)), c.server, c.name)
 })

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import type {Field, Schema} from './data.ts'
 import {applyArrayOp, arrayField, fits, holds, MUTATE_MAX, MUTATES_A_MINUTE, newTally, pageEdit, putBackIn, tallyOf, type ArrayOp} from './presentation-mutate.ts'
 import {framePath, frameSrc, ownPath, readByPage, type QueryBook, type SourceMap} from './presentation-comlink.ts'
+import {dateIn} from './today.ts'
 
 // What @sanity/visual-editing 3.2.4 posts (read off the wire in our Presentation): its own
 // copy of the document first, then one patch per step.
@@ -145,6 +146,14 @@ test('applyArrayOp: done on the studio\'s own items, by key; a key that is gone 
   // A new item is the form's "Add item": the member's starting values, the page's key.
   const added = applyArrayOp(links, {kind: 'insert', member: 'composite', newKey: 'n1', position: 'before', ref: 'l1'}, field)
   assert.deepEqual('next' in added && added.next[0], {title: 'Read more', _key: 'n1'})
+  // "$today" in the member's initialValue is today in the workspace zone, as the form's (task-4a676e4c83835f8f).
+  const dated: Field = {name: 'rader', type: 'arrayOf', of: {name: 'rad', type: 'composite', initialValue: {dato: '$today'}, fields: [{name: 'dato', type: 'date'}]}}
+  // A zone on another date than UTC's at this hour (Kiritimati UTC+14 from 10:00 UTC, Pago Pago UTC-11 before), as today-start.test.ts.
+  const zone = new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago'
+  const before = dateIn(new Date(), zone)
+  const today = applyArrayOp(links, {kind: 'insert', member: 'composite', newKey: 'n1', position: 'before', ref: 'l1'}, dated, zone)
+  const dato = 'next' in today ? today.next[0]!.dato : undefined
+  assert.ok(dato === before || dato === dateIn(new Date(), zone), `dato: ${String(dato)}`)
   const ref = applyArrayOp([{_key: 'c1', _type: 'reference', _ref: 'category-news'}], {kind: 'insert', member: 'reference', newKey: 'n1', position: 'after', ref: 'c1'}, fields[2]!)
   assert.deepEqual('next' in ref && ref.next[1], {_key: 'n1', _type: 'reference'})
   const section = applyArrayOp(doc.sections, {kind: 'insert', member: 'quote', newKey: 'n1', position: 'after', ref: 's2'}, fields[9]!)
