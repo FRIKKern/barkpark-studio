@@ -57,11 +57,12 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Tuesday 15 December.** Two merges, both documentation. The README now opens with an animated picture of a sample article going from its first edit to a published revision, and CI checks its links, pictures and generated files. The Studio app and its tests stayed the same. [The full day](docs/news/2026-12-15.md)
+- **README:** See a sample article’s title, body and release tag change, then the live preview and the published revision. ([#1783](https://github.com/FRIKKern/barkpark-studio/pull/1783))
+- **News:** Open the recap for 14 December from the project front page. ([#1784](https://github.com/FRIKKern/barkpark-studio/pull/1784))
+
 **Monday 14 December.** Monday’s one merge added Sunday’s recap to the README. The Studio app and its tests stayed the same. [The full day](docs/news/2026-12-14.md)
 - **News:** Open the recap for 13 December from the project front page. ([#1782](https://github.com/FRIKKern/barkpark-studio/pull/1782))
-
-**Sunday 13 December.** One pull request merged in Barkpark Studio, and it is documentation only. The README now carries Saturday’s recap, the day only the news itself changed. Nothing in the app changed on Sunday. [The full day](docs/news/2026-12-13.md)
-- **Documentation:** Read Saturday’s recap from the README. ([#1781](https://github.com/FRIKKern/barkpark-studio/pull/1781))
 <!-- news:end -->
 
 ## Barkpark family
