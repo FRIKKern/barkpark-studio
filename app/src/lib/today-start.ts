@@ -82,7 +82,15 @@ export function startValues(qc: QueryClient, read: LocaleRead, start: Start, put
   const held = qc.getQueryData<LocaleData>(read.queryKey)
   const known = zoneOf(held)
   if (known && Date.now() - qc.getQueryState(read.queryKey)!.dataUpdatedAt < zoneFresh.ms) return put(startedWith(start, known, now))
-  const answer = qc.fetchQuery({...(read as Parameters<QueryClient['fetchQuery']>[0]), staleTime: 0, retry: false}).then((d) => zoneOf(d as LocaleData) ?? known, () => known)
+  // fetchLocale answers a failure as {locale: 'en', zoneUnknown: true}: over a known locale that
+  // would turn the Studio English and drop its zone, so it throws instead and the cache keeps it.
+  const ask = read.queryFn as ((ctx: unknown) => Promise<LocaleData>) | undefined
+  const keepKnown = known && ask ? {queryFn: async (ctx: unknown) => {
+    const d = await ask(ctx)
+    if (d?.zoneUnknown) throw new Error('locale read failed: the held zone is kept')
+    return d
+  }} : {}
+  const answer = qc.fetchQuery({...(read as Parameters<QueryClient['fetchQuery']>[0]), ...keepKnown, staleTime: 0, retry: false}).then((d) => zoneOf(d as LocaleData) ?? known, () => known)
   const late = new Promise<string | null>((go) => setTimeout(go, zoneWait.ms, known))
   void Promise.race([answer, late]).then((zone) => put(startedWith(start, zone, now)))
 }

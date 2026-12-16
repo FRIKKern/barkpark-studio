@@ -285,6 +285,19 @@ test('a held zone past its fresh window whose new read fails keeps the held zone
   }
 })
 
+test("a stale held zone whose new read answers zoneUnknown (fetchLocale's failure) keeps the held locale in the cache", async () => {
+  const qc = new QueryClient()
+  const good = {locale: 'nb-NO', timeZone: 'Europe/Oslo'}
+  qc.setQueryData(['locale'], good, {updatedAt: Date.now() - zoneFresh.ms - 1})
+  const blip = async () => ({locale: 'en', zoneUnknown: true})
+  const first = await startedAt(qc, blip)
+  assert.equal(first.asked, 1)
+  assert.equal(first.out?.d, '2026-11-21', 'the first document: Oslo, as last known')
+  assert.deepEqual(qc.getQueryData(['locale']), good, 'the Studio stays Norwegian, its zone kept')
+  const second = await startedAt(qc, blip)
+  assert.equal(second.out?.d, '2026-11-21', 'the next document too')
+})
+
 test('the wait is capped: a locale read that never answers still opens the new document, with the fallback', async () => {
   assert.equal(zoneWait.ms, 2000, 'about 2 s in the app')
   const was = zoneWait.ms
