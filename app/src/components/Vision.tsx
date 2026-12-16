@@ -480,8 +480,8 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
           current={{query, params, perspective, dataset}}
           onLoad={(q) => {
             editQuery(q.query)
-            // A personal one brings its params back (an empty '{}' as the empty pane); a shared one keeps none.
-            if (q.params !== undefined) editParams(q.params.trim() === '{}' ? NO_PARAMS : q.params)
+            // A saved one, personal or shared, brings its params back (an empty '{}' as the empty pane).
+            editParams(q.params.trim() === '{}' ? NO_PARAMS : q.params)
             if ((PERSPECTIVES as readonly string[]).includes(q.perspective)) setPerspective(q.perspective as Perspective)
             if (readable(q.dataset)) setDataset(q.dataset)
           }}
@@ -574,7 +574,7 @@ function QueryErrorCard({status, error}: {status: number; error: ReturnType<type
  * documents in the dataset (lib/vision-shared.ts); only the author changes a shared one.
  */
 type Item = (SavedQuery & {shared: false; mine: true}) | (SharedQuery & {shared: true})
-function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'params' | 'perspective' | 'dataset'>; onLoad: (q: QueryState) => void}) {
+function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'params' | 'perspective' | 'dataset'>; onLoad: (q: Pick<SavedQuery, 'query' | 'params' | 'perspective' | 'dataset'>) => void}) {
   const t = useT()
   const locale = useLocale()
   const [list, setList] = useState<SavedQuery[]>([])
@@ -636,7 +636,7 @@ function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'p
   // Share: a personal one (its menu's Share) moves to the team, as Sanity's.
   const share = async (q: SavedQuery) => {
     setSharing(undefined)
-    const res = await shareQuery({data: {title: q.title, query: q.query, perspective: q.perspective, dataset: q.dataset}}).catch(() => null)
+    const res = await shareQuery({data: {title: q.title, query: q.query, params: q.params, perspective: q.perspective, dataset: q.dataset}}).catch(() => null)
     if (!res) return fail()
     await store((l) => deleteQuery(l, q.key))
     setSelected(res.key)
@@ -645,14 +645,14 @@ function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'p
   }
   const unshare = async (q: SharedQuery) => {
     if (already(q)) return
-    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, params: '{}', perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
+    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, params: q.params, perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
     if (!(await store((l) => addQuery(l, mine)))) return
     if (!(await deleteSharedQuery({data: q.key}).catch(() => null))) return fail()
     await reloadShared()
     toast({title: t('Query moved to personal'), tone: 'positive'})
   }
   const copy = (q: SharedQuery) => {
-    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, params: '{}', perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
+    const mine: SavedQuery = {key: crypto.randomUUID(), title: q.title, query: q.query, params: q.params, perspective: q.perspective, dataset: q.dataset, savedAt: new Date().toISOString()}
     void store((l) => addQuery(l, mine), t('Personal copy saved'))
   }
   const remove = async (item: Item) => {

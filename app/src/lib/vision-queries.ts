@@ -4,7 +4,7 @@
 // Shared ones: lib/vision-shared.ts.
 
 export type SavedQuery = {key: string; title: string; query: string; params: string; perspective: string; dataset: string; savedAt: string}
-/** What makes two saved queries the same one. A shared one keeps no params: it reads as '{}'. */
+/** What makes two saved queries the same one. No params reads as '{}'. */
 export type QueryState = Pick<SavedQuery, 'query' | 'perspective' | 'dataset'> & {params?: string}
 
 export const QUERIES_PREF = 'vision-queries'
