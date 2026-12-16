@@ -11,10 +11,12 @@ import type {Plugin} from 'vite'
 
 const NAME = /^[a-z0-9][a-z0-9_-]*$/
 
-/** The customer config file STUDIO_CONFIG names, or null for the demo config. Throws on a bad or missing name. */
+/** The customer config file STUDIO_CONFIG names, or null (unset) for the demo config. Throws on a bad, empty or missing name. */
 export function studioConfigFile(name: string | undefined, src: string): string | null {
-  const n = name?.trim()
-  if (!n) return null
+  if (name === undefined) return null
+  const n = name.trim()
+  // Set but empty (`STUDIO_CONFIG=` in a deploy's env) is a mistake, not a choice of the demo.
+  if (!n) throw new Error('STUDIO_CONFIG is set but empty: name a src/studios/<name>.tsx, or unset it for the demo config')
   if (!NAME.test(n)) throw new Error(`STUDIO_CONFIG="${n}" is not a studio name: lowercase letters, digits, - and _ (src/studios/<name>.tsx)`)
   const file = path.join(src, 'studios', `${n}.tsx`)
   if (!existsSync(file)) throw new Error(`STUDIO_CONFIG="${n}": there is no ${path.relative(path.dirname(src), file)}. The demo config is not used in its place`)
@@ -28,10 +30,15 @@ export function selectStudio(name: string | undefined, src: string): Plugin {
   return {
     name: 'select-studio-config',
     enforce: 'pre',
+    // Every import is resolved first, so an alias or a `?raw` / `?url` import of the demo config
+    // is caught too; its query goes with it.
     async resolveId(source, importer, options) {
-      if (!file || !/(^|\/)studio\.config(\.tsx)?$/.test(source)) return null
+      if (!file) return null
       const resolved = await this.resolve(source, importer, {...options, skipSelf: true})
-      return resolved && resolved.id.split('?')[0] === demo ? file : resolved
+      if (!resolved || resolved.external) return resolved
+      const at = resolved.id.indexOf('?')
+      const [id, query] = at < 0 ? [resolved.id, ''] : [resolved.id.slice(0, at), resolved.id.slice(at)]
+      return path.normalize(id) === demo ? {...resolved, id: file + query} : resolved
     },
   }
 }

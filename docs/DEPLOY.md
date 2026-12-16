@@ -54,8 +54,9 @@ STUDIO_CONFIG=acme pnpm --dir app build                    # or build:vercel, or
 
 That build has `acme.tsx` in every place the studio reads its config, and nothing of the demo
 config's: no demo item on the desk, no demo rule, template or action. Unset, the build is the
-demo config, unchanged. A name with no such file (lowercase letters, digits, `-`, `_`) stops
-the build with the reason: it never falls back to the demo config. It is chosen at build, like
+demo config, unchanged. A name with no such file (lowercase letters, digits, `-`, `_`), or
+`STUDIO_CONFIG` set but empty, stops the build with the reason: it never falls back to the
+demo config. To build the demo, leave it unset. It is chosen at build, like
 `VITE_*`: change it, deploy again. On Vercel set it as an environment variable of the project.
 Code: `app/src/lib/studio-select.ts`, test `app/tests/studio-select.vitest.ts`.
 
