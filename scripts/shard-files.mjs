@@ -11,10 +11,12 @@
 // seeding was 10 s nobody planned for, and ci-4 ran past the 60 s cap). A failed test is
 // left out (a timeout is not its time); a skipped one counts (a skip after a page load cost
 // translations.spec 2 s, recorded 0). With several runs each spec takes its median, and
-// one that did not run in a timed-out shard still counts from the others.
+// one that did not run in a timed-out shard still counts from the others. Each shard's cold start
+// (browser launch, first page load) is recorded apart as _coldStart, not booked to whichever spec
+// ran first, and the plan adds it once per shard (scripts/lib/shard-plan.mjs record()).
 import {execSync} from 'node:child_process'
-import {writeFileSync} from 'node:fs'
-import {DURATIONS, plan, specFiles} from './lib/shard-plan.mjs'
+import {readFileSync, writeFileSync} from 'node:fs'
+import {COLD_START, DURATIONS, plan, record, specFiles} from './lib/shard-plan.mjs'
 
 const USAGE = 'usage: shard-files.mjs <shard> <shards> | --update <run>[:<attempt>] [<run>[:<attempt>]…]'
 
@@ -25,35 +27,17 @@ if (process.argv[2] === '--update') {
     console.error(`shard-files: --update needs at least one run id (<run> or <run>:<attempt>); e2e/durations.json is unchanged\n${USAGE}`)
     process.exit(1)
   }
-  // Every spec is recorded, 0 when CI runs none of its tests.
-  const secs = Object.fromEntries(specFiles().map((f) => [f, 0]))
-  const seen = {}
-  for (const run of runs) {
-    const inRun = {}
+  // Every spec is recorded, 0 when CI runs none of its tests; the cold start apart (record()).
+  const prev = JSON.parse(readFileSync(DURATIONS, 'utf8'))
+  const logs = runs.map((run) => {
     const [id, attempt] = run.split(':')
     const jobs = execSync(`gh api repos/{owner}/{repo}/actions/runs/${id}${attempt ? `/attempts/${attempt}` : ''}/jobs -q '.jobs[] | select(.name|startswith("studio")) | .id'`).toString().split('\n').filter(Boolean)
-    for (const job of jobs) {
-      let last = null
-      // The job's own log (`gh run view --job --log` reads the run's latest attempt, whatever the job).
-      for (const line of execSync(`gh api repos/{owner}/{repo}/actions/jobs/${job}/logs`, {maxBuffer: 64 << 20}).toString().split('\n')) {
-        const at = /^\uFEFF?(\d{4}-\d\d-\d\dT[\d:.]+Z) /.exec(line)
-        if (!at) continue
-        const t = Date.parse(at[1]) / 1000
-        if (/Running \d+ tests? using/.test(line)) last = t
-        const m = /([✓✘-]) +\d+ \[studio\] › journeys\/([^:]+):\d+:\d+ › /.exec(line)
-        if (!m || last === null) continue
-        if (m[1] !== '✘') inRun[m[2]] = (inRun[m[2]] ?? 0) + (t - last)
-        last = t
-      }
-    }
-    for (const [f, v] of Object.entries(inRun)) (seen[f] ??= []).push(v)
-  }
-  for (const [f, vs] of Object.entries(seen)) {
-    const sorted = vs.sort((a, b) => a - b)
-    secs[f] = Math.round(sorted[Math.floor((sorted.length - 1) / 2)] * 10) / 10
-  }
-  writeFileSync(DURATIONS, `${JSON.stringify(Object.fromEntries(Object.entries(secs).sort()), null, 2)}\n`)
-  console.log(`recorded ${Object.keys(secs).length} specs from run(s) ${runs.join(', ')}`)
+    // The job's own log (`gh run view --job --log` reads the run's latest attempt, whatever the job).
+    return jobs.map((job) => execSync(`gh api repos/{owner}/{repo}/actions/jobs/${job}/logs`, {maxBuffer: 64 << 20}).toString())
+  })
+  const secs = record(logs, specFiles(), prev)
+  writeFileSync(DURATIONS, `${JSON.stringify(secs, null, 2)}\n`)
+  console.log(`recorded ${Object.keys(secs).length - 1} specs and a ${secs[COLD_START]} s cold start per shard from run(s) ${runs.join(', ')}`)
   process.exit(0)
 }
 
