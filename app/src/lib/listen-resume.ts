@@ -30,8 +30,12 @@ export function resumeAt(held: string | null, event: string, id: string | null):
   return Number.isFinite(head) && head < Number(held) ? id : held
 }
 
-/** The hub's place in Barkpark's stream: the id to resume at, and the event log it is in (null: not named yet). */
-export type Cursor = {at: string | null; log: string | null}
+/**
+ * The hub's place in Barkpark's stream: the id to resume at, and the event log it is in
+ * (null: not named yet). `stale`: this stream's replay ran on the old log's id, so its
+ * replay-finished is not a place in the new log.
+ */
+export type Cursor = {at: string | null; log: string | null; stale?: boolean}
 
 const field = (data: string, key: string): unknown => {
   try {
@@ -50,15 +54,18 @@ export function onFrame(held: Cursor, event: string, id: string | null, data: st
   if (event === 'welcome') {
     const named = field(data, 'eventLogId')
     const log = typeof named === 'string' && named ? named : null
-    if (log && held.log && log !== held.log) return {cursor: {at: id || null, log}, restart: true}
+    // The replay after this welcome reads the new log from the old log's id, and an empty
+    // one ends with that id: its replay-finished is skipped (stale).
+    if (log && held.log && log !== held.log) return {cursor: {at: id || null, log, stale: true}, restart: true}
     return {cursor: {at: resumeAt(held.at, event, id), log: log ?? held.log}, restart: false}
   }
   if (event === 'replay-finished') {
+    if (held.stale) return {cursor: {at: held.at, log: held.log}, restart: false}
     const read = field(data, 'lastEventId')
     const at = typeof read === 'number' && Number.isSafeInteger(read) && read >= 0 ? String(read) : held.at
     return {cursor: {at, log: held.log}, restart: false}
   }
-  return {cursor: {at: resumeAt(held.at, event, id), log: held.log}, restart: false}
+  return {cursor: {...held, at: resumeAt(held.at, event, id)}, restart: false}
 }
 
 /** Start the hub over on a new event log: no frame it holds is in it, and every open page reads again. */

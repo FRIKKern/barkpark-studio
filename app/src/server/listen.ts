@@ -22,7 +22,7 @@ import {bpFetch, forgetReads, forgetReadsOf, READ_DEDUPE_MS, scope} from './bark
 import type {Scope} from '../lib/scope'
 import {withoutDeleted} from '../lib/replay'
 import {afterAttempt, initialBackoff, type Attempt} from '../lib/listen-backoff'
-import {onFrame, startOver} from '../lib/listen-resume'
+import {onFrame, startOver, type Cursor} from '../lib/listen-resume'
 
 type Subscriber = {ids: Set<string>; types: Set<string>; send: (frame: string) => void}
 
@@ -38,9 +38,8 @@ type Hub = {
   scope: Scope
   subscribers: Set<Subscriber>
   upstream: AbortController | null
-  lastEventId: string | null
-  /** The event log lastEventId is in (Barkpark's welcome `eventLogId`); null: not named yet. */
-  eventLogId: string | null
+  /** Where the upstream resumes (Last-Event-ID) and the event log that id is in (lib/listen-resume). */
+  cursor: Cursor
   idleTimer?: ReturnType<typeof setTimeout>
   buffer: Buffered[]
   /** First event id this hub saw since it (re)connected without a gap; older is unknown. */
@@ -74,7 +73,7 @@ const hubFor = (token: string): Hub => {
   const at = scope()
   const key = hubKey(token, at)
   let h = hubs.get(key)
-  if (!h) hubs.set(key, (h = {token, scope: at, subscribers: new Set(), upstream: null, lastEventId: null, eventLogId: null, buffer: [], knownFrom: null, attempt: null, lastByte: 0, lastFrameFor: new Map(), liveSince: 0, refusal: null, paused: null, resetOnWelcome: false, welcomed: false}))
+  if (!h) hubs.set(key, (h = {token, scope: at, subscribers: new Set(), upstream: null, cursor: {at: null, log: null}, buffer: [], knownFrom: null, attempt: null, lastByte: 0, lastFrameFor: new Map(), liveSince: 0, refusal: null, paused: null, resetOnWelcome: false, welcomed: false}))
   return h
 }
 
@@ -253,11 +252,11 @@ async function connect(hub: Hub) {
     try {
       while (hub.holdUntil && Date.now() < hub.holdUntil && !attempt.signal.aborted) await new Promise((r) => setTimeout(r, 50))
       const headers: Record<string, string> = {accept: 'text/event-stream'}
-      if (hub.lastEventId) headers['last-event-id'] = hub.lastEventId
+      if (hub.cursor.at) headers['last-event-id'] = hub.cursor.at
       // A re-open with no id to resume at (no frame since the hub connected, and the
       // welcome carries none): Barkpark replays nothing, so the gap is unknown and every
       // page reads again once the new stream answers.
-      const blind = !hub.lastEventId && !!hub.liveSince
+      const blind = !hub.cursor.at && !!hub.liveSince
       hub.refusal = null
       hub.welcomed = false
       const res = await bpFetch(`/v1/data/listen/${hub.scope.dataset}`, {headers, signal: attempt.signal}, hub.token, {at: hub.scope})
@@ -328,9 +327,8 @@ function dispatch(hub: Hub, frame: string) {
   }
   // Not to the welcome's id on a resume: it comes before the replay. replay-finished moves
   // it to the last id the replay read; another event log starts the hub over (lib/listen-resume).
-  const next = onFrame({at: hub.lastEventId, log: hub.eventLogId}, event, id, data.join('\n'))
-  hub.lastEventId = next.cursor.at
-  hub.eventLogId = next.cursor.log
+  const next = onFrame(hub.cursor, event, id, data.join('\n'))
+  hub.cursor = next.cursor
   // A stream that welcomes is live: the pages hear again, and stop saying they don't.
   if (event === 'welcome') {
     hub.welcomed = true

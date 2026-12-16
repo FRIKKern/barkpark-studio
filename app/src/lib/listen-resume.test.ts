@@ -64,9 +64,9 @@ test('a replay-finished with no id read (an empty log) leaves the resume point w
 
 test('another event log on the welcome starts the hub over at its head, and says so once', () => {
   const s = onFrame({at: '900', log: 'old'}, 'welcome', '950', JSON.stringify({type: 'welcome', eventLogId: 'new'}))
-  assert.deepEqual(s, {cursor: {at: '950', log: 'new'}, restart: true})
+  assert.deepEqual(s, {cursor: {at: '950', log: 'new', stale: true}, restart: true})
   // An empty new log: nothing to resume at.
-  assert.deepEqual(onFrame({at: '900', log: 'old'}, 'welcome', null, JSON.stringify({eventLogId: 'new'})).cursor, {at: null, log: 'new'})
+  assert.deepEqual(onFrame({at: '900', log: 'old'}, 'welcome', null, JSON.stringify({eventLogId: 'new'})).cursor, {at: null, log: 'new', stale: true})
   // The same log again is a plain resume, as before.
   assert.deepEqual(onFrame({at: '900', log: 'old'}, 'welcome', '950', JSON.stringify({eventLogId: 'old'})), {cursor: {at: '900', log: 'old'}, restart: false})
   // The first log the hub hears is no change.
@@ -96,4 +96,17 @@ test('a Barkpark that sends neither the log nor replay-finished moves the resume
       assert.equal(s.restart, false)
     }
   }
+})
+
+test("after another event log, that stream's replay-finished does not bring the old log's id back", () => {
+  // Resumed at 900 on the old log; the new log welcomes at 12. Its replay after 900 reads
+  // nothing, so Barkpark ends it with the cursor sent: 900. Taking it would skip 13-899.
+  const s = stream({at: '900', log: 'old'}, [welcome('12', 'new'), finished(900)])
+  assert.equal(s.cursor.at, '12')
+  assert.equal(s.cursor.log, 'new')
+  // An empty new log: nothing to resume at.
+  assert.equal(stream({at: '900', log: 'old'}, [welcome(null, 'new'), finished(900)]).cursor.at, null)
+  // Frames the new log does replay still move it; the next stream's replay-finished counts again.
+  assert.equal(stream({at: '900', log: 'old'}, [welcome('1000', 'new'), mutation('950'), finished(1000)]).cursor.at, '950')
+  assert.equal(stream({at: '900', log: 'old'}, [welcome('12', 'new'), finished(900), welcome('20', 'new'), finished(20)]).cursor.at, '20')
 })
