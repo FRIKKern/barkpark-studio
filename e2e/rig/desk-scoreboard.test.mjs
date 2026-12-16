@@ -12,11 +12,17 @@ const SCRIPT = process.env.DESK_SCOREBOARD ?? fileURLToPath(new URL('./desk-scor
 const dir = mkdtempSync(join(tmpdir(), 'desk-scoreboard-'))
 after(() => rmSync(dir, {recursive: true, force: true}))
 let n = 0
-/** Score one report (an object, or raw text), as the CLI does. */
-function score(report) {
+/** Score one report (an object, or raw text), as the CLI does; `notes` goes in as --notes. */
+function score(report, notes) {
   const file = join(dir, `run-${++n}.json`)
   writeFileSync(file, typeof report === 'string' ? report : JSON.stringify(report))
-  const r = spawnSync(process.execPath, [SCRIPT, file], {encoding: 'utf8', env: {PATH: process.env.PATH}})
+  const args = [SCRIPT, file]
+  if (notes) {
+    const notesFile = join(dir, `notes-${n}.json`)
+    writeFileSync(notesFile, JSON.stringify(notes))
+    args.push('--notes', notesFile)
+  }
+  const r = spawnSync(process.execPath, args, {encoding: 'utf8', env: {PATH: process.env.PATH}})
   return {file, status: r.status, out: r.stdout, err: r.stderr}
 }
 // The shapes Playwright 1.x writes (taken from real reports: a run, a webServer that died).
@@ -70,4 +76,12 @@ test('a desk run with a failure prints its table', () => {
   assert.match(r.out, /1 of 2 tests pass/)
   assert.match(r.out, /1 of 2 journeys have every test green/)
   assert.match(r.out, /\| FAIL `a\.spec\.ts:7` J02 edits \| Error: expect\(locator\)\.toBeVisible\(\) failed \(a\.spec\.ts:9\) \|/)
+})
+
+test('a note with a pipe prints escaped and its row keeps five columns', () => {
+  const r = score(report([spec(3, 'J01 opens'), spec(7, 'J02 edits', {status: 'failed'})]), {'journeys/a.spec.ts:7': 'owner: a | b'})
+  assert.equal(r.status, 0, r.err)
+  const row = r.out.split('\n').find((line) => line.includes('`a.spec.ts:7`'))
+  assert.ok(row?.endsWith('| owner: a \\| b |'), row)
+  assert.equal(row.split(/(?<!\\)\|/).length - 2, 5, row)
 })
