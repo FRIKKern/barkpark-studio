@@ -22,7 +22,7 @@ import {bpFetch, forgetReads, forgetReadsOf, READ_DEDUPE_MS, scope} from './bark
 import type {Scope} from '../lib/scope'
 import {withoutDeleted} from '../lib/replay'
 import {afterAttempt, initialBackoff, type Attempt} from '../lib/listen-backoff'
-import {resumeAt} from '../lib/listen-resume'
+import {onFrame, startOver} from '../lib/listen-resume'
 
 type Subscriber = {ids: Set<string>; types: Set<string>; send: (frame: string) => void}
 
@@ -39,6 +39,8 @@ type Hub = {
   subscribers: Set<Subscriber>
   upstream: AbortController | null
   lastEventId: string | null
+  /** The event log lastEventId is in (Barkpark's welcome `eventLogId`); null: not named yet. */
+  eventLogId: string | null
   idleTimer?: ReturnType<typeof setTimeout>
   buffer: Buffered[]
   /** First event id this hub saw since it (re)connected without a gap; older is unknown. */
@@ -72,7 +74,7 @@ const hubFor = (token: string): Hub => {
   const at = scope()
   const key = hubKey(token, at)
   let h = hubs.get(key)
-  if (!h) hubs.set(key, (h = {token, scope: at, subscribers: new Set(), upstream: null, lastEventId: null, buffer: [], knownFrom: null, attempt: null, lastByte: 0, lastFrameFor: new Map(), liveSince: 0, refusal: null, paused: null, resetOnWelcome: false, welcomed: false}))
+  if (!h) hubs.set(key, (h = {token, scope: at, subscribers: new Set(), upstream: null, lastEventId: null, eventLogId: null, buffer: [], knownFrom: null, attempt: null, lastByte: 0, lastFrameFor: new Map(), liveSince: 0, refusal: null, paused: null, resetOnWelcome: false, welcomed: false}))
   return h
 }
 
@@ -324,10 +326,18 @@ function dispatch(hub: Hub, frame: string) {
     hub.refusal = typeof reason === 'string' && reason ? reason : 'Barkpark closed the live stream'
     return
   }
+  // Not to the welcome's id on a resume: it comes before the replay. replay-finished moves
+  // it to the last id the replay read; another event log starts the hub over (lib/listen-resume).
+  const next = onFrame({at: hub.lastEventId, log: hub.eventLogId}, event, id, data.join('\n'))
+  hub.lastEventId = next.cursor.at
+  hub.eventLogId = next.cursor.log
   // A stream that welcomes is live: the pages hear again, and stop saying they don't.
   if (event === 'welcome') {
     hub.welcomed = true
-    if (hub.resetOnWelcome) {
+    if (next.restart) {
+      hub.resetOnWelcome = false
+      startOver(hub)
+    } else if (hub.resetOnWelcome) {
       hub.resetOnWelcome = false
       for (const sub of subscribers) sub.send('event: reset\ndata: {}\n\n')
     }
@@ -336,8 +346,6 @@ function dispatch(hub: Hub, frame: string) {
       for (const sub of subscribers) sub.send('event: live\ndata: {}\n\n')
     }
   }
-  // Not to the welcome's id on a resume: it comes before the replay (lib/listen-resume).
-  hub.lastEventId = resumeAt(hub.lastEventId, event, id)
   if (event !== 'mutation' || data.length === 0) return
   // One frame that is not JSON is skipped, not thrown out of pump(): that would drop
   // the upstream, and with it the live stream of every tab on this hub.
