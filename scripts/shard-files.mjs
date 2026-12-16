@@ -9,8 +9,9 @@
 // A spec's time is wall time: from the line before its test's result to that result, so its
 // beforeAll / afterAll hooks count (a test's own "(2.1s)" leaves them out: search-quality's
 // seeding was 10 s nobody planned for, and ci-4 ran past the 60 s cap). A failed test is
-// left out (a timeout is not its time); a skipped one counts (a skip after a page load cost
-// translations.spec 2 s, recorded 0). With several runs each spec takes its median, and
+// left out (a timeout is not its time); a test.fail() test that fails as expected counts, though
+// the reporter marks it ✘ too (error-listener.spec: 0.9 s, recorded 0.2 s); a skipped one counts
+// (a skip after a page load cost translations.spec 2 s, recorded 0). With several runs each spec takes its median, and
 // one that did not run in a timed-out shard still counts from the others. Each shard's cold start
 // (browser launch, first page load) is recorded apart as _coldStart, not booked to whichever spec
 // ran first, and the plan adds it once per shard (scripts/lib/shard-plan.mjs record()).

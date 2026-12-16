@@ -24,22 +24,26 @@ const tenths = (v) => Math.round(v * 10) / 10
 
 /**
  * Each spec's seconds in one job's log (CI's list reporter, one worker): from the line before a
- * test's result to that result, a failed test left out. The first spec's first segment starts at
- * "Running N tests" and carries the shard's cold start; that spec comes back as `first`.
+ * test's result to that result, a failed test left out. A failed test is one the reporter reports
+ * ("1) [studio] › journeys/…") or lists under "N failed" / "N interrupted"; a ✘ alone is not one:
+ * a test.fail() test that fails as expected passes with a ✘ (error-listener.spec's three were
+ * 0.7 s booked to no spec). The first spec's first segment starts at "Running N tests" and carries
+ * the shard's cold start; that spec comes back as `first`.
  */
 export function specTimes(log) {
   const times = {}
   let last = null
   let first = null
+  const failed = new Set([...log.matchAll(/^\uFEFF?\S+ +(?:\d+\) )?\[studio\] › journeys\/([^:]+:\d+:\d+) › /gm)].map((m) => m[1]))
   for (const line of log.split('\n')) {
     const at = /^\uFEFF?(\d{4}-\d\d-\d\dT[\d:.]+Z) /.exec(line)
     if (!at) continue
     const t = Date.parse(at[1]) / 1000
     if (/Running \d+ tests? using/.test(line)) last = t
-    const m = /([✓✘-]) +\d+ \[studio\] › journeys\/([^:]+):\d+:\d+ › /.exec(line)
+    const m = /([✓✘-]) +\d+ \[studio\] › journeys\/(([^:]+):\d+:\d+) › /.exec(line)
     if (!m || last === null) continue
-    first ??= m[2]
-    if (m[1] !== '✘') times[m[2]] = (times[m[2]] ?? 0) + (t - last)
+    first ??= m[3]
+    if (!(m[1] === '✘' && failed.has(m[2]))) times[m[3]] = (times[m[3]] ?? 0) + (t - last)
     last = t
   }
   return {times, first: first !== null && first in times ? first : null}
