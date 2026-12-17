@@ -192,6 +192,52 @@ export function deskFilterParams(filter?: DeskFilter, prefix = 'filter'): string
     .join('')
 }
 
+/**
+ * Whether `doc` belongs in a list read with `filter`, as the query API decides it: true or
+ * false when this studio can tell, undefined when only Barkpark can (an operator not mirrored
+ * here, a token such as `$today`). A saved document goes only into the cached lists it fits
+ * (barkpark#26358). Fields read as Barkpark names them (`content.parent`); a reference
+ * compares by the id it points at; operands arrive as query strings, so values compare as text.
+ */
+export function deskFilterMatches(doc: Record<string, unknown>, filter: DeskFilter | undefined): boolean | undefined {
+  return all(Object.entries(filter ?? {}).map(([field, ops]) => {
+    if (field === '$or') return Array.isArray(ops) ? any(ops.map((branch) => deskFilterMatches(doc, branch))) : undefined
+    if (Array.isArray(ops)) return undefined
+    const value = valueAt(doc, field)
+    return all(Object.entries(ops ?? {is: 'null'}).map(([op, operand]) => opMatches(op, value, operand)))
+  }))
+}
+
+const all = (xs: (boolean | undefined)[]) => (xs.includes(false) ? false : xs.includes(undefined) ? undefined : true)
+const any = (xs: (boolean | undefined)[]) => (xs.includes(true) ? true : xs.includes(undefined) ? undefined : false)
+const valueAt = (doc: Record<string, unknown>, field: string): unknown =>
+  field.replace(/^content\./, '').split('.').reduce<unknown>((at, k) => (at && typeof at === 'object' && !Array.isArray(at) ? (at as Record<string, unknown>)[k] : undefined), doc)
+/** A scalar as the query string carries it; a reference as its id; anything else: none. */
+const text = (v: unknown): string | undefined => {
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
+  const id = (v as {_ref?: unknown} | null)?._ref
+  return typeof id === 'string' ? id : undefined
+}
+
+function opMatches(op: string, value: unknown, operand: unknown): boolean | undefined {
+  if (typeof operand === 'string' && operand.startsWith('$')) return undefined
+  const missing = value === undefined || value === null
+  const v = Array.isArray(value) ? undefined : text(value)
+  const want = String(operand)
+  const members = () => (Array.isArray(operand) ? operand.map(String) : want.split(','))
+  const items = Array.isArray(value) ? value.map(text) : undefined
+  switch (op) {
+    case 'is': return want === 'null' ? missing : want === 'notnull' ? !missing : undefined
+    case 'eq': return missing ? false : v === undefined ? undefined : v === want
+    case 'neq': return missing ? false : v === undefined ? undefined : v !== want
+    case 'neqOrMissing': return missing ? true : v === undefined ? undefined : v !== want
+    case 'in': return missing ? false : v === undefined ? undefined : members().includes(v)
+    case 'has': return missing ? false : items ? items.includes(want) : undefined
+    case 'nhas': return missing ? true : items ? !items.includes(want) : undefined
+    default: return undefined
+  }
+}
+
 /** What a list pane reads: the node's filter, or one tree level's children. */
 export function listFilter(node: DeskNode | undefined, treeParent?: string): DeskFilter | undefined {
   if (node?.child && treeParent) return {[node.child.field]: {[node.child.op ?? 'eq']: treeParent}}
