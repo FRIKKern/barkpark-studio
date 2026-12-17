@@ -196,8 +196,9 @@ export function deskFilterParams(filter?: DeskFilter, prefix = 'filter'): string
  * Whether `doc` belongs in a list read with `filter`, as the query API decides it: true or
  * false when this studio can tell, undefined when only Barkpark can (an operator not mirrored
  * here, a token such as `$today`). A saved document goes only into the cached lists it fits
- * (barkpark#26358). Fields read as Barkpark names them (`content.parent`); a reference
- * compares by the id it points at; operands arrive as query strings, so values compare as text.
+ * (barkpark#26358). Fields read as Barkpark names them (`content.parent._ref`); scalar ops
+ * compare scalar values at the exact path (matching `jsonb_extract_path_text`), while array
+ * membership (`in`, `has`, `nhas`) also matches reference elements by `_ref`.
  */
 export function deskFilterMatches(doc: Record<string, unknown>, filter: DeskFilter | undefined): boolean | undefined {
   return all(Object.entries(filter ?? {}).map(([field, ops]) => {
@@ -212,9 +213,13 @@ const all = (xs: (boolean | undefined)[]) => (xs.includes(false) ? false : xs.in
 const any = (xs: (boolean | undefined)[]) => (xs.includes(true) ? true : xs.includes(undefined) ? undefined : false)
 const valueAt = (doc: Record<string, unknown>, field: string): unknown =>
   field.replace(/^content\./, '').split('.').reduce<unknown>((at, k) => (at && typeof at === 'object' && !Array.isArray(at) ? (at as Record<string, unknown>)[k] : undefined), doc)
-/** A scalar as the query string carries it; a reference as its id; anything else: none. */
-const text = (v: unknown): string | undefined => {
-  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
+/** A JSON scalar as query text; objects and arrays are not unwrapped for scalar path ops. */
+const scalarText = (v: unknown): string | undefined =>
+  typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : undefined
+/** An array element as query text: scalar value or a reference object's `_ref` id. */
+const elementText = (v: unknown): string | undefined => {
+  const s = scalarText(v)
+  if (s !== undefined) return s
   const id = (v as {_ref?: unknown} | null)?._ref
   return typeof id === 'string' ? id : undefined
 }
@@ -222,16 +227,23 @@ const text = (v: unknown): string | undefined => {
 function opMatches(op: string, value: unknown, operand: unknown): boolean | undefined {
   if (typeof operand === 'string' && operand.startsWith('$')) return undefined
   const missing = value === undefined || value === null
-  const v = Array.isArray(value) ? undefined : text(value)
+  const v = Array.isArray(value) ? undefined : scalarText(value)
   const want = String(operand)
-  const members = () => (Array.isArray(operand) ? operand.map(String) : want.split(','))
-  const items = Array.isArray(value) ? value.map(text) : undefined
+  const members = () => (Array.isArray(operand) ? operand.map((x) => String(x).trim()) : want.split(',').map((s) => s.trim()))
+  const items = Array.isArray(value) ? value.map(elementText) : undefined
   switch (op) {
     case 'is': return want === 'null' ? missing : want === 'notnull' ? !missing : undefined
     case 'eq': return missing ? false : v === undefined ? undefined : v === want
     case 'neq': return missing ? false : v === undefined ? undefined : v !== want
     case 'neqOrMissing': return missing ? true : v === undefined ? undefined : v !== want
-    case 'in': return missing ? false : v === undefined ? undefined : members().includes(v)
+    case 'in': {
+      if (missing) return false
+      if (items) {
+        const set = members()
+        return items.some((x) => x !== undefined && set.includes(x))
+      }
+      return v === undefined ? undefined : members().includes(v)
+    }
     case 'has': return missing ? false : items ? items.includes(want) : undefined
     case 'nhas': return missing ? true : items ? !items.includes(want) : undefined
     default: return undefined

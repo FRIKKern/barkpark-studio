@@ -386,8 +386,13 @@ function writeCache(qc: QueryClient, id: string, type: string, doc: Doc) {
     const was = page.docs.find((d) => d._publishedId === id)
     const fits = deskFilterMatches(doc, key[4] as DeskFilter | undefined)
     if (!was && fits !== true) continue
-    const rest = page.docs.filter((d) => d._publishedId !== id)
-    qc.setQueryData<ListPage>(key, {...page, docs: fits === false ? rest : [keep(was), ...rest]})
+    const next =
+      fits === false
+        ? page.docs.filter((d) => d._publishedId !== id)
+        : fits === undefined
+          ? page.docs.map((d) => (d._publishedId === id ? keep(was) : d))
+          : [keep(was), ...page.docs.filter((d) => d._publishedId !== id)]
+    qc.setQueryData<ListPage>(key, {...page, docs: next})
   }
 }
 

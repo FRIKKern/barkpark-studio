@@ -22,7 +22,7 @@ const listKey = (filter?: DeskFilter) => (filter ? ['list', 'category', 'updated
 const ids = (qc: QueryClient, filter?: DeskFilter) => qc.getQueryData<ListPage>(listKey(filter))?.docs.map((d) => d._publishedId)
 
 const root: DeskFilter = {'content.parent': {is: 'null'}}
-const under = (parent: string): DeskFilter => ({'content.parent': {eq: parent}})
+const under = (parent: string): DeskFilter => ({'content.parent._ref': {eq: parent}})
 
 function cached() {
   const a = doc('cat-a', {title: 'A'})
@@ -57,27 +57,47 @@ test('a save that keeps the filter true updates the row in its list', () => {
   edits.forgetEdits()
 })
 
-test('a list whose filter only Barkpark can judge keeps a row it has and takes no new one', () => {
+test('a list whose filter only Barkpark can judge updates an existing row in place and takes no new one', () => {
   const {qc, kid} = cached()
+  const other = doc('cat-z', {title: 'Z'})
   const today: DeskFilter = {'content.from': {gte: '$today'}}
-  qc.setQueryData<ListPage>(listKey(today), {docs: [], hasMore: false})
+  const todayEmpty: DeskFilter = {'content.to': {gte: '$today'}}
+  qc.setQueryData<ListPage>(listKey(today), {docs: [other, kid], hasMore: false})
+  qc.setQueryData<ListPage>(listKey(todayEmpty), {docs: [], hasMore: false})
   edits.edit(qc, kid, 'title', 'Kid again')
-  assert.deepEqual(ids(qc, today), [])
+  assert.deepEqual(ids(qc, today), ['cat-z', 'kid'], 'existing row stays in place')
+  assert.equal(qc.getQueryData<ListPage>(listKey(today))?.docs[1].title, 'Kid again')
+  assert.deepEqual(ids(qc, todayEmpty), [], 'absent row is never inserted')
+  edits.forgetEdits()
+})
+
+test('removing the last matching tag drops a doc from a cached array `in` list', () => {
+  const {qc, kid} = cached()
+  const tagged = doc('kid', {title: 'Kid', tags: [ref('t1'), 'x']})
+  const tagList: DeskFilter = {'content.tags': {in: ' t1 , t2 '}}
+  qc.setQueryData(['doc', 'kid'], tagged)
+  qc.setQueryData<ListPage>(listKey(tagList), {docs: [tagged], hasMore: false})
+  edits.edit(qc, tagged, 'tags', ['x'])
+  assert.deepEqual(ids(qc, tagList), [], 'dropped once no tag matches `in`')
   edits.forgetEdits()
 })
 
 test('deskFilterMatches reads the query API filter shape', () => {
   const d = {parent: ref('p'), tags: [ref('t1'), 'x'], kind: 'book', thumbnail: ''}
   assert.equal(deskFilterMatches(d, undefined), true)
-  assert.equal(deskFilterMatches(d, {'content.parent': {eq: 'p'}}), true)
-  assert.equal(deskFilterMatches(d, {'content.parent': {eq: 'q'}}), false)
+  assert.equal(deskFilterMatches(d, {'content.parent._ref': {eq: 'p'}}), true)
+  assert.equal(deskFilterMatches(d, {'content.parent._ref': {eq: 'q'}}), false)
+  assert.equal(deskFilterMatches(d, {'content.parent': {eq: 'p'}}), undefined)
   assert.equal(deskFilterMatches(d, {'content.parent': {is: 'null'}}), false)
   assert.equal(deskFilterMatches(d, {'content.missing': null}), true)
   assert.equal(deskFilterMatches(d, {'content.missing': {is: 'notnull'}}), false)
   assert.equal(deskFilterMatches(d, {tags: {has: 't1'}}), true)
   assert.equal(deskFilterMatches(d, {tags: {has: 't2'}}), false)
+  assert.equal(deskFilterMatches(d, {tags: {in: ' t1 , t2 '}}), true)
+  assert.equal(deskFilterMatches(d, {tags: {in: 't2, t3'}}), false)
+  assert.equal(deskFilterMatches(d, {tags: {in: 'x, y'}}), true)
   assert.equal(deskFilterMatches(d, {kind: {neq: 'book'}}), false)
-  assert.equal(deskFilterMatches(d, {kind: {in: 'film,book'}}), true)
+  assert.equal(deskFilterMatches(d, {kind: {in: 'film, book'}}), true)
   assert.equal(deskFilterMatches(d, {$or: [{'content.thumbnail': {is: 'null'}}, {'content.thumbnail': {eq: ''}}], 'content.kind': {eq: 'book'}}), true)
   assert.equal(deskFilterMatches(d, {$or: [{'content.thumbnail': {is: 'null'}}, {'content.kind': {eq: 'film'}}]}), false)
   assert.equal(deskFilterMatches(d, {kind: {referencedBy: 'x'}}), undefined)
