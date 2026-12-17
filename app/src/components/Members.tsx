@@ -111,9 +111,9 @@ function Body({data, act, busy, errors}: {data: MembersData; act: Act; busy: Set
         {data.me.role && <p className="muted">{t('Your role: {role}.', {role: roleTitle(data.me.role, t)})}</p>}
       </div>
     )
-  const manage = data.access === 'manage' && isAdminRole(data.me.role)
+  const manage = data.access === 'manage' && isAdminRole(data.me.managementRole)
   const known = knownRoles([...data.people.map((p) => p.role), ...data.invitations.map((i) => i.role)])
-  const roles = rolesOffered(data.me.role, known)
+  const roles = rolesOffered(data.me.managementRole, known)
   return (
     <>
       {!manage && (
@@ -121,7 +121,7 @@ function Body({data, act, busy, errors}: {data: MembersData; act: Act; busy: Set
           {data.access === 'read_only' ? t('Everyone works as one identity in this studio, so seats are changed in Barkpark.') : t("You can't manage members in this workspace: your role here is not Owner or Administrator.")}
         </p>
       )}
-      {manage && <AccessRequests requests={data.requests} roles={roles} myEmail={data.me.email} myRole={data.me.role} act={act} busy={busy} errors={errors} />}
+      {manage && <AccessRequests requests={data.requests} roles={roles} myEmail={data.me.email} myRole={data.me.managementRole} act={act} busy={busy} errors={errors} />}
       {manage && <Invite invitations={data.invitations} roles={roles} act={act} busy={busy} errors={errors} />}
       <Roster data={data} manage={manage} known={known} act={act} busy={busy} errors={errors} />
     </>
@@ -168,7 +168,7 @@ function Roster({data, manage, known, busy, errors}: {data: MembersData; manage:
       ) : (
         <ul className="members-rows">
           {shown.map((s) => {
-            const rule = seatRule(s, manage ? data.me.role : null, data.owners, known)
+            const rule = seatRule(s, manage ? data.me.managementRole : null, data.owners, known)
             const why = rule.why === 'last_owner' ? t('The last owner cannot be demoted or removed. Make someone else an owner first.') : rule.why === 'owner_only' ? t('Only an owner can change or remove an owner.') : undefined
             const name = nameOf(s)
             return (

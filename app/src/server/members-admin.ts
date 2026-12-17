@@ -8,7 +8,8 @@ import '@tanstack/react-start/server-only'
 import {bpFetch, forgetMemberReads, requestToken} from './barkpark'
 import {currentEditor, describeToken, signInRequired} from './auth'
 import {fakeFetch, fakeMembers} from './members-fake'
-import {OWNER, readsRequests, type Access, type AccessRequest, type Change, type Invitation, type MembersData, type Seat} from '../lib/members-admin'
+import type {TokenSelf} from '../lib/token-self'
+import {OWNER, managementRole, readsRequests, type Access, type AccessRequest, type Change, type Invitation, type MembersData, type Seat} from '../lib/members-admin'
 
 type Answer = {status: number; body: {error?: {code?: string; message?: string}} & Record<string, unknown>}
 
@@ -22,7 +23,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Answer> {
 }
 
 /** Who is asking: their access before Barkpark is asked, their email and role here. */
-async function actor(): Promise<{access: Access; email: string | null; role: string | null}> {
+async function actor(): Promise<{access: Access; email: string | null; role: string | null; self?: TokenSelf}> {
   const fake = fakeMembers()
   if (fake) return {access: 'manage', email: fake.email, role: fake.role}
   if (!signInRequired()) return {access: 'read_only', email: null, role: null}
@@ -30,7 +31,7 @@ async function actor(): Promise<{access: Access; email: string | null; role: str
   if (!editor) return {access: 'signed_out', email: null, role: null}
   const self = await describeToken(editor.token)
   if (self.refused) return {access: 'signed_out', email: null, role: null}
-  return {access: 'manage', email: editor.email, role: self.role ?? null}
+  return {access: 'manage', email: editor.email, role: self.role ?? null, self}
 }
 
 const PAGE = 200
@@ -39,7 +40,7 @@ const MAX_PAGES = 10
 /** The screen's data: every page of the roster (owners counted across people and tokens), the requests and invitations. */
 export async function loadMembers(): Promise<MembersData> {
   const who = await actor()
-  const me = {email: who.email, role: who.role}
+  const me = {email: who.email, role: who.role, managementRole: null}
   const empty = {me, people: [], owners: 0, tokens: 0, requests: [], invitations: []}
   if (who.access === 'signed_out') return {access: 'signed_out', ...empty}
   const seats: Seat[] = []
@@ -59,10 +60,10 @@ export async function loadMembers(): Promise<MembersData> {
   // Requests and invitations name people who have no seat yet: read only for an owner or admin
   // (never in shared sign-in, whose token is the studio's), so they never reach anyone else's browser.
   const none: Answer = {status: 200, body: {}}
-  const [requests, invitations] = readsRequests(who.access, role) ? await Promise.all([call('/v1/access-requests'), call('/v1/invitations')]) : [none, none]
+  const [requests, invitations] = readsRequests(who.access, role, who.self) ? await Promise.all([call('/v1/access-requests'), call('/v1/invitations')]) : [none, none]
   return {
     access: who.access,
-    me: {email: who.email, role},
+    me: {email: who.email, role, managementRole: managementRole(role, who.self)},
     people: seats.filter((s) => s.principal_type === 'user'),
     owners: seats.filter((s) => s.role === OWNER).length,
     tokens: seats.filter((s) => s.principal_type !== 'user').length,
@@ -74,7 +75,7 @@ export async function loadMembers(): Promise<MembersData> {
 /** How many access requests wait, for an owner or admin seat only (null for anyone else: nothing is read). */
 export async function waitingRequests(): Promise<number | null> {
   const who = await actor()
-  if (!readsRequests(who.access, who.role)) return null
+  if (!readsRequests(who.access, who.role, who.self)) return null
   const a = await call('/v1/access-requests')
   return a.status < 300 ? ((a.body.access_requests as unknown[] | undefined)?.length ?? 0) : null
 }

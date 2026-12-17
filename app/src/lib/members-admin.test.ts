@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {approveBody, invited, inviteEmail, knownRoles, mayChangeTo, ownRequest, readsRequests, refusal, rolesOffered, seatRule, singleFlight, type Seat} from './members-admin.ts'
+import {tokenSelf} from './token-self.ts'
+import {managementRole, approveBody, invited, inviteEmail, knownRoles, mayChangeTo, ownRequest, readsRequests, refusal, rolesOffered, seatRule, singleFlight, type Seat} from './members-admin.ts'
 
 const seat = (role: string, identity = `${role}@example.com`): Seat => ({principal_type: 'user', principal_id: `id-${identity}`, role, identity})
 const t = (en: string, vars: Record<string, string | number> = {}) => en.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]))
@@ -75,4 +76,33 @@ test('J69 members: requests and invitations are read only for an owner or admin 
   for (const role of ['owner', 'admin', null]) assert.equal(readsRequests('read_only', role), false)
   for (const role of ['member', 'contributor', 'viewer', null, undefined]) assert.equal(readsRequests('manage', role), false)
   for (const access of ['not_admin', 'signed_out'] as const) assert.equal(readsRequests(access, 'owner'), false)
+})
+
+test('a custom seat with the workspace admin action manages members like an admin, never an owner', () => {
+  const self = tokenSelf({kind: 'session', seats: [{workspace: {slug: 'ws'}, role: 'steward', can: {admin: true}}]}, 'ws')
+  assert.equal(readsRequests('manage', 'steward', self), true)
+  assert.equal(readsRequests('read_only', 'steward', self), false)
+  assert.equal(readsRequests('manage', 'reviewer', self), false)
+  const actor = managementRole('steward', self)
+  assert.deepEqual(seatRule(seat('member'), actor, 2), seatRule(seat('member'), 'admin', 2))
+  assert.equal(seatRule(seat('owner'), actor, 2).why, 'owner_only')
+  assert.deepEqual(approveBody('member', actor), {role: 'member'})
+  assert.equal(approveBody('owner', actor), null)
+})
+
+test('a custom seat without the admin action here stays read-only', () => {
+  const self = tokenSelf({kind: 'session', seats: [
+    {workspace: {slug: 'other'}, role: 'reviewer', can: {admin: true}},
+    {workspace: {slug: 'ws'}, role: 'reviewer', can: {admin: false, write: true}},
+  ]}, 'ws')
+  assert.equal(readsRequests('manage', 'reviewer', self), false)
+  assert.deepEqual(seatRule(seat('member'), managementRole('reviewer', self), 2), {roles: ['member'], change: false, remove: false})
+})
+
+test('an API token needs an explicit admin action on its own workspace seat', () => {
+  const token = (slug: string, admin: boolean) => tokenSelf({kind: 'api', workspace: {slug}, permissions: ['admin'], seat: {role: 'steward', can: {admin}}}, 'ws')
+  assert.equal(managementRole('steward', token('ws', true)), 'admin')
+  assert.equal(managementRole('steward', token('other', true)), null)
+  assert.equal(managementRole('steward', token('ws', false)), null)
+  assert.equal(managementRole('steward', tokenSelf({kind: 'api', permissions: ['admin'], seat: {role: 'steward'}}, 'ws')), null)
 })

@@ -3,6 +3,8 @@
 // Pure, so the rules have a fast test (members-admin.test.ts). The calls are in
 // server/members-admin.ts, the screen in components/Members.tsx.
 
+import type {TokenSelf} from './token-self.ts'
+
 /** One roster row (Barkpark's GET …/v1/members), a person or an API token. */
 export type Seat = {principal_type: string; principal_id: string; role: string; identity?: string | null; display_name?: string | null; revoked?: boolean | null; inserted_at?: string}
 /** A pending access request, the admin's view (GET …/v1/access-requests). */
@@ -11,7 +13,7 @@ export type AccessRequest = {id: string; user_id?: string; email?: string | null
 export type Invitation = {id: string; email?: string | null; role: string; inserted_at?: string; bind_on_sso?: boolean}
 
 /**
- * What this editor may do on the screen. `manage`: their own seat here is owner or admin.
+ * What this editor may do on the screen. `manage`: the editor acts as themselves; their seat determines what they can do.
  * `read_only`: shared sign-in (everyone works as the studio's token), so nobody can be told
  * apart: the roster shows, nothing changes (a person with no seat could approve their own
  * request with the studio's seat otherwise). `not_admin`: Barkpark refused the roster (403).
@@ -21,7 +23,7 @@ export type Access = 'manage' | 'read_only' | 'not_admin' | 'signed_out'
 export type MembersData = {
   access: Access
   /** The editor: their email and their role here (null when unknown). */
-  me: {email: string | null; role: string | null}
+  me: {email: string | null; role: string | null; managementRole: 'owner' | 'admin' | null}
   /** The people with a seat, in Barkpark's order (owners first). */
   people: Seat[]
   /** Every owner seat, people and tokens: Barkpark's last-owner rule counts both. */
@@ -39,12 +41,20 @@ export const OWNER = 'owner'
 const BUILT_IN = ['owner', 'admin', 'member', 'contributor']
 export const DEFAULT_ROLE = 'member'
 
-export const isAdminRole = (role: string | null | undefined) => role === 'owner' || role === 'admin'
+// GET /v1/auth/token resolves the role's actions for this workspace seat. Never carry
+// its admin action over to a different role when the fresh roster disagrees.
+type SeatAccess = Pick<TokenSelf, 'role' | 'canAdmin' | 'elsewhere'>
+export const isAdminRole = (role: string | null | undefined, self?: SeatAccess) =>
+  role === OWNER || role === 'admin' || (!!role && self?.role === role && !self.elsewhere && self.canAdmin === true)
+
+/** Keep the actual role for display. Only the owner gets the owner ceiling. */
+export const managementRole = (role: string | null, self?: SeatAccess) =>
+  role === OWNER ? OWNER : isAdminRole(role, self) ? 'admin' : null
 
 /** Whether the server reads the access requests and invitations (askers' emails and notes,
  * invitees' emails) at all: only for an owner or admin acting as themselves. Shared sign-in reads
  * with the studio's token, so it never gets them, whatever that token's seat may see. */
-export const readsRequests = (access: Access, role: string | null | undefined) => access === 'manage' && isAdminRole(role)
+export const readsRequests = (access: Access, role: string | null | undefined, self?: SeatAccess) => access === 'manage' && isAdminRole(role, self)
 
 /** The roles the workspace is seen to use: the built-ins, then any custom role on a seat or invitation. */
 export const knownRoles = (seen: Iterable<string>) => [...new Set([...BUILT_IN, ...[...seen].filter((r) => !!r)])]
