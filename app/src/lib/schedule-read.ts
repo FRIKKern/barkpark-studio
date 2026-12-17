@@ -1,5 +1,7 @@
 // J40: what Barkpark's schedules list says, read without the server (schedule-read.test.ts).
 
+import type {FetchQueryOptions, QueryClient} from '@tanstack/react-query'
+
 export type Schedule = {_id: string; documentId: string; type: string; publishAt: string; status: string; reason?: string | null}
 export type ScheduleState = {supported: boolean; schedule: Schedule | null}
 export type ScheduleLook = {label: string; tone: 'default' | 'critical'; reason: string | null}
@@ -20,6 +22,31 @@ export function scheduleState(schedule: Schedule, plain: (msg: string) => string
   const raw = schedule.reason?.trim()
   const said = raw ? plain(raw) || raw : ''
   return {label, tone: 'critical', reason: said ? said[0]!.toUpperCase() + said.slice(1) : FAILED_FALLBACK}
+}
+
+/**
+ * The doc's schedule as a query left it: null without one, undefined while it is not known (still
+ * loading, or the read failed with no schedule seen). A failed read never reads as "none": kept
+ * edits wait on a known schedule (DocumentPane recoverPending), so they are not put into a draft
+ * a schedule may lock (barkpark#26645). A schedule seen before a failed refetch still counts.
+ */
+export function scheduleOf(q: {isPending: boolean; isError: boolean; data?: ScheduleState}): Schedule | null | undefined {
+  if (q.isError) return q.data?.schedule ?? undefined
+  return q.isPending ? undefined : (q.data?.schedule ?? null)
+}
+
+/**
+ * Whether Restore keeps a deleted doc's kept edits held (reapply `held`) rather than writing them
+ * into the restored draft: while it is scheduled, or its schedule could not be read (undefined).
+ */
+export const keptEditsHeld = (state: ScheduleState | undefined) => !state || state.schedule?.status === 'scheduled'
+
+/**
+ * Restore's guard: reads the schedule now, never from the cache (staleTime 0; the pane's query keeps
+ * it 10 s), so one set moments ago holds the kept edits too, and an unreadable one holds them.
+ */
+export async function heldOnRestore<K extends readonly unknown[]>(qc: QueryClient, query: FetchQueryOptions<ScheduleState, Error, ScheduleState, K>) {
+  return keptEditsHeld(await qc.fetchQuery({...query, staleTime: 0}).catch(() => undefined))
 }
 
 /**

@@ -61,9 +61,22 @@ function run<T>(mode: IDBTransactionMode, go: (s: IDBObjectStore) => IDBRequest<
       new Promise((resolve) => {
         if (!d) return resolve(null)
         try {
-          const req = go(d.transaction(STORE, mode).objectStore(STORE))
-          req.onsuccess = () => resolve(req.result)
-          req.onerror = () => resolve(null)
+          const tx = d.transaction(STORE, mode)
+          const req = go(tx.objectStore(STORE))
+          if (mode === 'readwrite') {
+            let ok = false
+            let value: T | null = null
+            req.onsuccess = () => {
+              ok = true
+              value = req.result
+            }
+            req.onerror = () => resolve(null)
+            tx.oncomplete = () => resolve(ok ? value : null)
+            tx.onabort = tx.onerror = () => resolve(null)
+          } else {
+            req.onsuccess = () => resolve(req.result)
+            req.onerror = () => resolve(null)
+          }
         } catch {
           resolve(null)
         }
@@ -75,7 +88,8 @@ function run<T>(mode: IDBTransactionMode, go: (s: IDBObjectStore) => IDBRequest<
 export const pendingKey = (docKey: string, tab = TAB) => `${docKey}|${tab}`
 /** The doc of a page's entry key (pendingKey's inverse); null when `key` is not that page's. */
 export const docKeyOfEntry = (key: string, tab = TAB) => (key.endsWith(`|${tab}`) ? key.slice(0, -tab.length - 1) : null)
-export const putPending = (key: string, p: Pending) => run('readwrite', (s) => s.put(p, key)).then(() => {})
+/** Keeps `p` at `key`; false when IndexedDB did not store it (none, blocked, full). */
+export const putPending = (key: string, p: Pending) => run('readwrite', (s) => s.put(p, key)).then((k) => k !== null)
 export const dropPending = (key: string) => run('readwrite', (s) => s.delete(key)).then(() => {})
 export const readPending = (key: string) => run<Pending | undefined>('readonly', (s) => s.get(key)).then((p) => (p && Array.isArray(p.fields) ? p : null))
 

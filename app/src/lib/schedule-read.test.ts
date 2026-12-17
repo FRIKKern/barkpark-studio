@@ -1,7 +1,8 @@
 // J40: the schedules list as the studio reads it.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {FAILED_FALLBACK, mergeSchedules, readPage, readSchedules, rescheduleSteps, rowActions, scheduleState} from './schedule-read.ts'
+import {QueryClient} from '@tanstack/react-query'
+import {FAILED_FALLBACK, heldOnRestore, keptEditsHeld, mergeSchedules, readPage, readSchedules, rescheduleSteps, rowActions, scheduleOf, scheduleState, type ScheduleState} from './schedule-read.ts'
 
 const row = (status: string) => ({_id: `s-${status}`, documentId: 'post-01', type: 'post', publishAt: '2026-10-20T08:00:00Z', status})
 
@@ -67,4 +68,38 @@ test("schedules: a Releases row whose document is gone offers Delete schedule on
   assert.deepEqual(rowActions('active', 'loading'), [])
   assert.deepEqual(rowActions('archived', 'missing'), [])
   assert.deepEqual(rowActions('archived', 'found'), [])
+})
+
+// barkpark#26645: Restore of a deleted doc holds its kept edits while the doc is scheduled, and
+// when its schedule cannot be read; the pane puts kept edits back only on a known schedule.
+test('schedules: restore holds kept edits while scheduled or unreadable, not when unscheduled', async () => {
+  const scheduled: ScheduleState = {supported: true, schedule: row('scheduled')}
+  assert.equal(keptEditsHeld(scheduled), true)
+  assert.equal(keptEditsHeld(undefined), true, 'unreadable: held')
+  assert.equal(keptEditsHeld({supported: true, schedule: null}), false)
+  assert.equal(keptEditsHeld({supported: true, schedule: row('paused')}), false)
+  assert.equal(keptEditsHeld({supported: false, schedule: null}), false)
+
+  // The guard reads now, past a cache that still says "none" (as the pane's 10 s query may).
+  const qc = new QueryClient()
+  const key = ['schedule', 'post-01']
+  const query = (queryFn: () => Promise<ScheduleState>) => ({queryKey: key, staleTime: 10_000, queryFn})
+  qc.setQueryData(key, {supported: true, schedule: null} satisfies ScheduleState)
+  assert.equal(await heldOnRestore(qc, query(async () => scheduled)), true, 'scheduled a moment ago: held')
+  assert.equal(await heldOnRestore(qc, query(async () => Promise.reject(new Error('Could not read the schedule (500)')))), true, 'read failed: held')
+  qc.setQueryData(key, scheduled)
+  assert.equal(await heldOnRestore(qc, query(async () => ({supported: true, schedule: null}))), false, 'unscheduled since: written')
+  qc.clear()
+})
+
+test('schedules: a failed read is unknown to the pane, never "none"', () => {
+  assert.equal(scheduleOf({isPending: true, isError: false}), undefined)
+  assert.equal(scheduleOf({isPending: false, isError: false, data: {supported: true, schedule: null}}), null)
+  assert.equal(scheduleOf({isPending: false, isError: false, data: {supported: true, schedule: row('scheduled')}})?._id, 's-scheduled')
+  // A failed first read, and a failed refetch of "none".
+  assert.equal(scheduleOf({isPending: false, isError: true}), undefined)
+  assert.equal(scheduleOf({isPending: true, isError: true}), undefined)
+  assert.equal(scheduleOf({isPending: false, isError: true, data: {supported: true, schedule: null}}), undefined)
+  // A schedule seen before the failed refetch still locks.
+  assert.equal(scheduleOf({isPending: false, isError: true, data: {supported: true, schedule: row('scheduled')}})?._id, 's-scheduled')
 })

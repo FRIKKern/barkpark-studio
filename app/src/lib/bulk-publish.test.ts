@@ -26,7 +26,16 @@ const store = {
   getAllKeys: () => later(() => [...idb.keys()]),
 }
 Object.assign(globalThis, {
-  indexedDB: {open: () => later(() => ({transaction: () => ({objectStore: () => store})}))},
+  indexedDB: {
+    open: () =>
+      later(() => ({
+        transaction: () => {
+          const tx: {objectStore: () => typeof store; oncomplete?: () => void} = {objectStore: () => store}
+          queueMicrotask(() => queueMicrotask(() => tx.oncomplete?.()))
+          return tx
+        },
+      })),
+  },
   IDBKeyRange: {bound: (lower: string, upper: string) => ({lower, upper})},
 })
 
