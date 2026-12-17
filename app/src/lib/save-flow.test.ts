@@ -37,6 +37,10 @@ Object.defineProperty(globalThis.navigator, 'onLine', {value: true, configurable
 const idb = new Map<string, unknown>()
 /** While true, every put fails as a full or blocked IndexedDB does. */
 let putFails = false
+/** While true, put's request succeeds but its transaction aborts before committing (e.g. quota on commit). */
+let putAborts = false
+type MockTx = {objectStore: () => typeof store; oncomplete?: () => void; onabort?: () => void; onerror?: () => void}
+let activeTx: MockTx | undefined
 const later = <T,>(result: () => T) => {
   const req: {result?: T; onsuccess?: () => void; onerror?: () => void} = {}
   queueMicrotask(() => ((req.result = result()), req.onsuccess?.()))
@@ -45,19 +49,48 @@ const later = <T,>(result: () => T) => {
 const inRange = (k: string, r?: {lower: string; upper: string}) => !r || (k >= r.lower && k <= r.upper)
 const store = {
   put: (v: unknown, k: string) => {
-    if (!putFails) return later(() => void idb.set(k, structuredClone(v)))
-    // A write IndexedDB refuses (quota, a blocked store): it calls onerror and stores nothing.
-    const req: {onsuccess?: () => void; onerror?: () => void} = {}
-    queueMicrotask(() => req.onerror?.())
+    const tx = activeTx
+    if (putFails) {
+      // A write IndexedDB refuses (quota, a blocked store): it calls onerror and stores nothing.
+      const req: {onsuccess?: () => void; onerror?: () => void} = {}
+      queueMicrotask(() => (req.onerror?.(), tx?.onerror?.()))
+      return req
+    }
+    if (putAborts) {
+      // Request succeeds first, then the transaction aborts before commit (nothing persisted).
+      const req: {result?: unknown; onsuccess?: () => void; onerror?: () => void} = {}
+      queueMicrotask(() => {
+        req.result = k
+        req.onsuccess?.()
+        queueMicrotask(() => tx?.onabort?.())
+      })
+      return req
+    }
+    const req = later(() => void idb.set(k, structuredClone(v)))
+    queueMicrotask(() => queueMicrotask(() => tx?.oncomplete?.()))
     return req
   },
-  delete: (k: string) => later(() => void idb.delete(k)),
+  delete: (k: string) => {
+    const tx = activeTx
+    const req = later(() => void idb.delete(k))
+    queueMicrotask(() => queueMicrotask(() => tx?.oncomplete?.()))
+    return req
+  },
   get: (k: string) => later(() => structuredClone(idb.get(k))),
   getAll: (r?: {lower: string; upper: string}) => later(() => [...idb].filter(([k]) => inRange(k, r)).map(([, v]) => structuredClone(v))),
   getAllKeys: (r?: {lower: string; upper: string}) => later(() => [...idb.keys()].filter((k) => inRange(k, r))),
 }
 Object.assign(globalThis, {
-  indexedDB: {open: () => later(() => ({transaction: () => ({objectStore: () => store})}))},
+  indexedDB: {
+    open: () =>
+      later(() => ({
+        transaction: () => {
+          const tx: MockTx = {objectStore: () => store}
+          activeTx = tx
+          return tx
+        },
+      })),
+  },
   IDBKeyRange: {bound: (lower: string, upper: string) => ({lower, upper})},
 })
 
@@ -970,10 +1003,12 @@ test('recoverPending keeps refused edits before dropping old entries', async (t)
   let completePut: (() => void) | undefined
   t.mock.method(store, 'put', (value: unknown, key: string) => {
     if (key !== keptKey) return put(value, key)
+    const tx = activeTx
     const request: ReturnType<typeof put> = {}
     completePut = () => {
       idb.set(key, structuredClone(value))
       request.onsuccess?.()
+      tx?.oncomplete?.()
     }
     return request
   })
@@ -1081,6 +1116,39 @@ test('restoring a scheduled deleted doc keeps the old kept entries when IndexedD
     assert.deepEqual((await page.E.unsavedFor(ID))?.fields, [['title', 'My kept title']], 'and still offered')
   } finally {
     putFails = false
+    idb.delete(deadKey)
+    server.gone.add(`?page=${page.name}`)
+  }
+})
+
+// barkpark#26645: even if put's request fires onsuccess, a late transaction abort means nothing
+// committed; original kept entries must still stay intact.
+test('restoring a scheduled deleted doc keeps the old kept entries when the IndexedDB transaction aborts after onsuccess', async () => {
+  server = new Server({title: 'Before the delete', subtitle: 'Sub'})
+  const page = await open('restoreHeldAbort')
+  const scope = 'restore-held-abort'
+  page.E.setKeepScope(scope)
+  const {pendingKey} = await import('./pending-edits.ts')
+  const docKey = `${scope}|${ID}`
+  const deadKey = pendingKey(docKey, 'gone')
+  const dead = {at: 1, type: 'post', rev: server.doc._rev, fields: [['title', 'My kept title']], base: [['title', 'Before the delete']], tab: 'gone'} satisfies Pending
+  idb.set(deadKey, dead)
+  const kept = () => [...idb].filter(([k]) => k.startsWith(`${docKey}|`))
+  try {
+    const unsaved = await page.E.unsavedFor(ID)
+    assert.deepEqual(unsaved?.fields, [['title', 'My kept title']])
+    const restored = server.stamp({...server.doc, title: 'Before the delete'}) as never as import('./data.ts').Doc
+    const writes = server.n
+    page.E.applyServer(page.qc, restored)
+    putAborts = true
+    await page.E.reapply(page.qc, restored, unsaved!.fields, {held: true})
+    putAborts = false
+    await tick(50)
+    assert.equal(server.n, writes, 'nothing was written into the locked draft')
+    assert.deepEqual(kept(), [[deadKey, dead]], 'the entry they came from is still kept after transaction abort')
+    assert.deepEqual((await page.E.unsavedFor(ID))?.fields, [['title', 'My kept title']], 'and still offered')
+  } finally {
+    putAborts = false
     idb.delete(deadKey)
     server.gone.add(`?page=${page.name}`)
   }

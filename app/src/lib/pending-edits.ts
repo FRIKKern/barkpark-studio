@@ -61,9 +61,22 @@ function run<T>(mode: IDBTransactionMode, go: (s: IDBObjectStore) => IDBRequest<
       new Promise((resolve) => {
         if (!d) return resolve(null)
         try {
-          const req = go(d.transaction(STORE, mode).objectStore(STORE))
-          req.onsuccess = () => resolve(req.result)
-          req.onerror = () => resolve(null)
+          const tx = d.transaction(STORE, mode)
+          const req = go(tx.objectStore(STORE))
+          if (mode === 'readwrite') {
+            let ok = false
+            let value: T | null = null
+            req.onsuccess = () => {
+              ok = true
+              value = req.result
+            }
+            req.onerror = () => resolve(null)
+            tx.oncomplete = () => resolve(ok ? value : null)
+            tx.onabort = tx.onerror = () => resolve(null)
+          } else {
+            req.onsuccess = () => resolve(req.result)
+            req.onerror = () => resolve(null)
+          }
         } catch {
           resolve(null)
         }
