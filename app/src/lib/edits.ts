@@ -28,6 +28,7 @@ import {gated, putBackKept, writeAllowed} from './doc-lock'
 import {combine, dropPending, judge, keepPlan, keptOnly, ownedElsewhere, pendingKey, putPending, readDocPending, restoreBlock, restoreValue, TAB, type Pending} from './pending-edits'
 import {WRITE_BURST, WRITE_GAP_MS, writeBudget} from './write-budget'
 import {noteEdit} from './pane-clock'
+import {deskFilterMatches, type DeskFilter} from './desk'
 import {paceMs, paced} from './write-pace'
 import {canvasSnap, footerSnap, type CanvasSlow} from './canvas-save'
 
@@ -377,7 +378,22 @@ function writeCache(qc: QueryClient, id: string, type: string, doc: Doc) {
   // J56: when the published version last changed; a draft keeps what the row knew.
   const keep = (was: Doc | null | undefined): Doc => ({...doc, _publishedAt: doc._publishedAt ?? (doc._draft ? was?._publishedAt : doc._updatedAt)})
   qc.setQueryData<Doc | null>(['doc', id], (was) => keep(was))
-  qc.setQueriesData<ListPage>({queryKey: ['list', type]}, (page) => page && {...page, docs: [keep(page.docs.find((d) => d._publishedId === id)), ...page.docs.filter((d) => d._publishedId !== id)]})
+  // A list takes it only when its filter (a desk list's, a tree level's) holds: a tree child
+  // moved under another parent left its old level and never showed in the root (#26358).
+  // A filter only Barkpark can judge keeps the row it has and takes no new one.
+  for (const [key, page] of qc.getQueriesData<ListPage>({queryKey: ['list', type]})) {
+    if (!page) continue
+    const was = page.docs.find((d) => d._publishedId === id)
+    const fits = deskFilterMatches(doc, key[4] as DeskFilter | undefined)
+    if (!was && fits !== true) continue
+    const next =
+      fits === false
+        ? page.docs.filter((d) => d._publishedId !== id)
+        : fits === undefined
+          ? page.docs.map((d) => (d._publishedId === id ? keep(was) : d))
+          : [keep(was), ...page.docs.filter((d) => d._publishedId !== id)]
+    qc.setQueryData<ListPage>(key, {...page, docs: next})
+  }
 }
 
 /**
