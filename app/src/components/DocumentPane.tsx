@@ -73,6 +73,7 @@ import {BoundDatasetCard, ReadErrorCard, RefusedTokenCard} from './PaneError'
 import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, scheduleQuery, type Schedule} from '../lib/schedules'
 import {ScheduleDialog} from './ScheduleDialog'
 import {deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
+import {scheduleOf} from '../lib/schedule-read'
 import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
 import {useFocusMode} from './FocusMode'
 import studio from '../studio.config'
@@ -1696,13 +1697,14 @@ async function publishAndTell(qc: QueryClient, doc: Doc) {
  * revision cannot bring one (scheduling goes through this pane's own actions, which read
  * it again): five editors typing made every tab read it on every keystroke's frame.
  */
-/** The doc's schedule: null without one, undefined while that is not known yet. */
+/** The doc's schedule: null without one, undefined while that is not known (loading, or unreadable). */
 function useSchedule(id: string, type: string, rev: string | undefined): Schedule | null | undefined {
   const qc = useQueryClient()
-  const {data, isPending} = useQuery({...scheduleQuery(id, type), refetchInterval: (q) => (q.state.data?.schedule ? 30_000 : false)})
-  const pending = !!data?.schedule
+  const q = useQuery({...scheduleQuery(id, type), refetchInterval: (q) => (q.state.data?.schedule ? 30_000 : false)})
+  const pending = !!q.data?.schedule
   useEffect(() => void (pending && qc.invalidateQueries({queryKey: ['schedule', id]})), [rev])
-  return isPending ? undefined : (data?.schedule ?? null)
+  // A failed read stays unknown (undefined), so kept edits are not put back on a guess.
+  return scheduleOf(q)
 }
 
 function DocBadges({doc}: {doc: Doc}) {

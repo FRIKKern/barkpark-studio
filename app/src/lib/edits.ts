@@ -1361,7 +1361,8 @@ export function reapply(qc: QueryClient, restored: Doc, fields: [string, unknown
 /**
  * Restore's edits for a locked draft (reapply `held`): one entry no open page owns, so the pane's
  * recoverPending finds it once editable; made against the restored version, so unchanged since
- * it is put back quietly. Then the entries they came from go: this page's own and the dead pages'.
+ * it is put back quietly. Once it is stored, the entries they came from go: this page's own and
+ * the dead pages'; if it is not, they stay.
  */
 async function holdKept(id: string, restored: Doc, fields: [string, unknown][]) {
   const key = docKeyOf(id)
@@ -1369,6 +1370,7 @@ async function holdKept(id: string, restored: Doc, fields: [string, unknown][]) 
   const tab = `restored-${TAB}`
   const at = pendingKey(key, tab)
   const from = [pendingKey(key), ...((await orphaned(id))?.keys ?? [])].filter((k) => k !== at)
-  await putPending(at, {at: Date.now(), type: restored._type, rev: restored._rev, fields, base: fields.map(([f]) => [f, getPath(restored, f)]), tab})
+  // Not stored (IndexedDB refused or is gone): the entries they came from stay, so nothing is lost.
+  if (!(await putPending(at, {at: Date.now(), type: restored._type, rev: restored._rev, fields, base: fields.map(([f]) => [f, getPath(restored, f)]), tab}))) return
   await Promise.all(from.map((k) => dropPending(k)))
 }

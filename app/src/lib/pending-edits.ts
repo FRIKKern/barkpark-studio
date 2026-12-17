@@ -75,7 +75,8 @@ function run<T>(mode: IDBTransactionMode, go: (s: IDBObjectStore) => IDBRequest<
 export const pendingKey = (docKey: string, tab = TAB) => `${docKey}|${tab}`
 /** The doc of a page's entry key (pendingKey's inverse); null when `key` is not that page's. */
 export const docKeyOfEntry = (key: string, tab = TAB) => (key.endsWith(`|${tab}`) ? key.slice(0, -tab.length - 1) : null)
-export const putPending = (key: string, p: Pending) => run('readwrite', (s) => s.put(p, key)).then(() => {})
+/** Keeps `p` at `key`; false when IndexedDB did not store it (none, blocked, full). */
+export const putPending = (key: string, p: Pending) => run('readwrite', (s) => s.put(p, key)).then((k) => k !== null)
 export const dropPending = (key: string) => run('readwrite', (s) => s.delete(key)).then(() => {})
 export const readPending = (key: string) => run<Pending | undefined>('readonly', (s) => s.get(key)).then((p) => (p && Array.isArray(p.fields) ? p : null))
 

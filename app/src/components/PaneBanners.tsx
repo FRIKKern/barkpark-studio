@@ -7,6 +7,7 @@ import {deletedPoll, deletedState} from '../lib/deleted'
 import {applyServer, reapply, reasonOf, unsavedFor, useSaveState} from '../lib/edits'
 import {keptAt} from '../lib/kept-words'
 import {openAfter, type Pane} from '../lib/panes'
+import {heldOnRestore} from '../lib/schedule-read'
 import {scheduleQuery} from '../lib/schedules'
 import {toast} from './Toasts'
 import {ReadOnlyIcon} from './icons'
@@ -68,8 +69,8 @@ export function DeletedBanner({type, id}: {type: string; id: string}) {
       if (unsaved) {
         // Still scheduled (or its schedule unread): the draft is locked until Pause to edit, so the
         // kept edits stay kept and come back then, not written into it (barkpark#26645).
-        const schedule = await qc.fetchQuery(scheduleQuery(id, type)).catch(() => undefined)
-        await reapply(qc, restored, unsaved.fields, {held: !schedule || schedule.schedule?.status === 'scheduled'})
+        // Read fresh, not the 10 s cache: one scheduled moments ago must hold them too.
+        await reapply(qc, restored, unsaved.fields, {held: await heldOnRestore(qc, scheduleQuery(id, type))})
       }
       await qc.invalidateQueries({queryKey: ['history', id]})
       await qc.invalidateQueries({queryKey: ['list', type]})

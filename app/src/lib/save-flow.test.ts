@@ -35,6 +35,8 @@ Object.defineProperty(globalThis.navigator, 'onLine', {value: true, configurable
 
 /** IndexedDB as lib/pending-edits.ts uses it: one store, kept across "reloads". */
 const idb = new Map<string, unknown>()
+/** While true, every put fails as a full or blocked IndexedDB does. */
+let putFails = false
 const later = <T,>(result: () => T) => {
   const req: {result?: T; onsuccess?: () => void; onerror?: () => void} = {}
   queueMicrotask(() => ((req.result = result()), req.onsuccess?.()))
@@ -42,7 +44,13 @@ const later = <T,>(result: () => T) => {
 }
 const inRange = (k: string, r?: {lower: string; upper: string}) => !r || (k >= r.lower && k <= r.upper)
 const store = {
-  put: (v: unknown, k: string) => later(() => void idb.set(k, structuredClone(v))),
+  put: (v: unknown, k: string) => {
+    if (!putFails) return later(() => void idb.set(k, structuredClone(v)))
+    // A write IndexedDB refuses (quota, a blocked store): it calls onerror and stores nothing.
+    const req: {onsuccess?: () => void; onerror?: () => void} = {}
+    queueMicrotask(() => req.onerror?.())
+    return req
+  },
   delete: (k: string) => later(() => void idb.delete(k)),
   get: (k: string) => later(() => structuredClone(idb.get(k))),
   getAll: (r?: {lower: string; upper: string}) => later(() => [...idb].filter(([k]) => inRange(k, r)).map(([, v]) => structuredClone(v))),
@@ -1041,6 +1049,39 @@ test('restoring a deleted doc that is scheduled writes no kept edits into the dr
     assert.deepEqual(kept(), [], 'nothing left kept once it is saved')
   } finally {
     DL.hideDoc(ID, holder)
+    server.gone.add(`?page=${page.name}`)
+  }
+})
+
+// barkpark#26645: Restore holds the kept edits in one new entry, then drops the ones they came
+// from. When IndexedDB refuses that new entry, the old ones stay: the edits are never lost.
+test('restoring a scheduled deleted doc keeps the old kept entries when IndexedDB refuses the new one', async () => {
+  server = new Server({title: 'Before the delete', subtitle: 'Sub'})
+  const page = await open('restoreHeldFull')
+  const scope = 'restore-held-full'
+  page.E.setKeepScope(scope)
+  const {pendingKey} = await import('./pending-edits.ts')
+  const docKey = `${scope}|${ID}`
+  const deadKey = pendingKey(docKey, 'gone')
+  const dead = {at: 1, type: 'post', rev: server.doc._rev, fields: [['title', 'My kept title']], base: [['title', 'Before the delete']], tab: 'gone'} satisfies Pending
+  idb.set(deadKey, dead)
+  const kept = () => [...idb].filter(([k]) => k.startsWith(`${docKey}|`))
+  try {
+    const unsaved = await page.E.unsavedFor(ID)
+    assert.deepEqual(unsaved?.fields, [['title', 'My kept title']])
+    const restored = server.stamp({...server.doc, title: 'Before the delete'}) as never as import('./data.ts').Doc
+    const writes = server.n
+    page.E.applyServer(page.qc, restored)
+    putFails = true
+    await page.E.reapply(page.qc, restored, unsaved!.fields, {held: true})
+    putFails = false
+    await tick(50)
+    assert.equal(server.n, writes, 'nothing was written into the locked draft')
+    assert.deepEqual(kept(), [[deadKey, dead]], 'the entry they came from is still kept, as it was')
+    assert.deepEqual((await page.E.unsavedFor(ID))?.fields, [['title', 'My kept title']], 'and still offered')
+  } finally {
+    putFails = false
+    idb.delete(deadKey)
     server.gone.add(`?page=${page.name}`)
   }
 })
