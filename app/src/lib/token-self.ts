@@ -6,10 +6,11 @@ import {absoluteEnd} from './session-age.ts'
 
 // `elsewhere`: an API token of another workspace (a dev sign-in's is minted for one).
 // `session`: a login session whose permissions come from its seat in this workspace.
+// `canAdmin`: Barkpark's explicit seat verdict, never inferred from global permissions.
 // `role`: the seat's role here (the user menu shows it, as Sanity's); `name`: a login session's display name.
 // `expiresAt`: when the instance ends the token, in unix seconds (lib/session-age.ts); null, never.
 // `unknown`: Barkpark did not say (UNKNOWN_SELF).
-export type TokenSelf = {permissions: string[]; boundDataset: string | null; session?: boolean; refused?: boolean; unknown?: boolean; canPublish?: boolean; elsewhere?: boolean; role?: string; name?: string; userId?: string; expiresAt?: number | null}
+export type TokenSelf = {permissions: string[]; boundDataset: string | null; session?: boolean; refused?: boolean; unknown?: boolean; canPublish?: boolean; canAdmin?: boolean; elsewhere?: boolean; role?: string; name?: string; userId?: string; expiresAt?: number | null}
 type Can = Record<string, boolean>
 export type TokenBody = {kind?: string; user?: {id?: string | number}; permissions?: string[]; seat?: {role?: string; can?: Can}; workspace?: {slug?: string}; seats?: {workspace?: {slug?: string}; role?: string; can?: Can}[]; dataset?: string; dataset_bound?: boolean; expires_at?: string | null}
 
@@ -52,11 +53,12 @@ export function tokenSelf(me: TokenBody, workspace: string): TokenSelf {
   if (me.kind === 'session') {
     const seat = me.seats?.find((s) => s.workspace?.slug === workspace)
     const can = seat?.can ?? {}
-    return {permissions: ['read', 'write', 'admin'].filter((p) => can[p]), boundDataset: null, session: true, canPublish: can.publish !== false, ...(seat?.role && {role: seat.role}), ...(me.user?.id != null && {userId: String(me.user.id)}), expiresAt: absoluteEnd(me.expires_at) ?? null}
+    return {permissions: ['read', 'write', 'admin'].filter((p) => can[p]), boundDataset: null, session: true, canAdmin: can.admin === true, canPublish: can.publish !== false, ...(seat?.role && {role: seat.role}), ...(me.user?.id != null && {userId: String(me.user.id)}), expiresAt: absoluteEnd(me.expires_at) ?? null}
   }
   return {
     permissions: (me.permissions ?? ['read', 'write']).filter((p) => me.seat?.can?.[p] !== false),
     boundDataset: me.dataset_bound && me.dataset ? me.dataset : null,
+    canAdmin: me.seat?.can?.admin === true,
     canPublish: me.seat?.can?.publish !== false,
     ...(me.seat?.role && {role: me.seat.role}),
     ...(!!me.workspace?.slug && me.workspace.slug !== workspace && {elsewhere: true}),
