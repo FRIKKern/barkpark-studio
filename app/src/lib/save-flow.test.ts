@@ -993,3 +993,54 @@ test('recoverPending keeps refused edits before dropping old entries', async (t)
     server.gone.add(`?page=${page.name}`)
   }
 })
+
+// barkpark#26645: Restore of a deleted doc that is still scheduled. The restored draft is locked
+// until Pause to edit, so the edits the delete lost are not written into it: they stay kept in
+// this browser, at the restored revision, and the pane puts them back once it is editable.
+test('restoring a deleted doc that is scheduled writes no kept edits into the draft; they come back after Pause to edit', async () => {
+  server = new Server({title: 'Before the delete', subtitle: 'Sub'})
+  const page = await open('restoreScheduled')
+  const scope = 'restore-scheduled'
+  page.E.setKeepScope(scope)
+  const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${page.name}`)
+  const {pendingKey} = await import('./pending-edits.ts')
+  const docKey = `${scope}|${ID}`
+  // A page that is gone kept these as the doc was deleted.
+  const deadKey = pendingKey(docKey, 'gone')
+  idb.set(deadKey, {at: 1, type: 'post', rev: server.doc._rev, fields: [['title', 'My kept title']], base: [['title', 'Before the delete']], tab: 'gone'} satisfies Pending)
+  const kept = () => [...idb].filter(([k]) => k.startsWith(`${docKey}|`)).map(([, v]) => v as Pending)
+  // The pane shows the scheduled draft: locked.
+  const holder = {}
+  DL.showDoc(ID, holder, true)
+  try {
+    const unsaved = await page.E.unsavedFor(ID)
+    assert.deepEqual(unsaved?.fields, [['title', 'My kept title']])
+    // Restore most recent revision (PaneBanners.tsx DeletedBanner): the revision comes back as the draft.
+    const restored = server.stamp({...server.doc, title: 'Before the delete'}) as never as import('./data.ts').Doc
+    const writes = server.n
+    page.E.applyServer(page.qc, restored)
+    await page.E.reapply(page.qc, restored, unsaved!.fields, {held: true})
+    await tick(250)
+    page.E.flush(page.qc, ID)
+    await tick(50)
+    assert.equal(server.n, writes, 'nothing was written into the locked draft')
+    assert.equal(server.doc.title, 'Before the delete')
+    assert.equal(page.held().title, 'Before the delete', 'the locked form shows the draft as it is')
+    assert.equal(page.E.saveStateOf(ID), 'saved')
+    assert.deepEqual(kept().flatMap((p) => p.fields), [['title', 'My kept title']], 'still kept in this browser, once')
+    assert.deepEqual(kept().map((p) => p.rev), [restored._rev], 'at the restored revision')
+
+    // Pause to edit: the pane is editable, and puts the kept edits back (DocumentPane recoverPending).
+    DL.showDoc(ID, holder, false)
+    const r = await page.E.recoverPending(page.qc, page.held() as never)
+    assert.ok(r && 'replayed' in r && r.put === 1, `put back quietly: ${J(r)}`)
+    await page.drain()
+    await tick(250)
+    assert.equal(server.doc.title, 'My kept title')
+    assert.equal(server.doc.subtitle, 'Sub')
+    assert.deepEqual(kept(), [], 'nothing left kept once it is saved')
+  } finally {
+    DL.hideDoc(ID, holder)
+    server.gone.add(`?page=${page.name}`)
+  }
+})

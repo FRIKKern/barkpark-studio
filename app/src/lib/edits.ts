@@ -1327,11 +1327,17 @@ export async function unsavedFor(id: string): Promise<{at: number; fields: [stri
   return p && p.fields.length ? {at: p.at, fields: p.fields} : null
 }
 
-/** J32 widen: after a deleted doc is restored, put the edits it lost back on top and send them. */
-export function reapply(qc: QueryClient, restored: Doc, fields: [string, unknown][]) {
+/**
+ * J32 widen: after a deleted doc is restored, put the edits it lost back on top and send them.
+ * `held`: the restored draft is locked (still scheduled, or its schedule unknown): nothing is
+ * written into it; the edits are kept in this browser at the restored revision, and the pane puts
+ * them back once it is editable (recoverPending, after Pause to edit; barkpark#26645).
+ */
+export function reapply(qc: QueryClient, restored: Doc, fields: [string, unknown][], {held = false}: {held?: boolean} = {}): Promise<void> | void {
   const id = restored._publishedId
   const e = entry(id, restored._type)
   clearTimeout(e.timer)
+  clearTimeout(e.keepTimer)
   e.timer = undefined
   e.dirty = new Map()
   e.inflight = null
@@ -1346,7 +1352,23 @@ export function reapply(qc: QueryClient, restored: Doc, fields: [string, unknown
   // (it already shows them): with the screen as base, a newer version from Barkpark
   // meanwhile read as "the editor changed nothing" and theirs replaced the typing.
   e.rev = restored._rev
+  if (held) return holdKept(id, restored, fields)
   for (const [f] of fields) (e.base.set(f, getPath(restored, f)), (e.noDmp ??= new Set()).add(f))
   for (const [f, v] of fields) write(qc, qc.getQueryData<Doc>(['doc', id]) ?? restored, f, v)
   flush(qc, id)
+}
+
+/**
+ * Restore's edits for a locked draft (reapply `held`): one entry no open page owns, so the pane's
+ * recoverPending finds it once editable; made against the restored version, so unchanged since
+ * it is put back quietly. Then the entries they came from go: this page's own and the dead pages'.
+ */
+async function holdKept(id: string, restored: Doc, fields: [string, unknown][]) {
+  const key = docKeyOf(id)
+  if (!key || !fields.length) return
+  const tab = `restored-${TAB}`
+  const at = pendingKey(key, tab)
+  const from = [pendingKey(key), ...((await orphaned(id))?.keys ?? [])].filter((k) => k !== at)
+  await putPending(at, {at: Date.now(), type: restored._type, rev: restored._rev, fields, base: fields.map(([f]) => [f, getPath(restored, f)]), tab})
+  await Promise.all(from.map((k) => dropPending(k)))
 }
