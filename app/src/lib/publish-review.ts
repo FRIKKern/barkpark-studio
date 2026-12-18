@@ -134,6 +134,29 @@ export function asPublishReview(body: unknown, want: ReviewIdentity): PublishRev
   return r as unknown as PublishReview
 }
 
+/**
+ * The server function's answer, read again in the browser: the review together with the
+ * dataset the server asked it of, so a review Barkpark scoped to an explicit dataset is held
+ * to that same dataset on both sides (the browser does not know the dataset by itself).
+ */
+export function reviewFromServer(answer: unknown, want: Omit<ReviewIdentity, 'dataset'>): PublishReview {
+  if (!isPlain(answer) || !isText(answer.dataset)) throw unreadable('publish_review_unreadable', 'Barkpark sent no review to confirm.')
+  return asPublishReview(answer.review, {...want, dataset: answer.dataset})
+}
+
+/**
+ * A schedule's approval as it reaches the server: a signed review and an explicit
+ * `confirm: true`, checked at run time. A missing or false confirmation is refused as
+ * Barkpark refuses it (428), never forwarded as a confirmed one.
+ */
+export function confirmedApproval(d: unknown): {review: string; confirm: true} {
+  const a = isPlain(d) ? d.publishApproval : undefined
+  if (!isPlain(a) || !isText(a.review) || a.confirm !== true) {
+    throw new Error(`schedule 428: ${JSON.stringify({error: {code: 'publish_approval_required', message: 'Review the full document and confirm publication.'}})}`)
+  }
+  return {review: a.review, confirm: true}
+}
+
 /** The publish mutation for a confirmed review: the identity it reviewed and the signed review, nothing else. */
 export function approvedPublish(review: Pick<PublishReview, 'id' | 'type' | 'review'>) {
   return {publish: {id: review.id, type: review.type, publishApproval: {review: review.review, confirm: true as const}}}

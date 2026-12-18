@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {approvalRefusal, approvedPublish, asPublishReview, reviewChanges, reviewRows, showSlot, TITLE_PATH, type PublishReview} from './publish-review'
+import {approvalRefusal, approvedPublish, asPublishReview, confirmedApproval, reviewChanges, reviewFromServer, reviewRows, showSlot, TITLE_PATH, type PublishReview} from './publish-review'
 
 // I6014 (Option B): what Publish shows and sends (Barkpark docs/contracts/publish-approval.md).
 const review = (over: Partial<PublishReview> = {}): PublishReview => ({
@@ -113,5 +113,34 @@ describe('publish review: what is sent', () => {
     expect(approvalRefusal('schedule 409: {"error":{"code":"publish_review_stale","message":"x"}}')).toBe('stale')
     expect(approvalRefusal('schedule 428: {"error":{"code":"publish_approval_required","message":"x"}}')).toBe('required')
     expect(approvalRefusal('schedule 409: {"error":{"code":"conflict","message":"this document already has a pending scheduled publish"}}')).toBeNull()
+  })
+})
+
+describe('publish review: an explicit dataset, held on both sides', () => {
+  it('a review the server accepted for a non-default dataset is accepted again in the browser', () => {
+    const scoped = {...review(), dataset: 'staging-eu'}
+    // The server's own check, as edits.ts requestPublishReview runs it…
+    const onServer = asPublishReview(scoped, {id: 'havlys', type: 'event', dataset: 'staging-eu'})
+    // …and the browser's, with the dataset the server sent along.
+    expect(reviewFromServer({review: onServer, dataset: 'staging-eu'}, {id: 'havlys', type: 'event'}).review).toBe('signed')
+  })
+
+  it('a review of another dataset, or an answer without one, is still no review', () => {
+    expect(() => reviewFromServer({review: {...review(), dataset: 'production'}, dataset: 'staging-eu'}, {id: 'havlys', type: 'event'})).toThrow(/publish_review_mismatch/)
+    expect(() => reviewFromServer({review: review()}, {id: 'havlys', type: 'event'})).toThrow(/publish_review_unreadable/)
+    expect(() => reviewFromServer(review(), {id: 'havlys', type: 'event'})).toThrow(/publish_review_unreadable/)
+  })
+})
+
+describe('publish review: a schedule’s approval at run time', () => {
+  it('passes on only a signed review with confirm === true', () => {
+    expect(confirmedApproval({publishApproval: {review: 'signed', confirm: true}})).toEqual({review: 'signed', confirm: true})
+  })
+
+  it('refuses a missing or false confirmation, or no signed review, as a 428', () => {
+    for (const publishApproval of [{review: 'signed'}, {review: 'signed', confirm: false}, {review: 'signed', confirm: 'true'}, {review: '', confirm: true}, {confirm: true}, null, undefined]) {
+      expect(() => confirmedApproval({id: 'havlys', type: 'event', publishAt: '2030-06-10T12:00:00Z', publishApproval})).toThrow(/schedule 428: .*publish_approval_required/)
+    }
+    expect(() => confirmedApproval(null)).toThrow(/publish_approval_required/)
   })
 })

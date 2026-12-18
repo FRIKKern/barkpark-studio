@@ -14,7 +14,7 @@ import {startValues, type Start} from './today-start'
 import {setFooterOffline} from './footer-offline'
 import {heldFor} from './held-for'
 import {slugsTakenNow} from './slug-unique'
-import {approvedPublish, asPublishReview, type PublishReview} from './publish-review'
+import {approvedPublish, asPublishReview, reviewFromServer, type PublishReview} from './publish-review'
 import {plainReason} from './plain-reason'
 import {onto, revertSteps} from './merge'
 import {answered, overlaySpots, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
@@ -1117,7 +1117,8 @@ export const requestPublishReview = createServerFn({method: 'POST'})
       const {hint: _, ...short} = error ?? {}
       throw new Error(`publish-review ${res.status}: ${JSON.stringify(error ? {error: short} : body).slice(0, 600)}`)
     }
-    return asPublishReview(body, {id: data.id, type: data.type, dataset: dataset()}) as unknown as Json
+    // The dataset goes back with the review: the browser holds it to the same one (reviewFromServer).
+    return {review: asPublishReview(body, {id: data.id, type: data.type, dataset: dataset()}), dataset: dataset()} as unknown as Json
   })
 
 /**
@@ -1138,7 +1139,7 @@ export async function assertSlugsFree(qc: QueryClient, doc: Doc) {
  * shows them and the draft stays as the editor left it until a confirmed publish.
  */
 export async function reviewPublish(doc: Pick<Doc, '_publishedId' | '_type'>): Promise<PublishReview> {
-  return asPublishReview(await requestPublishReview({data: {id: doc._publishedId, type: doc._type}}), {id: doc._publishedId, type: doc._type})
+  return reviewFromServer(await requestPublishReview({data: {id: doc._publishedId, type: doc._type}}), {id: doc._publishedId, type: doc._type})
 }
 
 /**

@@ -51,6 +51,7 @@ import {TranslationsMenu} from './TranslationsMenu'
 import {duplicateWithTranslations, groupQuery, translationsIn} from '../lib/translations'
 import {UnpublishDialog} from './UnpublishDialog'
 import {PublishReviewDialog} from './PublishReviewDialog'
+import {useReviewShortcut} from '../lib/review-shortcut'
 import {TITLE_PATH} from '../lib/publish-review'
 import {setActiveDocument} from '../lib/tasks-ui'
 import {DocHeaderMenu, DocShareMenu, Keys, openPreview, useAltName} from './DocHeaderMenu'
@@ -1421,7 +1422,7 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   // The custom rules on the form as it is first (and any Promise of theirs): an error stops it,
   // said in the form. The review itself is then checked again on exactly the revision reviewed.
   const askReview = async (open: NonNullable<typeof reviewing> = {kind: 'publish'}) => {
-    if (checkingRules.current) return
+    if (checkingRules.current || reviewing) return
     checkingRules.current = true
     try {
       if (!(await checkRules?.())?.some((p) => p.level === 'error')) setReviewing(open)
@@ -1505,9 +1506,8 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
     if (askDelete && del && !del.disabled) setDeleting(true)
   }, [askDelete])
   // Ctrl+Alt+P (the pane checked what the button checks): the same review.
-  useEffect(() => {
-    if (askPublish && canPublish) void askReview().catch((e: Error) => failedPublish(e))
-  }, [askPublish])
+  // Never over a review already open: a press inside Schedule or Publish now's review would replace it.
+  useReviewShortcut(askPublish, reviewing !== null, canPublish, () => void askReview().catch((e: Error) => failedPublish(e)))
   // J04: Sanity says "Saved" for about 3 s after a save, then "Edited N ago" (a
   // draft opened later says "Edited" at once). The clock's 30 s tick keeps "ago" current,
   // and the hydrating render reads the server's time (lib/now.ts).

@@ -2,6 +2,7 @@ import {queryOptions} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
 import {mergeSchedules, readPage, readSchedules, type Schedule} from './schedule-read'
+import {confirmedApproval} from './publish-review'
 
 // J40, Sanity's "Schedule publish": the draft publishes at a set time, run on the
 // server as the editor who scheduled it (Barkpark /v1/data/schedules, task-8e88b5539acafdae).
@@ -63,12 +64,13 @@ async function refusal(res: Response, what: string) {
  * reads as one (approvalRefusal) and is never retried.
  */
 export const schedulePublish = createServerFn({method: 'POST'})
-  .validator((d: {id: string; type: string; publishAt: string; publishApproval: {review: string; confirm: true}}) => d)
+  // Only an explicit `confirm: true` with a signed review goes on; anything else is a 428 here.
+  .validator((d: {id: string; type: string; publishAt: string; publishApproval: {review: string; confirm: true}}) => ({...d, publishApproval: confirmedApproval(d)}))
   .handler(async ({data}) => {
     const res = await bpFetch(`/v1/data/schedules/${dataset()}`, {
       method: 'POST',
       headers: {'content-type': 'application/json'},
-      body: JSON.stringify({id: data.id, type: data.type, publishAt: data.publishAt, publishApproval: {review: data.publishApproval.review, confirm: true}}),
+      body: JSON.stringify({id: data.id, type: data.type, publishAt: data.publishAt, publishApproval: confirmedApproval(data)}),
     })
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as {error?: Record<string, unknown>} | null

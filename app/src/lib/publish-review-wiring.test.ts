@@ -41,3 +41,15 @@ test('Publish now drops the schedule only after Barkpark has taken the confirmed
   assert.ok(now.indexOf('cancelSchedule(') > now.indexOf('await publishReviewed(qc, review)'))
   assert.doesNotMatch(now, /schedulePublish\(/)
 })
+
+test('R2: Ctrl+Alt+P never replaces an open review; a schedule forwards only an explicit confirm; the dataset goes back with the review', () => {
+  assert.match(pane, /useReviewShortcut\(askPublish, reviewing !== null, canPublish,/)
+  assert.match(pane, /if \(checkingRules\.current \|\| reviewing\) return/)
+  const sched = src('./schedules.ts')
+  assert.match(sched, /publishApproval: confirmedApproval\(d\)/)
+  assert.match(sched, /publishApproval: confirmedApproval\(data\)/)
+  assert.doesNotMatch(sched, /confirm: true\}\)/)
+  const edits = src('./edits.ts')
+  assert.match(edits, /dataset: dataset\(\)\}\), dataset: dataset\(\)\}/)
+  assert.match(edits, /return reviewFromServer\(await requestPublishReview/)
+})
