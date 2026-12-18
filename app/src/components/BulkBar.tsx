@@ -32,7 +32,7 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
     const action = bulk!
     setBulk(null)
     if (!results) return // cancelled: the ticks stay as they were
-    toast(bulkResultSummary(action, [...results.values()], tBrowser), 8000)
+    toast({...bulkResultSummary(action, [...results.values()], tBrowser), scroll: true}, 8000)
     // What is still there to act on stays ticked; a row done (or gone) leaves the selection.
     onKeep([...results].filter(([, r]) => r.state === 'failed' || (r.state === 'skipped' && r.why !== 'gone')).map(([id]) => id))
   }
@@ -44,7 +44,7 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
     const outcomes = await runBulk(qc, action, picked, user, {judge, at: (i) => setRunning({action, at: i}), t, review})
     setRunning(null)
     if (!outcomes) return // cancelled at the review: nothing was published, the ticks stay
-    toast(bulkSummary(action, outcomes, tBrowser), 8000)
+    toast({...bulkSummary(action, outcomes, tBrowser), scroll: true}, 8000)
     // A draft refused for its review (changed after it, or its confirmation not taken) stays ticked, to review and publish again.
     const stale = picked.filter((_, i) => reviewAgain(outcomes[i])).map((d) => d._publishedId)
     if (stale.length) onKeep(stale)

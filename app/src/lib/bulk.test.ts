@@ -96,3 +96,8 @@ test("Barkpark's referenced refusal is read for its referrers; only a translatio
   assert.ok(!onlyGroupLink(refusedReferrers('mutate 409: {"error":{"code":"document_referenced","details":{"referrers":[{"id":"m1","ty')))
   assert.equal(refusedReferrers('mutate 500: {"error":{"code":"internal_error"}}'), null)
 })
+
+test('R7 P3: two documents of the same title refused alike are both named', () => {
+  const r = bulkSummary('publish', [{kind: 'failed', doc: 'Untitled', reason: 'mutate 500'}, {kind: 'failed', doc: 'Untitled', reason: 'mutate 500'}, {kind: 'walled', doc: 'Untitled', reason: 'label_spine'}, {kind: 'walled', doc: 'Untitled', reason: 'label_spine'}])
+  assert.equal(r.description, '2 blocked by the publish wall — Untitled (label_spine); Untitled (label_spine) 2 failed: Untitled (mutate 500); Untitled (mutate 500)')
+})

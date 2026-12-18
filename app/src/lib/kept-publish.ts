@@ -34,10 +34,13 @@ const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v ==
 const publishOf = (m: unknown): Record<string, unknown> | null => (isPlain(m) && isPlain(m.publish) ? m.publish : null)
 /**
  * Barkpark's direct publish: `{createOrReplace: doc, publish: true}` lands `doc` on the published
- * row in one write. Any `publish` beside the document that is not `false` counts (Barkpark
- * refuses a flag other than a boolean; the studio refuses it before that).
+ * row in one write. Any `publish` key beside the document (`createOrReplace` or any other verb)
+ * whose value is not `false` counts, whatever it holds: a boolean, string, number, null or an
+ * object that looks like a confirmed approval. A publish mutation is `publish` alone in its
+ * object, so a `publish` that is not an object counts there too. Barkpark refuses a flag other
+ * than a boolean; the studio refuses every one before that.
  */
-const directPublish = (m: unknown) => isPlain(m) && 'publish' in m && !isPlain(m.publish) && m.publish !== false && m.publish !== undefined
+const directPublish = (m: unknown) => isPlain(m) && 'publish' in m && m.publish !== false && (!isPlain(m.publish) || Object.keys(m).some((k) => k !== 'publish'))
 /** `publishApproval: {review: <signed>, confirm: true}`: the only approval Barkpark takes. */
 const confirmed = (p: Record<string, unknown>) => isPlain(p.publishApproval) && p.publishApproval.confirm === true && typeof p.publishApproval.review === 'string' && p.publishApproval.review !== ''
 const publishedId = (id: unknown) => (typeof id === 'string' && id ? id.replace(/^drafts\./, '') : null)
@@ -65,7 +68,7 @@ export function atomicBirth(mutations: readonly unknown[]): boolean {
  * go. Every publish needs its confirmed approval, unless the request is a kept type's atomic
  * birth. With `kept`, a kept type's bare publish may go too: sendKept asks its review first.
  * An unconfirmed approval (`confirm` not `true`) is refused as a missing one, and a direct
- * publish (`createOrReplace` with `publish: true`, which has no place for an approval) always.
+ * publish (`createOrReplace` with any `publish` but `false`, which has no place for an approval) always.
  */
 export function publishRefusal(mutations: readonly unknown[], {kept = false}: {kept?: boolean} = {}): {status: 428; body: typeof APPROVAL_REQUIRED} | null {
   if (mutations.some(directPublish)) return {status: 428, body: APPROVAL_REQUIRED}

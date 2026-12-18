@@ -54,6 +54,15 @@ test('R6 P1: an editor’s document never goes as a bare create + publish, nor a
     [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: 'true'}],
     [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: 1}],
     [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: null}],
+    // R7 P2: an object beside the document, even one shaped like a confirmed approval, is a direct publish.
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: {id: 'post-1', type: 'post', publishApproval: {review: 'signed', confirm: true}}}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: {}}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: []}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: undefined}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: 0}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: ''}],
+    [{create: {_id: 'post-1', _type: 'post'}, publish: {id: 'post-1', type: 'post', publishApproval: {review: 'signed', confirm: true}}}],
+    [{createOrReplace: {_id: 'c1', _type: COMMENT_TYPE}, publish: {id: 'c1', type: COMMENT_TYPE, publishApproval: {review: 'signed', confirm: true}}}],
     // Not for a kept type either: the kept modules never send it, and it carries no review.
     [{createOrReplace: {_id: 'c1', _type: COMMENT_TYPE}, publish: true}],
   ]) {
@@ -70,6 +79,8 @@ test('R6 P1: an editor’s document never goes as a bare create + publish, nor a
   }
   assert.equal(publishRefusal([{createOrReplace: {_id: 'post-1', _type: 'post'}}]), null)
   assert.equal(publishRefusal([{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: false}]), null)
+  // A confirmed publish mutation (`publish` alone in its object) still goes.
+  assert.equal(publishRefusal([{publish: {id: 'post-1', type: 'post', publishApproval: {review: 'signed', confirm: true}}}]), null)
 })
 
 test('R6 P1: both doors refuse before anything reaches Barkpark', async () => {

@@ -59,8 +59,16 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
   return {tone: walled || failed || held.length || stale.length || unconfirmed.length ? 'critical' : 'positive', title, description: parts.join(' ') || undefined}
 }
 
-/** Each refusal, "Name (reason)" or its reason alone when no document is known; the same reason unnamed once. */
-const everyOne = (refused: {doc?: string; reason: string}[]) => [...new Set(refused.map((o) => (o.doc ? `${o.doc} (${o.reason})` : o.reason)))].join('; ')
+/**
+ * Each refusal, "Name (reason)" or its reason alone when no document is known. Every named one
+ * is said, even two documents of the same title refused alike (two "Untitled"); only the same
+ * reason with no document known is said once.
+ */
+const everyOne = (refused: {doc?: string; reason: string}[]) => {
+  const named = refused.filter((o) => o.doc).map((o) => `${o.doc} (${o.reason})`)
+  const unnamed = [...new Set(refused.filter((o) => !o.doc).map((o) => o.reason))]
+  return [...named, ...unnamed].join('; ')
+}
 
 /** A toast names this many held drafts; a 500-row selection would otherwise name hundreds. */
 const HELD_NAMED = 5

@@ -1497,6 +1497,8 @@ html[data-diagnostics-open] .toasts { z-index: 75; } /* not body:has(): lib/html
 .toast .toast-close { position: absolute; top: 4.5px; right: 6px; width: 25px; height: 25px; color: inherit; }
 .toast .toast-close svg { width: 19px; height: 19px; }
 .toast span { color: var(--muted); }
+/* A bulk run's every failure (R7 P3): never taller than the viewport leaves room for, scrolled inside the toast. */
+.toast .toast-scroll { max-height: min(240px, calc(100vh - 200px)); overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 .toast .toast-title { color: var(--fg-strong); font-weight: 400; }
 .toast[data-tone=default] .toast-title { color: inherit; }
 .toast .toast-title strong { font-weight: 600; }
