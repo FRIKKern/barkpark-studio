@@ -15,6 +15,7 @@ import {setFooterOffline} from './footer-offline'
 import {heldFor} from './held-for'
 import {slugsTakenNow} from './slug-unique'
 import {strengthenPatch} from './ref-publish'
+import {approvedPublish, asPublishReview, type PublishReview} from './publish-review'
 import {plainReason} from './plain-reason'
 import {onto, revertSteps} from './merge'
 import {answered, overlaySpots, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
@@ -1096,25 +1097,87 @@ export function whenSaved(id: string): Promise<void> {
   })
 }
 
-/** Publish what the editor sees: unsent edits go first. */
-export async function publish(qc: QueryClient, doc: Doc, {slugsChecked = false} = {}) {
+/**
+ * Barkpark's publish review for one document (I6014, docs/contracts/publish-approval.md):
+ * the full public result, the published version it replaces and a signed review. Asked as
+ * the signed-in editor (bpFetch's token), the identity the confirmation is sent under.
+ * Never cached: each opening of the dialog, and each refresh after a refusal, asks again.
+ */
+export const requestPublishReview = createServerFn({method: 'POST'})
+  .validator((d: {id: string; type: string}) => d)
+  .handler(async ({data}) => {
+    const res = await bpFetch(`/v1/data/publish-review/${dataset()}`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({id: data.id, type: data.type}),
+    }, undefined, {retry: false})
+    const body = (await res.json().catch(() => ({}))) as Json
+    if (!res.ok) {
+      const {error} = body as {error?: {[k: string]: Json}}
+      if (res.status === 401 && (error?.code === 'session_lost' || currentEditor())) (void signOut(), throwLost())
+      const {hint: _, ...short} = error ?? {}
+      throw new Error(`publish-review ${res.status}: ${JSON.stringify(error ? {error: short} : body).slice(0, 600)}`)
+    }
+    return asPublishReview(body) as unknown as Json
+  })
+
+/**
+ * Ready a draft for its publish review: unsent edits go first, the slugs are asked (as
+ * Sanity's publish does) and the strong references Sanity strengthens on publish are
+ * saved into the draft, so the review shows exactly what would go. Null: nothing to publish.
+ */
+export async function readyForReview(qc: QueryClient, doc: Doc, {slugsChecked = false} = {}): Promise<Doc | null> {
   const id = doc._publishedId
   flush(qc, id)
   await whenSaved(id)
   const now = qc.getQueryData<Doc>(['doc', id])
-  if (!now?._draft) return // nothing to publish
+  if (!now?._draft) return null // nothing to publish
   // A slug someone else took since the form last asked is refused here, as Sanity's publish does.
   // (A bulk publish asked for all its docs at once: slugsTakenAmong.)
   const {taken, unknown} = slugsChecked ? {taken: [], unknown: []} : await slugsTakenNow(qc, now, qc.getQueryData(schemasQuery.queryKey)?.find((x) => x.name === doc._type))
   if (taken.length) throw new Error(`${taken.join(', ')}: ${t('Slug is already in use')}`)
   // Barkpark could not answer: never published on "can't tell" (task-eee5e04cf67a1b23).
   if (unknown.length) throw new Error(`${unknown.join(', ')}: ${t('Slug could not be checked. Try again.')}`)
-  // Sanity's strengthen-on-publish, in the same transaction as the publish (lib/ref-publish.ts).
+  // Sanity's strengthen-on-publish (lib/ref-publish.ts), saved as a draft edit before the
+  // review: a publish now sends only the reviewed identity, so the review must show it.
   const strengthen = await strengthenPatch(now)
-  const r = (await mutate({data: {mutations: [...strengthen, {publish: {id, type: doc._type}}]}})) as {results: {document: Doc}[]}
+  if (strengthen.length) {
+    const r = (await mutate({data: {mutations: strengthen}})) as {results: {document?: Doc}[]}
+    const saved = r.results.at(-1)?.document
+    if (saved) applyServer(qc, saved)
+  }
+  return qc.getQueryData<Doc>(['doc', id]) ?? now
+}
+
+/** Barkpark's review of the draft as it is saved now (lib/publish-review.ts). */
+export async function reviewPublish(doc: Pick<Doc, '_publishedId' | '_type'>): Promise<PublishReview> {
+  return asPublishReview(await requestPublishReview({data: {id: doc._publishedId, type: doc._type}}))
+}
+
+/**
+ * Publish exactly the confirmed review: only its identity and signed approval go, never a
+ * rebased or refreshed one. A 409/428/412 is thrown as it came (approvalRefusal reads it);
+ * the draft is left as it is.
+ */
+export async function publishReviewed(qc: QueryClient, review: PublishReview) {
+  const r = (await mutate({data: {mutations: [approvedPublish(review)]}})) as {results: {document: Doc}[]}
   const published = r.results.at(-1)!.document
   applyServer(qc, published)
-  qc.setQueryData(['doc-published', id], published)
+  qc.setQueryData(['doc-published', review.id], published)
+}
+
+/**
+ * Publish with only the document's identity, as `bp doc publish` does: Barkpark answers a
+ * stored draft with 428 (it needs a confirmed review), so this never promotes unseen changes.
+ * Kept for the schedule's "Publish now" until it has a review of its own.
+ */
+export async function publish(qc: QueryClient, doc: Doc) {
+  const now = await readyForReview(qc, doc)
+  if (!now) return
+  const r = (await mutate({data: {mutations: [{publish: {id: doc._publishedId, type: doc._type}}]}})) as {results: {document: Doc}[]}
+  const published = r.results.at(-1)!.document
+  applyServer(qc, published)
+  qc.setQueryData(['doc-published', doc._publishedId], published)
 }
 
 /** A field's clash, if one holds (the inline card), and the editor's own unsent value there. */

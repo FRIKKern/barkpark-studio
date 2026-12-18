@@ -1,0 +1,257 @@
+import {useEffect, useRef, useState} from 'react'
+import {approvalRefusal, reviewChanges, reviewRows, showSlot, TITLE_PATH, type PublishReview, type ReviewChange, type ReviewRow} from '../lib/publish-review'
+import {reasonOf} from '../lib/edits'
+import {useT} from '../lib/i18n'
+import {DialogBox} from './FocusScopes'
+import {Close} from './icons'
+import '../publish-review.css'
+
+/**
+ * I6014 (Option B): Publish shows what it will publish before anything goes. The whole
+ * public result, and every change against the last published version (other editors' edits
+ * and deletions too; on a first publication, the whole document). Only "Publish this
+ * version" sends the publish, with that review's signed approval. A refusal for the
+ * approval (409 stale, 428, 412) is never retried: the draft stays, the banner says why,
+ * the review is asked again and waits for a new confirmation. Cancel drops the review.
+ */
+export type ReviewDialogProps = {
+  /** The document's name, for the heading. */
+  title: string
+  /** Saves pending edits and asks for the review; null when there is nothing to publish. */
+  prepare: () => Promise<PublishReview | null>
+  /** Asks for a fresh review of the saved draft (after a refusal). */
+  refresh: () => Promise<PublishReview>
+  /** Publishes exactly this review. Rejects as the publish did. */
+  confirm: (review: PublishReview) => Promise<void>
+  /** May this seat publish? A contributor's never can, whatever the review says. */
+  canPublish: boolean
+  labelOf?: (path: string) => string
+  onClose: () => void
+}
+
+type Banner = 'stale' | 'required' | null
+
+export function PublishReviewDialog({title, prepare, refresh, confirm, canPublish, labelOf, onClose}: ReviewDialogProps) {
+  const t = useT()
+  const label = labelOf ?? ((p: string) => (p === TITLE_PATH ? t('Document title') : p))
+  const [review, setReview] = useState<PublishReview | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [banner, setBanner] = useState<Banner>(null)
+  const [error, setError] = useState<string>()
+  const cancel = useRef<HTMLButtonElement>(null)
+  const live = useRef(true)
+  const say = (err: unknown) => {
+    const msg = (err as Error).message
+    return reasonOf(msg) ?? msg
+  }
+  useEffect(() => {
+    live.current = true
+    cancel.current?.focus()
+    prepare().then(
+      (r) => {
+        if (!live.current) return
+        if (!r) return onClose() // nothing to publish
+        setReview(r)
+        setLoading(false)
+      },
+      (err) => live.current && (setError(say(err)), setLoading(false)),
+    )
+    return () => void (live.current = false)
+  }, [])
+  const close = () => {
+    setReview(null) // the signed review is never kept past the dialog
+    onClose()
+  }
+  const reload = async (why: Banner) => {
+    setBanner(why)
+    setReview(null) // the old review can never be confirmed again
+    setLoading(true)
+    try {
+      const fresh = await refresh()
+      if (live.current) setReview(fresh)
+    } catch (err) {
+      if (live.current) setError(say(err))
+    } finally {
+      if (live.current) setLoading(false)
+    }
+  }
+  const go = async () => {
+    if (!review || !canPublish) return
+    const shown = review
+    cancel.current?.focus()
+    setBusy(true)
+    setError(undefined)
+    try {
+      await confirm(shown)
+      if (live.current) close()
+    } catch (err) {
+      if (!live.current) return
+      const refused = approvalRefusal((err as Error).message)
+      if (refused) await reload(refused)
+      else setError(say(err))
+    } finally {
+      if (live.current) setBusy(false)
+    }
+  }
+  const changes = review ? reviewChanges(review) : []
+  const rows = review ? reviewRows(review) : []
+  const first = !!review && review.before === null
+  return (
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <DialogBox className="dialog publish-review" aria-modal="true" aria-labelledby="publish-review-title" onClose={close} data-testid="publish-review">
+        <header>
+          <h2 id="publish-review-title">{t('Review and publish “{title}”', {title})}</h2>
+          <button type="button" className="icon-btn" aria-label={t('Close')} onClick={close}>
+            <Close />
+          </button>
+        </header>
+        <div className="dialog-body">
+          {banner && (
+            <p className="warning publish-review-stale" role="alert" data-testid="publish-review-stale">
+              {banner === 'stale'
+                ? t('This document changed after you opened the review, so nothing was published. Your draft is kept. Check the changes below and confirm again.')
+                : t('Barkpark needs a confirmation of the current version, so nothing was published. Your draft is kept. Check the changes below and confirm again.')}
+            </p>
+          )}
+          {loading && <p className="muted" role="status">{t('Reading what will be published…')}</p>}
+          {review && (
+            <>
+              <p>
+                {first
+                  ? t('First publication: the whole document below becomes public.')
+                  : changes.length === 1
+                    ? t('1 change against the published version, including changes made by others.')
+                    : t('{n} changes against the published version, including changes made by others.', {n: changes.length})}
+              </p>
+              {!first && (
+                <section aria-label={t('Changes')} className="publish-review-changes">
+                  <h3>{t('Changes')}</h3>
+                  {changes.length === 0 && <p className="muted">{t('No changes against the published version.')}</p>}
+                  <ul>
+                    {changes.map((c) => (
+                      <ChangeItem key={c.path} change={c} label={label(c.path)} />
+                    ))}
+                  </ul>
+                </section>
+              )}
+              <section aria-label={t('Public result')} className="publish-review-result">
+                <h3>{t('Public result')}</h3>
+                <dl>
+                  {rows.map((r) => (
+                    <ResultItem key={r.path} row={r} label={label(r.path)} />
+                  ))}
+                </dl>
+              </section>
+            </>
+          )}
+          {!canPublish && <p className="field-error">{t('You cannot publish documents here')}</p>}
+          {error && (
+            <p className="field-error" role="alert">
+              {t('Could not publish: {error}', {error})}
+            </p>
+          )}
+        </div>
+        <footer>
+          <button type="button" className="btn" ref={cancel} onClick={close}>
+            {t('Cancel')}
+          </button>
+          <button type="button" className="publish" data-testid="publish-review-confirm" disabled={!review || loading || busy || !canPublish} onClick={() => void go()}>
+            {busy ? t('Publishing…') : t('Publish this version')}
+          </button>
+        </footer>
+      </DialogBox>
+    </div>
+  )
+}
+
+function ChangeItem({change, label}: {change: ReviewChange; label: string}) {
+  const t = useT()
+  const kind = change.kind === 'added' ? t('Added') : change.kind === 'removed' ? t('Removed') : t('Changed')
+  return (
+    <li data-change={change.kind} data-path={change.path}>
+      <strong>{label}</strong> <span className="publish-review-kind">{kind}</span>
+      <div className="publish-review-pair">
+        <del aria-label={t('Published')}>{showSlot(change.before, t)}</del>
+        <span aria-hidden="true"> → </span>
+        <ins aria-label={t('Will be published')}>{showSlot(change.after, t)}</ins>
+      </div>
+    </li>
+  )
+}
+
+function ResultItem({row, label}: {row: ReviewRow; label: string}) {
+  const t = useT()
+  return (
+    <div data-path={row.path} data-change={row.change?.kind}>
+      <dt>{label}</dt>
+      <dd>{row.after.present ? showSlot(row.after, t) : <s>{t('Removed')}</s>}</dd>
+    </div>
+  )
+}
+
+/**
+ * Publish selected's review (I6014): every draft that passed its checks, each with its full
+ * public result and every change against its published version. One explicit confirmation
+ * publishes exactly these reviews; Cancel publishes none of them.
+ */
+export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {reviews: {name: string; review: PublishReview}[]; canPublish: boolean; onAnswer: (confirmed: boolean) => void}) {
+  const t = useT()
+  const cancel = useRef<HTMLButtonElement>(null)
+  useEffect(() => cancel.current?.focus(), [])
+  return (
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onAnswer(false)}>
+      <DialogBox className="dialog publish-review" aria-modal="true" aria-labelledby="bulk-publish-review-title" onClose={() => onAnswer(false)} data-testid="bulk-publish-review">
+        <header>
+          <h2 id="bulk-publish-review-title">{t('Review and publish {n} documents', {n: reviews.length})}</h2>
+          <button type="button" className="icon-btn" aria-label={t('Close')} onClick={() => onAnswer(false)}>
+            <Close />
+          </button>
+        </header>
+        <div className="dialog-body">
+          <p>{t('Each document is published as shown here, including changes made by others. A document that changes before it is published is left as a draft.')}</p>
+          {reviews.map(({name, review}) => {
+            const changes = reviewChanges(review)
+            const first = review.before === null
+            return (
+              <section key={review.id} aria-label={name} data-doc={review.id}>
+                <h3>{name}</h3>
+                <p className="muted">
+                  {first
+                    ? t('First publication: the whole document below becomes public.')
+                    : changes.length === 1
+                      ? t('1 change against the published version, including changes made by others.')
+                      : t('{n} changes against the published version, including changes made by others.', {n: changes.length})}
+                </p>
+                {!first && (
+                  <ul>
+                    {changes.map((c) => (
+                      <ChangeItem key={c.path} change={c} label={c.path === TITLE_PATH ? t('Document title') : c.path} />
+                    ))}
+                  </ul>
+                )}
+                <details open={first}>
+                  <summary>{t('Public result')}</summary>
+                  <dl>
+                    {reviewRows(review).map((r) => (
+                      <ResultItem key={r.path} row={r} label={r.path === TITLE_PATH ? t('Document title') : r.path} />
+                    ))}
+                  </dl>
+                </details>
+              </section>
+            )
+          })}
+          {!canPublish && <p className="field-error">{t('You cannot publish documents here')}</p>}
+        </div>
+        <footer>
+          <button type="button" className="btn" ref={cancel} onClick={() => onAnswer(false)}>
+            {t('Cancel')}
+          </button>
+          <button type="button" className="publish" data-testid="bulk-publish-review-confirm" disabled={!canPublish || !reviews.length} onClick={() => onAnswer(true)}>
+            {t('Publish these {n} versions', {n: reviews.length})}
+          </button>
+        </footer>
+      </DialogBox>
+    </div>
+  )
+}

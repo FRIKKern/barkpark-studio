@@ -71,7 +71,10 @@ const SAVE_WRITE_CALLS: Record<string, string[]> = {
   // Send queued edits, fold in server frames, or restore the root of a keyed path missed on send.
   send: ['mutate({data: {mutations}})', 'applyServer(qc, saved)', 'applyServer(qc, later)', 'write(qc, now, root, getPath(sentFrom, root), false)', 'applyServer(qc, saved)'],
   // Document actions have their own entry points.
-  publish: ['mutate({data: {mutations: [...strengthen, {publish: {id, type: doc._type}}]}})', 'applyServer(qc, published)'],
+  // I6014: the draft is readied (strengthen saved) for its review; only a confirmed review publishes.
+  readyForReview: ['mutate({data: {mutations: strengthen}})', 'applyServer(qc, saved)'],
+  publishReviewed: ['mutate({data: {mutations: [approvedPublish(review)]}})', 'applyServer(qc, published)'],
+  publish: ['mutate({data: {mutations: [{publish: {id: doc._publishedId, type: doc._type}}]}})', 'applyServer(qc, published)'],
   deleteDoc: ['mutate({data: {mutations: [{delete: {id, type: doc._type}}]}})'],
   unpublish: ['mutate({data: {mutations: [{unpublish: {id, type: doc._type}}]}})'],
   discardDraft: ['mutate({data: {mutations: [{discardDraft: {id, type: doc._type}}]}})'],

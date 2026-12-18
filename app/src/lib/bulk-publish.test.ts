@@ -40,17 +40,34 @@ Object.assign(globalThis, {
 })
 
 /** Each mutation sent, as Barkpark got it. */
-const sent: Record<string, {id: string}>[] = []
+const sent: Record<string, {id: string; publishApproval?: {review: string; confirm: boolean}}>[] = []
+/** The documents a publish review was asked for, in order. */
+const reviewsAsked: string[] = []
+/** A publish Barkpark refuses for its approval, by document. */
+const publishRefusals = new Map<string, {status: number; code: string}>()
+/** A review of another revision than the stored one (an edit landed between the check and the review). */
+const reviewRevs = new Map<string, string>()
 ;(globalThis as Record<string, unknown>).saveFlowServer = {
   read: async () => null,
   fetch: async (_page: string, url: string, init: {body?: string}) => {
     // A publish's own slug ask (lib/slug-unique.ts), a GET: "tatt" is another document's slug.
     if (!init.body) return Response.json({result: {documents: url.includes('tatt') ? [{_id: 'annen', _publishedId: 'annen'}] : []}})
+    // I6014: Barkpark's publish review of the stored draft (its revision is the server's now).
+    if (url.includes('/publish-review/')) {
+      const {id, type} = JSON.parse(init.body) as {id: string; type: string}
+      const held = server.get(id) as Draft
+      reviewsAsked.push(id)
+      const rev = reviewRevs.get(id) ?? held._rev
+      return {ok: true, status: 200, json: async () => ({id, type, draftRevision: rev, draftHash: 'h', publishedRevision: null, diffDigest: 'd', before: null, result: {title: (held as {tittel?: string}).tittel ?? null, content: {tittel: (held as {tittel?: string}).tittel}}, review: `signed:${id}:${rev}`})}
+    }
     const ms = JSON.parse(init.body).mutations as Record<string, {id: string}>[]
     sent.push(...ms)
     // An edit's save lands as sent; a publish makes the published version.
     const m = ms.at(-1)! as Record<string, {id: string; set?: Record<string, unknown>; unset?: string[]}>
     const id = (m.publish ?? m.patch)!.id
+    // A publish Barkpark refuses for its approval (a colleague's edit after the review): 409, nothing published.
+    const refusal = m.publish && publishRefusals.get(id)
+    if (refusal) return {ok: false, status: refusal.status, json: async () => ({error: {code: refusal.code, message: 'Review the current draft and published version again.'}})}
     const document = m.publish
       ? {_id: id, _publishedId: id, _type: 'arrangement', _rev: 'p1', _draft: false, _hasPublished: true}
       : {...draft(id, {}), ...m.patch!.set, _rev: `r${sent.length}`, ...Object.fromEntries((m.patch!.unset ?? []).map((k) => [k, undefined]))}
@@ -61,6 +78,7 @@ const E = await import('./edits.ts')
 E.setKeepScope('s')
 after(() => E.forgetEdits())
 const {runBulk} = await import('./bulk-publish.ts')
+type BulkReview = import('./bulk-publish.ts').BulkReview
 const {bulkSummary} = await import('./bulk.ts')
 
 const schema = {
@@ -127,8 +145,11 @@ async function run(rows: Draft[], over: Record<string, unknown> = {}, whole: (Dr
   refReads.length = 0
   whole.forEach((d, i) => server.set(rows[i]!._publishedId, d))
   sent.length = 0
-  const outcomes = await runBulk(qc, 'publish', rows as never, who, {judge: judge(qc, over) as never, at: () => {}, t: (s) => s})
-  return {outcomes, published: sent.filter((m) => m.publish).map((m) => m.publish!.id)}
+  reviewsAsked.length = 0
+  const shown: BulkReview[][] = []
+  const review = (over.review as ((r: BulkReview[]) => Promise<boolean>) | undefined) ?? (async (r: BulkReview[]) => (shown.push(r), true))
+  const outcomes = await runBulk(qc, 'publish', rows as never, who, {judge: judge(qc, over) as never, at: () => {}, t: (s) => s, review})
+  return {outcomes: outcomes!, cancelled: outcomes === null, shown, published: sent.filter((m) => m.publish).map((m) => m.publish!.id), approvals: sent.filter((m) => m.publish).map((m) => m.publish!.publishApproval)}
 }
 
 test('publish selected: a draft with an empty required field is held, named with its first error, and no publish is sent for it; the valid one is published', async () => {
@@ -290,11 +311,66 @@ test('publish selected holds a draft whose array of references points at an unpu
 test('the bar sends every publish through runBulk and Publish selected reads the references the check judges', () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8')
   const bar = src('../components/BulkBar.tsx')
-  assert.match(bar, /await runBulk\(qc, action, picked, user, /)
+  assert.match(bar, /await runBulk\(qc, action, picked, user, \{judge, at: \(i\) => setRunning\(\{action, at: i\}\), t, review\}\)/)
+  assert.match(bar, /<BulkPublishReviewDialog reviews=\{reviewing\.reviews\} canPublish=\{canPublish\}/)
   assert.match(bar, /readDoc: \(type, id\) => qc\.fetchQuery\(\{\.\.\.docQuery\(type, id, \{fresh: true\}\), staleTime: 0\}\),/)
   assert.match(bar, /readRef: \(f, id\) => qc\.fetchQuery\(docQuery\(refTypesOf\(f\), id\)\),/)
   assert.doesNotMatch(bar, /\b(publish|unpublish)\(qc/)
   const bulk = src('./bulk-publish.ts')
   assert.match(bulk, /const held = await publishHold\(now, who, judge, t\)/)
   assert.match(bulk, /const refs = refsToRead\(schema, doc\)/)
+})
+
+// I6014 (Option B): Publish selected shows Barkpark's full review of every draft that passed,
+// publishes nothing without that confirmation, sends each review's signed approval, and a draft
+// that changed after its review (409) is named as stale, never retried, its draft kept.
+test('publish selected asks for a review of every draft that passed, shows them all, and sends each signed approval only after the confirmation', async () => {
+  const {outcomes, published, approvals, shown} = await run([draft('ok', {tittel: 'Sal C'}), draft('tom', {kategori: 'kurs'})])
+  assert.deepEqual(reviewsAsked, ['ok']) // the held draft is never reviewed
+  assert.equal(shown.length, 1)
+  assert.deepEqual(shown[0]!.map((r) => [r.name, r.review.id, r.review.review]), [['Sal C', 'ok', 'signed:ok:r1']])
+  assert.deepEqual(published, ['ok'])
+  assert.deepEqual(approvals, [{review: 'signed:ok:r1', confirm: true}])
+  assert.deepEqual(outcomes[0], {kind: 'done'})
+  assert.equal(outcomes[1]!.kind, 'held')
+})
+
+test('publish selected publishes nothing when the review is cancelled', async () => {
+  const {cancelled, published} = await run([draft('en', {tittel: 'En'}), draft('to', {tittel: 'To'})], {review: async () => false})
+  assert.equal(cancelled, true)
+  assert.deepEqual(published, [])
+  assert.deepEqual(reviewsAsked, ['en', 'to'])
+})
+
+test('publish selected: a draft Barkpark refuses as stale (409) after the review is named, never retried, and the rest go on', async () => {
+  publishRefusals.set('en', {status: 409, code: 'publish_review_stale'})
+  publishRefusals.set('tre', {status: 428, code: 'publish_approval_required'})
+  try {
+    const {outcomes, published} = await run([draft('en', {tittel: 'En'}), draft('to', {tittel: 'To'}), draft('tre', {tittel: 'Tre'})])
+    // One publish sent each, in order: the refused ones are not sent again.
+    assert.deepEqual(published, ['en', 'to', 'tre'])
+    assert.deepEqual(outcomes, [
+      {kind: 'stale', doc: 'En', reason: 'It changed after you reviewed it: review it again'},
+      {kind: 'done'},
+      {kind: 'stale', doc: 'Tre', reason: 'It changed after you reviewed it: review it again'},
+    ])
+    const summary = bulkSummary('publish', outcomes)
+    assert.equal(summary.tone, 'critical')
+    assert.match(summary.description!, /^2 changed after review and were not published; their drafts are kept — En \(.+\); Tre \(.+\)$/)
+    // No draft was touched: no patch or discard went to Barkpark.
+    assert.deepEqual(sent.filter((m) => !m.publish), [])
+  } finally {
+    publishRefusals.clear()
+  }
+})
+
+test('publish selected holds a draft whose review is of another revision than the one judged', async () => {
+  reviewRevs.set('flip', 'r9')
+  try {
+    const {outcomes, published} = await run([draft('flip', {tittel: 'Flip'})])
+    assert.deepEqual(published, [])
+    assert.deepEqual(outcomes, [{kind: 'held', doc: 'Flip', reason: 'It changed while it was checked: open it to check'}])
+  } finally {
+    reviewRevs.clear()
+  }
 })

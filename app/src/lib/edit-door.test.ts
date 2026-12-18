@@ -62,7 +62,8 @@ test('the door: noteEdit is called in edits.ts write() and the canvas step only,
   assert.deepEqual(found.sort(), named.sort())
   // edits.ts's own sends: the save loop (what write() put in `dirty`) and the publish/delete verbs, no field set.
   const sends = [...edits.matchAll(/await mutate\(\{data: \{mutations(?:: )?([^}]*?)[}\]]/g)].map((m) => m[1]!)
-  assert.deepEqual(sends, ['', '[...strengthen, {publish: {id, type: doc._type', '[{delete: {id, type: doc._type', '[{unpublish: {id, type: doc._type', '[{discardDraft: {id, type: doc._type'])
+  // I6014: the strengthen patch is saved before the review; only a confirmed review publishes (`publish` sends the identity alone, which Barkpark answers with 428).
+  assert.deepEqual(sends, ['', 'strengthen', '[approvedPublish(review)', '[{publish: {id: doc._publishedId, type: doc._type', '[{delete: {id, type: doc._type', '[{unpublish: {id, type: doc._type', '[{discardDraft: {id, type: doc._type'])
 })
 
 // The studio's document writes, each a server function. Its files found two ways: by the routes it

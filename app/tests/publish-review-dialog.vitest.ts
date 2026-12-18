@@ -1,0 +1,194 @@
+// @vitest-environment happy-dom
+import {act, createElement} from 'react'
+import {createRoot} from 'react-dom/client'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {LocaleProvider} from '../src/lib/i18n'
+import {canPublishNow} from '../src/lib/publish-phase'
+import {approvedPublish, type PublishReview} from '../src/lib/publish-review'
+
+// I6014 (Option B): Publish's review dialog, no browser. Barkpark is the mocked prepare / refresh /
+// confirm the footer passes in (components/DocumentPane.tsx), and confirm records what it would send.
+vi.mock('../src/server/barkpark', () => ({workspaceLocale: vi.fn()}))
+vi.mock('../src/lib/edits', () => ({
+  reasonOf: (msg: string) => /"message":"([^"]*)"/.exec(msg)?.[1],
+}))
+const {PublishReviewDialog, BulkPublishReviewDialog} = await import('../src/components/PublishReviewDialog')
+
+const published = {title: 'Havlys', content: {title: 'Havlys', room: 'Sal C', note: 'Doors 19:00', poster: 'removed by a colleague'}}
+const review = (room: string, token: string, rev = 'd2'): PublishReview => ({
+  id: 'havlys', type: 'event', draftRevision: rev, draftHash: 'h', publishedRevision: 'p1', diffDigest: 'x',
+  before: published,
+  result: {title: 'Havlys', content: {title: 'Havlys', room, note: 'Doors 19:00'}},
+  review: token,
+})
+const stale = new Error('mutate 409: {"error":{"code":"publish_review_stale","message":"Review the current draft and published version again."}}')
+const required = new Error('mutate 428: {"error":{"code":"publish_approval_required","message":"Review the full document and confirm publication."}}')
+
+let node: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  node = document.createElement('div')
+  document.body.append(node)
+  root = createRoot(node)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  node.remove()
+  vi.unstubAllGlobals()
+})
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))))
+async function render(el: ReturnType<typeof createElement>) {
+  await act(async () => root.render(createElement(LocaleProvider, {data: {locale: 'en'}, children: el})))
+  await settle()
+}
+const confirmButton = () => node.querySelector<HTMLButtonElement>('[data-testid="publish-review-confirm"]')!
+const text = () => node.textContent ?? ''
+const change = (path: string) => node.querySelector(`.publish-review-changes li[data-path="${path}"]`)
+
+function dialog(over: {prepare?: () => Promise<PublishReview | null>; canPublish?: boolean} = {}) {
+  const sent: unknown[] = []
+  const props = {
+    title: 'Havlys',
+    prepare: vi.fn(over.prepare ?? (async () => review('Sal D', 'signed-1'))),
+    refresh: vi.fn(async () => review('Sal E', 'signed-2', 'd3')),
+    confirm: vi.fn(async (r: PublishReview) => void sent.push(approvedPublish(r))),
+    canPublish: over.canPublish ?? true,
+    onClose: vi.fn(),
+  }
+  return {props, sent}
+}
+
+describe('Publish review dialog', () => {
+  it('shows the full diff before anything is published: the pre-existing title, "Sal C" → "Sal D", and a colleague’s deletion', async () => {
+    const {props, sent} = dialog()
+    await render(createElement(PublishReviewDialog, props))
+    expect(props.prepare).toHaveBeenCalledTimes(1)
+    expect(props.confirm).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+    expect(change('room')?.textContent).toContain('Sal C')
+    expect(change('room')?.textContent).toContain('Sal D')
+    expect(change('poster')?.getAttribute('data-change')).toBe('removed')
+    expect(change('poster')?.textContent).toContain('removed by a colleague')
+    // The whole public result, unchanged fields and the title included.
+    const result = node.querySelector('.publish-review-result')!
+    expect(result.querySelector('[data-path="@title"]')?.textContent).toContain('Havlys')
+    expect(result.querySelector('[data-path="note"]')?.textContent).toContain('Doors 19:00')
+    expect(text()).toContain('2 changes against the published version, including changes made by others.')
+    expect(confirmButton().disabled).toBe(false)
+  })
+
+  it('a first publication shows the whole document', async () => {
+    const {props} = dialog({prepare: vi.fn(async () => ({...review('Sal C', 'signed-new'), before: null, publishedRevision: null}))})
+    await render(createElement(PublishReviewDialog, props))
+    expect(text()).toContain('First publication: the whole document below becomes public.')
+    expect(node.querySelector('.publish-review-changes')).toBeNull()
+    expect(node.querySelector('.publish-review-result [data-path="room"]')?.textContent).toContain('Sal C')
+  })
+
+  it('only the explicit confirmation sends the publish, with that displayed review’s signed approval', async () => {
+    const {props, sent} = dialog()
+    await render(createElement(PublishReviewDialog, props))
+    await act(async () => confirmButton().click())
+    await settle()
+    expect(props.confirm).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual([{publish: {id: 'havlys', type: 'event', publishApproval: {review: 'signed-1', confirm: true}}}])
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('Cancel sends nothing', async () => {
+    const {props, sent} = dialog()
+    await render(createElement(PublishReviewDialog, props))
+    await act(async () => [...node.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+    expect(sent).toEqual([])
+    expect(props.confirm).not.toHaveBeenCalled()
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('a colleague’s edit mid-dialog (409): no silent retry or rebase, the draft is kept, the banner shows, the diff is refreshed and a new confirmation is needed', async () => {
+    const {props, sent} = dialog()
+    props.confirm.mockImplementationOnce(async (r: PublishReview) => {
+      sent.push(approvedPublish(r))
+      throw stale
+    })
+    await render(createElement(PublishReviewDialog, props))
+    await act(async () => confirmButton().click())
+    await settle()
+    // Sent once with the first review, never again on its own.
+    expect(props.confirm).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual([{publish: {id: 'havlys', type: 'event', publishApproval: {review: 'signed-1', confirm: true}}}])
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(node.querySelector('[data-testid="publish-review-stale"]')?.textContent).toContain('Your draft is kept')
+    // The fresh review is shown: Sal C → Sal E now.
+    expect(props.refresh).toHaveBeenCalledTimes(1)
+    expect(change('room')?.textContent).toContain('Sal E')
+    expect(change('room')?.textContent).not.toContain('Sal D')
+    expect(props.confirm).toHaveBeenCalledTimes(1)
+    // The new confirmation sends the new review, and only that one.
+    await act(async () => confirmButton().click())
+    await settle()
+    expect(props.confirm).toHaveBeenCalledTimes(2)
+    expect(sent.at(-1)).toEqual({publish: {id: 'havlys', type: 'event', publishApproval: {review: 'signed-2', confirm: true}}})
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('a missing approval (428) is handled as stale: banner, fresh review, no retry', async () => {
+    const {props} = dialog()
+    props.confirm.mockRejectedValueOnce(required)
+    await render(createElement(PublishReviewDialog, props))
+    await act(async () => confirmButton().click())
+    await settle()
+    expect(props.confirm).toHaveBeenCalledTimes(1)
+    expect(props.refresh).toHaveBeenCalledTimes(1)
+    expect(node.querySelector('[data-testid="publish-review-stale"]')?.textContent).toContain('needs a confirmation of the current version')
+    expect(props.onClose).not.toHaveBeenCalled()
+  })
+
+  it('another refusal is said, not retried, and asks no new review', async () => {
+    const {props} = dialog()
+    props.confirm.mockRejectedValueOnce(new Error('mutate 422: {"error":{"code":"validation_failed","message":"Title is required"}}'))
+    await render(createElement(PublishReviewDialog, props))
+    await act(async () => confirmButton().click())
+    await settle()
+    expect(props.refresh).not.toHaveBeenCalled()
+    expect(text()).toContain('Could not publish: Title is required')
+  })
+
+  it('a seat that may not publish (a contributor) cannot confirm, and the footer’s Publish stays disabled', async () => {
+    const {props, sent} = dialog({canPublish: false})
+    await render(createElement(PublishReviewDialog, props))
+    expect(confirmButton().disabled).toBe(true)
+    await act(async () => confirmButton().click())
+    expect(sent).toEqual([])
+    expect(canPublishNow({canPublish: false, phase: 'idle', paused: false})).toBe(false)
+    expect(canPublishNow({canPublish: true, phase: 'idle', paused: false})).toBe(true)
+  })
+
+  it('nothing to publish closes without asking for a confirmation', async () => {
+    const {props} = dialog({prepare: vi.fn(async () => null)})
+    await render(createElement(PublishReviewDialog, props))
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+    expect(props.confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('Bulk publish review dialog', () => {
+  it('shows every reviewed draft’s changes and answers only on an explicit click', async () => {
+    const onAnswer = vi.fn()
+    const reviews = [{name: 'Havlys', review: review('Sal D', 's1')}, {name: 'Ny', review: {...review('Sal A', 's2'), id: 'ny', before: null}}]
+    await render(createElement(BulkPublishReviewDialog, {reviews, canPublish: true, onAnswer}))
+    expect(onAnswer).not.toHaveBeenCalled()
+    const havlys = node.querySelector('[data-doc="havlys"]')!
+    expect(havlys.querySelector('li[data-path="room"]')?.textContent).toMatch(/Sal C[\s\S]*Sal D/)
+    expect(havlys.querySelector('li[data-path="poster"]')?.getAttribute('data-change')).toBe('removed')
+    expect(node.querySelector('[data-doc="ny"]')?.textContent).toContain('First publication')
+    await act(async () => node.querySelector<HTMLButtonElement>('[data-testid="bulk-publish-review-confirm"]')!.click())
+    expect(onAnswer).toHaveBeenCalledWith(true)
+  })
+
+  it('a seat that may not publish cannot confirm', async () => {
+    const onAnswer = vi.fn()
+    await render(createElement(BulkPublishReviewDialog, {reviews: [{name: 'Havlys', review: review('Sal D', 's1')}], canPublish: false, onAnswer}))
+    expect(node.querySelector<HTMLButtonElement>('[data-testid="bulk-publish-review-confirm"]')!.disabled).toBe(true)
+  })
+})

@@ -22,6 +22,11 @@ const published: string[] = []
       const documents = decodeURIComponent(url).includes('opptatt') ? [{_id: 'drafts.annen', _publishedId: 'annen', _type: 'side', lenke: {current: 'opptatt'}}] : []
       return {ok: true, status: 200, json: async () => ({result: {documents}})}
     }
+    // I6014: Barkpark's publish review of the stored draft.
+    if (url.includes('/publish-review/')) {
+      const {id, type} = JSON.parse(init.body!) as {id: string; type: string}
+      return {ok: true, status: 200, json: async () => ({id, type, draftRevision: 'r1', draftHash: 'h', publishedRevision: null, diffDigest: 'd', before: null, result: {title: id, content: {}}, review: `signed:${id}`})}
+    }
     const m = (JSON.parse(init.body!).mutations as {publish?: {id: string}}[]).at(-1)!
     const id = m.publish!.id
     published.push(id)
@@ -44,10 +49,14 @@ const client = (docs: Draft[]) => {
   for (const d of docs) qc.setQueryData(['doc', d._publishedId], d)
   return qc
 }
-/** The footer's Publish: what publish() did ("published", or its refusal's words). */
+/** The footer's Publish: readied, reviewed and the review confirmed ("published", or its refusal's words). */
 async function footer(d: Draft) {
   published.length = 0
-  const said = await E.publish(client([d]), d as never).then(() => 'published', (e: Error) => e.message)
+  // As the footer's review dialog does: ready the draft (its slugs asked), review it, publish the confirmed review.
+  const qc = client([d])
+  const said = await E.readyForReview(qc, d as never)
+    .then(async (now) => now && E.publishReviewed(qc, await E.reviewPublish(now)))
+    .then(() => 'published', (e: Error) => e.message)
   return {said, published: [...published]}
 }
 /** «Publish selected» on these drafts, as BulkBar wires it (the whole draft read, the slugs asked once). */
@@ -63,7 +72,7 @@ async function bulk(docs: Draft[]) {
     readRef: async () => null,
     slugsAmong: (ds: Draft[]) => slugsTakenAmong(qc, ds as never, () => schema as never),
   }
-  const outcomes = await runBulk(qc, 'publish', docs as never, {} as never, {judge: judge as never, at: () => {}, t: (s) => s})
+  const outcomes = await runBulk(qc, 'publish', docs as never, {} as never, {judge: judge as never, at: () => {}, t: (s) => s, review: async () => true})
   return {outcomes, published: [...published]}
 }
 

@@ -1,6 +1,7 @@
 import type {QueryClient} from '@tanstack/react-query'
 import type {Doc, Field, Schema} from './data'
-import {advisoriesOf, flush, publish, reasonOf, unpublish, whenSaved} from './edits.ts'
+import {advisoriesOf, flush, publishReviewed, readyForReview, reasonOf, reviewPublish, unpublish, whenSaved} from './edits.ts'
+import {approvalRefusal, type PublishReview} from './publish-review.ts'
 import {isWall, type Outcome} from './bulk.ts'
 import type {CustomRule} from './custom-rules.ts'
 import type {Person} from './conditions.ts'
@@ -13,6 +14,13 @@ import type {T} from './i18n'
 // full (a list row may be a projection). A draft with an error is held back, named, with its
 // first error, and no publish is sent for it. What can't be told is never a pass: a draft, or a
 // document it refers to, that could not be read is held, "open it to check".
+// I6014 (Option B): every draft that passes is then reviewed by Barkpark (its full public result
+// and every change, others' too), and `review` shows them all. Nothing is published unless that
+// is confirmed; each publish then sends its own signed review. A draft that changed after it was
+// reviewed (409/428/412) is not published and never retried: it is named, and its draft kept.
+
+/** One reviewed draft, as the bulk review dialog shows it. */
+export type BulkReview = {name: string; review: PublishReview}
 
 /** How a document is judged and named: what the bar knows (BulkBar). */
 export type Judge = Omit<Ask, 'target'> & {
@@ -75,21 +83,29 @@ async function judgedNow(qc: QueryClient, row: Doc, first: Doc, who: Person, jud
   }
 }
 
-async function send(write: () => Promise<unknown>): Promise<Outcome> {
+async function send(write: () => Promise<unknown>, name?: string, t?: T): Promise<Outcome> {
   try {
     await write()
     return {kind: 'done'}
   } catch (e) {
-    const msg = (e as Error).message
-    return {kind: isWall(msg) ? 'walled' : 'failed', reason: reasonOf(msg) ?? msg}
+    // Changed after its review (or the approval was refused): not published, not retried, its draft kept.
+    if (name && t && approvalRefusal((e as Error).message)) return {kind: 'stale', doc: name, reason: t('It changed after you reviewed it: review it again')}
+    return failure(e)
   }
 }
 
 /**
  * Each picked document in turn, for this person; `at` the progress. Publishing a doc with no
- * draft, or unpublishing one never published, is skipped.
+ * draft, or unpublishing one never published, is skipped. The outcomes are in `picked`'s
+ * order. A publish asks `review` to show every reviewed draft; null: not confirmed, nothing sent.
  */
-export async function runBulk(qc: QueryClient, action: 'publish' | 'unpublish', picked: Doc[], who: Person, {judge, at, t}: {judge: Judge; at: (i: number) => void; t: T}): Promise<Outcome[]> {
+export async function runBulk(
+  qc: QueryClient,
+  action: 'publish' | 'unpublish',
+  picked: Doc[],
+  who: Person,
+  {judge, at, t, review}: {judge: Judge; at: (i: number) => void; t: T; review?: (reviews: BulkReview[]) => Promise<boolean>},
+): Promise<Outcome[] | null> {
   const outcomes: Outcome[] = []
   if (action === 'unpublish') {
     for (const [i, doc] of picked.entries()) {
@@ -103,8 +119,9 @@ export async function runBulk(qc: QueryClient, action: 'publish' | 'unpublish', 
     at(i + 1)
     if (doc._draft) full.set(doc._publishedId, await fullDraft(qc, doc, judge))
   }
-  // Slugs in use, asked once for all the drafts read. Can't tell: each publish asks its own, as the footer's does.
+  // Slugs in use, asked once for all the drafts read. Can't tell: each review asks its own, as the footer's does.
   const taken = await judge.slugsAmong([...full.values()].filter((d): d is Doc => !!d)).catch(() => null)
+  const reviewed: (BulkReview & {i: number})[] = []
   for (const [i, row] of picked.entries()) {
     at(i + 1)
     const now = full.get(row._publishedId)
@@ -128,9 +145,40 @@ export async function runBulk(qc: QueryClient, action: 'publish' | 'unpublish', 
       outcomes.push(judged.outcome)
       continue
     }
-    // The slugs were asked of the draft as first read: changed since, its publish asks its own.
+    // The slugs were asked of the draft as first read: changed since, its review asks its own.
     const same = judged.ready._rev === now._rev
-    outcomes.push(await send(() => publish(qc, judged.ready, {slugsChecked: same && taken !== null})))
+    let ready: Doc | null
+    let got: PublishReview
+    try {
+      ready = await readyForReview(qc, judged.ready, {slugsChecked: same && taken !== null})
+      if (!ready) {
+        outcomes.push({kind: 'skipped'})
+        continue
+      }
+      got = await reviewPublish(ready)
+    } catch (e) {
+      outcomes.push(failure(e))
+      continue
+    }
+    // Barkpark reviewed another draft than the one judged (an edit landed in between): held, never published unjudged.
+    if (got.draftRevision && ready._rev && got.draftRevision !== ready._rev) {
+      outcomes.push({kind: 'held', doc: judge.nameOf(ready, judge.schemaFor(row._type)), reason: t('It changed while it was checked: open it to check')})
+      continue
+    }
+    outcomes.push({kind: 'skipped'}) // replaced below once confirmed
+    reviewed.push({i, name: judge.nameOf(ready, judge.schemaFor(row._type)), review: got})
+  }
+  if (!reviewed.length) return outcomes
+  // Nothing goes without the publisher's confirmation of every reviewed draft.
+  if (!review || !(await review(reviewed.map(({name, review}) => ({name, review}))))) return null
+  for (const [n, {i, name, review: shown}] of reviewed.entries()) {
+    at(n + 1)
+    outcomes[i] = await send(() => publishReviewed(qc, shown), name, t)
   }
   return outcomes
+}
+
+function failure(e: unknown): Outcome {
+  const msg = (e as Error).message
+  return {kind: isWall(msg) ? 'walled' : 'failed', reason: reasonOf(msg) ?? msg}
 }

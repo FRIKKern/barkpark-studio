@@ -3,7 +3,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {docQuery, docTitle, refTypesOf, schemaOf, schemasQuery, type Doc} from '../lib/data'
 import {offers, type FixedAction} from '../lib/fixed-documents'
 import {bulkResultSummary, bulkSummary, type BulkAction, type RowResult} from '../lib/bulk'
-import {runBulk, type Judge} from '../lib/bulk-publish'
+import {runBulk, type BulkReview, type Judge} from '../lib/bulk-publish'
 import {rulesFor} from '../lib/use-custom-rules'
 import {fileInfoQuery} from '../lib/file-info'
 import {useCurrentUser} from '../lib/person-source'
@@ -12,6 +12,7 @@ import {useCanWrite} from '../lib/session'
 import {slugsTakenAmong} from '../lib/slug-unique'
 import {UnpublishDialog} from './UnpublishDialog'
 import {BulkDialog} from './BulkDialog'
+import {BulkPublishReviewDialog} from './PublishReviewDialog'
 import {toast} from './Toasts'
 import {t as tBrowser, useT} from '../lib/i18n'
 
@@ -23,11 +24,13 @@ import {t as tBrowser, useT} from '../lib/i18n'
 export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () => void; /** After a bulk dialog: the rows still ticked (left alone or failed); none ends selecting. */ onKeep: (ids: string[]) => void}) {
   const t = useT()
   const qc = useQueryClient()
-  const {canWrite, publishReason} = useCanWrite()
+  const {canWrite, canPublish, publishReason} = useCanWrite()
   const user = useCurrentUser()
   const [running, setRunning] = useState<{action: 'publish' | 'unpublish'; at: number} | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [bulk, setBulk] = useState<BulkAction | null>(null)
+  // I6014: the reviewed drafts, shown until the publisher confirms or cancels.
+  const [reviewing, setReviewing] = useState<{reviews: BulkReview[]; answer: (ok: boolean) => void} | null>(null)
   const ended = (results: Map<string, RowResult> | null) => {
     const action = bulk!
     setBulk(null)
@@ -52,10 +55,15 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
       readRef: (f, id) => qc.fetchQuery(docQuery(refTypesOf(f), id)),
       slugsAmong: (docs) => slugsTakenAmong(qc, docs, (type) => schemaOf(schemas, type)),
     }
-    const outcomes = await runBulk(qc, action, picked, user, {judge, at: (i) => setRunning({action, at: i}), t})
+    const review = (reviews: BulkReview[]) => new Promise<boolean>((answer) => setReviewing({reviews, answer: (ok) => (setReviewing(null), answer(ok))}))
+    const outcomes = await runBulk(qc, action, picked, user, {judge, at: (i) => setRunning({action, at: i}), t, review})
     setRunning(null)
+    if (!outcomes) return // cancelled at the review: nothing was published, the ticks stay
     toast(bulkSummary(action, outcomes, tBrowser), 8000)
-    onClear()
+    // A draft that changed after its review stays ticked, to review and publish again.
+    const stale = picked.filter((_, i) => outcomes[i]?.kind === 'stale').map((d) => d._publishedId)
+    if (stale.length) onKeep(stale)
+    else onClear()
   }
   const n = picked.length
   const reason = publishReason ?? (!canWrite ? t('You cannot change documents here') : undefined)
@@ -106,6 +114,7 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
       {confirming && (
         <UnpublishDialog docs={picked.filter((d) => d._hasPublished !== false)} run={async () => void run('unpublish')} onClose={() => setConfirming(false)} />
       )}
+      {reviewing && <BulkPublishReviewDialog reviews={reviewing.reviews} canPublish={canPublish} onAnswer={reviewing.answer} />}
       {bulk && <BulkDialog action={bulk} docs={picked} onClose={ended} />}
     </div>
   )

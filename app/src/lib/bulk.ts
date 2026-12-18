@@ -8,7 +8,7 @@ import {METADATA_TYPE} from './translation-group.ts'
 export const MAX_SELECTED = 500
 
 /** `held`: a draft its own Publish would not publish (its form has an error, lib/publish-check.ts), named. */
-export type Outcome = {kind: 'done'} | {kind: 'skipped'} | {kind: 'walled'; reason: string} | {kind: 'failed'; reason: string} | {kind: 'held'; doc: string; reason: string}
+export type Outcome = {kind: 'done'} | {kind: 'skipped'} | {kind: 'walled'; reason: string} | {kind: 'failed'; reason: string} | {kind: 'held'; doc: string; reason: string} | {kind: 'stale'; doc: string; reason: string}
 
 /** The wall's refusals (label spine, unknown tag, near-duplicate) are not plain failures. */
 export const isWall = (message: string) => /"code":"(label_spine|unknown_tag|duplicate_of)"/.test(message)
@@ -25,6 +25,7 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
   const n = (k: Outcome['kind']) => outcomes.filter((o) => o.kind === k).length
   const [done, skipped, walled, failed] = [n('done'), n('skipped'), n('walled'), n('failed')]
   const held = outcomes.filter((o): o is Extract<Outcome, {kind: 'held'}> => o.kind === 'held')
+  const stale = outcomes.filter((o): o is Extract<Outcome, {kind: 'stale'}> => o.kind === 'stale')
   const title = action === 'publish' ? t('Published {done} of {total}', {done, total: outcomes.length}) : t('Unpublished {done} of {total}', {done, total: outcomes.length})
   const wall = outcomes.find((o): o is Extract<Outcome, {kind: 'walled'}> => o.kind === 'walled')
   const fail = outcomes.find((o): o is Extract<Outcome, {kind: 'failed'}> => o.kind === 'failed')
@@ -34,8 +35,10 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
     failed ? t('{n} failed: {reason}', {n: failed, reason: fail!.reason}) : '',
     // The first few held drafts by name, with why; the dialog's own rows list every one.
     held.length ? t('{n} held back by errors — {list}', {n: held.length, list: heldList(held, t)}) : '',
+    // I6014: changed after the review, so not published; each draft is kept for a new review.
+    stale.length ? t('{n} changed after review and were not published; their drafts are kept — {list}', {n: stale.length, list: heldList(stale, t)}) : '',
   ].filter(Boolean)
-  return {tone: walled || failed || held.length ? 'critical' : 'positive', title, description: parts.join(' ') || undefined}
+  return {tone: walled || failed || held.length || stale.length ? 'critical' : 'positive', title, description: parts.join(' ') || undefined}
 }
 
 /** A toast names this many held drafts; a 500-row selection would otherwise name hundreds. */

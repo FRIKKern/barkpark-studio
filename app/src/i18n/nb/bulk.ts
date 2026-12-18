@@ -54,4 +54,6 @@ export default {
   '{n} left alone.': '{n} står urørt.',
   '{n} not run.': '{n} ikke kjørt.',
   '{n} failed.': '{n} mislyktes.',
+  'It changed after you reviewed it: review it again': 'Det ble endret etter at du så gjennom det: se gjennom det på nytt',
+  '{n} changed after review and were not published; their drafts are kept — {list}': '{n} ble endret etter gjennomgang og ble ikke publisert; utkastene er beholdt — {list}',
 }
