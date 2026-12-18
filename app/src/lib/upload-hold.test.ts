@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {heldBody, setUploadHold, uploadHoldFor} from '../server/upload-hold.ts'
+import {armedUploadHolds, GRACE_MS, heldBody, MAX_HOLDS, setUploadHold, uploadHoldFor} from '../server/upload-hold.ts'
 import {relayUpload} from './upload-relay.ts'
 
 // e2e only (server/upload-hold.ts): upload-cancel.spec holds its own file's send to Barkpark after
@@ -67,18 +67,74 @@ test('heldBody: no hold is the same stream; a hold passes every chunk, in order,
   assert.ok(Date.now() - at >= 100, 'held')
 })
 
-test('heldBody: the first chunk goes at once; the rest wait, and an abort ends the wait', async () => {
+test('heldBody: the first chunk goes at once; the rest wait, and an abort ends the wait with no chunk after it', async () => {
   const stop = new AbortController()
   const r = heldBody(chunks(3), 30_000, stop.signal).getReader()
   assert.deepEqual((await r.read()).value, new Uint8Array([0]))
   const next = r.read()
-  const raced = await Promise.race([next.then(() => 'went'), new Promise((go) => setTimeout(go, 80, 'held'))])
+  const raced = await Promise.race([next.then(() => 'went', () => 'went'), new Promise((go) => setTimeout(go, 80, 'held'))])
   assert.equal(raced, 'held')
   const at = Date.now()
   stop.abort()
-  assert.deepEqual((await next).value, new Uint8Array([1]))
+  await assert.rejects(next, 'the read waiting on the hold ends in the abort, not in chunk 1')
   assert.ok(Date.now() - at < 1000, 'the abort ended the 30 s hold')
+  await assert.rejects(r.read(), 'nor does any chunk come after')
 })
+
+test('heldBody: a cancel ends the wait at once, its timer and abort listener gone, no chunk after', async () => {
+  const stop = new AbortController()
+  let added = 0
+  let removed = 0
+  const add = stop.signal.addEventListener.bind(stop.signal)
+  const remove = stop.signal.removeEventListener.bind(stop.signal)
+  stop.signal.addEventListener = ((...a: Parameters<typeof add>) => (a[0] === 'abort' && added++, add(...a))) as typeof add
+  stop.signal.removeEventListener = ((...a: Parameters<typeof remove>) => (a[0] === 'abort' && removed++, remove(...a))) as typeof remove
+  let pulled = 0
+  const source = new ReadableStream<Uint8Array>({pull: (c) => void c.enqueue(new Uint8Array([pulled++]))}, {highWaterMark: 0})
+  const r = heldBody(source, 30_000, stop.signal).getReader()
+  assert.deepEqual((await r.read()).value, new Uint8Array([0]))
+  const next = r.read()
+  await new Promise((go) => setTimeout(go, 30))
+  assert.equal(added, 1, 'waiting on the abort')
+  const at = Date.now()
+  await r.cancel('gone')
+  const got = await next
+  assert.equal(got.done, true, 'no chunk after the cancel')
+  assert.ok(Date.now() - at < 1000, 'the cancel ended the 30 s hold')
+  assert.equal(removed, 1, 'its abort listener gone at the cancel, not at a later abort')
+  assert.equal(pulled, 1, 'nothing more read from the source')
+})
+
+test('upload hold: at most MAX_HOLDS armed, the oldest dropped first', () =>
+  withHooks(true, () => {
+    for (let i = 0; i < MAX_HOLDS + 5; i++) setUploadHold(`cap-${i}.pdf`, 5000)
+    assert.equal(armedUploadHolds(), MAX_HOLDS)
+    for (let i = 0; i < 5; i++) assert.equal(uploadHoldFor(multipart(`cap-${i}.pdf`)), 0, `cap-${i} dropped`)
+    assert.equal(uploadHoldFor(multipart(`cap-${MAX_HOLDS + 4}.pdf`)), 5000, 'the newest kept')
+    for (let i = 0; i < MAX_HOLDS + 5; i++) setUploadHold(`cap-${i}.pdf`, 0)
+    assert.equal(armedUploadHolds(), 0)
+  }))
+
+test('upload hold: an armed hold no upload took expires after its time and a grace', () =>
+  withHooks(true, () => {
+    const real = Date.now
+    let now = real()
+    Date.now = () => now
+    try {
+      setUploadHold('old.pdf', 5000)
+      setUploadHold('long.pdf', 10 * 60_000)
+      now += 5000 + GRACE_MS - 1
+      assert.equal(armedUploadHolds(), 2, 'still armed just before')
+      now += 1
+      assert.equal(armedUploadHolds(), 1, 'the 5 s hold gone')
+      assert.equal(uploadHoldFor(multipart('old.pdf')), 0)
+      now += 60_000 - 5000
+      assert.equal(armedUploadHolds(), 0, 'a long hold expires on its 60 s cap plus grace')
+      assert.equal(uploadHoldFor(multipart('long.pdf')), 0)
+    } finally {
+      Date.now = real
+    }
+  }))
 
 test('upload relay with a hold: a cancel during it aborts upstream mid-body, nothing made or dropped', async () => {
   const gone = new AbortController()
@@ -93,7 +149,7 @@ test('upload relay with a hold: a cancel during it aborts upstream mid-body, not
       read++
       // Held after the first chunk: the browser's Cancel comes now.
       setTimeout(() => gone.abort(), 20)
-      await r.read()
+      await assert.rejects(r.read(), 'no chunk after the abort')
       assert.equal(signal.aborted, true, 'upstream aborted mid-body')
       throw new DOMException('aborted', 'AbortError')
     },

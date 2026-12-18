@@ -291,3 +291,18 @@ test('a stopped save sends nothing on a flush; Retry and typing on each restart 
   assert.deepEqual(ids.map((id) => (stored.get(id) as {tittel?: string}).tittel), ['Om oss', 'Om oss', 'Om oss'])
 })
 })
+
+// A thrown refusal is cut at 600 characters, but always whole JSON: past that, its code and a
+// message cut to fit (lib/edits.ts refusalText), so a long field_conflict is still read as one,
+// and a malformed message never is (lib/findings.ts isFieldConflict).
+test('refusalText: a long refusal keeps its code, whole JSON, at most 600 characters', async () => {
+  const {isFieldConflict} = await import('./findings.ts')
+  const long = {code: 'field_conflict', message: `"quoted" \\ ${'x'.repeat(2000)}`, details: {fields: Array.from({length: 200}, (_, i) => `f${i}`)}}
+  const text = E.refusalText(long, {error: long})
+  assert.ok(text.length <= 600, `${text.length}`)
+  assert.equal(JSON.parse(text).error.code, 'field_conflict')
+  assert.equal(isFieldConflict(`mutate 422: ${text}`), true)
+  const short = {code: 'validation_failed', message: 'bad'}
+  assert.equal(E.refusalText(short, {error: short}), JSON.stringify({error: short}))
+  assert.ok(E.refusalText(undefined, {junk: 'y'.repeat(900)}).length <= 600)
+})

@@ -89,8 +89,8 @@ export function isFieldConflict(msg: string): boolean {
     const body = JSON.parse(msg.slice(msg.indexOf('{'))) as {error?: {code?: string}}
     return body.error?.code === 'field_conflict'
   } catch {
-    // Cut short (a thrown refusal keeps 600 characters): its code still leads it.
-    return /^mutate 422: \{"error":\{"code":"field_conflict"/.test(msg)
+    // Not whole JSON: not a field_conflict (a thrown refusal is always whole, lib/edits.ts refusalText).
+    return false
   }
 }
 

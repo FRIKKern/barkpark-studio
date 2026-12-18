@@ -57,10 +57,12 @@ test('a desk preset that does not fit its type is said with its field and type',
 
 // Barkpark decision 0022: a fields-fenced patch whose own field changed is a 422 field_conflict,
 // a conflict the save queue rebases (as a 412). No other 422 is one.
-test('isFieldConflict: only a 422 whose code is field_conflict, even cut short', () => {
+test('isFieldConflict: only a whole 422 whose code is field_conflict; a malformed one is not', () => {
   const conflict = {error: {code: 'field_conflict', message: 'field changed', details: {fields: ['title'], expected: 'r1', actual: 'r2', id: 'drafts.a', index: 0}}}
   assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify(conflict)}`), true)
-  assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify(conflict)}`.slice(0, 60)), true)
+  assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify(conflict)}`.slice(0, 60)), false, 'cut short: not read as a conflict')
+  assert.equal(isFieldConflict('mutate 422: {"error":{"code":"field_conflict"'), false, 'malformed')
+  assert.equal(isFieldConflict('mutate 422: {"error":{"code":"field_conflict"}} trailing'), false, 'malformed')
   assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify({error: {code: 'validation_failed', message: 'bad', findings: [f('title', 'required')]}})}`), false)
   assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify({error: {code: 'invalid_document', message: 'field_conflict'}})}`), false)
   assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify({error: {message: 'no code'}})}`), false)

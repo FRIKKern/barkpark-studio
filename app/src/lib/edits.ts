@@ -67,6 +67,21 @@ export function errorOf(body: unknown): {[k: string]: Json} | undefined {
   return error && typeof error === 'object' && !Array.isArray(error) ? (error as {[k: string]: Json}) : undefined
 }
 
+/**
+ * A thrown refusal's JSON, at most 600 characters and always whole: past that, the code and a
+ * message cut to fit, so the code (field_conflict, validation_failed …) is read, never guessed.
+ */
+export function refusalText(error: {[k: string]: Json} | undefined, body: unknown): string {
+  const full = JSON.stringify(error ? {error} : body) ?? ''
+  if (full.length <= 600) return full
+  if (!error) return '{}'
+  const message = typeof error.message === 'string' ? error.message : undefined
+  for (let n = 400; ; n = Math.floor(n / 2)) {
+    const text = JSON.stringify({error: {code: error.code, ...(message !== undefined && {message: message.slice(0, n)})}})
+    if (text.length <= 600 || !n) return text
+  }
+}
+
 export const mutate = createServerFn({method: 'POST'})
   .validator((d: {mutations: Json[]}) => d)
   .handler(async ({data}) => {
@@ -116,7 +131,7 @@ export const mutate = createServerFn({method: 'POST'})
       }
       const {hint: _, ...short} = error ?? {}
       if (Array.isArray(short.findings)) throw new Error(`mutate ${res.status}: ${JSON.stringify({error: {code: short.code, message: short.message, findings: short.findings}}).slice(0, 8000)}`)
-      throw new Error(`mutate ${res.status}: ${JSON.stringify(error ? {error: short} : body).slice(0, 600)}`)
+      throw new Error(`mutate ${res.status}: ${refusalText(error ? short : undefined, body)}`)
     }
     // e2e 'reset': the write landed, its answer is lost on the way back (a network error here).
     if (fault?.kind === 'reset') throw new Error('fetch failed (e2e: the answer was lost)')
@@ -954,11 +969,13 @@ async function send(qc: QueryClient, id: string) {
       setTimeout(() => void send(qc, id), 2000)
       return
     }
-    // Barkpark refused the batch and it held span patches (over its limits: 422, or a server
-    // that reads none): nothing was written, so the same texts go again as sets, once.
-    // A 422 field_conflict is not that: it is a conflict, rebased below as a 412 is.
+    // Barkpark refused the batch and it held span patches (over its limits: a 422
+    // validation_failed on diffMatchPatch, with no findings; or a 400/422 from a server that
+    // reads none): nothing was written, so the same texts go again as sets, once.
+    // A 422 field_conflict is not that: it is a conflict, rebased below as a 412 is. Nor is a
+    // schema's refusal (validation_failed with findings): it is said below, not sent again.
     const conflict = /^mutate (409|412)\b/.test(msg) || isFieldConflict(msg)
-    if (patched.length && /^mutate (400|422)\b/.test(msg) && !isFieldConflict(msg)) {
+    if (patched.length && /^mutate (400|422)\b/.test(msg) && !isFieldConflict(msg) && !findingsOf(msg)) {
       for (const f of patched) (e.noDmp ??= new Set()).add(f)
       if (afterInflight(qc, id, e)) return
       return void send(qc, id)

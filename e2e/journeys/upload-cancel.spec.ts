@@ -36,11 +36,12 @@ test('J54: a cancelled upload leaves no asset on Barkpark', async ({page}, info)
   // before the click. With the hooks the studio server stops this file's send after its first
   // chunk (up to 30 s, app/src/server/upload-hold.ts): Cancel comes while it still goes on, and
   // cuts it off. Disarmed in the finally below, if it never fired.
+  // page.request carries this page's sign-in cookie: the hold is refused (401) to anyone signed out.
   const hold = (ms: number) => page.request.post('/api/e2e-listen', {data: {action: 'upload-hold', name, ms}})
-  if (before) expect((await hold(30_000)).ok(), 'upload-hold armed').toBe(true)
-  // 12 MB: some seconds from the studio server to Barkpark on a real link.
-  await field.locator('input[type="file"]').setInputFiles({name, mimeType: 'application/pdf', buffer: Buffer.concat([Buffer.from('%PDF-1.4\n'), randomBytes(12 * 1024 * 1024), Buffer.from('\n%%EOF\n')])})
   try {
+    if (before) expect((await hold(30_000)).ok(), 'upload-hold armed').toBe(true)
+    // 12 MB: some seconds from the studio server to Barkpark on a real link.
+    await field.locator('input[type="file"]').setInputFiles({name, mimeType: 'application/pdf', buffer: Buffer.concat([Buffer.from('%PDF-1.4\n'), randomBytes(12 * 1024 * 1024), Buffer.from('\n%%EOF\n')])})
     const card = field.getByRole('status', {name: `Uploading ${name}`})
     await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100', {timeout: 15_000})
     await card.getByRole('button', {name: 'Cancel'}).click()
@@ -60,7 +61,7 @@ test('J54: a cancelled upload leaves no asset on Barkpark', async ({page}, info)
     } else await page.waitForTimeout(4000)
     expect(await named(name), 'no asset left on Barkpark').toEqual([])
   } finally {
-    if (before) await hold(0)
+    if (before) await hold(0).catch(() => {})
     for (const a of await named(name)) await deleteAsset(a.id)
   }
 })
