@@ -1,12 +1,13 @@
 import {queryOptions} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
-import {bpFetch, dataset} from '../server/barkpark'
+import {bpFetch, bpReview, dataset} from '../server/barkpark'
 import {sendBatches} from '../../../scripts/lib/batches.mjs'
 import {currentEditor} from '../server/auth'
 import {mutatedIds} from '../server/listen'
 import {COMMENT_TYPE, commentsOn, mentionsIn, readersMayComment, toggleReaction, type Comment, type CommentSelection, type CommentStatus, type CommentTarget} from './comment-threads'
 import {writeFaultFor} from '../server/write-faults'
 import {readCommentSchema} from '../server/schemas'
+import {sendKept} from './kept-publish'
 
 export {COMMENT_TYPE, threadsOf, type Comment, type CommentStatus, type Thread} from './comment-threads'
 
@@ -25,8 +26,10 @@ async function write(mutations: Json[]) {
   if (fault?.kind === '500') throw new Error('Could not save the comment (500)')
   if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
   // A long thread's delete goes in batches under Barkpark's cap (scripts/lib/batches.mjs).
-  const res = await sendBatches(mutations, (part) => bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations: part})}))
-  if (res && !res.ok) throw new Error(`Could not save the comment (${res.status})`)
+  const batched = async (all: Json[]) => (await sendBatches(all, (part) => bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations: part})}))) ?? Response.json({results: []})
+  // A comment is a kept type (I6014): its publish goes with Barkpark's review of it, confirmed here (lib/kept-publish.ts).
+  const res = await sendKept(mutations, {send: batched, review: bpReview})
+  if (!res.ok) throw new Error(`Could not save the comment (${res.status})`)
   if (fault?.kind === 'reset') throw new Error('Could not save the comment (the answer was lost)')
 }
 

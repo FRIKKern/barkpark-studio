@@ -16,6 +16,7 @@ import {heldFor} from './held-for'
 import {slugsTakenNow} from './slug-unique'
 import {approvedPublish, asPublishReview, reviewFromServer, reviewRequestFailure, type PublishReview} from './publish-review'
 import {plainReason} from './plain-reason'
+import {sendKept} from './kept-publish'
 import {onto, revertSteps} from './merge'
 import {answered, overlaySpots, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
 import {getPath, keyedRoots, setInside, setPath, within} from './paths'
@@ -55,6 +56,17 @@ const throwLost = (): never => {
   throw new Error(`mutate 401: ${JSON.stringify({error: {code: 'session_lost', message: "You've been logged out"}})}`)
 }
 
+/**
+ * The `error` object of a refused answer, if it has one. Anything else (JSON `null`, a list, a
+ * string, an HTML page read as {}) has none: never destructured, so a 404 with a literal `null`
+ * body still maps to its own refusal (reviewRequestFailure) instead of a TypeError.
+ */
+export function errorOf(body: unknown): {[k: string]: Json} | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
+  const {error} = body as {error?: unknown}
+  return error && typeof error === 'object' && !Array.isArray(error) ? (error as {[k: string]: Json}) : undefined
+}
+
 export const mutate = createServerFn({method: 'POST'})
   .validator((d: {mutations: Json[]}) => d)
   .handler(async ({data}) => {
@@ -71,19 +83,27 @@ export const mutate = createServerFn({method: 'POST'})
     if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
     if (gone && !patchMayGo(arrived, Date.now(), gone.aborted)) throw new Error('mutate 408: {"error":{"code":"patch_expired","message":"The save waited too long and was not sent"}}')
     // No wait on a 429 for it either (bpFetch's retry): the browser's queue sends it again.
-    const res = await bpFetch(`/v1/data/mutate/${dataset()}`, {
-      method: 'POST',
-      headers: {'content-type': 'application/json'},
-      body: JSON.stringify({mutations: data.mutations}),
-      ...(gone && {signal: AbortSignal.any([gone, AbortSignal.timeout(Math.max(1, DMP_TTL_MS - (Date.now() - arrived)))])}),
-    }, undefined, {retry: !patch})
+    // I6014 (lib/kept-publish.ts): a publish with no confirmed review is refused here (428) and
+    // never sent, outside Barkpark's atomic create + publish of a new document; a kept type's
+    // (translation metadata) goes with Barkpark's review of it, confirmed by this server.
+    const json = {'content-type': 'application/json'}
+    const res = await sendKept(data.mutations, {
+      send: (mutations) =>
+        bpFetch(`/v1/data/mutate/${dataset()}`, {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify({mutations}),
+          ...(gone && {signal: AbortSignal.any([gone, AbortSignal.timeout(Math.max(1, DMP_TTL_MS - (Date.now() - arrived)))])}),
+        }, undefined, {retry: !patch}),
+      review: (body) => bpFetch(`/v1/data/publish-review/${dataset()}`, {method: 'POST', headers: json, body: JSON.stringify(body)}),
+    })
     const body = (await res.json().catch(() => ({}))) as Json
     // The token's write budget is running out (lib/write-pace.ts): this browser writes less often.
     if (res.ok && underPressure()) (body as {[k: string]: Json}).studioThrottled = true
     if (!res.ok) {
       // The long `hint` is dropped so a publish wall's `details` (rule + fix) survive the cut.
       // A validation refusal keeps its coded findings whole (barkpark#22375), not the English map.
-      const {error} = body as {error?: {[k: string]: Json}}
+      const error = errorOf(body)
       // A dead token (revoked or expired: 401 since Barkpark #22517). The signed-in editor's
       // own: their session ends, they sign in again and get a new one (J48). The studio's
       // own: nobody here can fix that, so say so (#312) instead of "logged out".
@@ -1112,7 +1132,7 @@ export const requestPublishReview = createServerFn({method: 'POST'})
     }, undefined, {retry: false})
     const body = (await res.json().catch(() => ({}))) as Json
     if (!res.ok) {
-      const {error} = body as {error?: {[k: string]: Json}}
+      const error = errorOf(body)
       if (res.status === 401 && (error?.code === 'session_lost' || currentEditor())) (void signOut(), throwLost())
       throw reviewRequestFailure(res.status, body)
     }

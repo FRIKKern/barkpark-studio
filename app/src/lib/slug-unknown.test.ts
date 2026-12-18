@@ -82,7 +82,7 @@ test('a slug Barkpark says is free publishes, and one it says is taken is refuse
   slugQuery = 'ok'
   assert.deepEqual(await footer(draft('fri', 'ledig')), {said: 'published', published: ['fri']})
   assert.deepEqual(await footer(draft('tatt', 'opptatt')), {said: 'Lenke: Slug is already in use', published: []})
-  assert.deepEqual(await bulk([draft('fri', 'ledig'), draft('tatt', 'opptatt')]), {outcomes: [{kind: 'done'}, {kind: 'failed', reason: 'Lenke: Slug is already in use'}], published: ['fri']})
+  assert.deepEqual(await bulk([draft('fri', 'ledig'), draft('tatt', 'opptatt')]), {outcomes: [{kind: 'done'}, {kind: 'failed', doc: 'tatt', reason: 'Lenke: Slug is already in use'}], published: ['fri']})
 })
 
 for (const [query, scenario] of [[503, 'Barkpark refuses'], ['throw', 'that throws on the network']] as const) {
@@ -95,7 +95,7 @@ for (const [query, scenario] of [[503, 'Barkpark refuses'], ['throw', 'that thro
       const reason = 'Lenke: Slug could not be checked. Try again.'
       assert.deepEqual({single, selected}, {
         single: {said: reason, published: []},
-        selected: {outcomes: [{kind: 'failed', reason}, {kind: 'failed', reason}], published: []},
+        selected: {outcomes: [{kind: 'failed', doc: 'a', reason}, {kind: 'failed', doc: 'b', reason}], published: []},
       })
     } finally {
       slugQuery = 'ok'

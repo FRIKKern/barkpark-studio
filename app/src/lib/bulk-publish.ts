@@ -97,7 +97,7 @@ async function send(write: () => Promise<unknown>, name?: string, t?: T): Promis
     const refused = name && t ? approvalRefusal((e as Error).message) : null
     if (refused === 'stale') return {kind: 'stale', doc: name!, reason: t!('It changed after you reviewed it: review it again')}
     if (refused === 'required') return {kind: 'unconfirmed', doc: name!, reason: t!('Barkpark needs a new confirmation of it: review it again')}
-    return failure(e)
+    return failure(e, name)
   }
 }
 
@@ -144,7 +144,7 @@ export async function runBulk(
     }
     const slugs = taken?.get(now._publishedId)
     if (slugs) {
-      outcomes.push({kind: 'failed', reason: `${slugs.join(', ')}: ${t('Slug is already in use')}`})
+      outcomes.push({kind: 'failed', doc: name(), reason: `${slugs.join(', ')}: ${t('Slug is already in use')}`})
       continue
     }
     const judged = await judgedNow(qc, row, now, who, judge, t)
@@ -159,7 +159,8 @@ export async function runBulk(
       if (!same || taken === null) await assertSlugsFree(qc, judged.ready)
       got = await reviewPublish(judged.ready)
     } catch (e) {
-      outcomes.push(failure(e))
+      // Named, as a held or stale one is: a run of many says which document it was.
+      outcomes.push(failure(e, judge.nameOf(judged.ready, judge.schemaFor(row._type))))
       continue
     }
     // Barkpark reviewed another draft than the one judged (an edit landed in between): held, never published unjudged.
@@ -180,9 +181,12 @@ export async function runBulk(
   return outcomes
 }
 
-function failure(e: unknown): Outcome {
+/** A refusal as its outcome; `doc` names the document it was about, when known. */
+function failure(e: unknown, doc?: string): Outcome {
   const msg = (e as Error).message
-  return {kind: isWall(msg) ? 'walled' : 'failed', reason: reasonOf(msg) ?? msg}
+  const reason = reasonOf(msg) ?? msg
+  if (isWall(msg)) return {kind: 'walled', reason}
+  return doc ? {kind: 'failed', doc, reason} : {kind: 'failed', reason}
 }
 
 /**

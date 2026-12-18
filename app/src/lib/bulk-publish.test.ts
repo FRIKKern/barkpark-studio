@@ -45,8 +45,8 @@ const sent: Record<string, {id: string; publishApproval?: {review: string; confi
 const reviewsAsked: string[] = []
 /** A publish Barkpark refuses for its approval, by document. */
 const publishRefusals = new Map<string, {status: number; code: string}>()
-/** A Barkpark from before publish review, by document: its catch-all's 404 body, or a bare 404 (a proxy's page). */
-const reviewMissing = new Map<string, 'catch-all' | 'bare'>()
+/** A Barkpark from before publish review, by document: its catch-all's 404 body, a bare 404 (a proxy's page), or a 404 whose body is JSON `null`. */
+const reviewMissing = new Map<string, 'catch-all' | 'bare' | 'null'>()
 /** A review of another revision than the stored one (an edit landed between the check and the review). */
 const reviewRevs = new Map<string, string>()
 ;(globalThis as Record<string, unknown>).saveFlowServer = {
@@ -61,6 +61,7 @@ const reviewRevs = new Map<string, string>()
       if (missing) reviewsAsked.push(id)
       if (missing === 'catch-all') return {ok: false, status: 404, json: async () => ({error: {code: 'not_found', message: 'document not found', hint: 'Check the id.'}})}
       if (missing === 'bare') return {ok: false, status: 404, json: async () => Promise.reject(new SyntaxError('Unexpected token <'))}
+      if (missing === 'null') return {ok: false, status: 404, json: async () => null}
       const held = server.get(id) as Draft
       reviewsAsked.push(id)
       const rev = reviewRevs.get(id) ?? held._rev
@@ -293,7 +294,7 @@ test('publish selected: a draft whose slug changed after the one slug ask has it
   const rules = [{path: 'tittel', validate: async () => (server.set('lenke', {...lenke, lenke: {current: 'tatt'}, _rev: 'r2'} as Draft), true)}]
   const {outcomes, published} = await run([lenke], {rulesFor: () => rules})
   assert.deepEqual(published, [])
-  assert.deepEqual(outcomes, [{kind: 'failed', reason: 'Lenke: Slug is already in use'}])
+  assert.deepEqual(outcomes, [{kind: 'failed', doc: 'Lenke', reason: 'Lenke: Slug is already in use'}])
 })
 
 test('publish selected holds a draft whose array of references points at an unpublished, gone or unreadable document; each target is read once, a weak member\'s never (task-e65341609dbe504b)', async () => {
@@ -473,7 +474,8 @@ test('opening and cancelling a publish review of a draft with waiting references
 const UNSUPPORTED = 'This Barkpark server cannot show a publish review yet, so nothing was published. Barkpark needs an update before you can publish from this studio.'
 
 test('an older Barkpark without publish review (404) stops the footer\'s review: a clear reason, no review offered, nothing sent', async () => {
-  for (const kind of ['catch-all', 'bare'] as const) {
+  // A JSON `null` body too: no TypeError on the way, the same clear reason (review finding P3).
+  for (const kind of ['catch-all', 'bare', 'null'] as const) {
     reviewMissing.set('gammel', kind)
     try {
       const {review, error, sent} = await footerReview(draft('gammel', {tittel: 'Sal C'}))
@@ -489,12 +491,19 @@ test('an older Barkpark without publish review (404) stops the footer\'s review:
   }
 })
 
+test('a refusal whose body is not an object (JSON null, a list, text) has no error to read: errorOf never throws', () => {
+  for (const body of [null, undefined, [], ['x'], 'not found', 7, {}, {error: null}, {error: 'text'}, {error: []}]) assert.equal(E.errorOf(body), undefined)
+  assert.deepEqual(E.errorOf({error: {code: 'not_found'}}), {code: 'not_found'})
+})
+
 test('an older Barkpark without publish review (404) fails Publish selected closed: named with the clear reason, never shown for confirmation, 0 mutations sent', async () => {
   reviewMissing.set('gammel', 'catch-all')
   try {
     const shown: unknown[] = []
     const {outcomes, published} = await run([draft('gammel', {tittel: 'Gammel'})], {review: async (r: unknown) => (shown.push(r), true)})
-    assert.deepEqual(outcomes, [{kind: 'failed', reason: UNSUPPORTED}])
+    // The failure names its document (review finding P3): a run of many says which one it was.
+    assert.deepEqual(outcomes, [{kind: 'failed', doc: 'Gammel', reason: UNSUPPORTED}])
+    assert.equal(bulkSummary('publish', outcomes).description, `1 failed: Gammel (${UNSUPPORTED})`)
     assert.deepEqual(shown, []) // no review to confirm: the dialog never opens
     assert.deepEqual(published, [])
     assert.deepEqual(sent, [])

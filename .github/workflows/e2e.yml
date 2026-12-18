@@ -123,21 +123,32 @@ jobs:
           name: barkpark-core
           path: ${{ runner.temp }}/barkpark-core
       # Booted now, ready by the time the installs are done. Fresh secrets per run, as
-      # next-sanity-site.yml: the admin token is masked and stays in core.env (mode 600)
-      # for the provisioning step; the studio and the specs never get it.
+      # next-sanity-site.yml: every generated key and the admin token are masked before
+      # anything can print them, and stay in core.env (mode 600) for the provisioning
+      # step; the studio and the specs never get them.
       - name: Boot this shard's Barkpark Core (compose, fresh database)
         run: |
           set -euo pipefail
           core="$RUNNER_TEMP/barkpark-core"
           admin="bp_admin_$(openssl rand -hex 24)"
           echo "::add-mask::$admin"
+          secret_key_base=$(openssl rand -base64 64 | tr -d '\n')
+          echo "::add-mask::$secret_key_base"
+          cloak_key=$(openssl rand -base64 32)
+          echo "::add-mask::$cloak_key"
+          kek=$(openssl rand -base64 32)
+          echo "::add-mask::$kek"
+          preview_jwt_secret=$(openssl rand -base64 32)
+          echo "::add-mask::$preview_jwt_secret"
+          release_capture_hmac_secret=$(openssl rand -base64 32)
+          echo "::add-mask::$release_capture_hmac_secret"
           umask 077
           {
-            echo "SECRET_KEY_BASE=$(openssl rand -base64 64 | tr -d '\n')"
-            echo "BARKPARK_CLOAK_KEY=$(openssl rand -base64 32)"
-            echo "BARKPARK_KEK=$(openssl rand -base64 32)"
-            echo "PREVIEW_JWT_SECRET=$(openssl rand -base64 32)"
-            echo "BARKPARK_RELEASE_CAPTURE_HMAC_SECRET=$(openssl rand -base64 32)"
+            echo "SECRET_KEY_BASE=$secret_key_base"
+            echo "BARKPARK_CLOAK_KEY=$cloak_key"
+            echo "BARKPARK_KEK=$kek"
+            echo "PREVIEW_JWT_SECRET=$preview_jwt_secret"
+            echo "BARKPARK_RELEASE_CAPTURE_HMAC_SECRET=$release_capture_hmac_secret"
             echo "BARKPARK_SEED_ADMIN_TOKEN=$admin"
             echo "PHX_HOST=localhost"
             echo "PHX_PORT=4000" # Barkpark's own URLs (media) name the port the studio reaches it on

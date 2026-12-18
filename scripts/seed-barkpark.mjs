@@ -24,6 +24,7 @@ import {seedAssets} from './lib/seed-assets.mjs'
 import {toBarkpark} from './lib/seed-map.mjs'
 import {checkJsonSchema} from './lib/json-schema-check.mjs'
 import {planRemoveType} from './lib/remove-type.mjs'
+import {reviewedPublishes} from './lib/publish-review.mjs'
 import {isProductionDataset, seedWriteRefusal} from './lib/seed-dataset.mjs'
 import {seedPlan} from './lib/seed-plan.mjs'
 
@@ -200,7 +201,10 @@ async function reset() {
   const drafts = [...new Map(existing.filter((e) => e.draft && seeded.has(e.id)).map((e) => [e.id, e])).values()]
   if (drafts.length) await mutate(drafts.map(({id, type}) => ({discardDraft: {id, type}})))
   await mutate(docs.map((d) => ({createOrReplace: d})))
-  await mutate(docs.map((d) => ({publish: {id: d._id, type: d._type}})))
+  // I6014 (Barkpark Core #37156): an identity-only publish is refused (428). Each stored
+  // draft's signed review first, then the publishes with those reviews confirmed
+  // (lib/publish-review.mjs). A refused review stops the reset before anything is published.
+  await mutate(await reviewedPublishes(docs, (id, type) => bp('POST', `/v1/data/publish-review/${DATASET}`, {id, type})))
 
   // Then everything the seed doesn't hold goes, references included.
   const extra = [...new Map(existing.filter((e) => !seeded.has(e.id)).map((e) => [e.id, e])).values()]

@@ -1,6 +1,7 @@
 import {createServerFn} from '@tanstack/react-start'
-import {bpFetch, dataset} from '../server/barkpark'
+import {bpFetch, bpReview, dataset} from '../server/barkpark'
 import {currentEditor} from '../server/auth'
+import {sendKept} from './kept-publish'
 import {sharedChange, sharedDoc, sharedFromDoc, type SharedChange, type SharedDoc, type SharedFields, type SharedQuery} from './vision-shared-doc'
 
 // J37, Vision's shared queries, as Sanity keeps them: documents in the dataset that
@@ -15,8 +16,14 @@ export const SHARED_TYPE = 'studioVisionQuery'
 
 export type {SharedQuery}
 
-async function write(mutations: unknown[]) {
-  const res = await bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations})})
+type Json = string | number | boolean | null | Json[] | {[k: string]: Json}
+
+/** A shared query is a kept type (I6014): its publish goes with Barkpark's review of it, confirmed here (lib/kept-publish.ts). */
+async function write(mutations: Json[]) {
+  const res = await sendKept(mutations, {
+    send: (part) => bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations: part})}),
+    review: bpReview,
+  })
   if (!res.ok) throw new Error(`Could not save the shared query (${res.status})`)
 }
 

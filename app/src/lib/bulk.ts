@@ -16,7 +16,7 @@ export type Outcome =
   | {kind: 'done'}
   | {kind: 'skipped'}
   | {kind: 'walled'; reason: string}
-  | {kind: 'failed'; reason: string}
+  | {kind: 'failed'; reason: string; /** The document, when the failure is about one (Publish selected). */ doc?: string}
   | {kind: 'held'; doc: string; reason: string}
   | {kind: 'stale'; doc: string; reason: string}
   | {kind: 'unconfirmed'; doc: string; reason: string}
@@ -47,7 +47,7 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
   const parts = [
     skipped ? (action === 'publish' ? t('{n} had no changes to publish.', {n: skipped}) : skipped === 1 ? t('{n} was not published.', {n: skipped}) : t('{n} were not published.', {n: skipped})) : '',
     walled ? t('{n} blocked by the publish wall — {reason}', {n: walled, reason: wall!.reason}) : '',
-    failed ? t('{n} failed: {reason}', {n: failed, reason: fail!.reason}) : '',
+    failed ? t('{n} failed: {reason}', {n: failed, reason: fail!.doc ? `${fail!.doc} (${fail!.reason})` : fail!.reason}) : '',
     // The first few held drafts by name, with why; the dialog's own rows list every one.
     held.length ? t('{n} held back by errors — {list}', {n: held.length, list: heldList(held, t)}) : '',
     // I6014: changed after the review, so not published; each draft is kept for a new review.
