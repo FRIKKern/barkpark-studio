@@ -89,6 +89,13 @@ export function heldBody(body: ReadableStream<Uint8Array>, ms: number, signal: A
         return c.error(signal.reason ?? new DOMException('aborted', 'AbortError'))
       }
       const {done, value} = await reader.read()
+      // Aborted or cancelled while that read was out: its chunk does not go.
+      if (ended) return
+      if (signal.aborted) {
+        ended = true
+        void reader.cancel(signal.reason).catch(() => {})
+        return c.error(signal.reason ?? new DOMException('aborted', 'AbortError'))
+      }
       if (done) c.close()
       else c.enqueue(value)
     },

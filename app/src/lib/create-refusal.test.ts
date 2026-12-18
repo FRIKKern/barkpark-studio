@@ -306,3 +306,24 @@ test('refusalText: a long refusal keeps its code, whole JSON, at most 600 charac
   assert.equal(E.refusalText(short, {error: short}), JSON.stringify({error: short}))
   assert.ok(E.refusalText(undefined, {junk: 'y'.repeat(900)}).length <= 600)
 })
+
+// A validation refusal past 8,000 characters (lib/edits.ts findingsText) is whole JSON with its
+// code and findings, so findingsOf reads it and the save is never sent again as a set.
+test('findingsText: findings over 8,000 characters stay whole JSON, read by findingsOf', async () => {
+  const {findingsOf} = await import('./findings.ts')
+  const many = Array.from({length: 80}, (_, i) => ({path: `/f${i}`, code: 'max_length', params: {max: i}, message: `"quoted" \\ ${'x'.repeat(500)}`}))
+  const huge = [{path: `/${'p'.repeat(20_000)}`, code: 'c'.repeat(5000), params: {blob: 'b'.repeat(9000)}, message: '"'.repeat(20_000)}]
+  for (const findings of [many, huge]) {
+    const text = E.findingsText('validation_failed', 'm'.repeat(5000), findings)
+    assert.ok(JSON.stringify({error: {code: 'validation_failed', message: 'm'.repeat(5000), findings}}).length > 8000)
+    assert.ok(text.length <= 8000, `${text.length}`)
+    const body = JSON.parse(text)
+    assert.equal(body.error.code, 'validation_failed')
+    assert.ok(body.error.message.length <= 400)
+    const read = findingsOf(`mutate 422: ${text}`)
+    assert.ok(read?.length, 'findings read')
+    assert.equal(read[0]!.path.slice(0, 2), findings[0]!.path.slice(0, 2))
+  }
+  const small = [{path: '/a', code: 'required', message: 'Required'}]
+  assert.equal(E.findingsText('validation_failed', 'bad', small), JSON.stringify({error: {code: 'validation_failed', message: 'bad', findings: small}}))
+})

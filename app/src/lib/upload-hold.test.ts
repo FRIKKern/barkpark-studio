@@ -105,6 +105,32 @@ test('heldBody: a cancel ends the wait at once, its timer and abort listener gon
   assert.equal(pulled, 1, 'nothing more read from the source')
 })
 
+test('heldBody: an abort while the source read is out: that chunk never goes, nor any after', async () => {
+  const stop = new AbortController()
+  let push: ((n: number) => void) | undefined
+  let reads = 0
+  const source = new ReadableStream<Uint8Array>(
+    {
+      pull: (c) => {
+        reads++
+        if (reads === 1) return void c.enqueue(new Uint8Array([0]))
+        return new Promise<void>((go) => (push = (n) => (c.enqueue(new Uint8Array([n])), go())))
+      },
+    },
+    {highWaterMark: 0},
+  )
+  const r = heldBody(source, 1, stop.signal).getReader()
+  assert.deepEqual((await r.read()).value, new Uint8Array([0]))
+  const next = r.read()
+  for (let i = 0; i < 100 && !push; i++) await new Promise((go) => setTimeout(go, 5))
+  assert.ok(push, 'the source read is out, past the hold')
+  stop.abort()
+  push!(1)
+  const got = await next.then((x) => x, (e: unknown) => ({error: e}))
+  assert.ok('error' in got, `no chunk after the abort, got ${JSON.stringify(got)}`)
+  await assert.rejects(r.read(), 'nor any after it')
+})
+
 test('upload hold: at most MAX_HOLDS armed, the oldest dropped first', () =>
   withHooks(true, () => {
     for (let i = 0; i < MAX_HOLDS + 5; i++) setUploadHold(`cap-${i}.pdf`, 5000)

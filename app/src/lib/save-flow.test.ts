@@ -406,8 +406,9 @@ test('both typing in one span, no split: no write but the span patch, one span',
 // A batch with a span patch refused 422: Barkpark over its diffMatchPatch limits answers
 // validation_failed with no findings, and the text goes again as a set, once. A schema's refusal
 // (validation_failed with findings) is no such thing: it is said, not sent again as a set.
-for (const findings of [true, false])
-  test(`a span patch refused 422 validation_failed ${findings ? 'with findings: refused in the schema\'s words, never sent again as a set' : 'with no findings (over the patch limits): sent again as a set'}`, async () => {
+// 'huge': findings past 8,000 characters (lib/edits.ts findingsText) are still whole JSON, still read.
+for (const findings of [true, 'huge', false] as const)
+  test(`a span patch refused 422 validation_failed ${findings === 'huge' ? 'with findings over 8,000 characters: still read, never sent again as a set' : findings ? 'with findings: refused in the schema\'s words, never sent again as a set' : 'with no findings (over the patch limits): sent again as a set'}`, async () => {
     server = new Server({title: 'Save flow', ptBody: [blk('a', 'Above'), blk('b1', 'Start text'), blk('c', 'Below')]})
     const page = await open(`span422${findings}`)
     const sent: string[] = []
@@ -418,7 +419,10 @@ for (const findings of [true, false])
       const dmp = /diffMatchPatch/.test(init.body ?? '')
       sent.push(dmp ? 'dmp' : 'set')
       if (!dmp) return fetch(p, url, init)
-      return answer(422, findings
+      const big = Array.from({length: 60}, (_, i) => ({path: '/ptBody', code: 'max_length', params: {max: i}, message: `"Too long" ${'x'.repeat(400)}`}))
+      return answer(422, findings === 'huge'
+        ? {error: {code: 'validation_failed', message: 'm'.repeat(2000), findings: big}}
+        : findings
         ? {error: {code: 'validation_failed', message: 'invalid', findings: [{path: '/ptBody', code: 'required', params: {}, message: 'Required'}]}}
         : {error: {code: 'validation_failed', message: 'a patch names over 32 diffMatchPatch paths', details: {diffMatchPatch: ['too many']}}})
     }

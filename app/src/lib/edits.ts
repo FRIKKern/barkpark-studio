@@ -82,6 +82,31 @@ export function refusalText(error: {[k: string]: Json} | undefined, body: unknow
   }
 }
 
+const cut = (v: Json | undefined, n: number) => (typeof v === 'string' ? v.slice(0, n) : '')
+
+/**
+ * A thrown validation refusal's JSON, at most 8,000 characters and always whole, so findingsOf
+ * still reads its findings and the save is never sent again as a set: each finding's words cut
+ * to fit, then as many whole findings as fit (at least the first), the rest counted.
+ */
+export function findingsText(code: Json | undefined, message: Json | undefined, findings: Json[]): string {
+  const full = JSON.stringify({error: {code, message, findings}})
+  if (full.length <= 8000) return full
+  const short = findings.map((f) => {
+    const o = f && typeof f === 'object' && !Array.isArray(f) ? f : {message: JSON.stringify(f) ?? ''}
+    const params = o.params && JSON.stringify(o.params).length <= 300 ? {params: o.params} : {}
+    return {path: cut(o.path, 300), code: cut(o.code, 100), message: cut(o.message, 300), ...params, ...(typeof o.at === 'string' && {at: o.at.slice(0, 300)})}
+  })
+  const head = {code: typeof code === 'string' ? code.slice(0, 100) : code, message: cut(message, 400)}
+  let text = ''
+  for (let n = 1; n <= short.length; n++) {
+    const next = JSON.stringify({error: {...head, findings: short.slice(0, n), ...(n < short.length && {findingsOmitted: short.length - n})}})
+    if (n > 1 && next.length > 8000) break
+    text = next
+  }
+  return text
+}
+
 export const mutate = createServerFn({method: 'POST'})
   .validator((d: {mutations: Json[]}) => d)
   .handler(async ({data}) => {
@@ -130,7 +155,7 @@ export const mutate = createServerFn({method: 'POST'})
         throw new Error(`mutate 401: ${JSON.stringify({error: {code: 'token_refused', message: "Barkpark refused this studio's token."}})}`)
       }
       const {hint: _, ...short} = error ?? {}
-      if (Array.isArray(short.findings)) throw new Error(`mutate ${res.status}: ${JSON.stringify({error: {code: short.code, message: short.message, findings: short.findings}}).slice(0, 8000)}`)
+      if (Array.isArray(short.findings)) throw new Error(`mutate ${res.status}: ${findingsText(short.code, short.message, short.findings)}`)
       throw new Error(`mutate ${res.status}: ${refusalText(error ? short : undefined, body)}`)
     }
     // e2e 'reset': the write landed, its answer is lost on the way back (a network error here).
