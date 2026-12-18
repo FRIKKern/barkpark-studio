@@ -32,13 +32,19 @@ test('J54: a cancelled upload leaves no asset on Barkpark', async ({page}, info)
   await page.getByRole('tab', {name: 'Meta'}).click()
   const field = page.locator('.field').filter({has: page.locator('.file-input')}).last()
   const before = await relays(page)
-  // 12 MB: some seconds from the studio server to Barkpark.
+  // On a loopback Barkpark 12 MB go on in some 20 ms, and the card and its Cancel were gone
+  // before the click. With the hooks the studio server stops this file's send after its first
+  // chunk (up to 30 s, app/src/server/upload-hold.ts): Cancel comes while it still goes on, and
+  // cuts it off. Disarmed in the finally below, if it never fired.
+  const hold = (ms: number) => page.request.post('/api/e2e-listen', {data: {action: 'upload-hold', name, ms}})
+  if (before) expect((await hold(30_000)).ok(), 'upload-hold armed').toBe(true)
+  // 12 MB: some seconds from the studio server to Barkpark on a real link.
   await field.locator('input[type="file"]').setInputFiles({name, mimeType: 'application/pdf', buffer: Buffer.concat([Buffer.from('%PDF-1.4\n'), randomBytes(12 * 1024 * 1024), Buffer.from('\n%%EOF\n')])})
-  const card = field.getByRole('status', {name: `Uploading ${name}`})
-  await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100', {timeout: 15_000})
-  await card.getByRole('button', {name: 'Cancel'}).click()
-  await expect(card).toBeHidden()
   try {
+    const card = field.getByRole('status', {name: `Uploading ${name}`})
+    await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100', {timeout: 15_000})
+    await card.getByRole('button', {name: 'Cancel'}).click()
+    await expect(card).toBeHidden()
     // The server's part over: this upload's handler has ended, whatever it did (cut the send
     // off, or awaited Barkpark's answer and deleted what it made), and no send to Barkpark is
     // still open (one that went on regardless is waited out to its answer). That is all there
@@ -54,6 +60,7 @@ test('J54: a cancelled upload leaves no asset on Barkpark', async ({page}, info)
     } else await page.waitForTimeout(4000)
     expect(await named(name), 'no asset left on Barkpark').toEqual([])
   } finally {
+    if (before) await hold(0)
     for (const a of await named(name)) await deleteAsset(a.id)
   }
 })

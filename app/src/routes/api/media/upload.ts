@@ -3,6 +3,7 @@ import {bpFetch, dataset, requestToken, scope} from '../../../server/barkpark'
 import {madeAsset, relayUpload} from '../../../lib/upload-relay'
 import {clientGone} from '../../../server/client-gone'
 import {counted, sent as sending} from '../../../server/upload-relays'
+import {heldBody, uploadHoldFor} from '../../../server/upload-hold'
 
 // POST /api/media/upload (multipart, one `file`) → Barkpark's media upload.
 // Answers what an image field stores and draws: {ref: "asset-<id>", width, height}, and
@@ -20,11 +21,14 @@ export const Route = createFileRoute('/api/media/upload')({
         // Pinned now, inside the request: a drop after the browser left runs outside it.
         const token = requestToken()
         const at = scope()
+        // e2e only (STUDIO_E2E_HOOKS=1, armed by upload-cancel.spec for its file): the send stops
+        // after its first chunk, so Cancel comes while it goes on (server/upload-hold.ts). 0 otherwise.
+        const hold = uploadHoldFor(bytes)
         // Every send to Barkpark goes through `sending` (server/upload-relays.ts): upload-cancel.spec waits on that count.
         const sent = await relayUpload(
           bytes,
           clientGone(request),
-          (body, signal) => sending(() => bpFetch(path, {method: 'POST', headers, body, signal, duplex: 'half'} as RequestInit, token, {retry: false, at})),
+          (body, signal) => sending(() => bpFetch(path, {method: 'POST', headers, body: heldBody(body, hold, signal), signal, duplex: 'half'} as RequestInit, token, {retry: false, at})),
           async (res) => {
             const id = madeAsset(await res.clone().json().catch(() => ({})))
             if (id) await bpFetch(`/v1/media/${at.dataset}/${encodeURIComponent(id)}`, {method: 'DELETE'}, token, {retry: false, at}).catch(() => {})

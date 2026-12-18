@@ -7,7 +7,7 @@ import {writeFaultFor, writeRefusal} from '../server/write-faults'
 import {currentEditor, signOut} from '../server/auth'
 import {expectEcho, mutatedIds} from '../server/listen'
 import {docQuery, readServerDoc, schemasQuery, setUnsavedOverlay, type Doc, type Field, type ListPage, type Schema} from './data'
-import {advisoryFindings, findingsOf, findingsReason, keyedAt, type Finding} from './findings'
+import {advisoryFindings, findingsOf, isFieldConflict, findingsReason, keyedAt, type Finding} from './findings'
 import {localeQuery, t, type T} from './i18n'
 import {messageText, type LocalizedMessage} from './localized-message'
 import {startValues, type Start} from './today-start'
@@ -267,7 +267,8 @@ export function bodyHistory(id: string, type: string, field: string, kind: 'step
 // A patch is fenced on the fields it sets, not the whole document (Barkpark's opt-in, task-
 // 61e9a7d8a8b51192): another editor's write to another field, the body or a list no longer
 // sends it back as stale (412: read, rebase, resend; 133 of them in a five-editor room). A
-// change to one of its own fields still answers 412, so a clash is still seen. A Barkpark
+// change to one of its own fields answers 422 field_conflict (Barkpark decision 0022; it was a
+// 412), read, rebased and resent as a 412 is, so a clash is still seen. A Barkpark
 // without the opt-in ignores the key. Not on a draft's first edit: its empty marker patch
 // carries the fence there, and an empty patch touches no field.
 const FIELDS_FENCE = {fence: 'fields'} as const
@@ -955,7 +956,9 @@ async function send(qc: QueryClient, id: string) {
     }
     // Barkpark refused the batch and it held span patches (over its limits: 422, or a server
     // that reads none): nothing was written, so the same texts go again as sets, once.
-    if (patched.length && /^mutate (400|422)\b/.test(msg)) {
+    // A 422 field_conflict is not that: it is a conflict, rebased below as a 412 is.
+    const conflict = /^mutate (409|412)\b/.test(msg) || isFieldConflict(msg)
+    if (patched.length && /^mutate (400|422)\b/.test(msg) && !isFieldConflict(msg)) {
       for (const f of patched) (e.noDmp ??= new Set()).add(f)
       if (afterInflight(qc, id, e)) return
       return void send(qc, id)
@@ -1002,8 +1005,10 @@ async function send(qc: QueryClient, id: string) {
     }
     // Someone else wrote first (a stale rev): read theirs, rebase ours onto it, send again.
     // (Two first edits forking one draft no longer collide: Barkpark fixed that,
-    // task-324b4d00706a6cfb.)
-    if (!creating && /^mutate (409|412)\b/.test((err as Error).message) && e.conflicts++ < CONFLICT_REBASES) {
+    // task-324b4d00706a6cfb.) A fields-fenced patch whose own field changed is a 422
+    // field_conflict (Barkpark decision 0022): the same read, rebase (theirs kept where it
+    // clashes with ours, as a 412's) and send.
+    if (!creating && conflict && e.conflicts++ < CONFLICT_REBASES) {
       try {
         const latest = await readServerDoc(e.type, id)
         unsent(e)
@@ -1022,7 +1027,7 @@ async function send(qc: QueryClient, id: string) {
     // Past the rebases (task-b75cf995142c2105): a conflict they did not cure is no longer sent
     // again on the timer (it was, every 2 s, for as long as the tab was open). Every value is
     // kept; the person is told, and Retry, typing on or a newer read of theirs starts it again.
-    if (!creating && /^mutate (409|412)\b/.test(msg) && e.conflicts > CONFLICT_REBASES) {
+    if (!creating && conflict && e.conflicts > CONFLICT_REBASES) {
       unsent(e)
       e.inflight = null
       keepUnsaved(id, e)
@@ -1037,7 +1042,7 @@ async function send(qc: QueryClient, id: string) {
     // words, stop, and a createDoc rejects (createNow). It was "Not saved — retrying" every
     // 2 s, forever (a 400, a 422 without findings, a 409 fixed_document).
     const status = Number(/^mutate (\d{3})\b/.exec(msg)?.[1] ?? 0)
-    const replayed = status === 408 || status === 412 || status === 429 || (status === 409 && !notThere)
+    const replayed = status === 408 || status === 412 || status === 429 || (status === 409 && !notThere) || (!creating && isFieldConflict(msg))
     if (status >= 400 && status < 500 && !replayed) {
       unsent(e)
       e.inflight = null

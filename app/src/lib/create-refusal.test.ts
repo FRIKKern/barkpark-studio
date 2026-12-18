@@ -149,6 +149,65 @@ test('what can go better later still goes again: a 500, 408, 429, a 409 the read
     assert.equal((stored.get(id) as {tittel?: string}).tittel, 'Om oss nå', id)
   }
 })
+// Barkpark decision 0022: a fields-fenced patch whose own field another editor changed is a 422
+// field_conflict, no longer a 412. The queue reads theirs, rebases and sends again, as for a 412,
+// and stops past five rebases. Any other 422 (validation_failed, another code, none) stays final.
+test('a 422 field_conflict is rebased and sent again as a 412 is; any other 422 is final', async () => {
+  const qc = new QueryClient()
+  const fieldConflict = {status: 422, body: {error: {code: 'field_conflict', message: 'A fenced field changed since ifRevisionID', details: {fields: ['tittel'], expected: 'r0', actual: 'r1', id: 'x', index: 0}}}}
+  const rebased: [string, Answer[], number][] = [
+    ['f422', [fieldConflict], 2],
+    ['f422x5', Array(5).fill(fieldConflict), 6],
+  ]
+  const final: [string, Answer][] = [
+    ['v422', {status: 422, body: refusal('validation_failed', 'The document is not valid')}],
+    ['v422findings', {status: 422, body: {error: {code: 'validation_failed', message: 'invalid', findings: [{path: '/tittel', code: 'required', params: {}, message: 'Required'}]}}}],
+    ['o422', {status: 422, body: refusal('invalid_document', 'field_conflict is not this')}],
+    ['n422', {status: 422, body: {error: {message: 'no code'}}}],
+    ['b422', {status: 422}],
+  ]
+  for (const [id, a] of [...rebased.map(([id, a]) => [id, a] as const), ...final.map(([id, a]) => [id, [a]] as const)]) {
+    stored.set(id, now(id, {tittel: 'Om oss'}, 'r0'))
+    qc.setQueryData(['doc', id], stored.get(id))
+    answers.set(id, [...a])
+    E.edit(qc, stored.get(id) as never, 'tittel', 'Om oss nå')
+    E.flush(qc, id)
+  }
+  const saved = await Promise.race([Promise.all(rebased.map(([id]) => E.whenSaved(id))).then(() => 'saved'), cap(4500)])
+  assert.equal(saved, 'saved', rebased.map(([id]) => `${id} ${E.saveStateOf(id)}`).join(', '))
+  for (const [id, , n] of rebased) {
+    assert.equal(calls.get(id), n, id)
+    assert.equal((stored.get(id) as {tittel?: string}).tittel, 'Om oss nå', id)
+  }
+  // No rebase and no 2 s retry for the rest: one call each, refused, the value kept.
+  await wait(2400)
+  for (const [id] of final) {
+    assert.equal(calls.get(id), 1, id)
+    assert.equal(E.saveStateOf(id), 'refused', id)
+    assert.equal(qc.getQueryData<{tittel?: string}>(['doc', id])?.tittel, 'Om oss nå', id)
+    assert.equal((stored.get(id) as {tittel?: string}).tittel, 'Om oss', id)
+  }
+})
+
+test('past five rebases a 422 field_conflict stops as a 412 does: no timer, values kept, Retry offered', async () => {
+  const qc = new QueryClient()
+  const id = 'cap-f422'
+  const fieldConflict = {status: 422, body: {error: {code: 'field_conflict', message: 'A fenced field changed', details: {fields: ['tittel']}}}}
+  stored.set(id, now(id, {tittel: 'Om oss'}, 'r0'))
+  qc.setQueryData(['doc', id], stored.get(id))
+  answers.set(id, Array(6).fill(fieldConflict))
+  E.edit(qc, stored.get(id) as never, 'tittel', 'Om oss nå')
+  E.flush(qc, id)
+  await wait(4500)
+  assert.equal(calls.get(id), 6)
+  assert.equal(E.saveStateOf(id), 'refused')
+  assert.equal(qc.getQueryData<{tittel?: string}>(['doc', id])?.tittel, 'Om oss nå')
+  E.retrySave(qc, id)
+  assert.equal(await Promise.race([E.whenSaved(id).then(() => 'saved'), cap(4500)]), 'saved')
+  assert.equal(calls.get(id), 7)
+  assert.equal((stored.get(id) as {tittel?: string}).tittel, 'Om oss nå')
+})
+
 // task-b75cf995142c2105: a conflict five rebases did not cure stops; it was sent again every 2 s
 // for as long as the tab was open. Every value is kept, the person is told (Retry offered), and
 // Retry, typing on or a newer read of theirs starts it again, with five rebases anew.
