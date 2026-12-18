@@ -8,12 +8,25 @@ test('bulk summary counts like LiveView and names the wall rule', () => {
   const r = bulkSummary('publish', [{kind: 'done'}, {kind: 'walled', reason: 'A description must be non-trivial.'}, {kind: 'walled', reason: 'other'}, {kind: 'failed', reason: 'mutate 500'}])
   assert.equal(r.tone, 'critical')
   assert.equal(r.title, 'Published 1 of 4')
-  assert.equal(r.description, '2 blocked by the publish wall — A description must be non-trivial. 1 failed: mutate 500')
+  assert.equal(r.description, '2 blocked by the publish wall — A description must be non-trivial.; other 1 failed: mutate 500')
 })
 
 test('bulk summary names the document a failure was about', () => {
   const r = bulkSummary('publish', [{kind: 'done'}, {kind: 'failed', doc: 'Sal C', reason: 'Barkpark needs an update'}])
   assert.equal(r.description, '1 failed: Sal C (Barkpark needs an update)')
+})
+
+test('R6 P3: bulk summary names every failed document and every one the wall stopped, not the first alone', () => {
+  const failed = Array.from({length: 7}, (_, i) => ({kind: 'failed' as const, doc: `Doc ${i + 1}`, reason: i % 2 ? 'mutate 500' : 'Slug is already in use'}))
+  const r = bulkSummary('publish', [{kind: 'done'}, ...failed, {kind: 'failed', reason: 'mutate 503'}, {kind: 'walled', doc: 'Sal A', reason: 'label_spine'}, {kind: 'walled', doc: 'Sal B', reason: 'unknown_tag'}])
+  assert.equal(r.tone, 'critical')
+  assert.equal(
+    r.description,
+    '2 blocked by the publish wall — Sal A (label_spine); Sal B (unknown_tag) 8 failed: Doc 1 (Slug is already in use); Doc 2 (mutate 500); Doc 3 (Slug is already in use); Doc 4 (mutate 500); Doc 5 (Slug is already in use); Doc 6 (mutate 500); Doc 7 (Slug is already in use); mutate 503',
+  )
+  for (let i = 1; i <= 7; i++) assert.ok(r.description!.includes(`Doc ${i} (`), `Doc ${i}`)
+  // The same reason with no document known is said once.
+  assert.equal(bulkSummary('unpublish', [{kind: 'failed', reason: 'mutate 500'}, {kind: 'failed', reason: 'mutate 500'}]).description, '2 failed: mutate 500')
 })
 
 test('bulk summary names five held drafts and counts the rest', () => {

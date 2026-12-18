@@ -24,8 +24,9 @@ export const Route = createFileRoute('/api/mutate')({
         const mutations = mutationsOf(body)
         if (!mutations) return new Response('body must be {"mutations": [...]}', {status: 400})
         // I6014: a publish without its confirmed review never goes through (428), whatever Barkpark
-        // stands behind this route; only Barkpark's own atomic create + publish of a new document
-        // may (lib/kept-publish.ts). An older Barkpark would publish the draft unreviewed.
+        // stands behind this route; nor does a direct publish (createOrReplace with publish: true).
+        // Only a kept type's atomic create + publish may (lib/kept-publish.ts), never an editor's
+        // document: an older Barkpark would publish the draft unreviewed.
         const unreviewed = publishRefusal(mutations)
         if (unreviewed) return Response.json(unreviewed.body, {status: unreviewed.status})
         const ids = mutatedIds(mutations)

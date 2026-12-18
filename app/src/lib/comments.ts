@@ -28,7 +28,11 @@ async function write(mutations: Json[]) {
   // A long thread's delete goes in batches under Barkpark's cap (scripts/lib/batches.mjs).
   const batched = async (all: Json[]) => (await sendBatches(all, (part) => bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations: part})}))) ?? Response.json({results: []})
   // A comment is a kept type (I6014): its publish goes with Barkpark's review of it, confirmed here (lib/kept-publish.ts).
-  const res = await sendKept(mutations, {send: batched, review: bpReview})
+  // J49: a viewer's resolve, re-open or own edit of a stored comment is saved and stays its draft
+  // (the threads read perspective=drafts): Barkpark lets a read seat neither ask a review nor
+  // publish a stored draft on its own, and a member's next reviewed publish keeps the change.
+  // A viewer's new comment is published whole (create + publish, Barkpark's atomic birth).
+  const res = await sendKept(mutations, {send: batched, review: bpReview, draftWhenReadSeat: true})
   if (!res.ok) throw new Error(`Could not save the comment (${res.status})`)
   if (fault?.kind === 'reset') throw new Error('Could not save the comment (the answer was lost)')
 }

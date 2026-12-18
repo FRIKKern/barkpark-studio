@@ -511,3 +511,20 @@ test('an older Barkpark without publish review (404) fails Publish selected clos
     reviewMissing.clear()
   }
 })
+
+test('R6 P3: Publish selected names every document the wall stopped or Barkpark refused, each one, not the first alone', async () => {
+  publishRefusals.set('vegg-a', {status: 422, code: 'label_spine'})
+  publishRefusals.set('vegg-b', {status: 422, code: 'unknown_tag'})
+  publishRefusals.set('nekt-a', {status: 403, code: 'forbidden'})
+  publishRefusals.set('nekt-b', {status: 403, code: 'forbidden'})
+  try {
+    const {outcomes, published} = await run([draft('vegg-a', {tittel: 'Sal A'}), draft('ok', {tittel: 'Sal OK'}), draft('vegg-b', {tittel: 'Sal B'}), draft('nekt-a', {tittel: 'Sal C'}), draft('nekt-b', {tittel: 'Sal D'})])
+    assert.deepEqual(published, ['vegg-a', 'ok', 'vegg-b', 'nekt-a', 'nekt-b']) // each sent, reviewed; only 'ok' landed
+    assert.deepEqual(outcomes.map((o) => [o.kind, 'doc' in o ? o.doc : undefined]), [['walled', 'Sal A'], ['done', undefined], ['walled', 'Sal B'], ['failed', 'Sal C'], ['failed', 'Sal D']])
+    const said = bulkSummary('publish', outcomes).description!
+    for (const name of ['Sal A', 'Sal B', 'Sal C', 'Sal D']) assert.match(said, new RegExp(`${name} \\(`), name)
+    assert.match(said, /^2 blocked by the publish wall — Sal A \(.+\); Sal B \(.+\) 2 failed: Sal C \(.+\); Sal D \(.+\)$/)
+  } finally {
+    publishRefusals.clear()
+  }
+})

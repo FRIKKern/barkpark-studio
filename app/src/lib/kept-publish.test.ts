@@ -42,6 +42,49 @@ test('the generic proxy refuses a publish without a confirmed review: 428, as Ba
     assert.deepEqual(publishRefusal(mutations), refused, JSON.stringify(mutations))
 })
 
+test('R6 P1: an editor’s document never goes as a bare create + publish, nor as a direct publish, on either door', () => {
+  const refused = {status: 428, body: APPROVAL_REQUIRED}
+  for (const mutations of [
+    // An older Barkpark takes a create over an id that is published only, then the bare publish replaces it unreviewed.
+    [{create: {_id: 'post-1', _type: 'post', title: 'Ny'}}, {publish: {id: 'post-1', type: 'post'}}],
+    [{create: {_id: 'drafts.post-1', _type: 'post'}}, {publish: {id: 'post-1', type: 'post'}}],
+    // Barkpark's direct publish: the document lands published in one write, no approval possible.
+    [{createOrReplace: {_id: 'post-1', _type: 'post', title: 'x'}, publish: true}],
+    [{patch: {id: 'a', type: 'post', set: {}}}, {createOrReplace: {_id: 'post-1', _type: 'post'}, publish: true}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: 'true'}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: 1}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: null}],
+    // Not for a kept type either: the kept modules never send it, and it carries no review.
+    [{createOrReplace: {_id: 'c1', _type: COMMENT_TYPE}, publish: true}],
+  ]) {
+    // /api/mutate (no kept) and edits.ts mutate (sendKept: kept).
+    assert.deepEqual(publishRefusal(mutations), refused, JSON.stringify(mutations))
+    assert.deepEqual(publishRefusal(mutations, {kept: true}), refused, JSON.stringify(mutations))
+  }
+  // The kept types' atomic birth still goes, on both doors; a createOrReplace that does not publish is a write.
+  for (const type of KEPT_TYPES) {
+    const birth = [{create: {_id: 'k1', _type: type}}, {publish: {id: 'k1', type}}]
+    assert.equal(atomicBirth(birth), true, type)
+    assert.equal(publishRefusal(birth), null, type)
+    assert.equal(publishRefusal(birth, {kept: true}), null, type)
+  }
+  assert.equal(publishRefusal([{createOrReplace: {_id: 'post-1', _type: 'post'}}]), null)
+  assert.equal(publishRefusal([{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: false}]), null)
+})
+
+test('R6 P1: both doors refuse before anything reaches Barkpark', async () => {
+  for (const m of [
+    [{create: {_id: 'post-1', _type: 'post'}}, {publish: {id: 'post-1', type: 'post'}}],
+    [{createOrReplace: {_id: 'post-1', _type: 'post'}, publish: true}],
+  ] as Json[][]) {
+    const {io, calls} = barkpark()
+    const res = await sendKept(m, io)
+    assert.equal(res.status, 428)
+    assert.deepEqual(await res.json(), APPROVAL_REQUIRED)
+    assert.deepEqual(calls, [])
+  }
+})
+
 test('the generic proxy lets through what Barkpark takes: a confirmed review, the atomic birth, no publish at all', () => {
   for (const mutations of [
     [],
@@ -49,11 +92,12 @@ test('the generic proxy lets through what Barkpark takes: a confirmed review, th
     [{unpublish: {id: 'post-1', type: 'post'}}],
     [{delete: {id: 'post-1', type: 'post'}}],
     [{publish: {id: 'post-1', type: 'post', publishApproval: ok}}],
-    [{create: {_id: 'post-1', _type: 'post', title: 'Ny'}}, {publish: {id: 'post-1', type: 'post'}}],
+    [{create: {_id: 'c1', _type: COMMENT_TYPE, message: 'hei'}}, {publish: {id: 'c1', type: COMMENT_TYPE}}],
   ])
     assert.equal(publishRefusal(mutations), null, JSON.stringify(mutations))
-  assert.equal(atomicBirth([{create: {_id: 'drafts.p', _type: 'post'}}, {publish: {id: 'p', type: 'post'}}]), true)
-  assert.equal(atomicBirth([{create: {_id: 'p', _type: 'post'}, extra: 1}, {publish: {id: 'p', type: 'post'}}]), false)
+  assert.equal(atomicBirth([{create: {_id: 'drafts.c', _type: COMMENT_TYPE}}, {publish: {id: 'c', type: COMMENT_TYPE}}]), true)
+  assert.equal(atomicBirth([{create: {_id: 'c', _type: COMMENT_TYPE}, extra: 1}, {publish: {id: 'c', type: COMMENT_TYPE}}]), false)
+  assert.equal(atomicBirth([{create: {_id: 'p', _type: 'post'}}, {publish: {id: 'p', type: 'post'}}]), false)
   // A kept type's bare publish may go only where sendKept confirms it.
   assert.equal(publishRefusal([{patch: {id: 'c1', type: COMMENT_TYPE, set: {}}}, {publish: {id: 'c1', type: COMMENT_TYPE}}], {kept: true}), null)
   assert.deepEqual(publishRefusal([{publish: {id: 'post-1', type: 'post'}}], {kept: true})?.status, 428)
@@ -183,4 +227,43 @@ test('sendKept: an older Barkpark (no review route, 404) takes a kept publish as
   const empty = barkpark({review: () => Response.json(null)})
   assert.equal((await sendKept([patch, bare], empty.io)).status, 502)
   assert.deepEqual(empty.calls.map(([k]) => k), ['send', 'review'])
+})
+
+// R6 P2, J49 (Barkpark Core ReaderWrites + RequireWritePermission + PublishApproval): a read seat
+// may call mutate only (its publish-review answers 403 `forbidden`), and may publish only a
+// document written earlier in the same request, which a stored draft's reviewed publish never is.
+const forbidden = () => Response.json({error: {code: 'forbidden', message: 'token lacks required permission'}}, {status: 403})
+
+test('J49: a viewer’s resolve of a stored comment is saved and stays its draft (draftWhenReadSeat), nothing published', async () => {
+  const patch = {patch: {id: 'c1', type: COMMENT_TYPE, set: {state: 'resolved'}}}
+  const bare = {publish: {id: 'c1', type: COMMENT_TYPE}}
+  const viewer = barkpark({review: forbidden})
+  const res = await sendKept([patch, bare], {...viewer.io, draftWhenReadSeat: true})
+  assert.equal(res.status, 200)
+  // The resolve alone (the read seat's allowed patch), then the review Barkpark refuses; no publish.
+  assert.deepEqual(viewer.calls, [['send', [patch]], ['review', {id: 'c1', type: COMMENT_TYPE}]])
+  const body = (await res.json()) as {results: {operation: string}[]; unpublished: unknown}
+  assert.deepEqual(body.results.map((r) => r.operation), ['patch'])
+  assert.deepEqual(body.unpublished, [{id: 'c1', type: COMMENT_TYPE, reason: 'read_seat'}])
+  // The comment module asks for it; nothing else does.
+  assert.match(readFileSync(new URL('./comments.ts', import.meta.url), 'utf8'), /sendKept\(mutations, \{send: batched, review: bpReview, draftWhenReadSeat: true\}\)/)
+  for (const f of ['./tasks.ts', './vision-shared.ts', './edits.ts']) assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /draftWhenReadSeat/, f)
+})
+
+test('J49: without the option, another refusal, or nothing written in the request, a refused review stays a refusal', async () => {
+  const patch = {patch: {id: 'c1', type: COMMENT_TYPE, set: {state: 'open'}}}
+  const bare = {publish: {id: 'c1', type: COMMENT_TYPE}}
+  assert.equal((await sendKept([patch, bare], barkpark({review: forbidden}).io)).status, 403)
+  // A member whose review Barkpark refuses for what it cannot see: not a read seat, never kept as a draft.
+  const hidden = barkpark({review: () => Response.json({error: {code: 'publish_not_permitted'}}, {status: 403})})
+  assert.equal((await sendKept([patch, bare], {...hidden.io, draftWhenReadSeat: true})).status, 403)
+  // A lone publish wrote nothing: there is no change to keep.
+  const lone = barkpark({review: forbidden})
+  assert.equal((await sendKept([bare], {...lone.io, draftWhenReadSeat: true})).status, 403)
+  assert.deepEqual(lone.calls.map(([k]) => k), ['review'])
+  // A viewer's new comment is Barkpark's atomic birth: one request, published whole.
+  const born = barkpark({review: forbidden})
+  const create = [{create: {_id: 'c2', _type: COMMENT_TYPE, message: 'hei'}}, {publish: {id: 'c2', type: COMMENT_TYPE}}] as Json[]
+  assert.equal((await sendKept(create, {...born.io, draftWhenReadSeat: true})).status, 200)
+  assert.deepEqual(born.calls, [['send', create]])
 })

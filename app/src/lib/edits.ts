@@ -84,8 +84,9 @@ export const mutate = createServerFn({method: 'POST'})
     if (gone && !patchMayGo(arrived, Date.now(), gone.aborted)) throw new Error('mutate 408: {"error":{"code":"patch_expired","message":"The save waited too long and was not sent"}}')
     // No wait on a 429 for it either (bpFetch's retry): the browser's queue sends it again.
     // I6014 (lib/kept-publish.ts): a publish with no confirmed review is refused here (428) and
-    // never sent, outside Barkpark's atomic create + publish of a new document; a kept type's
-    // (translation metadata) goes with Barkpark's review of it, confirmed by this server.
+    // never sent, and so is a direct publish (createOrReplace with publish: true) of any type; a
+    // kept type's (translation metadata) goes with Barkpark's review of it, confirmed by this
+    // server, and only a kept type's create + publish goes as Barkpark's atomic birth.
     const json = {'content-type': 'application/json'}
     const res = await sendKept(data.mutations, {
       send: (mutations) =>

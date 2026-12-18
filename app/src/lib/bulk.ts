@@ -15,7 +15,7 @@ export const MAX_SELECTED = 500
 export type Outcome =
   | {kind: 'done'}
   | {kind: 'skipped'}
-  | {kind: 'walled'; reason: string}
+  | {kind: 'walled'; reason: string; /** The document the wall stopped, when known. */ doc?: string}
   | {kind: 'failed'; reason: string; /** The document, when the failure is about one (Publish selected). */ doc?: string}
   | {kind: 'held'; doc: string; reason: string}
   | {kind: 'stale'; doc: string; reason: string}
@@ -42,12 +42,13 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
   const stale = outcomes.filter((o): o is Extract<Outcome, {kind: 'stale'}> => o.kind === 'stale')
   const unconfirmed = outcomes.filter((o): o is Extract<Outcome, {kind: 'unconfirmed'}> => o.kind === 'unconfirmed')
   const title = action === 'publish' ? t('Published {done} of {total}', {done, total: outcomes.length}) : t('Unpublished {done} of {total}', {done, total: outcomes.length})
-  const wall = outcomes.find((o): o is Extract<Outcome, {kind: 'walled'}> => o.kind === 'walled')
-  const fail = outcomes.find((o): o is Extract<Outcome, {kind: 'failed'}> => o.kind === 'failed')
+  const wall = outcomes.filter((o): o is Extract<Outcome, {kind: 'walled'}> => o.kind === 'walled')
+  const fail = outcomes.filter((o): o is Extract<Outcome, {kind: 'failed'}> => o.kind === 'failed')
   const parts = [
     skipped ? (action === 'publish' ? t('{n} had no changes to publish.', {n: skipped}) : skipped === 1 ? t('{n} was not published.', {n: skipped}) : t('{n} were not published.', {n: skipped})) : '',
-    walled ? t('{n} blocked by the publish wall — {reason}', {n: walled, reason: wall!.reason}) : '',
-    failed ? t('{n} failed: {reason}', {n: failed, reason: fail!.doc ? `${fail!.doc} (${fail!.reason})` : fail!.reason}) : '',
+    // Every one, by name where known: a run of many says which documents to open.
+    walled ? t('{n} blocked by the publish wall — {reason}', {n: walled, reason: everyOne(wall)}) : '',
+    failed ? t('{n} failed: {reason}', {n: failed, reason: everyOne(fail)}) : '',
     // The first few held drafts by name, with why; the dialog's own rows list every one.
     held.length ? t('{n} held back by errors — {list}', {n: held.length, list: heldList(held, t)}) : '',
     // I6014: changed after the review, so not published; each draft is kept for a new review.
@@ -57,6 +58,9 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
   ].filter(Boolean)
   return {tone: walled || failed || held.length || stale.length || unconfirmed.length ? 'critical' : 'positive', title, description: parts.join(' ') || undefined}
 }
+
+/** Each refusal, "Name (reason)" or its reason alone when no document is known; the same reason unnamed once. */
+const everyOne = (refused: {doc?: string; reason: string}[]) => [...new Set(refused.map((o) => (o.doc ? `${o.doc} (${o.reason})` : o.reason)))].join('; ')
 
 /** A toast names this many held drafts; a 500-row selection would otherwise name hundreds. */
 const HELD_NAMED = 5

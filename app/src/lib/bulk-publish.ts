@@ -117,7 +117,8 @@ export async function runBulk(
   if (action === 'unpublish') {
     for (const [i, doc] of picked.entries()) {
       at(i + 1)
-      outcomes.push(doc._hasPublished === false ? {kind: 'skipped'} : await send(() => unpublish(qc, doc)))
+      // Named, as a publish's refusal is: the summary says which documents it was.
+      outcomes.push(doc._hasPublished === false ? {kind: 'skipped'} : await send(() => unpublish(qc, doc), judge.nameOf(doc, judge.schemaFor(doc._type))))
     }
     return outcomes
   }
@@ -185,7 +186,7 @@ export async function runBulk(
 function failure(e: unknown, doc?: string): Outcome {
   const msg = (e as Error).message
   const reason = reasonOf(msg) ?? msg
-  if (isWall(msg)) return {kind: 'walled', reason}
+  if (isWall(msg)) return doc ? {kind: 'walled', doc, reason} : {kind: 'walled', reason}
   return doc ? {kind: 'failed', doc, reason} : {kind: 'failed', reason}
 }
 
