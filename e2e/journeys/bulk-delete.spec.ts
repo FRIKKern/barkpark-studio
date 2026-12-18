@@ -1,5 +1,5 @@
 import {expect, test} from '../rig/test'
-import {bpBase, bpDataset, bpMutate, bpRemove, closeAndSettle, signInIfAsked, target} from '../rig/targets'
+import {bpBase, bpDataset, bpMutateReviewed, bpRemove, closeAndSettle, signInIfAsked, target} from '../rig/targets'
 
 // B03 widen (task-22ce73ad72423b85): ticked rows deleted in one go, and a row other documents
 // refer to is named in the confirm with who refers, and left alone. What breaks silently: a
@@ -26,7 +26,7 @@ test('B03: delete ticked rows; a row others refer to is named and left alone', a
   // No cleanup first: whatever an earlier run left on these four ids (a draft, a published
   // version, both), the seed replaces each and publishes it, and a publish deletes the draft.
   // The afterEach removes them.
-  await bpMutate([
+  await bpMutateReviewed([
     ...AUTHORS.map((id, i) => ({createOrReplace: {_id: id, _type: 'author', name: NAMES[i]}})),
     {createOrReplace: {_id: POST, _type: 'post', title: 'B03 delete referrer', slug: {_type: 'slug', current: 'b03-delete-referrer'}, author: {_type: 'reference', _ref: AUTHORS[1]}}},
     ...AUTHORS.map((id) => ({publish: {id, type: 'author'}})),

@@ -160,6 +160,8 @@ test('@local J41 B03: a range ticked across rows not drawn is kept and published
     await reach(1, -3000)
     for (const n of [1, 2, 3]) await expect(at(n).getByRole('checkbox')).toBeChecked()
     await bar.getByRole('button', {name: 'Publish selected', exact: true}).click()
+    // I6014: Publish selected shows every reviewed draft; nothing is published until it is confirmed.
+    await t.confirmBulkPublish(page)
     await expect(page.locator('.toast').last()).toContainText('Published 2 of 400', {timeout: 30_000})
     await expect(page.locator('.toast').last()).toContainText('398 had no changes to publish.')
     const draft = (id: string) => fetch(`${process.env.BARKPARK_URL}/w/${process.env.BARKPARK_WORKSPACE}/p/${process.env.BARKPARK_PROJECT || 'default'}/v1/data/doc/${process.env.BARKPARK_DATASET}/bulk/${id}?perspective=drafts`, {headers: {authorization: `Bearer ${process.env.BARKPARK_TOKEN}`}}).then(async (r) => !!((await r.json()) as {result?: {_draft?: boolean}}).result?._draft)

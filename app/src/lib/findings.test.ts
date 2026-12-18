@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import barkpark from '../i18n/nb/barkpark.ts'
 import fields from '../i18n/nb/fields.ts'
-import {findingsOf, findingsReason, findingSentence, type Finding} from './findings.ts'
+import {findingsOf, findingsReason, isFieldConflict, findingSentence, type Finding} from './findings.ts'
 
 const en = (s: string, vars?: Record<string, string | number>) => (vars ? s.replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? String(vars[k]) : all)) : s)
 // The two chunks these strings live in, merged as i18n/nb.ts does (barkpark's last).
@@ -53,4 +53,21 @@ test('a desk preset that does not fit its type is said with its field and type',
     findingSentence({path: '/items/0/initialValues/ghost', message: 'x', code: 'unknown_desk_preset', params: {field: 'ghost', type: 'page'}}, en),
     "Preset \"ghost\" does not fit page: name a field of the type with a value of its kind. The list's + leaves it out",
   )
+})
+
+// Barkpark decision 0022: a fields-fenced patch whose own field changed is a 422 field_conflict,
+// a conflict the save queue rebases (as a 412). No other 422 is one.
+test('isFieldConflict: only a whole 422 whose code is field_conflict; a malformed one is not', () => {
+  const conflict = {error: {code: 'field_conflict', message: 'field changed', details: {fields: ['title'], expected: 'r1', actual: 'r2', id: 'drafts.a', index: 0}}}
+  assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify(conflict)}`), true)
+  assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify(conflict)}`.slice(0, 60)), false, 'cut short: not read as a conflict')
+  assert.equal(isFieldConflict('mutate 422: {"error":{"code":"field_conflict"'), false, 'malformed')
+  assert.equal(isFieldConflict('mutate 422: {"error":{"code":"field_conflict"}} trailing'), false, 'malformed')
+  assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify({error: {code: 'validation_failed', message: 'bad', findings: [f('title', 'required')]}})}`), false)
+  assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify({error: {code: 'invalid_document', message: 'field_conflict'}})}`), false)
+  assert.equal(isFieldConflict(`mutate 422: ${JSON.stringify({error: {message: 'no code'}})}`), false)
+  assert.equal(isFieldConflict('mutate 422: {}'), false)
+  assert.equal(isFieldConflict('mutate 422: not json'), false)
+  assert.equal(isFieldConflict(`mutate 412: ${JSON.stringify(conflict)}`), false)
+  assert.equal(isFieldConflict(`mutate 400: ${JSON.stringify(conflict)}`), false)
 })

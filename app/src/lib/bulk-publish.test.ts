@@ -40,17 +40,41 @@ Object.assign(globalThis, {
 })
 
 /** Each mutation sent, as Barkpark got it. */
-const sent: Record<string, {id: string}>[] = []
+const sent: Record<string, {id: string; publishApproval?: {review: string; confirm: boolean}}>[] = []
+/** The documents a publish review was asked for, in order. */
+const reviewsAsked: string[] = []
+/** A publish Barkpark refuses for its approval, by document. */
+const publishRefusals = new Map<string, {status: number; code: string}>()
+/** A Barkpark from before publish review, by document: its catch-all's 404 body, a bare 404 (a proxy's page), or a 404 whose body is JSON `null`. */
+const reviewMissing = new Map<string, 'catch-all' | 'bare' | 'null'>()
+/** A review of another revision than the stored one (an edit landed between the check and the review). */
+const reviewRevs = new Map<string, string>()
 ;(globalThis as Record<string, unknown>).saveFlowServer = {
   read: async () => null,
   fetch: async (_page: string, url: string, init: {body?: string}) => {
     // A publish's own slug ask (lib/slug-unique.ts), a GET: "tatt" is another document's slug.
     if (!init.body) return Response.json({result: {documents: url.includes('tatt') ? [{_id: 'annen', _publishedId: 'annen'}] : []}})
+    // I6014: Barkpark's publish review of the stored draft (its revision is the server's now).
+    if (url.includes('/publish-review/')) {
+      const {id, type} = JSON.parse(init.body) as {id: string; type: string}
+      const missing = reviewMissing.get(id)
+      if (missing) reviewsAsked.push(id)
+      if (missing === 'catch-all') return {ok: false, status: 404, json: async () => ({error: {code: 'not_found', message: 'document not found', hint: 'Check the id.'}})}
+      if (missing === 'bare') return {ok: false, status: 404, json: async () => Promise.reject(new SyntaxError('Unexpected token <'))}
+      if (missing === 'null') return {ok: false, status: 404, json: async () => null}
+      const held = server.get(id) as Draft
+      reviewsAsked.push(id)
+      const rev = reviewRevs.get(id) ?? held._rev
+      return {ok: true, status: 200, json: async () => ({id, type, draftRevision: rev, draftHash: 'h', publishedRevision: null, diffDigest: 'd', before: null, result: {title: (held as {tittel?: string}).tittel ?? null, content: {tittel: (held as {tittel?: string}).tittel}}, review: `signed:${id}:${rev}`})}
+    }
     const ms = JSON.parse(init.body).mutations as Record<string, {id: string}>[]
     sent.push(...ms)
     // An edit's save lands as sent; a publish makes the published version.
     const m = ms.at(-1)! as Record<string, {id: string; set?: Record<string, unknown>; unset?: string[]}>
     const id = (m.publish ?? m.patch)!.id
+    // A publish Barkpark refuses for its approval (a colleague's edit after the review): 409, nothing published.
+    const refusal = m.publish && publishRefusals.get(id)
+    if (refusal) return {ok: false, status: refusal.status, json: async () => ({error: {code: refusal.code, message: 'Review the current draft and published version again.'}})}
     const document = m.publish
       ? {_id: id, _publishedId: id, _type: 'arrangement', _rev: 'p1', _draft: false, _hasPublished: true}
       : {...draft(id, {}), ...m.patch!.set, _rev: `r${sent.length}`, ...Object.fromEntries((m.patch!.unset ?? []).map((k) => [k, undefined]))}
@@ -61,7 +85,8 @@ const E = await import('./edits.ts')
 E.setKeepScope('s')
 after(() => E.forgetEdits())
 const {runBulk} = await import('./bulk-publish.ts')
-const {bulkSummary} = await import('./bulk.ts')
+type BulkReview = import('./bulk-publish.ts').BulkReview
+const {bulkSummary, reviewAgain} = await import('./bulk.ts')
 
 const schema = {
   name: 'arrangement',
@@ -127,8 +152,11 @@ async function run(rows: Draft[], over: Record<string, unknown> = {}, whole: (Dr
   refReads.length = 0
   whole.forEach((d, i) => server.set(rows[i]!._publishedId, d))
   sent.length = 0
-  const outcomes = await runBulk(qc, 'publish', rows as never, who, {judge: judge(qc, over) as never, at: () => {}, t: (s) => s})
-  return {outcomes, published: sent.filter((m) => m.publish).map((m) => m.publish!.id)}
+  reviewsAsked.length = 0
+  const shown: BulkReview[][] = []
+  const review = (over.review as ((r: BulkReview[]) => Promise<boolean>) | undefined) ?? (async (r: BulkReview[]) => (shown.push(r), true))
+  const outcomes = await runBulk(qc, 'publish', rows as never, who, {judge: judge(qc, over) as never, at: () => {}, t: (s) => s, review})
+  return {outcomes: outcomes!, cancelled: outcomes === null, shown, published: sent.filter((m) => m.publish).map((m) => m.publish!.id), approvals: sent.filter((m) => m.publish).map((m) => m.publish!.publishApproval)}
 }
 
 test('publish selected: a draft with an empty required field is held, named with its first error, and no publish is sent for it; the valid one is published', async () => {
@@ -266,7 +294,7 @@ test('publish selected: a draft whose slug changed after the one slug ask has it
   const rules = [{path: 'tittel', validate: async () => (server.set('lenke', {...lenke, lenke: {current: 'tatt'}, _rev: 'r2'} as Draft), true)}]
   const {outcomes, published} = await run([lenke], {rulesFor: () => rules})
   assert.deepEqual(published, [])
-  assert.deepEqual(outcomes, [{kind: 'failed', reason: 'Lenke: Slug is already in use'}])
+  assert.deepEqual(outcomes, [{kind: 'failed', doc: 'Lenke', reason: 'Lenke: Slug is already in use'}])
 })
 
 test('publish selected holds a draft whose array of references points at an unpublished, gone or unreadable document; each target is read once, a weak member\'s never (task-e65341609dbe504b)', async () => {
@@ -290,11 +318,213 @@ test('publish selected holds a draft whose array of references points at an unpu
 test('the bar sends every publish through runBulk and Publish selected reads the references the check judges', () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8')
   const bar = src('../components/BulkBar.tsx')
-  assert.match(bar, /await runBulk\(qc, action, picked, user, /)
-  assert.match(bar, /readDoc: \(type, id\) => qc\.fetchQuery\(\{\.\.\.docQuery\(type, id, \{fresh: true\}\), staleTime: 0\}\),/)
-  assert.match(bar, /readRef: \(f, id\) => qc\.fetchQuery\(docQuery\(refTypesOf\(f\), id\)\),/)
+  assert.match(bar, /const judge = bulkJudge\(qc, t\)/)
+  assert.match(bar, /await runBulk\(qc, action, picked, user, \{judge, at: \(i\) => setRunning\(\{action, at: i\}\), t, review\}\)/)
+  assert.match(bar, /<BulkPublishReviewDialog reviews=\{reviewing\.reviews\} canPublish=\{canPublish\}/)
   assert.doesNotMatch(bar, /\b(publish|unpublish)\(qc/)
+  // The judge the bar and the document's own review share (lib/publish-judge.ts).
+  const judge = src('./publish-judge.ts')
+  assert.match(judge, /readDoc: \(type, id\) => qc\.fetchQuery\(\{\.\.\.docQuery\(type, id, \{fresh: true\}\), staleTime: 0\}\),/)
+  assert.match(judge, /readRef: \(f, id\) => qc\.fetchQuery\(docQuery\(refTypesOf\(f\), id\)\),/)
+  // A single document's check reads Barkpark's answer now, never the open pane's cache.
+  assert.match(judge, /readDoc: \(type, id\) => readServerDoc\(type, id, \{fresh: true\}\)/)
   const bulk = src('./bulk-publish.ts')
   assert.match(bulk, /const held = await publishHold\(now, who, judge, t\)/)
   assert.match(bulk, /const refs = refsToRead\(schema, doc\)/)
+})
+
+// I6014 (Option B): Publish selected shows Barkpark's full review of every draft that passed,
+// publishes nothing without that confirmation, sends each review's signed approval, and a draft
+// that changed after its review (409) is named as stale, never retried, its draft kept.
+test('publish selected asks for a review of every draft that passed, shows them all, and sends each signed approval only after the confirmation', async () => {
+  const {outcomes, published, approvals, shown} = await run([draft('ok', {tittel: 'Sal C'}), draft('tom', {kategori: 'kurs'})])
+  assert.deepEqual(reviewsAsked, ['ok']) // the held draft is never reviewed
+  assert.equal(shown.length, 1)
+  assert.deepEqual(shown[0]!.map((r) => [r.name, r.review.id, r.review.review]), [['Sal C', 'ok', 'signed:ok:r1']])
+  assert.deepEqual(published, ['ok'])
+  assert.deepEqual(approvals, [{review: 'signed:ok:r1', confirm: true}])
+  assert.deepEqual(outcomes[0], {kind: 'done'})
+  assert.equal(outcomes[1]!.kind, 'held')
+})
+
+test('publish selected publishes nothing when the review is cancelled', async () => {
+  const {cancelled, published} = await run([draft('en', {tittel: 'En'}), draft('to', {tittel: 'To'})], {review: async () => false})
+  assert.equal(cancelled, true)
+  assert.deepEqual(published, [])
+  assert.deepEqual(reviewsAsked, ['en', 'to'])
+})
+
+test('publish selected: a draft refused for its review is named, never retried, kept ticked, and the rest go on; 409/412 stale and 428 unconfirmed are said apart', async () => {
+  publishRefusals.set('en', {status: 409, code: 'publish_review_stale'})
+  publishRefusals.set('tre', {status: 428, code: 'publish_approval_required'})
+  publishRefusals.set('fire', {status: 412, code: 'rev_mismatch'})
+  try {
+    const {outcomes, published} = await run([draft('en', {tittel: 'En'}), draft('to', {tittel: 'To'}), draft('tre', {tittel: 'Tre'}), draft('fire', {tittel: 'Fire'})])
+    // One publish sent each, in order: the refused ones are not sent again.
+    assert.deepEqual(published, ['en', 'to', 'tre', 'fire'])
+    assert.deepEqual(outcomes, [
+      {kind: 'stale', doc: 'En', reason: 'It changed after you reviewed it: review it again'},
+      {kind: 'done'},
+      {kind: 'unconfirmed', doc: 'Tre', reason: 'Barkpark needs a new confirmation of it: review it again'},
+      {kind: 'stale', doc: 'Fire', reason: 'It changed after you reviewed it: review it again'},
+    ])
+    // Each refused one stays ticked (BulkBar's onKeep), to review again; the published one leaves.
+    assert.deepEqual(outcomes.map(reviewAgain), [true, false, true, true])
+    const summary = bulkSummary('publish', outcomes)
+    assert.equal(summary.tone, 'critical')
+    assert.equal(
+      summary.description,
+      '2 changed after review and were not published; their drafts are kept — En (It changed after you reviewed it: review it again); Fire (It changed after you reviewed it: review it again) ' +
+        '1 were not published: Barkpark needs a new confirmation; their drafts are kept — Tre (Barkpark needs a new confirmation of it: review it again)',
+    )
+    // No draft was touched: no patch or discard went to Barkpark.
+    assert.deepEqual(sent.filter((m) => !m.publish), [])
+  } finally {
+    publishRefusals.clear()
+  }
+})
+
+test('publish selected holds a draft whose review is of another revision than the one judged', async () => {
+  reviewRevs.set('flip', 'r9')
+  try {
+    const {outcomes, published} = await run([draft('flip', {tittel: 'Flip'})])
+    assert.deepEqual(published, [])
+    assert.deepEqual(outcomes, [{kind: 'held', doc: 'Flip', reason: 'It changed while it was checked: open it to check'}])
+  } finally {
+    reviewRevs.clear()
+  }
+})
+
+// I6014 review findings: the review is offered only once the exact revision Barkpark reviewed
+// passes the publish's checks (bulk-publish.ts checkedReview, the footer's and Releases' Publish,
+// Schedule publish and Publish now), and opening or cancelling one writes nothing to the draft.
+const {checkedReview} = await import('./bulk-publish.ts')
+/** The footer's review on one draft held by Barkpark: what it offered (or why not), and every mutation sent. */
+async function footerReview(held: Draft, over: Record<string, unknown> = {}) {
+  const qc = new QueryClient()
+  qc.setQueryData(['schemas'], [schema])
+  qc.setQueryData(['doc', held._publishedId], held)
+  server.clear()
+  reads.clear()
+  server.set(held._publishedId, held)
+  sent.length = 0
+  reviewsAsked.length = 0
+  const said: {review?: Awaited<ReturnType<typeof checkedReview>>; error?: string} = await checkedReview(qc, held as never, who, judge(qc, over) as never, (s) => s).then(
+    (review) => ({review}),
+    (e: Error) => ({error: e.message}),
+  )
+  return {...said, sent: [...sent]}
+}
+
+test('the review is offered for exactly the revision checked: a draft that passes gets Barkpark’s review of that revision', async () => {
+  const {review, sent} = await footerReview(draft('ok', {tittel: 'Sal C'}))
+  assert.equal(review?.draftRevision, 'r1')
+  assert.equal(review?.review, 'signed:ok:r1')
+  assert.deepEqual(sent, []) // nothing written, nothing published
+})
+
+test('the reviewed revision is judged, not the form: an empty required field or a failing custom rule in it holds the review back', async () => {
+  const required = await footerReview(draft('tom', {kategori: 'kurs'}))
+  assert.equal(required.review, undefined)
+  assert.match(required.error!, /Tittel/)
+  const rule = {name: 'no-sal-c', validate: (doc: {tittel?: string}) => (doc.tittel === 'Sal C' ? {level: 'error', message: 'Sal C is closed'} : null)}
+  const custom = await footerReview(draft('regel', {tittel: 'Sal C'}), {rulesFor: () => [rule]})
+  assert.equal(custom.review, undefined)
+  assert.match(custom.error!, /Sal C is closed/)
+  assert.deepEqual([...required.sent, ...custom.sent], [])
+})
+
+test('a slug taken in the reviewed revision holds the review back', async () => {
+  const {review, error} = await footerReview(draft('lenket', {tittel: 'Lenket', lenke: {_type: 'slug', current: 'tatt'}}))
+  assert.equal(review, undefined)
+  assert.match(error!, /Lenke: Slug is already in use/)
+})
+
+test('a review of another revision than the one read is asked again, never offered for the revision it did not review', async () => {
+  // Barkpark reviews r9 while the draft reads as r1 every time: never offered, said as changed.
+  reviewRevs.set('flyt', 'r9')
+  try {
+    const {review, error} = await footerReview(draft('flyt', {tittel: 'Flyt'}))
+    assert.equal(review, undefined)
+    assert.equal(error, 'It changed while it was checked: open it to check')
+    assert.equal(reviewsAsked.length, 3) // the first ask and REJUDGES (2) more
+  } finally {
+    reviewRevs.clear()
+  }
+})
+
+test('opening and cancelling a publish review of a draft with waiting references leaves the draft untouched: no strengthen patch, no publish', async () => {
+  // A strong reference picked while its target was unpublished (Sanity's _strengthenOnPublish), the target published since.
+  const waiting = draft('venter', {tittel: 'Venter', sted: {_type: 'reference', _ref: 'sted-pub', _weak: true, _strengthenOnPublish: {type: 'sted'}}})
+  const before = structuredClone(waiting)
+  const {review, sent} = await footerReview(waiting)
+  assert.ok(review) // the review was offered (Barkpark's own public result strengthens it)
+  // Cancel: the dialog drops the review. Nothing went to Barkpark, and the draft is as it was.
+  assert.deepEqual(sent, [])
+  assert.deepEqual(server.get('venter'), before)
+  // Publish selected, cancelled at its review, writes nothing either.
+  const bulk = await run([waiting], {review: async () => false})
+  assert.equal(bulk.cancelled, true)
+  assert.deepEqual(sent, [])
+})
+
+// I6014 requirement 4: a Barkpark from before publish review (no /v1/data/publish-review/:dataset,
+// 404) stops the publish, fail-closed, in words that say the server needs an update; never its
+// raw "document not found", never a publish without a review.
+const UNSUPPORTED = 'This Barkpark server cannot show a publish review yet, so nothing was published. Barkpark needs an update before you can publish from this studio.'
+
+test('an older Barkpark without publish review (404) stops the footer\'s review: a clear reason, no review offered, nothing sent', async () => {
+  // A JSON `null` body too: no TypeError on the way, the same clear reason (review finding P3).
+  for (const kind of ['catch-all', 'bare', 'null'] as const) {
+    reviewMissing.set('gammel', kind)
+    try {
+      const {review, error, sent} = await footerReview(draft('gammel', {tittel: 'Sal C'}))
+      assert.equal(review, undefined, kind)
+      assert.match(error ?? '', /^publish-review 404: /, kind)
+      assert.equal(E.reasonOf(error!), UNSUPPORTED, kind)
+      assert.doesNotMatch(E.reasonOf(error!) ?? '', /document not found/i)
+      assert.deepEqual(reviewsAsked, ['gammel'])
+      assert.deepEqual(sent, [], kind) // 0 publish, 0 mutate
+    } finally {
+      reviewMissing.clear()
+    }
+  }
+})
+
+test('a refusal whose body is not an object (JSON null, a list, text) has no error to read: errorOf never throws', () => {
+  for (const body of [null, undefined, [], ['x'], 'not found', 7, {}, {error: null}, {error: 'text'}, {error: []}]) assert.equal(E.errorOf(body), undefined)
+  assert.deepEqual(E.errorOf({error: {code: 'not_found'}}), {code: 'not_found'})
+})
+
+test('an older Barkpark without publish review (404) fails Publish selected closed: named with the clear reason, never shown for confirmation, 0 mutations sent', async () => {
+  reviewMissing.set('gammel', 'catch-all')
+  try {
+    const shown: unknown[] = []
+    const {outcomes, published} = await run([draft('gammel', {tittel: 'Gammel'})], {review: async (r: unknown) => (shown.push(r), true)})
+    // The failure names its document (review finding P3): a run of many says which one it was.
+    assert.deepEqual(outcomes, [{kind: 'failed', doc: 'Gammel', reason: UNSUPPORTED}])
+    assert.equal(bulkSummary('publish', outcomes).description, `1 failed: Gammel (${UNSUPPORTED})`)
+    assert.deepEqual(shown, []) // no review to confirm: the dialog never opens
+    assert.deepEqual(published, [])
+    assert.deepEqual(sent, [])
+  } finally {
+    reviewMissing.clear()
+  }
+})
+
+test('R6 P3: Publish selected names every document the wall stopped or Barkpark refused, each one, not the first alone', async () => {
+  publishRefusals.set('vegg-a', {status: 422, code: 'label_spine'})
+  publishRefusals.set('vegg-b', {status: 422, code: 'unknown_tag'})
+  publishRefusals.set('nekt-a', {status: 403, code: 'forbidden'})
+  publishRefusals.set('nekt-b', {status: 403, code: 'forbidden'})
+  try {
+    const {outcomes, published} = await run([draft('vegg-a', {tittel: 'Sal A'}), draft('ok', {tittel: 'Sal OK'}), draft('vegg-b', {tittel: 'Sal B'}), draft('nekt-a', {tittel: 'Sal C'}), draft('nekt-b', {tittel: 'Sal D'})])
+    assert.deepEqual(published, ['vegg-a', 'ok', 'vegg-b', 'nekt-a', 'nekt-b']) // each sent, reviewed; only 'ok' landed
+    assert.deepEqual(outcomes.map((o) => [o.kind, 'doc' in o ? o.doc : undefined]), [['walled', 'Sal A'], ['done', undefined], ['walled', 'Sal B'], ['failed', 'Sal C'], ['failed', 'Sal D']])
+    const said = bulkSummary('publish', outcomes).description!
+    for (const name of ['Sal A', 'Sal B', 'Sal C', 'Sal D']) assert.match(said, new RegExp(`${name} \\(`), name)
+    assert.match(said, /^2 blocked by the publish wall — Sal A \(.+\); Sal B \(.+\) 2 failed: Sal C \(.+\); Sal D \(.+\)$/)
+  } finally {
+    publishRefusals.clear()
+  }
 })

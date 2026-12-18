@@ -1,5 +1,5 @@
 import {expect, test, type BrowserContext, type Page} from './test'
-import {bpBase, bpDataset, bpMutate, type Target} from './targets'
+import {bpApproval, bpBase, bpDataset, bpMutateReviewed, type Target} from './targets'
 
 // What the kept-edits and locked-kept-*.spec files share (the latter split one test a file for
 // CI's shards, task-c1df532bed870536): Barkpark reads, a schedule, kept edits in the browser store.
@@ -20,7 +20,9 @@ export async function unchanged(page: Page, type: string, id: string, before: st
 
 /** Schedules the doc's publish three days out; its schedule id, for unschedule. */
 export async function scheduleIt(type: string, id: string) {
-  const r = await fetch(`${bpBase()}/v1/data/schedules/${bpDataset()}`, {method: 'POST', headers: {...auth(), 'content-type': 'application/json'}, body: JSON.stringify({id, type, publishAt: new Date(Date.now() + 3 * 86_400_000).toISOString()})})
+  // I6014: a schedule is of the stored draft's review, confirmed (docs/contracts/publish-approval.md).
+  const publishApproval = await bpApproval(id, type)
+  const r = await fetch(`${bpBase()}/v1/data/schedules/${bpDataset()}`, {method: 'POST', headers: {...auth(), 'content-type': 'application/json'}, body: JSON.stringify({id, type, publishAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), publishApproval})})
   test.skip(r.status === 404, 'this Barkpark has no scheduled publishes yet (#22775)')
   return ((await r.json()) as {schedule?: {id: string}}).schedule?.id
 }
@@ -62,7 +64,7 @@ export async function keptTitle(context: BrowserContext, t: Target, id: string) 
     {publish: {id, type: 'fieldTypes'}},
     {patch: {id, type: 'fieldTypes', set: {title: 'Kept draft'}}},
   ]
-  await Promise.all([bpMutate(seed), t.prepare(context)])
+  await Promise.all([bpMutateReviewed(seed), t.prepare(context)])
   const page = await context.newPage()
   await page.addInitScript(() => (navigator.sendBeacon = () => true))
   await page.goto(t.docPath('fieldTypes', id))

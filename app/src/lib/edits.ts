@@ -7,15 +7,16 @@ import {writeFaultFor, writeRefusal} from '../server/write-faults'
 import {currentEditor, signOut} from '../server/auth'
 import {expectEcho, mutatedIds} from '../server/listen'
 import {docQuery, readServerDoc, schemasQuery, setUnsavedOverlay, type Doc, type Field, type ListPage, type Schema} from './data'
-import {advisoryFindings, findingsOf, findingsReason, keyedAt, type Finding} from './findings'
+import {advisoryFindings, findingsOf, isFieldConflict, findingsReason, keyedAt, type Finding} from './findings'
 import {localeQuery, t, type T} from './i18n'
 import {messageText, type LocalizedMessage} from './localized-message'
 import {startValues, type Start} from './today-start'
 import {setFooterOffline} from './footer-offline'
 import {heldFor} from './held-for'
 import {slugsTakenNow} from './slug-unique'
-import {strengthenPatch} from './ref-publish'
+import {approvedPublish, asPublishReview, reviewFromServer, reviewRequestFailure, type PublishReview} from './publish-review'
 import {plainReason} from './plain-reason'
+import {sendKept} from './kept-publish'
 import {onto, revertSteps} from './merge'
 import {answered, overlaySpots, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
 import {getPath, keyedRoots, setInside, setPath, within} from './paths'
@@ -55,6 +56,57 @@ const throwLost = (): never => {
   throw new Error(`mutate 401: ${JSON.stringify({error: {code: 'session_lost', message: "You've been logged out"}})}`)
 }
 
+/**
+ * The `error` object of a refused answer, if it has one. Anything else (JSON `null`, a list, a
+ * string, an HTML page read as {}) has none: never destructured, so a 404 with a literal `null`
+ * body still maps to its own refusal (reviewRequestFailure) instead of a TypeError.
+ */
+export function errorOf(body: unknown): {[k: string]: Json} | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
+  const {error} = body as {error?: unknown}
+  return error && typeof error === 'object' && !Array.isArray(error) ? (error as {[k: string]: Json}) : undefined
+}
+
+/**
+ * A thrown refusal's JSON, at most 600 characters and always whole: past that, the code and a
+ * message cut to fit, so the code (field_conflict, validation_failed …) is read, never guessed.
+ */
+export function refusalText(error: {[k: string]: Json} | undefined, body: unknown): string {
+  const full = JSON.stringify(error ? {error} : body) ?? ''
+  if (full.length <= 600) return full
+  if (!error) return '{}'
+  const message = typeof error.message === 'string' ? error.message : undefined
+  for (let n = 400; ; n = Math.floor(n / 2)) {
+    const text = JSON.stringify({error: {code: error.code, ...(message !== undefined && {message: message.slice(0, n)})}})
+    if (text.length <= 600 || !n) return text
+  }
+}
+
+const cut = (v: Json | undefined, n: number) => (typeof v === 'string' ? v.slice(0, n) : '')
+
+/**
+ * A thrown validation refusal's JSON, at most 8,000 characters and always whole, so findingsOf
+ * still reads its findings and the save is never sent again as a set: each finding's words cut
+ * to fit, then as many whole findings as fit (at least the first), the rest counted.
+ */
+export function findingsText(code: Json | undefined, message: Json | undefined, findings: Json[]): string {
+  const full = JSON.stringify({error: {code, message, findings}})
+  if (full.length <= 8000) return full
+  const short = findings.map((f) => {
+    const o = f && typeof f === 'object' && !Array.isArray(f) ? f : {message: JSON.stringify(f) ?? ''}
+    const params = o.params && JSON.stringify(o.params).length <= 300 ? {params: o.params} : {}
+    return {path: cut(o.path, 300), code: cut(o.code, 100), message: cut(o.message, 300), ...params, ...(typeof o.at === 'string' && {at: o.at.slice(0, 300)})}
+  })
+  const head = {code: typeof code === 'string' ? code.slice(0, 100) : code, message: cut(message, 400)}
+  let text = ''
+  for (let n = 1; n <= short.length; n++) {
+    const next = JSON.stringify({error: {...head, findings: short.slice(0, n), ...(n < short.length && {findingsOmitted: short.length - n})}})
+    if (n > 1 && next.length > 8000) break
+    text = next
+  }
+  return text
+}
+
 export const mutate = createServerFn({method: 'POST'})
   .validator((d: {mutations: Json[]}) => d)
   .handler(async ({data}) => {
@@ -71,19 +123,28 @@ export const mutate = createServerFn({method: 'POST'})
     if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
     if (gone && !patchMayGo(arrived, Date.now(), gone.aborted)) throw new Error('mutate 408: {"error":{"code":"patch_expired","message":"The save waited too long and was not sent"}}')
     // No wait on a 429 for it either (bpFetch's retry): the browser's queue sends it again.
-    const res = await bpFetch(`/v1/data/mutate/${dataset()}`, {
-      method: 'POST',
-      headers: {'content-type': 'application/json'},
-      body: JSON.stringify({mutations: data.mutations}),
-      ...(gone && {signal: AbortSignal.any([gone, AbortSignal.timeout(Math.max(1, DMP_TTL_MS - (Date.now() - arrived)))])}),
-    }, undefined, {retry: !patch})
+    // I6014 (lib/kept-publish.ts): a publish with no confirmed review is refused here (428) and
+    // never sent, and so is a direct publish (createOrReplace with publish: true) of any type; a
+    // kept type's (translation metadata) goes with Barkpark's review of it, confirmed by this
+    // server, and only a kept type's create + publish goes as Barkpark's atomic birth.
+    const json = {'content-type': 'application/json'}
+    const res = await sendKept(data.mutations, {
+      send: (mutations) =>
+        bpFetch(`/v1/data/mutate/${dataset()}`, {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify({mutations}),
+          ...(gone && {signal: AbortSignal.any([gone, AbortSignal.timeout(Math.max(1, DMP_TTL_MS - (Date.now() - arrived)))])}),
+        }, undefined, {retry: !patch}),
+      review: (body) => bpFetch(`/v1/data/publish-review/${dataset()}`, {method: 'POST', headers: json, body: JSON.stringify(body)}),
+    })
     const body = (await res.json().catch(() => ({}))) as Json
     // The token's write budget is running out (lib/write-pace.ts): this browser writes less often.
     if (res.ok && underPressure()) (body as {[k: string]: Json}).studioThrottled = true
     if (!res.ok) {
       // The long `hint` is dropped so a publish wall's `details` (rule + fix) survive the cut.
       // A validation refusal keeps its coded findings whole (barkpark#22375), not the English map.
-      const {error} = body as {error?: {[k: string]: Json}}
+      const error = errorOf(body)
       // A dead token (revoked or expired: 401 since Barkpark #22517). The signed-in editor's
       // own: their session ends, they sign in again and get a new one (J48). The studio's
       // own: nobody here can fix that, so say so (#312) instead of "logged out".
@@ -94,8 +155,8 @@ export const mutate = createServerFn({method: 'POST'})
         throw new Error(`mutate 401: ${JSON.stringify({error: {code: 'token_refused', message: "Barkpark refused this studio's token."}})}`)
       }
       const {hint: _, ...short} = error ?? {}
-      if (Array.isArray(short.findings)) throw new Error(`mutate ${res.status}: ${JSON.stringify({error: {code: short.code, message: short.message, findings: short.findings}}).slice(0, 8000)}`)
-      throw new Error(`mutate ${res.status}: ${JSON.stringify(error ? {error: short} : body).slice(0, 600)}`)
+      if (Array.isArray(short.findings)) throw new Error(`mutate ${res.status}: ${findingsText(short.code, short.message, short.findings)}`)
+      throw new Error(`mutate ${res.status}: ${refusalText(error ? short : undefined, body)}`)
     }
     // e2e 'reset': the write landed, its answer is lost on the way back (a network error here).
     if (fault?.kind === 'reset') throw new Error('fetch failed (e2e: the answer was lost)')
@@ -246,7 +307,8 @@ export function bodyHistory(id: string, type: string, field: string, kind: 'step
 // A patch is fenced on the fields it sets, not the whole document (Barkpark's opt-in, task-
 // 61e9a7d8a8b51192): another editor's write to another field, the body or a list no longer
 // sends it back as stale (412: read, rebase, resend; 133 of them in a five-editor room). A
-// change to one of its own fields still answers 412, so a clash is still seen. A Barkpark
+// change to one of its own fields answers 422 field_conflict (Barkpark decision 0022; it was a
+// 412), read, rebased and resent as a 412 is, so a clash is still seen. A Barkpark
 // without the opt-in ignores the key. Not on a draft's first edit: its empty marker patch
 // carries the fence there, and an empty patch touches no field.
 const FIELDS_FENCE = {fence: 'fields'} as const
@@ -932,9 +994,13 @@ async function send(qc: QueryClient, id: string) {
       setTimeout(() => void send(qc, id), 2000)
       return
     }
-    // Barkpark refused the batch and it held span patches (over its limits: 422, or a server
-    // that reads none): nothing was written, so the same texts go again as sets, once.
-    if (patched.length && /^mutate (400|422)\b/.test(msg)) {
+    // Barkpark refused the batch and it held span patches (over its limits: a 422
+    // validation_failed on diffMatchPatch, with no findings; or a 400/422 from a server that
+    // reads none): nothing was written, so the same texts go again as sets, once.
+    // A 422 field_conflict is not that: it is a conflict, rebased below as a 412 is. Nor is a
+    // schema's refusal (validation_failed with findings): it is said below, not sent again.
+    const conflict = /^mutate (409|412)\b/.test(msg) || isFieldConflict(msg)
+    if (patched.length && /^mutate (400|422)\b/.test(msg) && !isFieldConflict(msg) && !findingsOf(msg)) {
       for (const f of patched) (e.noDmp ??= new Set()).add(f)
       if (afterInflight(qc, id, e)) return
       return void send(qc, id)
@@ -981,8 +1047,10 @@ async function send(qc: QueryClient, id: string) {
     }
     // Someone else wrote first (a stale rev): read theirs, rebase ours onto it, send again.
     // (Two first edits forking one draft no longer collide: Barkpark fixed that,
-    // task-324b4d00706a6cfb.)
-    if (!creating && /^mutate (409|412)\b/.test((err as Error).message) && e.conflicts++ < CONFLICT_REBASES) {
+    // task-324b4d00706a6cfb.) A fields-fenced patch whose own field changed is a 422
+    // field_conflict (Barkpark decision 0022): the same read, rebase (theirs kept where it
+    // clashes with ours, as a 412's) and send.
+    if (!creating && conflict && e.conflicts++ < CONFLICT_REBASES) {
       try {
         const latest = await readServerDoc(e.type, id)
         unsent(e)
@@ -1001,7 +1069,7 @@ async function send(qc: QueryClient, id: string) {
     // Past the rebases (task-b75cf995142c2105): a conflict they did not cure is no longer sent
     // again on the timer (it was, every 2 s, for as long as the tab was open). Every value is
     // kept; the person is told, and Retry, typing on or a newer read of theirs starts it again.
-    if (!creating && /^mutate (409|412)\b/.test(msg) && e.conflicts > CONFLICT_REBASES) {
+    if (!creating && conflict && e.conflicts > CONFLICT_REBASES) {
       unsent(e)
       e.inflight = null
       keepUnsaved(id, e)
@@ -1016,7 +1084,7 @@ async function send(qc: QueryClient, id: string) {
     // words, stop, and a createDoc rejects (createNow). It was "Not saved — retrying" every
     // 2 s, forever (a 400, a 422 without findings, a 409 fixed_document).
     const status = Number(/^mutate (\d{3})\b/.exec(msg)?.[1] ?? 0)
-    const replayed = status === 408 || status === 412 || status === 429 || (status === 409 && !notThere)
+    const replayed = status === 408 || status === 412 || status === 429 || (status === 409 && !notThere) || (!creating && isFieldConflict(msg))
     if (status >= 400 && status < 500 && !replayed) {
       unsent(e)
       e.inflight = null
@@ -1096,25 +1164,61 @@ export function whenSaved(id: string): Promise<void> {
   })
 }
 
-/** Publish what the editor sees: unsent edits go first. */
-export async function publish(qc: QueryClient, doc: Doc, {slugsChecked = false} = {}) {
-  const id = doc._publishedId
-  flush(qc, id)
-  await whenSaved(id)
-  const now = qc.getQueryData<Doc>(['doc', id])
-  if (!now?._draft) return // nothing to publish
-  // A slug someone else took since the form last asked is refused here, as Sanity's publish does.
-  // (A bulk publish asked for all its docs at once: slugsTakenAmong.)
-  const {taken, unknown} = slugsChecked ? {taken: [], unknown: []} : await slugsTakenNow(qc, now, qc.getQueryData(schemasQuery.queryKey)?.find((x) => x.name === doc._type))
+/**
+ * Barkpark's publish review for one document (I6014, docs/contracts/publish-approval.md):
+ * the full public result, the published version it replaces and a signed review. Asked as
+ * the signed-in editor (bpFetch's token), the identity the confirmation is sent under.
+ * Never cached: each opening of the dialog, and each refresh after a refusal, asks again.
+ */
+export const requestPublishReview = createServerFn({method: 'POST'})
+  .validator((d: {id: string; type: string}) => d)
+  .handler(async ({data}) => {
+    const res = await bpFetch(`/v1/data/publish-review/${dataset()}`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({id: data.id, type: data.type}),
+    }, undefined, {retry: false})
+    const body = (await res.json().catch(() => ({}))) as Json
+    if (!res.ok) {
+      const error = errorOf(body)
+      if (res.status === 401 && (error?.code === 'session_lost' || currentEditor())) (void signOut(), throwLost())
+      throw reviewRequestFailure(res.status, body)
+    }
+    // The dataset goes back with the review: the browser holds it to the same one (reviewFromServer).
+    return {review: asPublishReview(body, {id: data.id, type: data.type, dataset: dataset()}), dataset: dataset()} as unknown as Json
+  })
+
+/**
+ * The slugs of exactly this draft, asked fresh, as Sanity's publish asks them: one someone else
+ * took is refused, and one Barkpark could not answer for is never passed on "can't tell"
+ * (task-eee5e04cf67a1b23). A bulk publish asked for all its docs at once (slugsTakenAmong).
+ */
+export async function assertSlugsFree(qc: QueryClient, doc: Doc) {
+  const {taken, unknown} = await slugsTakenNow(qc, doc, qc.getQueryData(schemasQuery.queryKey)?.find((x) => x.name === doc._type))
   if (taken.length) throw new Error(`${taken.join(', ')}: ${t('Slug is already in use')}`)
-  // Barkpark could not answer: never published on "can't tell" (task-eee5e04cf67a1b23).
   if (unknown.length) throw new Error(`${unknown.join(', ')}: ${t('Slug could not be checked. Try again.')}`)
-  // Sanity's strengthen-on-publish, in the same transaction as the publish (lib/ref-publish.ts).
-  const strengthen = await strengthenPatch(now)
-  const r = (await mutate({data: {mutations: [...strengthen, {publish: {id, type: doc._type}}]}})) as {results: {document: Doc}[]}
+}
+
+/**
+ * Barkpark's review of the draft as it is saved now (lib/publish-review.ts), about exactly
+ * this document. Nothing is written first: Barkpark's own public result strengthens the
+ * references Sanity strengthens on publish (Lifecycle.public_result), so the review already
+ * shows them and the draft stays as the editor left it until a confirmed publish.
+ */
+export async function reviewPublish(doc: Pick<Doc, '_publishedId' | '_type'>): Promise<PublishReview> {
+  return reviewFromServer(await requestPublishReview({data: {id: doc._publishedId, type: doc._type}}), {id: doc._publishedId, type: doc._type})
+}
+
+/**
+ * Publish exactly the confirmed review: only its identity and signed approval go, never a
+ * rebased or refreshed one. A 409/428/412 is thrown as it came (approvalRefusal reads it);
+ * the draft is left as it is.
+ */
+export async function publishReviewed(qc: QueryClient, review: PublishReview) {
+  const r = (await mutate({data: {mutations: [approvedPublish(review)]}})) as {results: {document: Doc}[]}
   const published = r.results.at(-1)!.document
   applyServer(qc, published)
-  qc.setQueryData(['doc-published', id], published)
+  qc.setQueryData(['doc-published', review.id], published)
 }
 
 /** A field's clash, if one holds (the inline card), and the editor's own unsent value there. */

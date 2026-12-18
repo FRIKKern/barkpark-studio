@@ -56,6 +56,8 @@ test('J03 J04: type without drops, undo, a draft beside the published version, r
 
   // Publish → one version again, the new one.
   await page.getByRole('button', {name: /^Publish$/}).last().click()
+  // I6014: Publish opens the full review; nothing is published until it is confirmed.
+  await t.confirmPublish(page)
   await expect.poll(versions, BACKEND_POLL).toEqual({draft: undefined, published: TYPED})
 })
 

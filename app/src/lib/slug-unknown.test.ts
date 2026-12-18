@@ -22,6 +22,11 @@ const published: string[] = []
       const documents = decodeURIComponent(url).includes('opptatt') ? [{_id: 'drafts.annen', _publishedId: 'annen', _type: 'side', lenke: {current: 'opptatt'}}] : []
       return {ok: true, status: 200, json: async () => ({result: {documents}})}
     }
+    // I6014: Barkpark's publish review of the stored draft.
+    if (url.includes('/publish-review/')) {
+      const {id, type} = JSON.parse(init.body!) as {id: string; type: string}
+      return {ok: true, status: 200, json: async () => ({id, type, draftRevision: 'r1', draftHash: 'h', publishedRevision: null, diffDigest: 'd', before: null, result: {title: id, content: {}}, review: `signed:${id}`})}
+    }
     const m = (JSON.parse(init.body!).mutations as {publish?: {id: string}}[]).at(-1)!
     const id = m.publish!.id
     published.push(id)
@@ -33,7 +38,7 @@ const E = await import('./edits.ts')
 E.setKeepScope('s')
 after(() => E.forgetEdits())
 const {slugsTakenAmong} = await import('./slug-unique.ts')
-const {runBulk} = await import('./bulk-publish.ts')
+const {runBulk, checkedReview} = await import('./bulk-publish.ts')
 
 const schema = {name: 'side', title: 'Side', fields: [{name: 'tittel', title: 'Tittel', type: 'string'}, {name: 'lenke', title: 'Lenke', type: 'slug'}]}
 const draft = (id: string, slug: string) => ({_id: `drafts.${id}`, _publishedId: id, _type: 'side', _rev: 'r1', _draft: true, _hasPublished: false, tittel: id, lenke: {current: slug}})
@@ -44,10 +49,16 @@ const client = (docs: Draft[]) => {
   for (const d of docs) qc.setQueryData(['doc', d._publishedId], d)
   return qc
 }
-/** The footer's Publish: what publish() did ("published", or its refusal's words). */
+/** The footer's Publish: reviewed, the reviewed revision checked, the review confirmed ("published", or its refusal's words). */
 async function footer(d: Draft) {
   published.length = 0
-  const said = await E.publish(client([d]), d as never).then(() => 'published', (e: Error) => e.message)
+  // As the footer's review dialog does (bulk-publish.ts checkedReview): the review is offered only
+  // once the exact revision it reviewed passes its slug ask and rules; then the confirmed review goes.
+  const qc = client([d])
+  const judge = {conditions: undefined, schemaFor: () => schema, rulesFor: () => [], t: (s: string) => s, readDoc: async () => d, readRef: async () => null}
+  const said = await checkedReview(qc, d as never, {} as never, judge as never, (s) => s)
+    .then(async (review) => review && E.publishReviewed(qc, review))
+    .then(() => 'published', (e: Error) => e.message)
   return {said, published: [...published]}
 }
 /** «Publish selected» on these drafts, as BulkBar wires it (the whole draft read, the slugs asked once). */
@@ -63,7 +74,7 @@ async function bulk(docs: Draft[]) {
     readRef: async () => null,
     slugsAmong: (ds: Draft[]) => slugsTakenAmong(qc, ds as never, () => schema as never),
   }
-  const outcomes = await runBulk(qc, 'publish', docs as never, {} as never, {judge: judge as never, at: () => {}, t: (s) => s})
+  const outcomes = await runBulk(qc, 'publish', docs as never, {} as never, {judge: judge as never, at: () => {}, t: (s) => s, review: async () => true})
   return {outcomes, published: [...published]}
 }
 
@@ -71,7 +82,7 @@ test('a slug Barkpark says is free publishes, and one it says is taken is refuse
   slugQuery = 'ok'
   assert.deepEqual(await footer(draft('fri', 'ledig')), {said: 'published', published: ['fri']})
   assert.deepEqual(await footer(draft('tatt', 'opptatt')), {said: 'Lenke: Slug is already in use', published: []})
-  assert.deepEqual(await bulk([draft('fri', 'ledig'), draft('tatt', 'opptatt')]), {outcomes: [{kind: 'done'}, {kind: 'failed', reason: 'Lenke: Slug is already in use'}], published: ['fri']})
+  assert.deepEqual(await bulk([draft('fri', 'ledig'), draft('tatt', 'opptatt')]), {outcomes: [{kind: 'done'}, {kind: 'failed', doc: 'tatt', reason: 'Lenke: Slug is already in use'}], published: ['fri']})
 })
 
 for (const [query, scenario] of [[503, 'Barkpark refuses'], ['throw', 'that throws on the network']] as const) {
@@ -84,7 +95,7 @@ for (const [query, scenario] of [[503, 'Barkpark refuses'], ['throw', 'that thro
       const reason = 'Lenke: Slug could not be checked. Try again.'
       assert.deepEqual({single, selected}, {
         single: {said: reason, published: []},
-        selected: {outcomes: [{kind: 'failed', reason}, {kind: 'failed', reason}], published: []},
+        selected: {outcomes: [{kind: 'failed', doc: 'a', reason}, {kind: 'failed', doc: 'b', reason}], published: []},
       })
     } finally {
       slugQuery = 'ok'

@@ -256,6 +256,14 @@ export function bpFile(path: string, headers: Record<string, string> = {}): Prom
   return fetch(`${env('BARKPARK_URL')}${path}`, {headers: {...headers, authorization: `Bearer ${requestToken()}`}})
 }
 
+/**
+ * Barkpark's publish review (I6014), asked as this request's token: `{id, type}` for the stored
+ * draft, with `create` for a document a request is about to create. lib/kept-publish.ts confirms
+ * it for the studio's own kept types (comments, tasks, shared Vision queries) only.
+ */
+export const bpReview = (body: {id: string; type: string; create?: unknown}): Promise<Response> =>
+  bpFetch(`/v1/data/publish-review/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)})
+
 /** Pass a Barkpark response through to the browser: status + body + content type, nothing else. */
 export async function proxy(path: string, init?: RequestInit): Promise<Response> {
   const res = await bpFetch(path, init)

@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {expect, test} from '../rig/test'
-import {bpMutate, closeAndSettle, savesLanded, target} from '../rig/targets'
+import {bpMutate, bpMutateReviewed, closeAndSettle, savesLanded, target} from '../rig/targets'
 import {BODY, field, openBody, openPtBody, readDoc, seedPortableTextPost, selectWarm} from '../rig/portable-text'
 
 // S4a (task-7f77f41c95cc6d9f): a rich text field holding Portable Text edits in place
@@ -660,7 +660,7 @@ test('@local Portable Text: another editor\'s caret shows where they type and go
 // task-52410d0bb72b39d4: a Portable Text field stored empty ([]) opens the editor, as Sanity's,
 // not the wrong-type card (it offered Reset value); typing into it saves blocks.
 test('@local Portable Text: a body stored as [] opens the empty editor and takes typing', async ({page}, info) => {
-  await bpMutate([{patch: {id: ID, type: 'post', set: {ptBody: []}}}, {publish: {id: ID, type: 'post'}}])
+  await bpMutateReviewed([{patch: {id: ID, type: 'post', set: {ptBody: []}}}, {publish: {id: ID, type: 'post'}}])
   const pt = await openPtBody(page, info, ID)
   await expect(pt).toBeVisible()
   await expect(page.getByText('Invalid property value')).toHaveCount(0)
@@ -674,7 +674,7 @@ test('@local Portable Text: a body stored as [] opens the empty editor and takes
 // task-fdcba3b9c695bf15: an empty Portable Text input shows Sanity's grey "Empty" placeholder,
 // gone on the first keystroke and never stored.
 test('@local Portable Text: an empty body shows the Empty placeholder until typed in', async ({page}, info) => {
-  await bpMutate([{patch: {id: ID, type: 'post', unset: ['ptBody']}}, {publish: {id: ID, type: 'post'}}])
+  await bpMutateReviewed([{patch: {id: ID, type: 'post', unset: ['ptBody']}}, {publish: {id: ID, type: 'post'}}])
   const pt = await openPtBody(page, info, ID)
   const placeholder = pt.locator('.pt-placeholder')
   await expect(placeholder).toHaveText('Empty')

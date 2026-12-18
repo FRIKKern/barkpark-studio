@@ -403,6 +403,44 @@ test('both typing in one span, no split: no write but the span patch, one span',
   assert.ok(reads <= 1, `at most one history read per three saves, got ${reads}`)
 })
 
+// A batch with a span patch refused 422: Barkpark over its diffMatchPatch limits answers
+// validation_failed with no findings, and the text goes again as a set, once. A schema's refusal
+// (validation_failed with findings) is no such thing: it is said, not sent again as a set.
+// 'huge': findings past 8,000 characters (lib/edits.ts findingsText) are still whole JSON, still read.
+for (const findings of [true, 'huge', false] as const)
+  test(`a span patch refused 422 validation_failed ${findings === 'huge' ? 'with findings over 8,000 characters: still read, never sent again as a set' : findings ? 'with findings: refused in the schema\'s words, never sent again as a set' : 'with no findings (over the patch limits): sent again as a set'}`, async () => {
+    server = new Server({title: 'Save flow', ptBody: [blk('a', 'Above'), blk('b1', 'Start text'), blk('c', 'Below')]})
+    const page = await open(`span422${findings}`)
+    const sent: string[] = []
+    const fetch = server.fetch.bind(server)
+    server.fetch = async (p: string, url: string, init: {body?: string}) => {
+      // Only this page's writes: an earlier test's page may still have a timer of its own.
+      if (p !== `?page=${page.name}` || url.includes('/v1/data/history/') || url.includes('/v1/data/revision/')) return fetch(p, url, init)
+      const dmp = /diffMatchPatch/.test(init.body ?? '')
+      sent.push(dmp ? 'dmp' : 'set')
+      if (!dmp) return fetch(p, url, init)
+      const big = Array.from({length: 60}, (_, i) => ({path: '/ptBody', code: 'max_length', params: {max: i}, message: `"Too long" ${'x'.repeat(400)}`}))
+      return answer(422, findings === 'huge'
+        ? {error: {code: 'validation_failed', message: 'm'.repeat(2000), findings: big}}
+        : findings
+        ? {error: {code: 'validation_failed', message: 'invalid', findings: [{path: '/ptBody', code: 'required', params: {}, message: 'Required'}]}}
+        : {error: {code: 'validation_failed', message: 'a patch names over 32 diffMatchPatch paths', details: {diffMatchPatch: ['too many']}}})
+    }
+    page.type('b1', 'Start text', 'Start textx')
+    page.E.flush(page.qc, ID)
+    await Promise.race([page.E.whenSaved(ID), tick(1500)])
+    await tick(2400) // no 2 s retry either
+    if (findings) {
+      assert.deepEqual(sent, ['dmp'], 'one call: the span patch, no set after it')
+      assert.equal(page.E.saveStateOf(ID), 'refused')
+      assert.deepEqual(texts(server.doc.ptBody), ['Above', 'Start text', 'Below'], 'nothing written')
+      assert.deepEqual(texts(page.held().ptBody), ['Above', 'Start textx', 'Below'], 'the value kept')
+    } else {
+      assert.deepEqual(sent, ['dmp', 'set'])
+      assert.deepEqual(texts(server.doc.ptBody), ['Above', 'Start textx', 'Below'])
+    }
+  })
+
 // Two typing in one span, this page's typing going on while its save is out and the other's
 // words land first (portable-text.spec "two editors typing in one block at once").
 for (const frameFirst of [false, true])

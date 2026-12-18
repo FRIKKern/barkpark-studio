@@ -13,6 +13,8 @@ export function plainReason(code: string | undefined, t: Translate = english, de
   if (code === 'rev_mismatch' || code === 'precondition_failed') return t('Someone else changed this document at the same time. Try again.')
   // A busy or briefly unreachable database: transient.
   if (code === 'storage_unavailable') return t('Barkpark is busy. Try again in a moment.')
+  // I6014: a Barkpark from before publish review (no publish-review route, 404): nothing goes unreviewed.
+  if (code === 'publish_review_unsupported') return t('This Barkpark server cannot show a publish review yet, so nothing was published. Barkpark needs an update before you can publish from this studio.')
   // A type with a fixed set of documents (lib/fixed-documents.ts) refused a new one or a delete.
   if (code === 'fixed_document') {
     const type = typeof details?.type === 'string' ? details.type : ''

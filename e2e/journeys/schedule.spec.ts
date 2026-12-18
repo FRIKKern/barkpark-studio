@@ -41,6 +41,9 @@ test('J40: schedule a draft for publishing; it is locked until Pause to edit; Pu
     await field.fill(`${at.toLocaleString('en-US', {month: 'short'})} ${at.getDate()}, ${at.getFullYear()} 10:00`)
     await field.press('Enter')
     await dialog.getByRole('button', {name: 'Schedule'}).click()
+    // I6014: the time picked, the full review is shown; only its confirmation schedules it.
+    await expect(page.getByRole('dialog', {name: /^Review and schedule/})).toContainText('Schedule probe')
+    await t.confirmPublish(page)
     await expect(page.locator('.chip[data-tone=scheduled]')).toHaveText('Scheduled publish')
     await expect(page.locator('.pane-banner[data-tone=scheduled]')).toContainText('Scheduled to be published on')
     // Locked, as Sanity's scheduled version; the menu still offers Delete schedule.
@@ -58,11 +61,14 @@ test('J40: schedule a draft for publishing; it is locked until Pause to edit; Pu
     await page.locator('.doc-footer').getByRole('button', {name: 'Schedule publish'}).click()
     await dialog.getByRole('button', {name: 'Schedule'}).click()
     await expect(t.field(page, 'title')).toBeDisabled()
-    // Publish now: Sanity's confirm, then published at once and the schedule gone.
+    // Publish now (I6014): the full review instead of Sanity's bare confirm; its confirmation
+    // publishes at once, and only then is the schedule gone.
     await expect(page.locator('.chip[data-tone=scheduled]')).toBeVisible()
     await page.getByRole('button', {name: 'Open document actions', exact: true}).click()
     await page.getByRole('menuitem', {name: 'Publish now'}).click()
-    await page.getByRole('dialog', {name: 'Publish draft now'}).getByRole('button', {name: 'Yes, run now'}).click()
+    await expect(page.getByRole('dialog', {name: 'Publish draft now'})).toBeVisible()
+    await expect(page.locator('.chip[data-tone=scheduled]')).toBeVisible() // nothing dropped before the confirmation
+    await t.confirmPublish(page)
     await expect(page.locator('.chip[data-tone=scheduled]')).toBeHidden()
     await expect(page.getByRole('button', {name: /^Published/}).first()).toBeEnabled()
     await expect.poll(() => t.publishedTitle(id)).toBe('Schedule probe')

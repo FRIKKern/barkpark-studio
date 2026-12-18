@@ -7,8 +7,22 @@ import {METADATA_TYPE} from './translation-group.ts'
 /** LiveView's cap: a selection never grows past this. */
 export const MAX_SELECTED = 500
 
-/** `held`: a draft its own Publish would not publish (its form has an error, lib/publish-check.ts), named. */
-export type Outcome = {kind: 'done'} | {kind: 'skipped'} | {kind: 'walled'; reason: string} | {kind: 'failed'; reason: string} | {kind: 'held'; doc: string; reason: string}
+/**
+ * `held`: a draft its own Publish would not publish (its form has an error, lib/publish-check.ts), named.
+ * I6014: `stale`, a draft or published version that moved after its review (409/412); `unconfirmed`,
+ * a confirmation Barkpark did not take (428). Neither is published nor retried; each stays ticked.
+ */
+export type Outcome =
+  | {kind: 'done'}
+  | {kind: 'skipped'}
+  | {kind: 'walled'; reason: string; /** The document the wall stopped, when known. */ doc?: string}
+  | {kind: 'failed'; reason: string; /** The document, when the failure is about one (Publish selected). */ doc?: string}
+  | {kind: 'held'; doc: string; reason: string}
+  | {kind: 'stale'; doc: string; reason: string}
+  | {kind: 'unconfirmed'; doc: string; reason: string}
+
+/** Outcomes whose draft stays ticked after Publish selected, to review and publish again. */
+export const reviewAgain = (o: Outcome | undefined) => o?.kind === 'stale' || o?.kind === 'unconfirmed'
 
 /** The wall's refusals (label spine, unknown tag, near-duplicate) are not plain failures. */
 export const isWall = (message: string) => /"code":"(label_spine|unknown_tag|duplicate_of)"/.test(message)
@@ -25,17 +39,35 @@ export function bulkSummary(action: 'publish' | 'unpublish', outcomes: Outcome[]
   const n = (k: Outcome['kind']) => outcomes.filter((o) => o.kind === k).length
   const [done, skipped, walled, failed] = [n('done'), n('skipped'), n('walled'), n('failed')]
   const held = outcomes.filter((o): o is Extract<Outcome, {kind: 'held'}> => o.kind === 'held')
+  const stale = outcomes.filter((o): o is Extract<Outcome, {kind: 'stale'}> => o.kind === 'stale')
+  const unconfirmed = outcomes.filter((o): o is Extract<Outcome, {kind: 'unconfirmed'}> => o.kind === 'unconfirmed')
   const title = action === 'publish' ? t('Published {done} of {total}', {done, total: outcomes.length}) : t('Unpublished {done} of {total}', {done, total: outcomes.length})
-  const wall = outcomes.find((o): o is Extract<Outcome, {kind: 'walled'}> => o.kind === 'walled')
-  const fail = outcomes.find((o): o is Extract<Outcome, {kind: 'failed'}> => o.kind === 'failed')
+  const wall = outcomes.filter((o): o is Extract<Outcome, {kind: 'walled'}> => o.kind === 'walled')
+  const fail = outcomes.filter((o): o is Extract<Outcome, {kind: 'failed'}> => o.kind === 'failed')
   const parts = [
     skipped ? (action === 'publish' ? t('{n} had no changes to publish.', {n: skipped}) : skipped === 1 ? t('{n} was not published.', {n: skipped}) : t('{n} were not published.', {n: skipped})) : '',
-    walled ? t('{n} blocked by the publish wall — {reason}', {n: walled, reason: wall!.reason}) : '',
-    failed ? t('{n} failed: {reason}', {n: failed, reason: fail!.reason}) : '',
+    // Every one, by name where known: a run of many says which documents to open.
+    walled ? t('{n} blocked by the publish wall — {reason}', {n: walled, reason: everyOne(wall)}) : '',
+    failed ? t('{n} failed: {reason}', {n: failed, reason: everyOne(fail)}) : '',
     // The first few held drafts by name, with why; the dialog's own rows list every one.
     held.length ? t('{n} held back by errors — {list}', {n: held.length, list: heldList(held, t)}) : '',
+    // I6014: changed after the review, so not published; each draft is kept for a new review.
+    stale.length ? t('{n} changed after review and were not published; their drafts are kept — {list}', {n: stale.length, list: heldList(stale, t)}) : '',
+    // A confirmation Barkpark did not take (428): nothing changed, a new review is needed.
+    unconfirmed.length ? t('{n} were not published: Barkpark needs a new confirmation; their drafts are kept — {list}', {n: unconfirmed.length, list: heldList(unconfirmed, t)}) : '',
   ].filter(Boolean)
-  return {tone: walled || failed || held.length ? 'critical' : 'positive', title, description: parts.join(' ') || undefined}
+  return {tone: walled || failed || held.length || stale.length || unconfirmed.length ? 'critical' : 'positive', title, description: parts.join(' ') || undefined}
+}
+
+/**
+ * Each refusal, "Name (reason)" or its reason alone when no document is known. Every named one
+ * is said, even two documents of the same title refused alike (two "Untitled"); only the same
+ * reason with no document known is said once.
+ */
+const everyOne = (refused: {doc?: string; reason: string}[]) => {
+  const named = refused.filter((o) => o.doc).map((o) => `${o.doc} (${o.reason})`)
+  const unnamed = [...new Set(refused.filter((o) => !o.doc).map((o) => o.reason))]
+  return [...named, ...unnamed].join('; ')
 }
 
 /** A toast names this many held drafts; a 500-row selection would otherwise name hundreds. */

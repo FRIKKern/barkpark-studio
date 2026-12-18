@@ -41,6 +41,8 @@ function run(entry, {args = [], barkpark, sanity, exercise = ''} = {}) {
         result = {documents: ids.map((_id) => ({_id, _publishedId: _id.replace(/^drafts\\./, '')}))}
       } else if (pathname.endsWith('/upload')) result = {id: 'uploaded'}
       else if (pathname.includes('/v1/media/')) result = {assets: []}
+      // I6014: Barkpark's signed review of the stored draft (Core #37156), what the seed's publishes confirm.
+      else if (pathname.includes('/v1/data/publish-review/')) return Response.json({id: body.id, type: body.type, review: 'signed:' + body.id}, {status: 200})
       return Response.json({result, token: 'fake-editor-token'}, {status: 200})
     }
     registerHooks({resolve(specifier, context, next) {
@@ -129,6 +131,11 @@ test('an isolated reset still writes media, schemas, documents and prefs and lim
   assert.ok(requests.some(([method, , path]) => method === 'POST' && path.endsWith('/v1/schemas/e2e-me')))
   const mutations = requests.flatMap(([, , , ops]) => ops)
   for (const op of ['discardDraft', 'createOrReplace', 'publish', 'delete']) assert.ok(mutations.includes(op), op)
+  // Each publish goes with its stored draft's review (Core #37156 refuses an identity-only one), asked after the writes.
+  const reviews = requests.filter(([method, , path]) => method === 'POST' && path.endsWith('/v1/data/publish-review/e2e-me'))
+  assert.match(result.stdout, new RegExp(`wrote \\+ published ${reviews.length},`))
+  const at = (op) => requests.findIndex(([, , , ops]) => ops.includes(op))
+  assert.ok(at('createOrReplace') < requests.indexOf(reviews[0]) && requests.indexOf(reviews.at(-1)) < at('publish'))
   assert.equal(requests.filter(([method, , path]) => method === 'DELETE' && path.includes('/v1/prefs/e2e-me/')).length, 2)
   assert.match(result.effects.find((item) => typeof item === 'string'), /^spawn .*reference-history\.mjs --barkpark-only$/)
 })

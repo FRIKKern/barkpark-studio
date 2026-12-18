@@ -76,6 +76,12 @@ test('publish asks again whether the slug is in use, and refuses one taken meanw
     await asked // the form's check: not in use
     await bpMutate([{createOrReplace: {_id: theirs, _type: 'post', title: 'Took it', slug}}])
     await publish.click()
+    // I6014: the review is checked on the very revision it reviews: the slug taken meanwhile is
+    // said there, and its confirmation never offered.
+    if (info.project.name === 'studio') {
+      await expect(page.getByTestId('publish-review')).toContainText('Slug is already in use')
+      await expect(page.getByTestId('publish-review-confirm')).toBeDisabled()
+    }
     await expect(page.locator('.field:has([id="slug"])').getByRole('img', {name: /Slug is already in use/})).toHaveCount(1)
     await expect(publish).toBeDisabled()
     expect((await t.versions(mine)).published, 'not published').toBeUndefined()

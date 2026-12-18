@@ -4,7 +4,9 @@ import {bpFetch, dataset} from '../server/barkpark'
 import {docQuery, type Doc} from './data'
 import {withCopyNulls} from './create-nulls'
 import {deleteDoc, flush, mutate, whenSaved} from './edits'
-import {METADATA_TYPE, duplicateGroupMutations, groupOf, languageOf, linkMutations, lostRace, membersOf, metadataId, seedMutations, translationDoc, unlinkMutations, type Metadata, type TranslationConfig} from './translation-group'
+import {METADATA_TYPE, duplicateGroupMutations, languageOf, linkTranslation, membersOf, settleMutations, translationDoc, translationsIn, unlinkEverywhere, type GroupIo, type GroupRead, type Metadata, type TranslationConfig} from './translation-group'
+
+export {translationsIn} from './translation-group'
 
 // Document translations (lib/translation-group.ts has the shape and the writes). A group's
 // links live in one `translation.metadata` document, schemaless here as the studio's tasks
@@ -13,8 +15,8 @@ import {METADATA_TYPE, duplicateGroupMutations, groupOf, languageOf, linkMutatio
 
 type Json = string | number | boolean | null | Json[] | {[k: string]: Json}
 
-/** What the menu reads: the metadata documents that name `id`, and which of their members still exist. */
-export type Group = {metas: Metadata[]; alive: string[]}
+/** What the menu reads (translation-group.ts GroupRead): the metadata documents that name `id`, which of their members still exist, and which of them a refused publish left as a draft. */
+export type Group = GroupRead
 
 // Never a read shared from up to 0.5 s ago (bpFetch's dedupe): a group is read right after a
 // write to it (ours, or one a live frame announced), and a shared read from before that write
@@ -34,9 +36,14 @@ const fetchGroup = createServerFn({method: 'GET'})
     const metas = await groq<Metadata[]>('*[_type == $type && $id in translations[].value._ref]', {type: METADATA_TYPE, id: data.id}, 'published')
     const ids = [...new Set(metas.flatMap((m) => membersOf(m).map((x) => x.id)))]
     // A member deleted from outside (the API, another studio) leaves its entry behind: only
-    // the ones that still exist, as a draft or published, are translations.
-    const found = ids.length ? await groq<{_id: string}[]>('*[_id in $ids]{_id}', {ids: ids.flatMap((id) => [id, `drafts.${id}`])}, 'raw') : []
-    return {metas, alive: [...new Set(found.map((d) => d._id.replace(/^drafts\./, '')))]} as unknown as Json
+    // the ones that still exist, as a draft or published, are translations. In the same read,
+    // the metadata a refused publish left as a draft (stranded: settled before a fenced retry).
+    const metaDrafts = metas.map((m) => `drafts.${m._id}`)
+    const asked = [...ids.flatMap((id) => [id, `drafts.${id}`]), ...metaDrafts]
+    const found = asked.length ? await groq<{_id: string}[]>('*[_id in $ids]{_id}', {ids: asked}, 'raw') : []
+    const members = found.filter((d) => !metaDrafts.includes(d._id))
+    const stranded = metas.filter((m) => found.some((d) => d._id === `drafts.${m._id}`)).map((m) => m._id)
+    return {metas, alive: [...new Set(members.map((d) => d._id.replace(/^drafts\./, '')))], stranded} as unknown as Json
   })
 
 const readGroup = async (id: string) => (await fetchGroup({data: {id}})) as unknown as Group
@@ -44,21 +51,28 @@ const readGroup = async (id: string) => (await fetchGroup({data: {id}})) as unkn
 /** The translation group of `id`, kept live by the menu (a metadata or member frame reads it again, lib/live.ts). */
 export const groupQuery = (id: string) => queryOptions({queryKey: ['translations', id], staleTime: 10_000, queryFn: () => readGroup(id)})
 
-/** The languages of `id`'s group that have a living document: `{language: id}`. */
-export function translationsIn(group: Group | undefined, id: string): Record<string, string> {
-  const meta = group && groupOf(group.metas, id)
-  return Object.fromEntries(membersOf(meta).filter((m) => m.id === id || group!.alive.includes(m.id)).map((m) => [m.language, m.id]))
-}
-
 const key = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)
 const TRIES = 4
+
+/**
+ * `id`'s group, read fresh and written through the studio's mutate (lib/edits.ts: the metadata's
+ * publish goes reviewed, lib/kept-publish.ts). A settle publishes a stranded metadata draft the
+ * same way: a bare publish of the kept type, reviewed as stored.
+ */
+const groupIo = (id: string): GroupIo<{results: {document: Doc}[]}> => ({
+  read: () => readGroup(id),
+  write: async (mutations) => (await mutate({data: {mutations}})) as {results: {document: Doc}[]},
+  settle: (metaId) => mutate({data: {mutations: settleMutations(metaId)}}),
+})
 
 /**
  * Create the `language` translation of `source` and link it, or find the one another editor
  * made first. One transaction holds the new document and its link (fenced on the metadata's
  * revision), so a refused or failed write leaves neither. Two editors creating the same
  * language at once: one write lands, the other is refused, reads again and gets the first's
- * document (`created: false`).
+ * document (`created: false`). The metadata's reviewed publish follows that transaction
+ * (lib/kept-publish.ts); refused, it leaves the link as the metadata's draft, and the retry
+ * publishes that draft first (translation-group.ts settled) rather than fence against it.
  */
 export async function createTranslation(qc: QueryClient, source: Doc, config: TranslationConfig, language: string, extra: Record<string, unknown> = {}): Promise<{id: string; created: boolean}> {
   const id = source._publishedId
@@ -68,38 +82,13 @@ export async function createTranslation(qc: QueryClient, source: Doc, config: Tr
   const now = qc.getQueryData<Doc>(['doc', id]) ?? source
   const from = languageOf(now, config)
   if (!from || !now._rev) throw new Error('Choose a language for this document first')
-  for (let attempt = 0; attempt < TRIES; attempt++) {
-    let group = await readGroup(id)
-    let meta = groupOf(group.metas, id)
-    if (!meta) {
-      // No group yet: start it at this document, under the id every browser derives. Should
-      // that id be another group's leftover, a random one (the plugin's way).
-      for (const metaId of [metadataId(id), crypto.randomUUID()]) {
-        await mutate({data: {mutations: seedMutations(metaId, id, from, now._type, key())}}).catch((err) => {
-          if (!lostRace((err as Error).message)) throw err
-        })
-        group = await readGroup(id)
-        meta = groupOf(group.metas, id)
-        if (meta) break
-      }
-      if (!meta) continue
-    }
-    const taken = translationsIn(group, id)[language]
-    if (taken) return {id: taken, created: false}
-    const newId = crypto.randomUUID()
-    const doc = translationDoc(now, newId, now._type, config.languageField, language, extra)
-    try {
-      const r = (await mutate({data: {mutations: [{create: doc}, ...linkMutations(meta, {id, language: from}, {id: newId, language}, now._type, [key(), key()])]}})) as {results: {document: Doc}[]}
-      // The pane that opens on it draws at once; the server's frame replaces this.
-      qc.setQueryData(['doc', newId], {...r.results[0]!.document, _hasPublished: false})
-      void qc.invalidateQueries({queryKey: ['translations']})
-      void qc.invalidateQueries({queryKey: ['list', now._type]})
-      return {id: newId, created: true}
-    } catch (err) {
-      if (!lostRace((err as Error).message)) throw err
-    }
-  }
-  throw new Error('The translations changed while this one was being created. Try again.')
+  const got = await linkTranslation(groupIo(id), {id, from, type: now._type, language, tries: TRIES, key, newId: () => crypto.randomUUID(), doc: (newId) => translationDoc(now, newId, now._type, config.languageField, language, extra)})
+  if (!got.created) return got
+  // The pane that opens on it draws at once; the server's frame replaces this.
+  qc.setQueryData(['doc', got.id], {...got.result.results[0]!.document, _hasPublished: false})
+  void qc.invalidateQueries({queryKey: ['translations']})
+  void qc.invalidateQueries({queryKey: ['list', now._type]})
+  return {id: got.id, created: true}
 }
 
 /**
@@ -129,21 +118,11 @@ export async function duplicateWithTranslations(qc: QueryClient, source: Doc, in
 
 /** Take `id` out of its translation group (its document stays). True when a link was removed. */
 export async function unlinkTranslation(qc: QueryClient, id: string): Promise<boolean> {
-  let removed = false
-  for (let attempt = 0; attempt < TRIES; attempt++) {
-    const {metas} = await readGroup(id)
-    const writes = metas.flatMap((m) => unlinkMutations(m, id) ?? [])
-    if (!writes.length) break
-    try {
-      await mutate({data: {mutations: writes}})
-      removed = true
-      break
-    } catch (err) {
-      if (!lostRace((err as Error).message) || attempt === TRIES - 1) throw err
-    }
+  try {
+    return await unlinkEverywhere(groupIo(id), id, TRIES)
+  } finally {
+    void qc.invalidateQueries({queryKey: ['translations']})
   }
-  void qc.invalidateQueries({queryKey: ['translations']})
-  return removed
 }
 
 /**

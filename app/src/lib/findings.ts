@@ -78,6 +78,22 @@ export function findingsOf(msg: string): Finding[] | undefined {
   }
 }
 
+/**
+ * A thrown "mutate 422: {error: {code: field_conflict, details: {fields}}}": a fields-fenced patch
+ * whose own field another editor changed since its rev (Barkpark decision 0022). Like a 412 it is
+ * a conflict the save queue reads, rebases and sends again; any other 422 is a refusal.
+ */
+export function isFieldConflict(msg: string): boolean {
+  if (!/^mutate 422\b/.test(msg)) return false
+  try {
+    const body = JSON.parse(msg.slice(msg.indexOf('{'))) as {error?: {code?: string}}
+    return body.error?.code === 'field_conflict'
+  } catch {
+    // Not whole JSON: not a field_conflict (a thrown refusal is always whole, lib/edits.ts refusalText).
+    return false
+  }
+}
+
 /** The advisory findings a save answered with (warnings of code schema_validation, #22406). */
 export function advisoryFindings(body: unknown): Finding[] {
   const warnings = (body as {warnings?: {code?: string; findings?: Finding[]}[]} | null)?.warnings ?? []

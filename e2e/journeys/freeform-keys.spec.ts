@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {expect, test, type Page} from '../rig/test'
 import {installProbes, stats, typeAndMeasure} from '../rig/feel'
-import {target, closeAndSettle} from '../rig/targets'
+import {bpMutateReviewed, target, closeAndSettle} from '../rig/targets'
 
 // D10 (Freeform side track, ours only). (1) In note-01's canvas: æøå typed straight,
 // Norwegian dead keys (´ then e → é, ¨ then o → ö) and an IME composition (Japanese),
@@ -64,7 +64,8 @@ test('@local D10: Norwegian letters, dead keys and IME in the canvas; a 500-bloc
 
   // A 500-block note: type at its end.
   const blocks = Array.from({length: 500}, (_, i) => ({id: `b${i}`, type: i % 25 === 0 ? 'heading' : 'paragraph', ...(i % 25 === 0 ? {level: 2} : {}), content: [{type: 'text', value: `Block ${i}: a paragraph of ordinary length, so the run is as heavy as a long paper.`}]}))
-  await mutate([{createOrReplace: {_id: BIG, _type: 'note', title: 'D10 big note', label: 'Idea', body: {blocks}}}, {publish: {id: BIG, type: 'note'}}])
+  // I6014: the publish goes as the stored draft's review, confirmed (rig/targets.ts bpMutateReviewed).
+  await bpMutateReviewed([{createOrReplace: {_id: BIG, _type: 'note', title: 'D10 big note', label: 'Idea', body: {blocks}}}, {publish: {id: BIG, type: 'note'}}])
   await page.goto(t.docPath('note', BIG))
   await t.settle(page)
   const last = page.locator('bp-paper-canvas').getByText('Block 499:', {exact: false})

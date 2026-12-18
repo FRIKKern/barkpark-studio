@@ -93,6 +93,8 @@ test('@local J15: after a publish, Review changes shows what it changed; field a
   // Publish once the edit is saved as the draft (not after a fixed pause).
   await expect.poll(() => t.versions(ID), {timeout: 10_000}).toMatchObject({draft: `${TITLE} (day three)`})
   await page.getByRole('button', {name: /^Publish$/}).last().click()
+  // I6014: Publish opens the full review; nothing is published until it is confirmed.
+  await t.confirmPublish(page)
   await expect.poll(() => t.publishedTitle(ID), {timeout: 20_000}).toBe(`${TITLE} (day three)`)
   await expect.poll(() => t.historyReady(ID), {timeout: 15_000}).toBe(true)
   const menu = t.name === 'sanity' ? page.locator('[data-testid="document-pane"] [data-testid="pane-context-menu-button"]').first() : page.getByRole('button', {name: 'Show document actions'})

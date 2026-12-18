@@ -86,6 +86,15 @@ test('J19: keyboard only — search, open, edit, publish', async ({page}, info) 
     await expect(page.getByRole('button', {name: 'Publish', exact: true})).toBeEnabled()
   }
   await page.keyboard.press('Control+Alt+p')
+  // I6014: ours opens the full review, its Cancel focused; the keyboard confirms it (Tab to
+  // "Publish this version" once the review is read, then Enter), and the dialog hands focus back.
+  if (info.project.name === 'studio') {
+    const confirm = page.getByTestId('publish-review-confirm')
+    await expect(confirm).toBeEnabled({timeout: 10_000})
+    await page.keyboard.press('Tab')
+    await expect(confirm).toBeFocused()
+    await page.keyboard.press('Enter')
+  } else await t.confirmPublish(page)
 
   await expect.poll(() => t.publishedTitle(ID), BACKEND_POLL).toBe(`${TITLE} kb`)
   await expect(t.field(page, 'title'), 'F6: focus stays in the field').toBeFocused()
@@ -130,6 +139,14 @@ test('J19: Publish by Enter keeps the keyboard in the footer', async ({page}, in
   await expect(publish).toBeEnabled({timeout: 10_000})
   await publish.focus()
   await page.keyboard.press('Enter')
+  // I6014: the review opens on Enter; confirmed from the keyboard, it hands focus back to the footer.
+  if (info.project.name === 'studio') {
+    const confirm = page.getByTestId('publish-review-confirm')
+    await expect(confirm).toBeEnabled({timeout: 10_000})
+    await page.keyboard.press('Tab')
+    await expect(confirm).toBeFocused()
+    await page.keyboard.press('Enter')
+  } else await t.confirmPublish(page)
   await expect.poll(() => t.publishedTitle(ID), BACKEND_POLL).toBe(`${TITLE} kb`)
   await expect(page.getByRole('button', {name: 'Document actions'}).last()).toBeFocused()
 })
@@ -196,9 +213,9 @@ test('J19: Ctrl+Alt+P and Ctrl+Alt+D do nothing from the list; Delete from the p
     await expect(t.field(page, 'title')).toHaveValue('Scope probe')
     const row = t.listItem(page, id).first()
     await row.focus()
-    // An absence. A publish by the key goes out at once (DocumentPane.tsx docShortcut, then
-    // lib/edits.ts publish: nothing waiting to save, no slug to ask about, so its mutate is the
-    // first request): any write the page sends from here is seen as it leaves.
+    // An absence. A publish by the key opens its review at once (DocumentPane.tsx docShortcut,
+    // I6014) and the delete its dialog: neither may come from the list, and any write the page
+    // sends from here is seen as it leaves.
     const writes: string[] = []
     page.on('request', (r) => r.method() === 'POST' && r.url().includes('/_serverFn/') && (r.postData() ?? '').includes('mutations') && writes.push(r.postData()!))
     await page.keyboard.press('Control+Alt+KeyP')
@@ -206,6 +223,7 @@ test('J19: Ctrl+Alt+P and Ctrl+Alt+D do nothing from the list; Delete from the p
     await page.waitForTimeout(500)
     expect(writes, 'no write leaves the page').toEqual([])
     await expect(page.getByRole('dialog').filter({hasText: 'Delete'})).toHaveCount(0)
+    await expect(page.getByTestId('publish-review')).toHaveCount(0)
     expect(await t.versions(id)).toEqual({draft: 'Scope probe', published: undefined})
     await t.field(page, 'title').click()
     await page.keyboard.press('Control+Alt+KeyD')

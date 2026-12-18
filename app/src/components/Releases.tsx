@@ -1,17 +1,22 @@
 import {useEffect, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {docQuery, ensureDocs, type Doc} from '../lib/data'
+import {docQuery, ensureDocs, previewTitle, schemaOf, schemasQuery, type Doc, type Schema} from '../lib/data'
 import {panesPath} from '../lib/panes'
 import {fetchMoreSchedules, pauseSchedule, schedulesQuery, type Schedule} from '../lib/schedules'
 import {FAILED_FALLBACK, mergeSchedules, rowActions, scheduleState, type ReleasesTab as Tab} from '../lib/schedule-read'
 import {deleteOrphanSchedule, deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
-import {intlTag, useLocale, useT} from '../lib/i18n'
+import {intlTag, t as tt, useLocale, useT} from '../lib/i18n'
 import {DocPreview} from './Preview'
 import {ReleasesCalendar, ZonePicker} from './ReleasesCalendar'
 import {dayKey, localZone, storedZone, zoneShort} from '../lib/timezone'
 import {useZone} from '../lib/now'
 import {reasonOf} from '../lib/edits'
 import {ConfirmDialog} from './ConfirmDialog'
+import {PublishReviewDialog} from './PublishReviewDialog'
+import {useCanWrite} from '../lib/session'
+import {useCurrentUser} from '../lib/person-source'
+import {checkedReview} from '../lib/bulk-publish'
+import {documentJudge} from '../lib/publish-judge'
 import {ScheduleDialog} from './ScheduleDialog'
 import '../releases-failed.css'
 import {DialogBox, MenuPopover} from './FocusScopes'
@@ -240,6 +245,11 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
   const {data: doc} = useQuery({...docQuery(schedule.type, schedule.documentId), enabled: primed})
   const [menu, setMenu] = useState(false)
   const [asking, setAsking] = useState<'publish' | 'edit' | 'delete' | null>(null)
+  // I6014: Publish now publishes, as the document's own does: a seat that may publish, its full review confirmed.
+  const {canPublish, publishReason} = useCanWrite()
+  const user = useCurrentUser()
+  // The review, offered once the revision Barkpark reviewed passes Publish's checks (bulk-publish.ts checkedReview).
+  const checked = (draft: Doc) => checkedReview(qc, draft, user, documentJudge(qc, tt), tt)
   // In the picked zone; named when it is not this computer's, as Sanity's "(EDT)".
   const at = new Date(schedule.publishAt)
   const when = at.toLocaleString(intlTag(locale), {month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: zone}) + (zone === localZone() ? '' : ` (${zoneShort(zone, at)})`)
@@ -286,7 +296,7 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
             {menu && (
               <MenuPopover className="popover menu releases-menu" onClose={() => setMenu(false)}>
                 {actions.includes('publish') && (
-                  <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), setAsking('publish'))}>
+                  <button type="button" role="menuitem" className="menu-item" disabled={!canPublish} title={publishReason} onClick={() => (setMenu(false), canPublish && setAsking('publish'))}>
                     <span className="menu-icon-text">
                       <PublishIcon /> {t('Publish now')}
                     </span>
@@ -318,12 +328,14 @@ function Row({schedule, tab, zone, primed}: {schedule: Schedule; tab: Tab; zone:
             )}
           </div>
         )}
-        {asking === 'publish' && doc && (
-          <ConfirmDialog
-            title={t('Publish draft now')}
-            body={t('Are you sure you want to publish this scheduled draft immediately?')}
-            action={t('Yes, run now')}
-            run={() => publishScheduledNow(qc, doc as Doc, schedule)}
+        {asking === 'publish' && doc && canPublish && (
+          <PublishReviewDialog
+            title={previewTitle(doc as Doc, schemaOf(qc.getQueryData<Schema[]>(schemasQuery.queryKey) ?? [], schedule.type), t)}
+            heading={t('Publish draft now')}
+            canPublish={canPublish}
+            prepare={() => checked(doc as Doc)}
+            refresh={() => checked(doc as Doc)}
+            confirm={(review) => publishScheduledNow(qc, doc as Doc, schedule, review)}
             onClose={() => setAsking(null)}
           />
         )}

@@ -30,6 +30,8 @@ test('@local J16: History right after a publish lists that publish; no stale row
     await route.continue()
   })
   await page.getByRole('button', {name: /^Publish$/}).last().click()
+  // I6014: Publish opens the full review; nothing is published until it is confirmed.
+  await t.confirmPublish(page)
   await expect.poll(() => t.versions(ID), {timeout: 10_000}).toEqual({draft: undefined, published: NEW})
   // Typing on at once: the footer stops reading before its re-read after the publish.
   await t.field(page, 'title').fill(`${NEW} v5`)

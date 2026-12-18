@@ -20,7 +20,7 @@ import {advisoryProblems} from '../lib/findings'
 import {docQuery, docTitle, isFixed, isSingleton, previewTitle, publishedQuery, refTypesOf, relatedQuery, schemaOf, schemasQuery, type DeskView, type Doc, type Field, type Schema} from '../lib/data'
 import {DocPreview, useTitleRefs} from './Preview'
 import {commentTrail} from '../lib/comment-trail'
-import {createDoc, discardDraft, discardPending, draftNew, edit, fieldTitle, flush, publish, reasonOf, recoverPending, restorePending, retrySave, setByAction, setKeepScope, undo, unpublish, useAdvisories, useSaveState, type Recovered} from '../lib/edits'
+import {createDoc, discardDraft, discardPending, draftNew, edit, fieldTitle, flush, publishReviewed, reasonOf, recoverPending, restorePending, retrySave, setByAction, setKeepScope, undo, unpublish, useAdvisories, useSaveState, type Recovered} from '../lib/edits'
 import {fieldNames, keptText} from '../lib/kept-text'
 import '../kept-edits.css'
 import {openAfter, paneKey, panesPath, splitRight, withView, type Pane, withParams} from '../lib/panes'
@@ -50,6 +50,9 @@ import {offers, opensFixedNew} from '../lib/fixed-documents'
 import {TranslationsMenu} from './TranslationsMenu'
 import {duplicateWithTranslations, groupQuery, translationsIn} from '../lib/translations'
 import {UnpublishDialog} from './UnpublishDialog'
+import {PublishReviewDialog} from './PublishReviewDialog'
+import {useReviewShortcut} from '../lib/review-shortcut'
+import {TITLE_PATH} from '../lib/publish-review'
 import {setActiveDocument} from '../lib/tasks-ui'
 import {DocHeaderMenu, DocShareMenu, Keys, openPreview, useAltName} from './DocHeaderMenu'
 import {InspectDialog, storedValue} from './InspectDialog'
@@ -70,9 +73,11 @@ import {focusIntoForm} from '../lib/focus'
 import {intlTag, t as tt, useLocale, useT, useWorkspaceZone, type Locale} from '../lib/i18n'
 import {messageText} from '../lib/localized-message'
 import {BoundDatasetCard, ReadErrorCard, RefusedTokenCard} from './PaneError'
-import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, scheduleQuery, type Schedule} from '../lib/schedules'
+import {cancelSchedule, pauseSchedule, resumeSchedule, scheduleQuery, type Schedule} from '../lib/schedules'
 import {ScheduleDialog} from './ScheduleDialog'
-import {deleteSchedule, editSchedule, publishScheduledNow} from '../lib/schedule-actions'
+import {deleteSchedule, editSchedule, publishScheduledNow, scheduleReviewed} from '../lib/schedule-actions'
+import {checkedReview} from '../lib/bulk-publish'
+import {documentJudge} from '../lib/publish-judge'
 import {scheduleOf} from '../lib/schedule-read'
 import {Check, ChevronDown, CheckmarkCircle, Clock, LockIcon, PublishIcon, SyncIcon, UnpublishIcon, Close as CloseIcon, ReadOnlyIcon, CommentIcon, Ellipsis, ErrorOutline, SplitVertical, TagIcon, WarningOutline, Copy, Trash, Undo, Expand, Calendar, Reset, Collapse, MasterDetail} from './icons'
 import {useFocusMode} from './FocusMode'
@@ -413,7 +418,6 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const writeUrlPath = useCallback((path: string | undefined) => writePath.current(path), [])
   const saveState = useSaveState(pane.id).state
   const loggedOut = saveState === 'signedOut' || signedOut
-  const publishingKey = useRef(false)
   // A read-only form (lib/form-lock.ts) refuses every edit, however it was reached.
   const lockState = {published: viewingPublished, revision: !!pane.rev, gone, scheduled: scheduleLocked, canWrite}
   // The header's controls outside the form (Translations): the seat, then the schedule, each with its reason.
@@ -606,6 +610,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const inspectOpen = pane.inspect === 'on'
   const setInspectOpen = (open: boolean) => navigate({href: withParams(panes, index, open ? {inspect: 'on', rev: undefined} : {inspect: undefined})})
   const [askDelete, setAskDelete] = useState(0)
+  const [askPublish, setAskPublish] = useState(0)
   const metaButton = useRef<HTMLButtonElement>(null)
   const duplicate = (from: Doc) => {
     const id = crypto.randomUUID()
@@ -666,13 +671,9 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     if (e.ctrlKey && e.altKey && e.code === 'KeyP' && doc && !gone && !errors.length && !custom.validating) {
       e.preventDefault()
       const now = canPublishNow({canPublish, phase: publishes.phase(doc._publishedId), paused: schedule?.status === 'paused'})
-      if (now && !publishingKey.current && !pristine && (doc._draft || saveState !== 'saved')) {
-        publishingKey.current = true
-        // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-        void publishes
-          .track(doc._publishedId, () => custom.check().then((ps) => !ps.some((p) => p.level === 'error') && publishAndTell(qc, doc).then(() => true)))
-          .catch((err: Error) => failedPublish(err))
-          .finally(() => (publishingKey.current = false))
+      if (now && !pristine && (doc._draft || saveState !== 'saved')) {
+        // I6014: the shortcut opens the same review as the button; nothing is published unconfirmed.
+        setAskPublish((n) => n + 1)
       }
     }
     if (e.ctrlKey && e.altKey && e.code === 'KeyI' && doc) (e.preventDefault(), setInspectOpen(true))
@@ -1186,7 +1187,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
         ? doc && <PublishedFooter doc={doc} single={single} />
         : gone
         ? <GoneFooter type={pane.type} id={pane.id} />
-        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} actionKeys={actionKeys} onReview={() => void openInspector({inspect: 'review', rev: undefined})} />}
+        : doc && <DocFooter doc={doc} closeHref={closeHref} blocked={errors.length} validating={custom.validating} checkRules={custom.check} single={single} fixed={schemaOf(schemas, pane.type)?.fixedDocuments} onDuplicate={() => duplicate(doc)} onDuplicateGroup={groupCopyable ? () => duplicateGroup(doc) : undefined} askDelete={askDelete} askPublish={askPublish} actionKeys={actionKeys} onReview={() => void openInspector({inspect: 'review', rev: undefined})} />}
       </div>
       {inspecting && !viewingPublished && <ValidationPanel problems={problems} onPick={goTo} onClose={() => void toggleValidation()} />}
       {pane.inspect === INCOMING && <IncomingReferences id={pane.id} panes={panes} index={index} onClose={() => void closeInspector()} />}
@@ -1386,7 +1387,7 @@ function WithCode({text, code}: {text: string; code: string}) {
 /** `single` (B13): a singleton keeps Publish, Discard changes and (in History) Restore only. */
 type ActionKeys = (e: KeyEvent & {preventDefault: () => void}) => void
 
-function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, onDuplicateGroup, askDelete, actionKeys, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; onDuplicateGroup?: () => void; askDelete: number; actionKeys: RefObject<ActionKeys | undefined>; onReview: () => void}) {
+function DocFooter({doc, closeHref, blocked, validating = false, checkRules, single, fixed, onDuplicate, onDuplicateGroup, askDelete, askPublish, actionKeys, onReview}: {doc: Doc; closeHref: string; blocked: number; validating?: boolean; checkRules?: () => Promise<Problem[]>; single: boolean; fixed?: string[]; onDuplicate: () => void; onDuplicateGroup?: () => void; askDelete: number; askPublish: number; actionKeys: RefObject<ActionKeys | undefined>; onReview: () => void}) {
   const actionsButton = useRef<HTMLButtonElement>(null)
   const t = useT()
   const locale = useLocale()
@@ -1412,8 +1413,25 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   const [scheduling, setScheduling] = useState(false)
   const [unscheduling, setUnscheduling] = useState(false)
   const [rescheduling, setRescheduling] = useState(false)
-  const [publishingNow, setPublishingNow] = useState(false)
   const [unpublishing, setUnpublishing] = useState(false)
+  // I6014: the review dialog (lib/publish-review.ts), open for Publish, Schedule publish (at its
+  // time) or a scheduled draft's Publish now. Each publishes or schedules only its confirmed review.
+  const [reviewing, setReviewing] = useState<{kind: 'publish'} | {kind: 'schedule'; publishAt: string} | {kind: 'publishNow'} | null>(null)
+  const user = useCurrentUser()
+  const checkingRules = useRef(false)
+  // The custom rules on the form as it is first (and any Promise of theirs): an error stops it,
+  // said in the form. The review itself is then checked again on exactly the revision reviewed.
+  const askReview = async (open: NonNullable<typeof reviewing> = {kind: 'publish'}) => {
+    if (checkingRules.current || reviewing) return
+    checkingRules.current = true
+    try {
+      if (!(await checkRules?.())?.some((p) => p.level === 'error')) setReviewing(open)
+    } finally {
+      checkingRules.current = false
+    }
+  }
+  // Barkpark's review, offered only once the revision it reviewed passes Publish's checks (slugs, rules).
+  const checked = () => checkedReview(qc, doc, user, documentJudge(qc, tt), tt)
   // J65: a plugin action that asks first or shows its own dialog (its `dialog`), while open.
   const [confirming, setConfirming] = useState<ReturnType<typeof actionMenuItem>>()
   const scheduleQ = useQuery(scheduleQuery(doc._publishedId, doc._type))
@@ -1429,8 +1447,9 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
     schedule: {icon: <Calendar />, label: t('Schedule publish'), run: () => setScheduling(true)},
     duplicate: {icon: <Copy />, label: t('Duplicate'), run: onDuplicate},
     duplicateGroup: {icon: <Copy />, label: t('Duplicate with translations'), run: () => onDuplicateGroup?.()},
-    // J40: Sanity's "Publish now" on a scheduled draft: published at once, the schedule dropped.
-    publishNow: {icon: <PublishIcon />, label: t('Publish now'), run: () => setPublishingNow(true)},
+    // J40: Sanity's "Publish now" on a scheduled draft: published at once, the schedule dropped
+    // (I6014: only once its review is confirmed; the schedule stays until then).
+    publishNow: {icon: <PublishIcon />, label: t('Publish now'), run: () => void askReview({kind: 'publishNow'}).catch((e: Error) => failedPublish(e))},
     editSchedule: {icon: <Calendar />, label: t('Edit schedule'), run: () => setRescheduling(true)},
     deleteSchedule: {icon: <Trash />, label: t('Delete schedule'), run: () => setUnscheduling(true), danger: true},
     unpublish: {icon: <UnpublishIcon />, label: t('Unpublish'), run: () => setUnpublishing(true), danger: true},
@@ -1486,6 +1505,9 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
   useEffect(() => {
     if (askDelete && del && !del.disabled) setDeleting(true)
   }, [askDelete])
+  // Ctrl+Alt+P (the pane checked what the button checks): the same review.
+  // Never over a review already open: a press inside Schedule or Publish now's review would replace it.
+  useReviewShortcut(askPublish, reviewing !== null, canPublish, () => void askReview().catch((e: Error) => failedPublish(e)))
   // J04: Sanity says "Saved" for about 3 s after a save, then "Edited N ago" (a
   // draft opened later says "Edited" at once). The clock's 30 s tick keeps "ago" current,
   // and the hydrating render reads the server's time (lib/now.ts).
@@ -1570,9 +1592,9 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
           // The button disables itself now, which drops keyboard focus on the page; it
           // goes to "…" beside it instead, in the same footer.
           if (document.activeElement === e.currentTarget) actionsButton.current?.focus()
+          // I6014: Publish shows the full review first; only its confirmation publishes.
           try {
-            // The custom rules on the document as it is first (and any Promise of theirs): an error stops it.
-            await publishes.track(doc._publishedId, async () => !(await checkRules?.())?.some((p) => p.level === 'error') && (await publishAndTell(qc, doc), true))
+            await askReview()
           } catch (e) {
             failedPublish(e as Error)
           }
@@ -1618,6 +1640,30 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
         )}
       </div>}
       {deleting && <DeleteDialog doc={doc} closeHref={closeHref} onClose={() => setDeleting(false)} />}
+      {reviewing && (
+        <PublishReviewDialog
+          title={previewTitle(doc, schemaOf(qc.getQueryData<Schema[]>(schemasQuery.queryKey) ?? [], doc._type), t)}
+          {...(reviewing.kind === 'schedule'
+            ? {heading: t('Review and schedule “{title}”', {title: previewTitle(doc, schemaOf(qc.getQueryData<Schema[]>(schemasQuery.queryKey) ?? [], doc._type), t)}), action: t('Schedule this version'), busyAction: t('Scheduling…')}
+            : reviewing.kind === 'publishNow'
+              ? {heading: t('Publish draft now')}
+              : {})}
+          canPublish={canPublish}
+          labelOf={(path) => (path === TITLE_PATH ? t('Document title') : (fieldTitle(schemaOf(qc.getQueryData<Schema[]>(schemasQuery.queryKey) ?? [], doc._type)?.fields ?? [], path) ?? path))}
+          prepare={checked}
+          refresh={checked}
+          confirm={async (review) => {
+            if (reviewing.kind === 'schedule') return scheduleReviewed(qc, doc, review, reviewing.publishAt)
+            if (reviewing.kind === 'publishNow') {
+              if (!schedule) throw new Error(tt('Could not change the schedule'))
+              return void (await publishes.track(doc._publishedId, async () => (await publishScheduledNow(qc, doc, schedule, review), true)))
+            }
+            await publishes.track(doc._publishedId, async () => (await publishReviewed(qc, review), true))
+            toast({tone: 'positive', title: named(qc, qc.getQueryData<Doc>(['doc', doc._publishedId]) ?? doc, tt('was published'))})
+          }}
+          onClose={() => setReviewing(null)}
+        />
+      )}
       {/* B07: who refers to it is listed before it goes, as the Published footer's. */}
       {unpublishing && <UnpublishDialog docs={[doc]} run={() => unpublish(qc, doc).then(() => toast({tone: 'positive', title: named(qc, doc, tt('was unpublished. A draft has been created from the latest published revision.'))}))} onClose={() => setUnpublishing(false)} />}
       {schemaActions.dialog}
@@ -1625,24 +1671,20 @@ function DocFooter({doc, closeHref, blocked, validating = false, checkRules, sin
         <ScheduleDialog
           initial={paused && schedule ? new Date(schedule.publishAt) : undefined}
           run={async (publishAt) => {
-            if (paused && schedule) await resumeSchedule({data: {scheduleId: schedule._id, publishAt}})
-            else await schedulePublish({data: {id: doc._publishedId, type: doc._type, publishAt}})
-            toast({tone: 'positive', title: tt('Scheduled draft successfully')})
-            await qc.invalidateQueries({queryKey: ['schedule', doc._publishedId]})
+            // A paused schedule resumes with the consent it was scheduled with (Barkpark checks it when it runs).
+            if (paused && schedule) {
+              await resumeSchedule({data: {scheduleId: schedule._id, publishAt}})
+              toast({tone: 'positive', title: tt('Scheduled draft successfully')})
+              await qc.invalidateQueries({queryKey: ['schedule', doc._publishedId]})
+              return
+            }
+            // I6014: a new schedule is the full review's, confirmed: the time is picked, then the review shown.
+            await askReview({kind: 'schedule', publishAt})
           }}
           onClose={() => setScheduling(false)}
         />
       )}
       {rescheduling && schedule && <ScheduleDialog initial={new Date(schedule.publishAt)} run={(publishAt) => editSchedule(qc, doc, schedule, publishAt)} onClose={() => setRescheduling(false)} />}
-      {publishingNow && schedule && (
-        <ConfirmDialog
-          title={t('Publish draft now')}
-          body={t('Are you sure you want to publish this scheduled draft immediately?')}
-          action={t('Yes, run now')}
-          run={() => publishScheduledNow(qc, doc, schedule)}
-          onClose={() => setPublishingNow(false)}
-        />
-      )}
       {unscheduling && schedule && (
         <ConfirmDialog
           title={t('Delete scheduled draft')}
@@ -1683,11 +1725,6 @@ const named = (qc: QueryClient, doc: Doc, rest: string) => (
     <strong>{previewTitle(doc, schemaOf(qc.getQueryData<Schema[]>(schemasQuery.queryKey) ?? [], doc._type), tt)}</strong> {rest}
   </>
 )
-/** Publish, then say so (the footer button and Ctrl+Alt+P). */
-async function publishAndTell(qc: QueryClient, doc: Doc) {
-  await publish(qc, doc)
-  toast({tone: 'positive', title: named(qc, qc.getQueryData<Doc>(['doc', doc._publishedId]) ?? doc, tt('was published'))})
-}
 
 /** J65: the studio config's badges, beside the save state, Sanity's colors. */
 /**

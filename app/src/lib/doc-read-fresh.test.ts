@@ -32,7 +32,7 @@ test('Publish selected reads a draft fresh: the read the studio server shares fo
   current = {...current, _rev: 'r2'}
   assert.equal((await read(false))?._rev, 'r1', 'a shared read answers the revision from before the edit')
   assert.equal((await read(true))?._rev, 'r2')
-  // Publish selected's draft reads are the fresh ones.
-  const bar = readFileSync(new URL('../components/BulkBar.tsx', import.meta.url), 'utf8')
+  // Publish selected's draft reads are the fresh ones (its judge: lib/publish-judge.ts, used by BulkBar).
+  const bar = readFileSync(new URL('./publish-judge.ts', import.meta.url), 'utf8')
   assert.match(bar, /readDoc: \(type, id\) => qc\.fetchQuery\(\{\.\.\.docQuery\(type, id, \{fresh: true\}\), staleTime: 0\}\),/)
 })

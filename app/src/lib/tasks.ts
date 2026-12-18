@@ -1,6 +1,6 @@
 import {queryOptions} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
-import {bpFetch, dataset} from '../server/barkpark'
+import {bpFetch, bpReview, dataset} from '../server/barkpark'
 import {currentEditor} from '../server/auth'
 
 // J66, Sanity's Tasks. A task is a document of the schemaless type `studioTask` in the
@@ -13,27 +13,33 @@ import {currentEditor} from '../server/auth'
 import {COMMENT_TYPE} from './comment-threads'
 import {fencedChange, followers, readTaskPages, taskFollowers, TASK_TYPE, type Task, type TaskInput, type TaskRevision, type TaskState} from './task-activity'
 import {sendBatches} from '../../../scripts/lib/batches.mjs'
+import {sendKept} from './kept-publish'
 
 export {TASK_TYPE, type Task, type TaskInput, type TaskState} from './task-activity'
 
 type Json = string | number | boolean | null | Json[] | {[k: string]: Json}
 
-async function write(mutations: Json[]) {
-  const res = await bpFetch(`/v1/data/mutate/${dataset()}`, {
-    method: 'POST',
-    headers: {'content-type': 'application/json'},
-    body: JSON.stringify({mutations}),
+/**
+ * A task is a kept type (I6014): its publish goes with Barkpark's review of it, confirmed here
+ * (lib/kept-publish.ts). A new task's create + publish is Barkpark's atomic birth and goes as it is.
+ */
+const sendTask = (mutations: Json[]) =>
+  sendKept(mutations, {
+    send: (part) => bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations: part})}),
+    review: bpReview,
   })
+
+async function write(mutations: Json[]) {
+  const res = await sendTask(mutations)
   if (!res.ok) throw new Error(`Could not save the task (${res.status})`)
 }
 
-/** A patch that lands only on the revision read (Barkpark's per-op ifRevisionID): 'stale' when the task changed since. */
+/**
+ * A patch that lands only on the revision read (Barkpark's per-op ifRevisionID): 'stale' when the
+ * task changed since. The patch is fenced, then its publish reviewed (sendKept).
+ */
 async function patchAt(task: Task, set: Record<string, Json>): Promise<'ok' | 'stale'> {
-  const res = await bpFetch(`/v1/data/mutate/${dataset()}`, {
-    method: 'POST',
-    headers: {'content-type': 'application/json'},
-    body: JSON.stringify({mutations: [{patch: {id: task._id, type: TASK_TYPE, ...(task._rev && {ifRevisionID: task._rev}), set}}, {publish: {id: task._id, type: TASK_TYPE}}]}),
-  })
+  const res = await sendTask([{patch: {id: task._id, type: TASK_TYPE, ...(task._rev && {ifRevisionID: task._rev}), set}}, {publish: {id: task._id, type: TASK_TYPE}}])
   if (res.status === 412) return 'stale'
   if (!res.ok) throw new Error(`Could not save the task (${res.status})`)
   return 'ok'

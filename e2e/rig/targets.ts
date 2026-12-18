@@ -66,6 +66,14 @@ export type Target = {
   refMenu(pane: Locator, field: string): Locator
   /** The "…" of a reference whose doc does not exist ("Document unavailable"). */
   unavailableRefMenu(pane: Locator): Locator
+  /**
+   * Confirm the publish review a Publish (button, Ctrl+Alt+P, Schedule publish, Publish now) opened
+   * (I6014): ours and the desk show the whole public result and its changes, and publish nothing until
+   * it is confirmed; Sanity publishes at once, so there is nothing to confirm.
+   */
+  confirmPublish(page: Page): Promise<void>
+  /** Confirm Publish selected's review of every reviewed draft (I6014); Sanity's has none. */
+  confirmBulkPublish(page: Page): Promise<void>
   /** Write straight to the backend over HTTP, as another client would. */
   patch(id: string, set: Record<string, unknown>, type?: string): Promise<void>
   /** A reference value in this backend's shape. */
@@ -238,6 +246,9 @@ const sanityActions = (actions: unknown[]) => {
 
 const sanity: Target = {
   name: 'sanity',
+  // Sanity publishes on the click: no review to confirm.
+  confirmPublish: async () => {},
+  confirmBulkPublish: async () => {},
   async prepare(ctx) {
     // Cover UI writes too, including Sanity's newer actions API. A reference
     // accidentally built for production must never mutate it during a test.
@@ -363,6 +374,55 @@ const bpSend = (mutations: unknown[]): Promise<Response> =>
     body: JSON.stringify({mutations}),
   })
 
+/**
+ * Barkpark's signed review of the stored draft, asked as the rig's token (I6014,
+ * docs/contracts/publish-approval.md). A publish or schedule of a stored draft needs it confirmed.
+ */
+export async function bpReview(id: string, type: string): Promise<string> {
+  const res = await fetch(`${bpBase()}/v1/data/publish-review/${barkparkWriteDataset()}`, {
+    method: 'POST',
+    headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`, 'content-type': 'application/json'},
+    body: JSON.stringify({id, type}),
+  })
+  if (!res.ok) throw new Error(`publish-review ${id} → ${res.status} ${(await res.text()).slice(0, 300)}`)
+  const {review} = (await res.json()) as {review?: unknown}
+  if (typeof review !== 'string' || !review) throw new Error(`publish-review ${id}: no signed review`)
+  return review
+}
+
+/** The confirmed approval for the draft as stored now: `publishApproval` for a publish or a schedule. */
+export const bpApproval = async (id: string, type: string) => ({review: await bpReview(id, type), confirm: true as const})
+
+/** Publish the stored draft as a reviewing client does: its review, then the publish with that review confirmed. */
+export async function bpPublishReviewed(id: string, type: string) {
+  await bpMutate([{publish: {id, type, publishApproval: await bpApproval(id, type)}}])
+}
+
+type Publish = {publish: {id: string; type: string; publishApproval?: unknown}}
+const bareIdentity = (m: unknown): m is Publish => {
+  const p = (m as Partial<Publish> | null)?.publish
+  return !!p && typeof p.id === 'string' && typeof p.type === 'string' && p.publishApproval === undefined
+}
+
+/**
+ * A fixture batch with publishes in it, sent as Barkpark now takes it (I6014): the writes go as
+ * they are, in order, and each identity-only `{publish: {id, type}}` becomes its review and the
+ * confirmed publish of what those writes stored. (No longer one transaction: fixture set-up only.)
+ */
+export async function bpMutateReviewed(mutations: unknown[]): Promise<void> {
+  let writes: unknown[] = []
+  for (const m of mutations) {
+    if (!bareIdentity(m)) {
+      writes.push(m)
+      continue
+    }
+    await bpMutate(writes)
+    writes = []
+    await bpPublishReviewed(m.publish.id, m.publish.type)
+  }
+  await bpMutate(writes)
+}
+
 function bpRead(url: string): Promise<Response> {
   return fetch(url, {headers: {authorization: `Bearer ${need('BARKPARK_TOKEN')}`}})
 }
@@ -409,6 +469,17 @@ export async function bpRemove(id: string, type: string, tries = 2): Promise<voi
 const studio: Target = {
   name: 'studio',
   async prepare() {},
+  // The review dialog (app/src/components/PublishReviewDialog.tsx): its confirm stays disabled until the review is read.
+  confirmPublish: async (page) => {
+    const dialog = page.getByTestId('publish-review')
+    await dialog.getByTestId('publish-review-confirm').click()
+    await dialog.waitFor({state: 'detached'})
+  },
+  confirmBulkPublish: async (page) => {
+    const dialog = page.getByTestId('bulk-publish-review')
+    await dialog.getByTestId('bulk-publish-review-confirm').click()
+    await dialog.waitFor({state: 'detached'})
+  },
   // SSR paints before hydration; a click before then is a full page load, not a pane open.
   settle: (page) => page.locator('html[data-hydrated]').waitFor({state: 'attached'}),
   listPath: (type) => `/structure/${type}`,
@@ -455,8 +526,9 @@ const studio: Target = {
   // force: a never-published draft goes too (a plain delete leaves it). Gone already is fine.
   deleteDoc: (id, type) => bpMutate([{delete: {id, type, force: true}}]).then(() => {}, () => {}),
   // Barkpark: a patch on a published doc writes its draft; publish lands it like an HTTP client would.
-  patch: (id, set, type = 'post') => bpMutate([{patch: {id, type, set}}, {publish: {id, type}}]).then(() => {}),
-  restore: (id, set, type = 'post', unset = []) => bpMutate([{patch: {id, type, set, unset}}, {publish: {id, type}}]).then(() => {}),
+  // (I6014: that publish is the stored draft's review, confirmed: bpMutateReviewed.)
+  patch: (id, set, type = 'post') => bpMutateReviewed([{patch: {id, type, set}}, {publish: {id, type}}]),
+  restore: (id, set, type = 'post', unset = []) => bpMutateReviewed([{patch: {id, type, set, unset}}, {publish: {id, type}}]),
   discardDraft: (id, type) => bpMutate([{discardDraft: {id, type}}]).then(() => {}, () => {}),
   // Ours reads Barkpark's history and catches up in the panel itself (J15, #460).
   historyReady: async () => true,
@@ -472,7 +544,7 @@ export async function resetNative(id: string, type: string) {
   const line = readFileSync(new URL('../../fixtures/barkpark-only.ndjson', import.meta.url), 'utf8').split('\n').find((l) => l.includes(`"_id": "${id}"`))
   if (!line) throw new Error(`${id} is not in fixtures/barkpark-only.ndjson`)
   await bpMutate([{discardDraft: {id, type}}]).catch(() => {})
-  await bpMutate([{createOrReplace: JSON.parse(line)}, {publish: {id, type}}])
+  await bpMutateReviewed([{createOrReplace: JSON.parse(line)}, {publish: {id, type}}])
 }
 
 /**
@@ -489,6 +561,9 @@ const desk: Target = {
   fieldSelector: (path) => `[id="${path}"], [id^="doc-field-"][id$="-${path}"]`,
   field: (page, path) => page.locator(desk.fieldSelector(path)),
   closeButton: (pane) => pane.locator('[data-testid="pane-close"], a.dk-close').first(),
+  // Barkpark's own review (api live/studio/publish_review.ex): "Approve and publish" / "Approve and schedule".
+  confirmPublish: (page) => page.locator('#publish-review #approve-publication').click(),
+  confirmBulkPublish: (page) => page.locator('#publish-review #approve-publication').click(),
   network: (shape) => fetch(`http://localhost:${process.env.DESK_PORT || 3200}/__rig/shape?latency=${shape?.latency ?? 0}&down=${shape?.downloadThroughput ?? 0}`).then(ok).then(() => {}),
 }
 

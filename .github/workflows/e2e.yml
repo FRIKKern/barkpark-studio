@@ -1,12 +1,17 @@
 # Our-side journey specs against Barkpark workspace studio-parity. The Sanity
 # side of each spec stays local (needs a Sanity login). Budget: each shard < 60 s
-# (each plans at or under PLAN_LINE_S, e2e/time-cap.mjs). Eight shards on eight runners, each on a dataset of its own, leased
-# (ci, ci-2 … ci-8; scripts/ci-lease.mjs): one run at a time, the next waits in its
-# jobs for free datasets, and nothing is cancelled (a concurrency group per dataset
-# cancelled the pending run before it). A second pool (ci-b-*) is ready for two runs at
-# once, off until the shards have room under load (CI_LEASE_POOL=wide). Spec files go
-# to shards by recorded CI time (scripts/shard-files.mjs, e2e/durations.json), so the
-# heavy ones spread; re-record after a big change.
+# (each plans at or under PLAN_LINE_S, e2e/time-cap.mjs). Eight shards on eight runners.
+# Each shard runs against a Barkpark Core of its own, on its runner: core-image builds
+# the api image once from FRIKKern/barkpark main (its commit pinned in the job's
+# summary and in each shard's log), and every shard loads it and boots it with the
+# self-host compose file and Postgres (FRIKKern/barkpark next-sanity-site.yml's recipe:
+# fresh database, secrets and a throwaway admin token minted per run, masked, gone with
+# the job). Nothing is shared: no hosted Barkpark, no repo secret, no lease
+# (scripts/ci-lease.mjs stays for ci-local.mjs). The shard makes studio-parity, writes
+# this checkout's fixture schemas, mints the studio a member token (read, write,
+# publish; not an admin, as the token CI used before) and resets its dataset to the
+# fixture. Spec files go to shards by recorded CI time (scripts/shard-files.mjs,
+# e2e/durations.json), so the heavy ones spread; re-record after a big change.
 name: e2e
 on:
   pull_request:
@@ -16,19 +21,67 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# A newer push to the same PR replaces its run (and frees its leases); main's runs, one
-# per commit, are never cancelled.
+# A newer push to the same PR replaces its run; main's runs, one per commit, are never
+# cancelled.
 concurrency:
   group: e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # The Barkpark Core every shard runs against: FRIKKern/barkpark main (Option B publish
+  # review, #37156), built once with its own compose file and handed to the shards as an
+  # image. The commit is pinned here: every shard boots this exact build.
+  core-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: barkpark-core # the image is barkpark-core-api, in the shards too
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: FRIKKern/barkpark
+          ref: main
+          path: barkpark
+          persist-credentials: false
+      - name: Pin the Barkpark commit
+        id: pin
+        working-directory: barkpark
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Barkpark Core under test: FRIKKern/barkpark@$sha (main)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the api image (its compose file, as next-sanity-site.yml)
+        working-directory: barkpark
+        env:
+          BARKPARK_BUILD_COMMIT: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # compose refuses to parse its file without these. A build reads none of them
+          # (runtime env, not build args): each shard boots with fresh ones of its own.
+          export SECRET_KEY_BASE=build-only BARKPARK_CLOAK_KEY=build-only BARKPARK_KEK=build-only PREVIEW_JWT_SECRET=build-only BARKPARK_RELEASE_CAPTURE_HMAC_SECRET=build-only PHX_HOST=localhost
+          docker compose build api
+          out="$RUNNER_TEMP/barkpark-core"
+          mkdir -p "$out"
+          docker save barkpark-core-api:latest | gzip -1 > "$out/barkpark-core-api.tar.gz"
+          cp docker-compose.yml "$out/"
+          echo "$BARKPARK_BUILD_COMMIT" > "$out/barkpark.sha"
+          ls -la "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: barkpark-core
+          path: ${{ runner.temp }}/barkpark-core
+          retention-days: 1
+          compression-level: 0 # gzipped already
+          if-no-files-found: error
   studio:
+    needs: core-image
     strategy:
       fail-fast: false
       matrix:
         # A new shard is a new required check: add "studio (N, ci-N)" to the ruleset
         # "main: required checks" (docs/decisions/0003), or main won't wait for it.
-        # `dataset` names the check and is the shard's first pick from the pool.
+        # `dataset` names the check and is the shard's dataset on its own Barkpark.
         include:
           - { shard: 1, dataset: ci }
           - { shard: 2, dataset: ci-2 }
@@ -39,15 +92,20 @@ jobs:
           - { shard: 7, dataset: ci-7 }
           - { shard: 8, dataset: ci-8 }
     runs-on: ubuntu-latest
-    timeout-minutes: 35 # up to 25 waiting for a dataset, then the run itself (about 5)
+    timeout-minutes: 35 # Barkpark's first boot (migrations, seed) up to 10, then the run itself (about 5)
     env:
       CI: 'true'
-      BARKPARK_URL: https://guerrilla.barkpark.cloud
+      BARKPARK_URL: http://localhost:4000 # this runner's own Barkpark Core
       BARKPARK_WORKSPACE: studio-parity
       BARKPARK_PROJECT: default
-      BARKPARK_TOKEN: ${{ secrets.BARKPARK_TOKEN }} # read/write, studio-parity only
-      CI_LEASE_HOLDER: run ${{ github.run_id }}.${{ github.run_attempt }} shard ${{ matrix.shard }}
-      BUDGET_NETWORK_SCALE: '4' # runner is far from guerrilla; see e2e/rig/feel.ts
+      # Each shard has a Barkpark to itself, so its dataset is its own; no pool, no lease.
+      # BARKPARK_TOKEN: the studio's member token, minted below (GITHUB_ENV).
+      BARKPARK_DATASET: ${{ matrix.dataset }}
+      COMPOSE_PROJECT_NAME: barkpark-core
+      CORE_SHA: ${{ needs.core-image.outputs.sha }}
+      # Kept as on the hosted Barkpark: the runner's CPU now serves Barkpark and Postgres
+      # too. See e2e/rig/feel.ts.
+      BUDGET_NETWORK_SCALE: '4'
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
@@ -60,19 +118,87 @@ jobs:
           cache-dependency-path: |
             app/pnpm-lock.yaml
             e2e/pnpm-lock.yaml
-      # BARKPARK_DATASET: a CI dataset of the pool (GitHub's own; local runs use e2e-*, people use production).
-      - name: Lease a CI dataset
-        run: node scripts/ci-lease.mjs acquire ${{ matrix.dataset }}
-      - run: pnpm --dir app install --frozen-lockfile && pnpm --dir e2e install --frozen-lockfile
-      # The studio reads the schemas from Barkpark, as in production (a member token may,
-      # barkpark #22080). A PR that changes the fixture schemas tests them from the
-      # checkout instead: the pool's datasets only get them when someone reseeds (--schemas, each of ci-lease.mjs POOL).
-      - name: Schemas from the fixtures when this PR changes them
-        if: github.event_name == 'pull_request'
+      - uses: actions/download-artifact@v4
+        with:
+          name: barkpark-core
+          path: ${{ runner.temp }}/barkpark-core
+      # Booted now, ready by the time the installs are done. Fresh secrets per run, as
+      # next-sanity-site.yml: every generated key and the admin token are masked before
+      # anything can print them, and stay in core.env (mode 600) for the provisioning
+      # step; the studio and the specs never get them.
+      - name: Boot this shard's Barkpark Core (compose, fresh database)
         run: |
-          git fetch --depth=1 origin ${{ github.base_ref }}
-          if [ -n "$(git diff --name-only FETCH_HEAD HEAD -- fixtures/barkpark-schema)" ]; then echo 'BARKPARK_SCHEMA_SOURCE=fixtures' >> "$GITHUB_ENV"; echo 'fixture schemas changed: reading them from the checkout'; fi
-      - name: .env from secrets
+          set -euo pipefail
+          core="$RUNNER_TEMP/barkpark-core"
+          admin="bp_admin_$(openssl rand -hex 24)"
+          echo "::add-mask::$admin"
+          secret_key_base=$(openssl rand -base64 64 | tr -d '\n')
+          echo "::add-mask::$secret_key_base"
+          cloak_key=$(openssl rand -base64 32)
+          echo "::add-mask::$cloak_key"
+          kek=$(openssl rand -base64 32)
+          echo "::add-mask::$kek"
+          preview_jwt_secret=$(openssl rand -base64 32)
+          echo "::add-mask::$preview_jwt_secret"
+          release_capture_hmac_secret=$(openssl rand -base64 32)
+          echo "::add-mask::$release_capture_hmac_secret"
+          umask 077
+          {
+            echo "SECRET_KEY_BASE=$secret_key_base"
+            echo "BARKPARK_CLOAK_KEY=$cloak_key"
+            echo "BARKPARK_KEK=$kek"
+            echo "PREVIEW_JWT_SECRET=$preview_jwt_secret"
+            echo "BARKPARK_RELEASE_CAPTURE_HMAC_SECRET=$release_capture_hmac_secret"
+            echo "BARKPARK_SEED_ADMIN_TOKEN=$admin"
+            echo "PHX_HOST=localhost"
+            echo "PHX_PORT=4000" # Barkpark's own URLs (media) name the port the studio reaches it on
+            echo "PORT=4000"
+            echo "BARKPARK_EXTRA_ORIGINS=http://localhost:3100" # the studio under test
+          } > "$core/core.env"
+          echo "Barkpark Core: FRIKKern/barkpark@$CORE_SHA (artifact: $(cat "$core/barkpark.sha"))"
+          test "$(cat "$core/barkpark.sha")" = "$CORE_SHA"
+          gunzip -c "$core/barkpark-core-api.tar.gz" | docker load
+          set -a; . "$core/core.env"; set +a
+          docker compose -f "$core/docker-compose.yml" up -d --no-build
+      - run: pnpm --dir app install --frozen-lockfile && pnpm --dir e2e install --frozen-lockfile
+      - name: Wait for Barkpark Core
+        timeout-minutes: 11
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            if curl -fsS "$BARKPARK_URL/status.json" > /dev/null 2>&1; then
+              echo "Barkpark answered /status.json after ~$((i * 5)) s"
+              curl -fsS "$BARKPARK_URL/status.json" | jq -c '{version, commit, shape}'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Barkpark did not answer /status.json within 10 minutes"
+          exit 1
+      # As the hosted studio-parity was set up: the workspace (its project `default` comes
+      # with it), this checkout's fixture schemas on the shard's dataset and on one more
+      # (J37 switches Vision to another dataset of the project), and the studio's token:
+      # a member seat with read, write and publish, not an admin (schema-actions and
+      # visual-editing read the token's seat and skip the admin-only checks, as before).
+      - name: Provision studio-parity (workspace, fixture schemas, the studio's member token)
+        run: |
+          set -euo pipefail
+          admin=$(sed -n 's/^BARKPARK_SEED_ADMIN_TOKEN=//p' "$RUNNER_TEMP/barkpark-core/core.env")
+          api() { curl -sS --fail-with-body -H "authorization: Bearer $admin" -H 'content-type: application/json' "$@"; }
+          ws=$(api -X POST "$BARKPARK_URL/api/workspaces" -d "$(jq -nc --arg ws "$BARKPARK_WORKSPACE" '{slug: $ws, name: $ws}')") || { echo "::error::creating $BARKPARK_WORKSPACE: $ws"; exit 1; }
+          jq -c '{workspace: .workspace.slug}' <<< "$ws"
+          for dataset in "$BARKPARK_DATASET" "$BARKPARK_DATASET-sibling"; do
+            BARKPARK_DATASET=$dataset BARKPARK_TOKEN=$admin node scripts/seed-barkpark.mjs --schemas
+            echo "schemas written: $dataset"
+          done
+          body=$(jq -nc --arg ws "$BARKPARK_WORKSPACE" '{email: "studio-ci@example.com", workspace: $ws, provision_seat: true, permissions: ["read", "write", "publish"], label: "ci:studio"}')
+          res=$(api -X POST "$BARKPARK_URL/v1/auth/app-tokens" -d "$body") || { echo "::error::minting the studio's token: $res"; exit 1; }
+          member=$(jq -r '.token // empty' <<< "$res")
+          test -n "$member"
+          echo "::add-mask::$member"
+          echo "BARKPARK_TOKEN=$member" >> "$GITHUB_ENV"
+          curl -fsS -H "authorization: Bearer $member" "$BARKPARK_URL/v1/auth/token" | jq -c '{permissions, seat: .seat.role, admin: .seat.can.admin}'
+      - name: .env for the studio and the specs
         run: env | grep '^BARKPARK_' > .env
       - name: Reset studio-parity to the fixture
         run: node --env-file=.env scripts/seed-barkpark.mjs --data
@@ -117,15 +243,25 @@ jobs:
             e2e/journeys/*-snapshots/
             preview.log
           if-no-files-found: ignore
-      - name: Free the dataset
+      - name: Barkpark's log
+        if: failure()
+        run: |
+          core="$RUNNER_TEMP/barkpark-core"
+          set -a; . "$core/core.env" 2>/dev/null || true; set +a
+          docker compose -f "$core/docker-compose.yml" logs --no-color --tail 300 api 2>/dev/null || true
+      - name: Stop Barkpark (database and uploads too)
         if: always()
-        run: node scripts/ci-lease.mjs release
+        run: |
+          core="$RUNNER_TEMP/barkpark-core"
+          test -f "$core/docker-compose.yml" || exit 0
+          set -a; . "$core/core.env" 2>/dev/null || true; set +a
+          docker compose -f "$core/docker-compose.yml" down -v --remove-orphans || true
   # One check whose name never changes, for the ruleset to require in place of each shard's
   # name (task-1c5694beb2930596). It passes only when every job it needs ended `success`:
   # a failed, skipped or cancelled one fails it. scripts/lib/e2e-all.test.mjs holds it to that, and to
   # needing every other job in this file.
   e2e-all:
-    needs: [studio]
+    needs: [core-image, studio]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,0 +1,15 @@
+/* I6014: Publish's review dialog (components/PublishReviewDialog.tsx): the whole public result and every change. */
+.dialog.publish-review { width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.dialog.publish-review .dialog-body { overflow: auto; }
+.publish-review h3 { margin: 16px 0 6px; font-size: 0.95em; }
+.publish-review ul { list-style: none; margin: 0; padding: 0; }
+.publish-review li { padding: 6px 0; border-top: 1px solid var(--border); }
+.publish-review-kind { margin-left: 6px; font-size: 0.85em; color: var(--muted); }
+.publish-review-pair { white-space: pre-wrap; overflow-wrap: anywhere; }
+.publish-review-pair del { color: var(--danger-text); }
+.publish-review-pair ins { color: var(--positive-fg, #1b6e3a); text-decoration: none; }
+.publish-review-result dl { margin: 0; }
+.publish-review-result dt { font-weight: 600; margin-top: 6px; }
+.publish-review-result dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.publish-review-stale { margin-bottom: 8px; }
+@media (max-width: 599px) { .publish-review footer .btn, .publish-review footer .publish { min-height: 44px; } }

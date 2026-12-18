@@ -2,6 +2,7 @@ import {queryOptions} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
 import {mergeSchedules, readPage, readSchedules, type Schedule} from './schedule-read'
+import {confirmedApproval} from './publish-review'
 
 // J40, Sanity's "Schedule publish": the draft publishes at a set time, run on the
 // server as the editor who scheduled it (Barkpark /v1/data/schedules, task-8e88b5539acafdae).
@@ -56,11 +57,27 @@ async function refusal(res: Response, what: string) {
   return new Error(body?.error?.message ?? `${what} (${res.status})`)
 }
 
+/**
+ * Schedule exactly a confirmed publish review (I6014, docs/contracts/publish-approval.md):
+ * Barkpark binds the job to that review and checks it again when it runs. A refusal is
+ * thrown as `schedule <status>: {"error":…}`, so a stale or missing approval (409/428/412)
+ * reads as one (approvalRefusal) and is never retried.
+ */
 export const schedulePublish = createServerFn({method: 'POST'})
-  .validator((d: {id: string; type: string; publishAt: string}) => d)
+  // Only an explicit `confirm: true` with a signed review goes on; anything else is a 428 here.
+  .validator((d: {id: string; type: string; publishAt: string; publishApproval: {review: string; confirm: true}}) => ({...d, publishApproval: confirmedApproval(d)}))
   .handler(async ({data}) => {
-    const res = await bpFetch(`/v1/data/schedules/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(data)})
-    if (!res.ok) throw await refusal(res, 'Could not schedule the publish')
+    const res = await bpFetch(`/v1/data/schedules/${dataset()}`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({id: data.id, type: data.type, publishAt: data.publishAt, publishApproval: confirmedApproval(data)}),
+    })
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as {error?: Record<string, unknown>} | null
+      const error: Record<string, unknown> = body?.error ?? {message: `Could not schedule the publish (${res.status})`}
+      const {hint: _, ...short} = error
+      throw new Error(`schedule ${res.status}: ${JSON.stringify({error: short}).slice(0, 600)}`)
+    }
     return ((await res.json()) as {schedule: Schedule}).schedule
   })
 

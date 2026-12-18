@@ -1,7 +1,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {METADATA_TYPE, duplicateGroupMutations, groupOf, languageOf, linkMutations, lostRace, membersOf, metadataId, seedMutations, translatedFields, translationDoc, translationsOf, unlinkMutations, type Metadata, type TranslationRef} from './translation-group.ts'
+import {METADATA_TYPE, duplicateGroupMutations, groupOf, languageOf, linkMutations, linkTranslation, lostRace, membersOf, metadataId, seedMutations, settleMutations, settled, translatedFields, translationDoc, translationRef, translationsOf, unlinkEverywhere, unlinkMutations, type GroupIo, type GroupRead, type Metadata, type TranslationRef} from './translation-group.ts'
+import {sendKept, type KeptIo} from './kept-publish.ts'
+
+type Json = string | number | boolean | null | Json[] | {[k: string]: Json}
 
 // A group as @sanity/document-internationalization 6 stores it (a published `post` in two languages).
 const sanity = (extra: Partial<Metadata> = {}): Metadata => ({
@@ -101,4 +104,142 @@ test('translations: Duplicate with translations copies every member and links th
   // A lone document is no group; ids and keys must line up with the members.
   assert.throws(() => duplicateGroupMutations(members.slice(0, 1), ['c-nb'], 'post', ['k1']))
   assert.throws(() => duplicateGroupMutations(members, ['c-nb'], 'post', ['k1', 'k2']))
+})
+
+// R6 P2 (I6014): a link's write and its reviewed publish are two requests (lib/kept-publish.ts).
+// A refused publish leaves the new document and the metadata's draft behind; the next fenced
+// write (fenced on the published revision, landing on the draft) was refused (412) every time.
+// A Barkpark small enough to show it: drafts first, fences on the row a patch lands on, a
+// publish only with its review of the stored draft (or of the create in the same request).
+type Row = Record<string, unknown> & {_id: string; _type: string; _rev: string}
+function fakeBarkpark() {
+  const pub = new Map<string, Row>()
+  const draft = new Map<string, Row>()
+  let n = 0
+  const rev = () => `r${++n}`
+  const refusals: Response[] = []
+  const no = (status: number, code: string) => Response.json({error: {code}}, {status})
+  const io: KeptIo = {
+    review: async ({id, create}) => {
+      const refused = refusals.shift()
+      if (refused) return refused
+      if (create) return pub.has(id) ? no(409, 'conflict') : Response.json({review: `signed:${id}:create`})
+      const d = draft.get(id)
+      return d ? Response.json({review: `signed:${id}:${d._rev}`}) : no(404, 'not_found')
+    },
+    send: async (mutations) => {
+      const [p, d] = [new Map(pub), new Map(draft)]
+      const born = new Set<string>()
+      const results: Json[] = []
+      for (const m of mutations as Record<string, Record<string, unknown>>[]) {
+        const [verb, body] = Object.entries(m)[0]!
+        const id = (body._id ?? body.id) as string
+        if (verb === 'create' || verb === 'createIfNotExists') {
+          if (p.has(id) || d.has(id)) {
+            if (verb === 'create') return no(409, 'conflict')
+            continue
+          }
+          d.set(id, {...(body as Row), _rev: rev()})
+          born.add(id)
+          results.push({id, operation: 'create', document: d.get(id)! as unknown as Json})
+        } else if (verb === 'patch') {
+          const base = d.get(id) ?? p.get(id)
+          if (!base) return no(404, 'not_found')
+          if (body.ifRevisionID && body.ifRevisionID !== base._rev) return no(412, 'rev_mismatch')
+          d.set(id, {...base, ...(body.set as object), _rev: rev()})
+          results.push({id, operation: 'patch'})
+        } else if (verb === 'publish') {
+          const row = d.get(id)
+          const signed = (body.publishApproval as {review?: string} | undefined)?.review
+          if (!row) return no(404, 'not_found')
+          if (signed !== `signed:${id}:${born.has(id) ? 'create' : row._rev}`) return no(signed ? 409 : 428, signed ? 'publish_review_stale' : 'publish_approval_required')
+          p.set(id, {...row, _rev: rev()})
+          d.delete(id)
+          results.push({id, operation: 'publish'})
+        } else if (verb === 'delete') {
+          p.delete(id)
+          d.delete(id)
+        }
+      }
+      ;[pub, draft].forEach((to, i) => (to.clear(), [p, d][i]!.forEach((v, k) => to.set(k, v))))
+      return Response.json({results})
+    },
+  }
+  const writes: Json[][] = []
+  const group = (id: string): GroupIo<{results: {id: string; document?: Row}[]}> => {
+    const write = async (mutations: Json[]) => {
+      writes.push(mutations)
+      const res = await sendKept(mutations, io)
+      if (!res.ok) throw new Error(`mutate ${res.status}: ${await res.text()}`)
+      return (await res.json()) as {results: {id: string; document?: Row}[]}
+    }
+    return {
+      write,
+      settle: (metaId) => write(settleMutations(metaId)),
+      read: async () => {
+        const metas = [...pub.values()].filter((m) => m._type === METADATA_TYPE && membersOf(m as unknown as Metadata).some((x) => x.id === id)) as unknown as Metadata[]
+        const alive = metas.flatMap((m) => membersOf(m).map((x) => x.id)).filter((x) => pub.has(x) || draft.has(x))
+        return {metas, alive, stranded: metas.filter((m) => draft.has(m._id)).map((m) => m._id)}
+      },
+    }
+  }
+  return {pub, draft, refusals, writes, group, no}
+}
+
+test('R6 P2: a link whose reviewed publish was refused is settled on the retry: no 412 loop, the earlier translation is the one', async () => {
+  const bp = fakeBarkpark()
+  bp.pub.set('a', {_id: 'a', _type: 'post', _rev: 'a1', language: 'nb'})
+  let k = 0
+  const plan = {id: 'a', from: 'nb', type: 'post', language: 'en', tries: 4, key: () => `k${++k}`, newId: () => `t${++k}`, doc: (newId: string) => ({_id: newId, _type: 'post', language: 'en'}) as Json}
+  // The group starts (seed: created and published in one request), then the link's publish review is refused.
+  bp.pub.set('translations-a', {_id: 'translations-a', _type: METADATA_TYPE, _rev: 'm1', translations: [translationRef('nb', 'a', 'post', 'k0')] as unknown as Json[]})
+  bp.refusals.push(bp.no(403, 'publish_not_permitted'))
+  await assert.rejects(linkTranslation(bp.group('a'), plan), /mutate 403/)
+  // Left behind: the new document and the metadata's draft that links it; published, the group as it was.
+  const stranded = [...bp.draft.keys()]
+  assert.equal(stranded.length, 2)
+  assert.ok(bp.draft.has('translations-a'))
+  assert.equal(membersOf(bp.pub.get('translations-a') as unknown as Metadata).length, 1)
+  assert.deepEqual((await bp.group('a').read()).stranded, ['translations-a'])
+
+  // The editor asks again: the first fenced write loses (412), the second attempt settles the draft first.
+  bp.writes.length = 0
+  const got = await linkTranslation(bp.group('a'), plan)
+  const first = stranded.find((x) => x !== 'translations-a')!
+  assert.deepEqual(got, {id: first, created: false})
+  assert.deepEqual(membersOf(bp.pub.get('translations-a') as unknown as Metadata), [{language: 'nb', id: 'a'}, {language: 'en', id: first}])
+  assert.ok(!bp.draft.has('translations-a'))
+  // One lost write, one settle (a reviewed publish), then nothing more.
+  assert.deepEqual(bp.writes.map((w) => w.map((m) => Object.keys(m as object)[0])), [['create', 'patch', 'publish'], ['publish']])
+  // The lost write's own new document was never kept (one transaction).
+  assert.deepEqual([...bp.draft.keys()], [first])
+})
+
+test('R6 P2: settling publishes only stranded metadata, reads again, and throws a refusal unless another editor settled it', async () => {
+  const meta = sanity()
+  const calls: string[] = []
+  const io = (after: GroupRead, fail?: Error): GroupIo<null> => ({read: async () => (calls.push('read'), after), write: async () => null, settle: async (id) => (calls.push(`settle ${id}`), fail && Promise.reject(fail))})
+  const plain: GroupRead = {metas: [meta], alive: ['post-nb', 'post-en'], stranded: []}
+  assert.equal(await settled(plain, io(plain)), plain)
+  assert.deepEqual(calls, [])
+  const left: GroupRead = {...plain, stranded: ['f0a1']}
+  assert.equal(await settled(left, io(plain)), plain)
+  assert.deepEqual(calls, ['settle f0a1', 'read'])
+  calls.length = 0
+  // Refused, and still stranded: the refusal is the answer (never a loop of 412s).
+  await assert.rejects(settled(left, io(left, new Error('mutate 502: no review'))), /mutate 502/)
+  // Refused because another editor published it first: the group as read.
+  assert.equal(await settled(left, io(plain, new Error('mutate 404'))), plain)
+})
+
+test('R6 P2: an unlink whose publish was refused is settled on the retry and counts as removed', async () => {
+  const bp = fakeBarkpark()
+  for (const x of ['a', 'b', 'c']) bp.pub.set(x, {_id: x, _type: 'post', _rev: `${x}1`})
+  bp.pub.set('g', {_id: 'g', _type: METADATA_TYPE, _rev: 'm1', translations: [translationRef('nb', 'a', 'post', 'k1'), translationRef('en', 'b', 'post', 'k2'), translationRef('de', 'c', 'post', 'k3')] as unknown as Json[]})
+  bp.refusals.push(bp.no(502, 'bad_gateway'))
+  await assert.rejects(unlinkEverywhere(bp.group('b'), 'b', 4), /mutate 502/)
+  assert.ok(bp.draft.has('g'))
+  assert.equal(await unlinkEverywhere(bp.group('b'), 'b', 4), true)
+  assert.deepEqual(membersOf(bp.pub.get('g') as unknown as Metadata).map((m) => m.id), ['a', 'c'])
+  assert.ok(!bp.draft.has('g'))
 })

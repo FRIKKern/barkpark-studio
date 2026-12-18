@@ -1,5 +1,5 @@
 import {expect, test} from '../rig/test'
-import {bpBase, bpDataset, bpMutate, target} from '../rig/targets'
+import {bpBase, bpDataset, bpMutate, bpMutateReviewed, target} from '../rig/targets'
 
 // J11, as Sanity's image block object (scout 2026-10-16, measured light and dark): a body
 // image is a card, its file name and a "…" over the picture. The body before it wakes
@@ -19,7 +19,7 @@ test('@local J11: a body image is a card with its file name and a menu', async (
   const assets = ((await list.json()) as {result: {assets: {url?: string; originalName?: string}[]}}).result.assets
   const src = assets.find((a) => a.originalName === 'fixture-image.png' && a.url)?.url
   test.skip(!src, 'the seeded fixture-image.png is not in this dataset')
-  await bpMutate([
+  await bpMutateReviewed([
     {createOrReplace: {_id: ID, _type: 'post', title: 'Image card', body: {blocks: [
       {id: 's1', type: 'paragraph', content: [{type: 'text', value: 'Start.'}]},
       {id: 'i1', type: 'image', src, alt: 'A picture'},

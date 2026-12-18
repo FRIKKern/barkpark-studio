@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {actionFailure, plainReason} from './plain-reason.ts'
+import nbDocument from '../i18n/nb/document.ts'
 
 test('server faults read as plain words; a refusal keeps its own message', () => {
   assert.equal(plainReason('internal_error'), 'Barkpark could not finish this. Try again.')
@@ -26,4 +27,11 @@ test('a failed schema action reads as a sentence in the studio language, never a
   assert.equal(fallback, 'nb:Barkpark could not run this action.')
   assert.doesNotMatch(fallback, /\d/)
   assert.equal(actionFailure({error: {code: 'x', message: ''}}, 500, t), fallback)
+})
+
+test('I6014: a Barkpark without publish review says it needs an update, in English and Norwegian', () => {
+  const en = plainReason('publish_review_unsupported')!
+  assert.equal(en, 'This Barkpark server cannot show a publish review yet, so nothing was published. Barkpark needs an update before you can publish from this studio.')
+  const nb = plainReason('publish_review_unsupported', (s) => (nbDocument as Record<string, string>)[s] ?? `MISSING: ${s}`)!
+  assert.equal(nb, 'Denne Barkpark-serveren kan ikke vise en publiseringsgjennomgang ennå, så ingenting ble publisert. Barkpark må oppdateres før du kan publisere fra dette studioet.')
 })

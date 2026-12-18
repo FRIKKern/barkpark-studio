@@ -10,7 +10,7 @@ import {toastTimers} from '../lib/toast-timer'
 
 /** A title may carry markup (Sanity bolds the document's name: "<b>Post</b> was published").
  *  `details`: the server's reason behind a collapsed "Details", as Sanity's failed-operation toast. */
-type Toast = {id: number; title: ReactNode | ((t: T, locale: Locale) => string); description?: LocalizedMessage; details?: string; tone: 'critical' | 'caution' | 'positive' | 'default'; key?: string; ms?: number; paused?: boolean}
+type Toast = {id: number; title: ReactNode | ((t: T, locale: Locale) => string); description?: LocalizedMessage; details?: string; tone: 'critical' | 'caution' | 'positive' | 'default'; key?: string; ms?: number; paused?: boolean; /** A description that may run long (a bulk run's every failure): it scrolls inside the toast, and takes focus to scroll by keyboard. */ scroll?: boolean}
 
 let toasts: Toast[] = []
 const listeners = new Set<() => void>()
@@ -98,7 +98,15 @@ export function ToastHost() {
             }}
           >
             {typeof title === 'string' ? <strong>{title}</strong> : <span className="toast-title">{title}</span>}
-            {x.description && <span>{messageText(x.description, t)}</span>}
+            {x.description &&
+              (x.scroll ? (
+                // Focusable so a keyboard can scroll it; focus in it holds the toast too.
+                <span className="toast-scroll" tabIndex={0}>
+                  {messageText(x.description, t)}
+                </span>
+              ) : (
+                <span>{messageText(x.description, t)}</span>
+              ))}
             {x.details && (
               <details className="toast-details" onToggle={(e) => hold(x.id, 'details', e.currentTarget.open)}>
                 <summary>{t('Details')}</summary>

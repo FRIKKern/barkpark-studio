@@ -1,5 +1,5 @@
 import {expect, type Locator, type Page, type TestInfo} from './test'
-import {bpBase, bpDataset, bpMutate, target} from './targets'
+import {bpBase, bpDataset, bpMutateReviewed, target} from './targets'
 
 // The Portable Text field's fixture, for portable-text.spec and portable-text-edit.spec
 // (one spec split for CI's shards, task-c1df532bed870536): a body with custom blocks,
@@ -36,7 +36,7 @@ export const BODY = [
 ]
 
 export async function seedPortableTextPost(id: string) {
-  await bpMutate([
+  await bpMutateReviewed([
     {createOrReplace: {_id: id, _type: 'post', title: 'Tea notes', slug: id, ptBody: BODY}},
     {publish: {id, type: 'post'}},
   ])

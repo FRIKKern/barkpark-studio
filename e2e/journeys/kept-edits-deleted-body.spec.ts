@@ -1,5 +1,5 @@
 import {expect, test, type Route} from '../rig/test'
-import {bpMutate, bpRemove, canvasFocusSettled, signInIfAsked, target, closeAndSettle} from '../rig/targets'
+import {bpMutate, bpMutateReviewed, bpRemove, canvasFocusSettled, signInIfAsked, target, closeAndSettle} from '../rig/targets'
 
 // J32 widen (task-6612fd882f8b8b63): someone deletes the doc while you type. The save
 // that was on its way meets the delete (404); every keystroke is kept, the deleted
@@ -25,7 +25,7 @@ test(`${race ? '@local ' : ''}body words typed as the doc is deleted are offered
   const t = target(info)
   test.skip(t.name !== 'studio', 'ours only: Sanity loses them')
   const body = {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: 'First line.'}]}]}
-  await Promise.all([t.prepare(page.context()), bpMutate([{createOrReplace: {_id: POST, _type: 'post', title: 'Kept body', slug: {_type: 'slug', current: POST}, body}}, {publish: {id: POST, type: 'post'}}])])
+  await Promise.all([t.prepare(page.context()), bpMutateReviewed([{createOrReplace: {_id: POST, _type: 'post', title: 'Kept body', slug: {_type: 'slug', current: POST}, body}}, {publish: {id: POST, type: 'post'}}])])
   await page.goto(t.docPath('post', POST))
   await signInIfAsked(page)
   await t.settle(page)
