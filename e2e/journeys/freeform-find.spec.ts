@@ -1,5 +1,5 @@
 import {expect, test, type Page} from '../rig/test'
-import {bpMutate, target, closeAndSettle} from '../rig/targets'
+import {bpMutateReviewed, target, closeAndSettle} from '../rig/targets'
 
 // D19 (Freeform side track, ours only), after Barkdown's find and replace (#17,
 // editor-find.live.mjs): in a fresh note, Ctrl/Cmd+F opens the find bar with the matches
@@ -11,7 +11,8 @@ const ID = `note-d19-${Date.now().toString(36)}` // fresh each run: a reused id 
 type Block = {type: string; content?: {type: string; value?: string}[]}
 const para = (id: string, value: string) => ({id, type: 'paragraph', content: [{type: 'text', value}]})
 
-const mutate = (mutations: unknown[]) => bpMutate(mutations).then(() => {})
+// I6014: a publish in a fixture batch goes as its confirmed review (rig/targets.ts bpMutateReviewed).
+const mutate = (mutations: unknown[]) => bpMutateReviewed(mutations)
 test.afterEach(async ({page}, info) => {
   await closeAndSettle(page)
   if (target(info).name === 'studio') await mutate([{delete: {id: ID, type: 'note', force: true}}]).catch(() => {})

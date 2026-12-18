@@ -1,5 +1,5 @@
 import {expect, test} from '../rig/test'
-import {bpMutate, target, closeAndSettle} from '../rig/targets'
+import {bpMutate, bpMutateReviewed, target, closeAndSettle} from '../rig/targets'
 
 // B07 (Barkpark-native, ours only), after LiveView's unpublish guard: unpublishing an
 // author the posts refer to lists those posts (title, type / field) first; Cancel leaves
@@ -65,7 +65,7 @@ test('@local B07: Disconnect references and unpublish', async ({page}, info) => 
   const t = target(info)
   test.skip(t.name === 'sanity', 'Barkpark-native: Sanity blocks only delete')
   await bpMutate([{delete: {id: POST, type: 'post', force: true}}, {delete: {id: AUTHOR, type: 'author', force: true}}]).catch(() => {})
-  await bpMutate([
+  await bpMutateReviewed([
     {createOrReplace: {_id: AUTHOR, _type: 'author', name: 'B07 Disconnect'}},
     {createOrReplace: {_id: POST, _type: 'post', title: 'B07 referrer', slug: {_type: 'slug', current: 'b07-referrer'}, author: {_type: 'reference', _ref: AUTHOR}}},
     {publish: {id: AUTHOR, type: 'author'}},

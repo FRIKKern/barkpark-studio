@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {expect, test} from '../rig/test'
-import {bpMutate, target, closeAndSettle} from '../rig/targets'
+import {bpMutateReviewed, target, closeAndSettle} from '../rig/targets'
 
 // B13 (Barkpark-native, ours only; the Agency Studio's frontpage / siteSettings): a
 // `singleton: true` type is no list. With no desk it sits under Settings and opens its
@@ -11,7 +11,8 @@ import {bpMutate, target, closeAndSettle} from '../rig/targets'
 const ID = 'siteSettings'
 const SEED = JSON.parse(readFileSync(new URL('../../fixtures/barkpark-only.ndjson', import.meta.url), 'utf8').split('\n').find((l) => l.includes(`"_id": "${ID}"`))!) as Record<string, unknown>
 // The rig's writer: it waits out a 429 (the suite shares one token's budget).
-const mutate = (mutations: unknown[]) => bpMutate(mutations).then(() => {})
+// I6014: a publish in a fixture batch goes as its confirmed review (rig/targets.ts bpMutateReviewed).
+const mutate = (mutations: unknown[]) => bpMutateReviewed(mutations)
 // The seed, published, with no draft: before (a run before may have left one) and after.
 const reset = async (info: Parameters<Parameters<typeof test.afterEach>[0]>[1]) => {
   if (target(info).name !== 'studio') return
@@ -43,6 +44,8 @@ test('@local B13: a singleton opens from Settings as its one doc; only publish, 
   await expect(page.getByRole('menuitem', {name: 'History'})).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByRole('button', {name: 'Publish', exact: true}).click()
+  // I6014: Publish opens the full review; nothing is published until it is confirmed.
+  await t.confirmPublish(page)
   // The status starts with the publisher's avatar (its initials), then the words.
   await expect(page.locator('.doc-footer .save-state-text')).toContainText('Last published')
   await page.goto('/structure/siteSettings?perspective=published')

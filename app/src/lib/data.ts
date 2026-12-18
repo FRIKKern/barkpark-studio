@@ -668,7 +668,8 @@ export const listSearchQuery = (type: string, q: string, filter?: DeskFilter, pu
  */
 let withUnsaved = (doc: Doc) => doc
 /** The server's doc as it is, without the unsaved values: what a rebase must compare with. */
-export const readServerDoc = async (type: string | string[], id: string) => (await fetchDoc({data: {type, id}})) as unknown as Doc | null
+/** A document as Barkpark has it, never put in the pane's cache. `fresh`: Barkpark's answer now (fetchDoc). */
+export const readServerDoc = async (type: string | string[], id: string, {fresh = false}: {fresh?: boolean} = {}) => (await fetchDoc({data: {type, id, ...(fresh ? {fresh} : {})}})) as unknown as Doc | null
 export const setUnsavedOverlay = (f: (doc: Doc) => Doc) => void (withUnsaved = f)
 
 export const docQuery = (type: string | string[], id: string, {fresh = false}: {fresh?: boolean} = {}) =>

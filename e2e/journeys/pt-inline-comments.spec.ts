@@ -1,5 +1,5 @@
 import {expect, test, type Page} from '../rig/test'
-import {bpBase, bpDataset, bpMutate, signInIfAsked, target} from '../rig/targets'
+import {bpBase, bpDataset, bpMutate, bpMutateReviewed, signInIfAsked, target} from '../rig/targets'
 
 // J40 on a Portable Text field (ours: the reference can't save a comment): selecting text
 // offers Sanity's "Add comment" by it, the span is marked while it is written about and once
@@ -81,7 +81,7 @@ test('@local J40: a Portable Text comment span moves with typing only: not by lo
   test.skip(t.name === 'sanity', "the reference can't save a comment")
   const body = (text: string) => [{...BODY[0]!, children: [{...BODY[0]!.children[0]!, text}]}]
   await t.draftOnly(ID, 'post', {title: 'Inline comments, Portable Text', ptBody: body('Alpha beta delta.')})
-  await bpMutate([{publish: {id: ID, type: 'post'}}])
+  await bpMutateReviewed([{publish: {id: ID, type: 'post'}}])
   await bpMutate([{patch: {id: ID, type: 'post', set: {ptBody: BODY}}}])
   await page.goto(t.docPath('post', ID))
   await signInIfAsked(page)

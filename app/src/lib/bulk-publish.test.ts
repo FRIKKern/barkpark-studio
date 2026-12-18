@@ -79,7 +79,7 @@ E.setKeepScope('s')
 after(() => E.forgetEdits())
 const {runBulk} = await import('./bulk-publish.ts')
 type BulkReview = import('./bulk-publish.ts').BulkReview
-const {bulkSummary} = await import('./bulk.ts')
+const {bulkSummary, reviewAgain} = await import('./bulk.ts')
 
 const schema = {
   name: 'arrangement',
@@ -311,11 +311,16 @@ test('publish selected holds a draft whose array of references points at an unpu
 test('the bar sends every publish through runBulk and Publish selected reads the references the check judges', () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8')
   const bar = src('../components/BulkBar.tsx')
+  assert.match(bar, /const judge = bulkJudge\(qc, t\)/)
   assert.match(bar, /await runBulk\(qc, action, picked, user, \{judge, at: \(i\) => setRunning\(\{action, at: i\}\), t, review\}\)/)
   assert.match(bar, /<BulkPublishReviewDialog reviews=\{reviewing\.reviews\} canPublish=\{canPublish\}/)
-  assert.match(bar, /readDoc: \(type, id\) => qc\.fetchQuery\(\{\.\.\.docQuery\(type, id, \{fresh: true\}\), staleTime: 0\}\),/)
-  assert.match(bar, /readRef: \(f, id\) => qc\.fetchQuery\(docQuery\(refTypesOf\(f\), id\)\),/)
   assert.doesNotMatch(bar, /\b(publish|unpublish)\(qc/)
+  // The judge the bar and the document's own review share (lib/publish-judge.ts).
+  const judge = src('./publish-judge.ts')
+  assert.match(judge, /readDoc: \(type, id\) => qc\.fetchQuery\(\{\.\.\.docQuery\(type, id, \{fresh: true\}\), staleTime: 0\}\),/)
+  assert.match(judge, /readRef: \(f, id\) => qc\.fetchQuery\(docQuery\(refTypesOf\(f\), id\)\),/)
+  // A single document's check reads Barkpark's answer now, never the open pane's cache.
+  assert.match(judge, /readDoc: \(type, id\) => readServerDoc\(type, id, \{fresh: true\}\)/)
   const bulk = src('./bulk-publish.ts')
   assert.match(bulk, /const held = await publishHold\(now, who, judge, t\)/)
   assert.match(bulk, /const refs = refsToRead\(schema, doc\)/)
@@ -342,21 +347,29 @@ test('publish selected publishes nothing when the review is cancelled', async ()
   assert.deepEqual(reviewsAsked, ['en', 'to'])
 })
 
-test('publish selected: a draft Barkpark refuses as stale (409) after the review is named, never retried, and the rest go on', async () => {
+test('publish selected: a draft refused for its review is named, never retried, kept ticked, and the rest go on; 409/412 stale and 428 unconfirmed are said apart', async () => {
   publishRefusals.set('en', {status: 409, code: 'publish_review_stale'})
   publishRefusals.set('tre', {status: 428, code: 'publish_approval_required'})
+  publishRefusals.set('fire', {status: 412, code: 'rev_mismatch'})
   try {
-    const {outcomes, published} = await run([draft('en', {tittel: 'En'}), draft('to', {tittel: 'To'}), draft('tre', {tittel: 'Tre'})])
+    const {outcomes, published} = await run([draft('en', {tittel: 'En'}), draft('to', {tittel: 'To'}), draft('tre', {tittel: 'Tre'}), draft('fire', {tittel: 'Fire'})])
     // One publish sent each, in order: the refused ones are not sent again.
-    assert.deepEqual(published, ['en', 'to', 'tre'])
+    assert.deepEqual(published, ['en', 'to', 'tre', 'fire'])
     assert.deepEqual(outcomes, [
       {kind: 'stale', doc: 'En', reason: 'It changed after you reviewed it: review it again'},
       {kind: 'done'},
-      {kind: 'stale', doc: 'Tre', reason: 'It changed after you reviewed it: review it again'},
+      {kind: 'unconfirmed', doc: 'Tre', reason: 'Barkpark needs a new confirmation of it: review it again'},
+      {kind: 'stale', doc: 'Fire', reason: 'It changed after you reviewed it: review it again'},
     ])
+    // Each refused one stays ticked (BulkBar's onKeep), to review again; the published one leaves.
+    assert.deepEqual(outcomes.map(reviewAgain), [true, false, true, true])
     const summary = bulkSummary('publish', outcomes)
     assert.equal(summary.tone, 'critical')
-    assert.match(summary.description!, /^2 changed after review and were not published; their drafts are kept — En \(.+\); Tre \(.+\)$/)
+    assert.equal(
+      summary.description,
+      '2 changed after review and were not published; their drafts are kept — En (It changed after you reviewed it: review it again); Fire (It changed after you reviewed it: review it again) ' +
+        '1 were not published: Barkpark needs a new confirmation; their drafts are kept — Tre (Barkpark needs a new confirmation of it: review it again)',
+    )
     // No draft was touched: no patch or discard went to Barkpark.
     assert.deepEqual(sent.filter((m) => !m.publish), [])
   } finally {
@@ -373,4 +386,77 @@ test('publish selected holds a draft whose review is of another revision than th
   } finally {
     reviewRevs.clear()
   }
+})
+
+// I6014 review findings: the review is offered only once the exact revision Barkpark reviewed
+// passes the publish's checks (bulk-publish.ts checkedReview, the footer's and Releases' Publish,
+// Schedule publish and Publish now), and opening or cancelling one writes nothing to the draft.
+const {checkedReview} = await import('./bulk-publish.ts')
+/** The footer's review on one draft held by Barkpark: what it offered (or why not), and every mutation sent. */
+async function footerReview(held: Draft, over: Record<string, unknown> = {}) {
+  const qc = new QueryClient()
+  qc.setQueryData(['schemas'], [schema])
+  qc.setQueryData(['doc', held._publishedId], held)
+  server.clear()
+  reads.clear()
+  server.set(held._publishedId, held)
+  sent.length = 0
+  reviewsAsked.length = 0
+  const said: {review?: Awaited<ReturnType<typeof checkedReview>>; error?: string} = await checkedReview(qc, held as never, who, judge(qc, over) as never, (s) => s).then(
+    (review) => ({review}),
+    (e: Error) => ({error: e.message}),
+  )
+  return {...said, sent: [...sent]}
+}
+
+test('the review is offered for exactly the revision checked: a draft that passes gets Barkpark’s review of that revision', async () => {
+  const {review, sent} = await footerReview(draft('ok', {tittel: 'Sal C'}))
+  assert.equal(review?.draftRevision, 'r1')
+  assert.equal(review?.review, 'signed:ok:r1')
+  assert.deepEqual(sent, []) // nothing written, nothing published
+})
+
+test('the reviewed revision is judged, not the form: an empty required field or a failing custom rule in it holds the review back', async () => {
+  const required = await footerReview(draft('tom', {kategori: 'kurs'}))
+  assert.equal(required.review, undefined)
+  assert.match(required.error!, /Tittel/)
+  const rule = {name: 'no-sal-c', validate: (doc: {tittel?: string}) => (doc.tittel === 'Sal C' ? {level: 'error', message: 'Sal C is closed'} : null)}
+  const custom = await footerReview(draft('regel', {tittel: 'Sal C'}), {rulesFor: () => [rule]})
+  assert.equal(custom.review, undefined)
+  assert.match(custom.error!, /Sal C is closed/)
+  assert.deepEqual([...required.sent, ...custom.sent], [])
+})
+
+test('a slug taken in the reviewed revision holds the review back', async () => {
+  const {review, error} = await footerReview(draft('lenket', {tittel: 'Lenket', lenke: {_type: 'slug', current: 'tatt'}}))
+  assert.equal(review, undefined)
+  assert.match(error!, /Lenke: Slug is already in use/)
+})
+
+test('a review of another revision than the one read is asked again, never offered for the revision it did not review', async () => {
+  // Barkpark reviews r9 while the draft reads as r1 every time: never offered, said as changed.
+  reviewRevs.set('flyt', 'r9')
+  try {
+    const {review, error} = await footerReview(draft('flyt', {tittel: 'Flyt'}))
+    assert.equal(review, undefined)
+    assert.equal(error, 'It changed while it was checked: open it to check')
+    assert.equal(reviewsAsked.length, 3) // the first ask and REJUDGES (2) more
+  } finally {
+    reviewRevs.clear()
+  }
+})
+
+test('opening and cancelling a publish review of a draft with waiting references leaves the draft untouched: no strengthen patch, no publish', async () => {
+  // A strong reference picked while its target was unpublished (Sanity's _strengthenOnPublish), the target published since.
+  const waiting = draft('venter', {tittel: 'Venter', sted: {_type: 'reference', _ref: 'sted-pub', _weak: true, _strengthenOnPublish: {type: 'sted'}}})
+  const before = structuredClone(waiting)
+  const {review, sent} = await footerReview(waiting)
+  assert.ok(review) // the review was offered (Barkpark's own public result strengthens it)
+  // Cancel: the dialog drops the review. Nothing went to Barkpark, and the draft is as it was.
+  assert.deepEqual(sent, [])
+  assert.deepEqual(server.get('venter'), before)
+  // Publish selected, cancelled at its review, writes nothing either.
+  const bulk = await run([waiting], {review: async () => false})
+  assert.equal(bulk.cancelled, true)
+  assert.deepEqual(sent, [])
 })

@@ -40,6 +40,8 @@ test('@local B03: tick rows, publish and unpublish them in one go', async ({page
   await expect(bar.getByRole('status')).toHaveText('3 selected')
   await page.screenshot({path: 'evidence/B03-1-ticked-studio.png'})
   await bar.getByRole('button', {name: 'Publish selected', exact: true}).click()
+  // I6014: Publish selected shows every reviewed draft; nothing is published until it is confirmed.
+  await t.confirmBulkPublish(page)
   await expect(page.locator('.toast').last()).toContainText('Published 2 of 3')
   await expect(page.locator('.toast').last()).toContainText('1 had no changes to publish.')
   await expect(bar).toBeHidden()

@@ -90,13 +90,48 @@ export function showSlot(s: Slot, t: (s: string) => string = (x) => x): string {
   return JSON.stringify(v, null, 2)
 }
 
-/** Barkpark's answer read strictly: anything without a signed review and a result is no review. */
-export function asPublishReview(body: unknown): PublishReview {
-  const r = body as Partial<PublishReview> | null
-  if (!r || typeof r !== 'object' || typeof r.review !== 'string' || !r.review || typeof r.id !== 'string' || typeof r.type !== 'string' || !r.result || typeof r.result !== 'object' || (r.before !== null && typeof r.before !== 'object')) {
-    throw new Error(`publish-review 502: ${JSON.stringify({error: {code: 'publish_review_unreadable', message: 'Barkpark sent no review to confirm.'}})}`)
+/** The document a review was asked for: an answer about any other is no review of it. */
+export type ReviewIdentity = {id: string; type: string; dataset?: string}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== ''
+/** One version as reviewed: a plain object whose content is a plain object (the title may be null). */
+const isValues = (v: unknown): v is ReviewedValues => isPlain(v) && isPlain(v.content) && (v.title === undefined || v.title === null || typeof v.title === 'string')
+
+const unreadable = (code: string, message: string) => new Error(`publish-review 502: ${JSON.stringify({error: {code, message}})}`)
+
+/**
+ * Barkpark's answer read strictly (docs/contracts/publish-approval.md): a plain object with a
+ * signed review, the draft's revision and hash, the published revision (null only with no
+ * published version), the diff digest, the whole result and the published version it
+ * replaces, about exactly the document asked for. Anything else is no review: confirmation
+ * stays off.
+ */
+export function asPublishReview(body: unknown, want: ReviewIdentity): PublishReview {
+  if (!isPlain(body)) throw unreadable('publish_review_unreadable', 'Barkpark sent no review to confirm.')
+  const r = body
+  const fields =
+    isText(r.review) &&
+    isText(r.id) &&
+    isText(r.type) &&
+    isText(r.draftRevision) &&
+    isText(r.draftHash) &&
+    isText(r.diffDigest) &&
+    (r.publishedRevision === null || isText(r.publishedRevision)) &&
+    (r.publicId === undefined || r.publicId === null || typeof r.publicId === 'string') &&
+    isValues(r.result) &&
+    (r.before === null || isValues(r.before)) &&
+    // A first publication has neither a published version nor its revision; a replacement has both.
+    (r.before === null) === (r.publishedRevision === null)
+  if (!fields) throw unreadable('publish_review_unreadable', 'Barkpark sent no review to confirm.')
+  if (r.id !== want.id || r.type !== want.type || (r.dataset !== undefined && r.dataset !== want.dataset)) {
+    throw unreadable('publish_review_mismatch', 'Barkpark sent a review of another document.')
   }
-  return r as PublishReview
+  return r as unknown as PublishReview
 }
 
 /** The publish mutation for a confirmed review: the identity it reviewed and the signed review, nothing else. */

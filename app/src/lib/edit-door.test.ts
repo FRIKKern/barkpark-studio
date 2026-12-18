@@ -62,8 +62,21 @@ test('the door: noteEdit is called in edits.ts write() and the canvas step only,
   assert.deepEqual(found.sort(), named.sort())
   // edits.ts's own sends: the save loop (what write() put in `dirty`) and the publish/delete verbs, no field set.
   const sends = [...edits.matchAll(/await mutate\(\{data: \{mutations(?:: )?([^}]*?)[}\]]/g)].map((m) => m[1]!)
-  // I6014: the strengthen patch is saved before the review; only a confirmed review publishes (`publish` sends the identity alone, which Barkpark answers with 428).
-  assert.deepEqual(sends, ['', 'strengthen', '[approvedPublish(review)', '[{publish: {id: doc._publishedId, type: doc._type', '[{delete: {id, type: doc._type', '[{unpublish: {id, type: doc._type', '[{discardDraft: {id, type: doc._type'])
+  // I6014: the only publish is a confirmed review's (approvedPublish): no identity-only publish, and
+  // nothing written to the draft to ready its review (Barkpark's own result strengthens references).
+  assert.deepEqual(sends, ['', '[approvedPublish(review)', '[{delete: {id, type: doc._type', '[{unpublish: {id, type: doc._type', '[{discardDraft: {id, type: doc._type'])
+  for (const name of ['reviewPublish', 'assertSlugsFree', 'requestPublishReview']) assert.doesNotMatch(body(name), /\bmutate\(|applyServer\(|\bwrite\(/, `${name} writes nothing`)
+  assert.doesNotMatch(edits, /strengthenPatch|readyForReview|export async function publish\(/)
+  // No editor's document is published without its approval: outside the studio's own kept types,
+  // each written whole by its own module (comments, tasks, translation metadata, shared Vision
+  // queries), the publish mutation is built in publish-review.ts only.
+  const KEPT = new Set(['lib/comments.ts', 'lib/tasks.ts', 'lib/translation-group.ts', 'lib/vision-shared.ts'])
+  const publishes = [...all].filter(([f]) => !KEPT.has(f) && !f.includes('.vitest.')).flatMap(([f, s]) => [...s.matchAll(/\{publish: \{/g)].map(() => f))
+  assert.deepEqual(publishes, ['lib/publish-review.ts'])
+  // And a schedule is created with a confirmed review only (lib/schedules.ts schedulePublish, called by schedule-actions.ts).
+  const schedulers = [...all].flatMap(([f, s]) => [...s.matchAll(/\bschedulePublish\(\{/g)].map(() => f))
+  assert.deepEqual(schedulers, ['lib/schedule-actions.ts'])
+  assert.match(all.get('lib/schedule-actions.ts')!, /schedulePublish\(\{data: \{id: review\.id, type: review\.type, publishAt, publishApproval: \{review: review\.review, confirm: true\}\}\}\)/)
 })
 
 // The studio's document writes, each a server function. Its files found two ways: by the routes it

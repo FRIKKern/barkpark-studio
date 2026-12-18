@@ -1,5 +1,5 @@
 import {expect, test, type Route} from '../rig/test'
-import {bpMutate, bpRemove, signInIfAsked, target, closeAndSettle, savesLanded} from '../rig/targets'
+import {bpMutate, bpMutateReviewed, bpRemove, signInIfAsked, target, closeAndSettle, savesLanded} from '../rig/targets'
 
 // J32 widen (task-6612fd882f8b8b63): someone deletes the doc while you type. The save
 // that was on its way meets the delete (404); every keystroke is kept, the deleted
@@ -24,7 +24,7 @@ test(`keystrokes typed as the doc is deleted come back with Restore (${frames})`
   // save's 404 alone must show the deleted banner.
   if (frames !== 'live') await page.route('**/api/stream**', (route) => route.abort('failed')) // the tab's one stream (lib/stream.ts)
   // The author is made while the browser gets ready (as refs.spec, #935).
-  await Promise.all([t.prepare(page.context()), bpMutate([{createOrReplace: {_id: ID, _type: 'author', title: 'Kept Author', name: 'Kept Author'}}, {publish: {id: ID, type: 'author'}}])])
+  await Promise.all([t.prepare(page.context()), bpMutateReviewed([{createOrReplace: {_id: ID, _type: 'author', title: 'Kept Author', name: 'Kept Author'}}, {publish: {id: ID, type: 'author'}}])])
   await page.goto(t.docPath('author', ID))
   await signInIfAsked(page)
   await t.settle(page)

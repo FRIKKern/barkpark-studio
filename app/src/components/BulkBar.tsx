@@ -1,15 +1,12 @@
 import {useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {docQuery, docTitle, refTypesOf, schemaOf, schemasQuery, type Doc} from '../lib/data'
+import {schemaOf, schemasQuery, type Doc} from '../lib/data'
 import {offers, type FixedAction} from '../lib/fixed-documents'
-import {bulkResultSummary, bulkSummary, type BulkAction, type RowResult} from '../lib/bulk'
-import {runBulk, type BulkReview, type Judge} from '../lib/bulk-publish'
-import {rulesFor} from '../lib/use-custom-rules'
-import {fileInfoQuery} from '../lib/file-info'
+import {bulkResultSummary, bulkSummary, reviewAgain, type BulkAction, type RowResult} from '../lib/bulk'
+import {runBulk, type BulkReview} from '../lib/bulk-publish'
+import {bulkJudge} from '../lib/publish-judge'
 import {useCurrentUser} from '../lib/person-source'
-import studio from '../studio.config'
 import {useCanWrite} from '../lib/session'
-import {slugsTakenAmong} from '../lib/slug-unique'
 import {UnpublishDialog} from './UnpublishDialog'
 import {BulkDialog} from './BulkDialog'
 import {BulkPublishReviewDialog} from './PublishReviewDialog'
@@ -41,27 +38,15 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
   }
   const run = async (action: 'publish' | 'unpublish') => {
     setRunning({action, at: 1})
-    const schemas = qc.getQueryData(schemasQuery.queryKey) ?? []
-    // A publish asks what the document's own Publish asks, for this person (lib/publish-check.ts), with
-    // the pane's reads: the whole draft read fresh (a list row may be a projection), each reference's target.
-    const judge: Judge = {
-      conditions: studio.form?.conditions,
-      schemaFor: (type) => schemaOf(schemas, type),
-      rulesFor,
-      nameOf: (d, s) => (s ? docTitle(d, s, t) : d._publishedId),
-      t,
-      widthOf: (ref) => qc.getQueryData(fileInfoQuery(ref).queryKey),
-      readDoc: (type, id) => qc.fetchQuery({...docQuery(type, id, {fresh: true}), staleTime: 0}),
-      readRef: (f, id) => qc.fetchQuery(docQuery(refTypesOf(f), id)),
-      slugsAmong: (docs) => slugsTakenAmong(qc, docs, (type) => schemaOf(schemas, type)),
-    }
+    // A publish asks what the document's own Publish asks, for this person (lib/publish-judge.ts).
+    const judge = bulkJudge(qc, t)
     const review = (reviews: BulkReview[]) => new Promise<boolean>((answer) => setReviewing({reviews, answer: (ok) => (setReviewing(null), answer(ok))}))
     const outcomes = await runBulk(qc, action, picked, user, {judge, at: (i) => setRunning({action, at: i}), t, review})
     setRunning(null)
     if (!outcomes) return // cancelled at the review: nothing was published, the ticks stay
     toast(bulkSummary(action, outcomes, tBrowser), 8000)
-    // A draft that changed after its review stays ticked, to review and publish again.
-    const stale = picked.filter((_, i) => outcomes[i]?.kind === 'stale').map((d) => d._publishedId)
+    // A draft refused for its review (changed after it, or its confirmation not taken) stays ticked, to review and publish again.
+    const stale = picked.filter((_, i) => reviewAgain(outcomes[i])).map((d) => d._publishedId)
     if (stale.length) onKeep(stale)
     else onClear()
   }

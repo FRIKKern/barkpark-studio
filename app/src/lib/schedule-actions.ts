@@ -1,6 +1,7 @@
 import type {QueryClient} from '@tanstack/react-query'
 import {previewTitle, schemaOf, schemasQuery, type Doc, type Schema} from './data'
-import {publish} from './edits'
+import {publishReviewed} from './edits'
+import type {PublishReview} from './publish-review'
 import {cancelSchedule, pauseSchedule, resumeSchedule, schedulePublish, type Schedule} from './schedules'
 import {rescheduleSteps} from './schedule-read'
 import {t as tt} from './i18n'
@@ -12,20 +13,31 @@ import {toast} from '../components/Toasts'
 const titleOf = (qc: QueryClient, doc: Doc) => previewTitle(doc, schemaOf(qc.getQueryData<Schema[]>(schemasQuery.queryKey) ?? [], doc._type), tt)
 const refresh = (qc: QueryClient, doc: Doc) => Promise.all([qc.invalidateQueries({queryKey: ['schedule', doc._publishedId]}), qc.invalidateQueries({queryKey: ['schedules']})])
 
-/** "Publish now": published at once, the schedule dropped. */
-export async function publishScheduledNow(qc: QueryClient, doc: Doc, schedule: Schedule) {
-  // The schedule goes first (a refusal says why, and nothing is published), then the
-  // draft is published; a failed publish puts the schedule back at its time.
-  await cancelSchedule({data: {scheduleId: schedule._id}})
+/**
+ * "Publish now" (I6014): exactly the confirmed review is published at once, then the schedule
+ * dropped. Nothing touches the schedule before Barkpark has taken the confirmed publish: a
+ * refusal (a stale review, 428, a rule) leaves it as it was, at its time, with its own
+ * consent. A schedule that could not be dropped after the publish is said (its job will
+ * find nothing to publish).
+ */
+export async function publishScheduledNow(qc: QueryClient, doc: Doc, schedule: Schedule, review: PublishReview) {
   try {
-    await publish(qc, doc)
-  } catch (e) {
-    if (new Date(schedule.publishAt).getTime() > Date.now()) await schedulePublish({data: {id: doc._publishedId, type: doc._type, publishAt: schedule.publishAt}}).catch(() => {})
-    throw e
+    await publishReviewed(qc, review)
+    await cancelSchedule({data: {scheduleId: schedule._id}}).catch((e: Error) => toast({tone: 'critical', title: tt('Published, but the schedule could not be deleted'), description: e.message}))
   } finally {
     await refresh(qc, doc)
   }
   toast({tone: 'positive', title: tt('The scheduled draft document {title} has been published.', {title: titleOf(qc, doc)})})
+}
+
+/** "Schedule publish" (I6014): exactly the confirmed review, at `publishAt`; Barkpark checks it again when it runs. */
+export async function scheduleReviewed(qc: QueryClient, doc: Doc, review: PublishReview, publishAt: string) {
+  try {
+    await schedulePublish({data: {id: review.id, type: review.type, publishAt, publishApproval: {review: review.review, confirm: true}}})
+  } finally {
+    await refresh(qc, doc)
+  }
+  toast({tone: 'positive', title: tt('Scheduled draft successfully')})
 }
 
 /** "Delete schedule": the draft stays as it is. */

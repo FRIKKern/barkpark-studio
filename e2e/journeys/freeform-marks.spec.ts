@@ -1,5 +1,5 @@
 import {expect, test, type Locator, type Page} from '../rig/test'
-import {bpMutate, target, closeAndSettle} from '../rig/targets'
+import {bpMutateReviewed, target, closeAndSettle} from '../rig/targets'
 
 // D18 (Freeform side track, ours only), after Barkdown's EDITOR-PARITY rows 2 and 14 and
 // its #20/#21 rows: in a fresh note's canvas, the selection bubble marks a word struck,
@@ -14,7 +14,8 @@ type Inline = {type: string; value?: string; children?: Inline[]}
 type Block = {type: string; text?: string; level?: number; align?: string; task?: boolean; content?: Inline[]; items?: {checked?: boolean; content?: Inline[]; children?: Block[]}[]}
 const para = (id: string, value: string) => ({id, type: 'paragraph', content: [{type: 'text', value}]})
 
-const mutate = (mutations: unknown[]) => bpMutate(mutations).then(() => {})
+// I6014: a publish in a fixture batch goes as its confirmed review (rig/targets.ts bpMutateReviewed).
+const mutate = (mutations: unknown[]) => bpMutateReviewed(mutations)
 test.afterEach(async ({page}, info) => {
   await closeAndSettle(page)
   if (target(info).name === 'studio') await mutate([{delete: {id: ID, type: 'note', force: true}}]).catch(() => {})

@@ -1,5 +1,5 @@
 import {expect, test, type Page} from '../rig/test'
-import {bpBase, bpDataset, closeAndSettle, target, type Target} from '../rig/targets'
+import {bpApproval, bpBase, bpDataset, closeAndSettle, target, type Target} from '../rig/targets'
 
 // The locked views besides Published write nothing (app/src/lib/form-lock.ts): a history
 // revision and a scheduled doc. Before (196b3cd5, task-476d0bec44dfc219, task-9e39c9999dbe2277,
@@ -72,7 +72,9 @@ test('a history revision writes nothing: the Freeform canvas, the body canvas, P
 test('a scheduled doc writes nothing: the Freeform canvas, Paste document', async ({page}, info) => {
   const t = target(info)
   await Promise.all([t.draftOnly(NOTE, 'note', {title: 'Locked note', label: 'L', body: {blocks: [para('n1', 'Note words here.')]}}), t.prepare(page.context())])
-  const made = await fetch(`${bpBase()}/v1/data/schedules/${bpDataset()}`, {method: 'POST', headers: {...auth(), 'content-type': 'application/json'}, body: JSON.stringify({id: NOTE, type: 'note', publishAt: new Date(Date.now() + 3 * 86_400_000).toISOString()})})
+  // I6014: a schedule is of the stored draft's review, confirmed (docs/contracts/publish-approval.md).
+  const publishApproval = await bpApproval(NOTE, 'note')
+  const made = await fetch(`${bpBase()}/v1/data/schedules/${bpDataset()}`, {method: 'POST', headers: {...auth(), 'content-type': 'application/json'}, body: JSON.stringify({id: NOTE, type: 'note', publishAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), publishApproval})})
   test.skip(made.status === 404, 'this Barkpark has no scheduled publishes yet (#22775)')
   schedule = ((await made.json()) as {schedule?: {id: string}}).schedule?.id
   await page.goto(t.docPath('note', NOTE))

@@ -47,9 +47,60 @@ describe('publish review: what is sent', () => {
   })
 
   it('an answer without a signed review or a result is no review', () => {
-    expect(() => asPublishReview({...review(), review: ''})).toThrow(/publish-review 502/)
-    expect(() => asPublishReview({...review(), result: null})).toThrow(/publish_review_unreadable/)
-    expect(asPublishReview(review()).review).toBe('signed')
+    const want = {id: 'havlys', type: 'event'}
+    expect(() => asPublishReview({...review(), review: ''}, want)).toThrow(/publish-review 502/)
+    expect(() => asPublishReview({...review(), result: null}, want)).toThrow(/publish_review_unreadable/)
+    expect(asPublishReview(review(), want).review).toBe('signed')
+  })
+
+  it('a malformed review never reaches confirmation: every field Barkpark signs is required, in its shape', () => {
+    const want = {id: 'havlys', type: 'event', dataset: 'production'}
+    const bad: [string, unknown][] = [
+      ['null', null],
+      ['an array', [review()]],
+      ['a string', JSON.stringify(review())],
+      ['a class instance', Object.assign(new (class Answer {})(), review())],
+      ['no review', {...review(), review: undefined}],
+      ['a review that is no string', {...review(), review: {token: 'signed'}}],
+      ['no draftRevision', {...review(), draftRevision: undefined}],
+      ['a null draftRevision', {...review(), draftRevision: null}],
+      ['an empty draftRevision', {...review(), draftRevision: ''}],
+      ['no draftHash', {...review(), draftHash: undefined}],
+      ['an empty draftHash', {...review(), draftHash: ''}],
+      ['no diffDigest', {...review(), diffDigest: undefined}],
+      ['a numeric diffDigest', {...review(), diffDigest: 7}],
+      ['no publishedRevision', {...review(), publishedRevision: undefined}],
+      ['an empty publishedRevision', {...review(), publishedRevision: ''}],
+      ['a before without its publishedRevision', {...review(), publishedRevision: null}],
+      ['a publishedRevision without its before', {...review(), before: null}],
+      ['no before key', (({before: _, ...r}) => r)(review())],
+      ['a result that is an array', {...review(), result: []}],
+      ['a result without content', {...review(), result: {title: 'Havlys'}}],
+      ['a result whose content is an array', {...review(), result: {title: 'Havlys', content: []}}],
+      ['a result whose content is null', {...review(), result: {title: 'Havlys', content: null}}],
+      ['a before whose content is a string', {...review(), before: {title: 'Havlys', content: 'Sal C'}}],
+      ['a numeric title', {...review(), result: {title: 7, content: {}}}],
+      ['a publicId that is no string', {...review(), publicId: 7}],
+    ]
+    for (const [what, body] of bad) expect(() => asPublishReview(body, want), what).toThrow(/publish-review 502: .*"code":"publish_review_unreadable"/)
+  })
+
+  it('a review of another document, type or dataset than the one asked for is no review of it', () => {
+    const want = {id: 'havlys', type: 'event', dataset: 'production'}
+    for (const body of [{...review(), id: 'drafts.havlys'}, {...review(), id: 'other'}, {...review(), type: 'post'}, {...review(), dataset: 'staging'}]) {
+      expect(() => asPublishReview(body, want)).toThrow(/publish-review 502: .*"code":"publish_review_mismatch"/)
+    }
+    // The same document, as Barkpark answers it: no dataset key, or the one asked for.
+    expect(asPublishReview(review(), want).id).toBe('havlys')
+    expect(asPublishReview({...review(), dataset: 'production'}, want).id).toBe('havlys')
+    expect(asPublishReview({...review(), publicId: 'havlys'}, want).id).toBe('havlys')
+    // A first publication: no published version and no published revision.
+    expect(asPublishReview(review({before: null, publishedRevision: null}), want).before).toBeNull()
+  })
+
+  it('a malformed or mismatched review is no approval refusal: it is said, never re-reviewed and retried', () => {
+    expect(approvalRefusal('publish-review 502: {"error":{"code":"publish_review_unreadable","message":"x"}}')).toBeNull()
+    expect(approvalRefusal('publish-review 502: {"error":{"code":"publish_review_mismatch","message":"x"}}')).toBeNull()
   })
 
   it('reads Barkpark’s approval refusals: 409 stale, 428 required, 412 precondition; other refusals are not', () => {
@@ -58,5 +109,9 @@ describe('publish review: what is sent', () => {
     expect(approvalRefusal('mutate 412: {"error":{"code":"precondition_failed","message":"x"}}')).toBe('stale')
     expect(approvalRefusal('mutate 409: {"error":{"code":"halted","message":"A plugin said no"}}')).toBeNull()
     expect(approvalRefusal('mutate 422: {"error":{"code":"validation_failed","message":"x"}}')).toBeNull()
+    // A schedule's refusals read the same way (lib/schedules.ts); its own conflict (one already set) is not one.
+    expect(approvalRefusal('schedule 409: {"error":{"code":"publish_review_stale","message":"x"}}')).toBe('stale')
+    expect(approvalRefusal('schedule 428: {"error":{"code":"publish_approval_required","message":"x"}}')).toBe('required')
+    expect(approvalRefusal('schedule 409: {"error":{"code":"conflict","message":"this document already has a pending scheduled publish"}}')).toBeNull()
   })
 })

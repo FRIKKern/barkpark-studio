@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {expect, test} from '../rig/test'
-import {bpMutate, deleteAsset, target, closeAndSettle} from '../rig/targets'
+import {bpMutate, bpMutateReviewed, deleteAsset, target, closeAndSettle} from '../rig/targets'
 
 // B08 + J36 (ours only: LiveView's library has neither): the Media tool's asset shows the
 // documents using it, and Delete is the image field's (Sanity's) dialog — an asset in use
@@ -30,7 +30,7 @@ test('@local B08: an asset lists the documents using it; in use it is not delete
   await expect(page.locator('.media-tile').first()).toContainText(NAME, {timeout: 15_000})
   const found = (await (await fetch(`${media()}/search?q=${NAME}&limit=5`, {headers: auth()})).json()) as {result: {hits: {id: string; originalName?: string}[]}}
   asset = found.result.hits.find((h) => h.originalName === NAME)!.id
-  await bpMutate([{createOrReplace: {_id: POST, _type: 'post', title: `Uses ${NAME}`, mainImage: {_type: 'image', asset: {_type: 'reference', _ref: `asset-${asset}`}}}}, {publish: {id: POST, type: 'post'}}])
+  await bpMutateReviewed([{createOrReplace: {_id: POST, _type: 'post', title: `Uses ${NAME}`, mainImage: {_type: 'image', asset: {_type: 'reference', _ref: `asset-${asset}`}}}}, {publish: {id: POST, type: 'post'}}])
 
   // In use: listed, and Delete refuses with the place it is used.
   const inspector = page.getByRole('complementary', {name: 'Asset'})

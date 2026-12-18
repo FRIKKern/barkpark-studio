@@ -1,5 +1,5 @@
 import {expect, test, type Page} from '../rig/test'
-import {sanityMutate, signInIfAsked, target, type Target, closeAndSettle} from '../rig/targets'
+import {bpMutateReviewed, sanityMutate, signInIfAsked, target, type Target, closeAndSettle} from '../rig/targets'
 
 // J32 evidence, both studios: someone else (an API write, as another editor would)
 // (1) deletes the doc you have open → "This document has been deleted." + Restore
@@ -19,7 +19,7 @@ const bp = (mutations: unknown[]) =>
   fetch(`${process.env.BARKPARK_URL}/w/${process.env.BARKPARK_WORKSPACE}/p/${process.env.BARKPARK_PROJECT || 'default'}/v1/data/mutate/${process.env.BARKPARK_DATASET}`, {method: 'POST', headers: {authorization: `Bearer ${process.env.BARKPARK_TOKEN}`, 'content-type': 'application/json'}, body: JSON.stringify({mutations})}).then((r) => r.json())
 
 const createAuthor = (t: Target) =>
-  t.name === 'sanity' ? sanity([{createOrReplace: {_id: AUTHOR, _type: 'author', name: 'J32 Author'}}]) : bp([{createOrReplace: {_id: AUTHOR, _type: 'author', title: 'J32 Author', name: 'J32 Author'}}, {publish: {id: AUTHOR, type: 'author'}}])
+  t.name === 'sanity' ? sanity([{createOrReplace: {_id: AUTHOR, _type: 'author', name: 'J32 Author'}}]) : bpMutateReviewed([{createOrReplace: {_id: AUTHOR, _type: 'author', title: 'J32 Author', name: 'J32 Author'}}, {publish: {id: AUTHOR, type: 'author'}}])
 const deleteAuthor = (t: Target) => (t.name === 'sanity' ? sanity([{delete: {id: `drafts.${AUTHOR}`}}, {delete: {id: AUTHOR}}]) : bp([{delete: {id: AUTHOR, type: 'author'}}]))
 const banner = (page: Page, text: RegExp) => page.getByText(text).first()
 

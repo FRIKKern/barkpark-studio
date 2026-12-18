@@ -1,5 +1,5 @@
 import {expect, test} from '../rig/test'
-import {bpMutate, target} from '../rig/targets'
+import {bpMutate, bpMutateReviewed, target} from '../rig/targets'
 
 const ID = 'react-body-adapter-rehearsal'
 
@@ -18,7 +18,7 @@ test('@local: the React body adapter keeps hostile attributes inert through relo
   const badAlt = 'alt" autofocus onfocus="boom'
   const safeSrc = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="2" height="2"%3E%3Crect width="2" height="2" fill="red"/%3E%3C/svg%3E'
   await page.context().route('https://example.invalid/outside', (route) => route.fulfill({body: 'ok'}))
-  await bpMutate([
+  await bpMutateReviewed([
     {createOrReplace: {_id: ID, _type: 'post', title: 'React body adapter rehearsal', body: {blocks: [
       {id: badId, type: 'paragraph', content: [
         {type: 'text', value: 'Before '},

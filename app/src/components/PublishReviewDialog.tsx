@@ -17,11 +17,19 @@ import '../publish-review.css'
 export type ReviewDialogProps = {
   /** The document's name, for the heading. */
   title: string
-  /** Saves pending edits and asks for the review; null when there is nothing to publish. */
+  /** The heading, when it is not Publish's own ("Review and publish “…”"): Schedule publish, Publish now. */
+  heading?: string
+  /** The confirming button's words, when not "Publish this version", and while it runs ("Publishing…"). */
+  action?: string
+  busyAction?: string
+  /**
+   * Saves pending edits and asks for the review, given only once the exact reviewed revision
+   * passes the publish's checks (bulk-publish.ts checkedReview); null: nothing to publish.
+   */
   prepare: () => Promise<PublishReview | null>
-  /** Asks for a fresh review of the saved draft (after a refusal). */
-  refresh: () => Promise<PublishReview>
-  /** Publishes exactly this review. Rejects as the publish did. */
+  /** Asks for a fresh review of the saved draft (after a refusal), checked the same way. */
+  refresh: () => Promise<PublishReview | null>
+  /** Publishes (or schedules) exactly this review. Rejects as Barkpark did. */
   confirm: (review: PublishReview) => Promise<void>
   /** May this seat publish? A contributor's never can, whatever the review says. */
   canPublish: boolean
@@ -31,7 +39,7 @@ export type ReviewDialogProps = {
 
 type Banner = 'stale' | 'required' | null
 
-export function PublishReviewDialog({title, prepare, refresh, confirm, canPublish, labelOf, onClose}: ReviewDialogProps) {
+export function PublishReviewDialog({title, heading, action, busyAction, prepare, refresh, confirm, canPublish, labelOf, onClose}: ReviewDialogProps) {
   const t = useT()
   const label = labelOf ?? ((p: string) => (p === TITLE_PATH ? t('Document title') : p))
   const [review, setReview] = useState<PublishReview | null>(null)
@@ -47,6 +55,8 @@ export function PublishReviewDialog({title, prepare, refresh, confirm, canPublis
   }
   useEffect(() => {
     live.current = true
+    // Closed, the keyboard goes back where it was (the field, or the footer's "…" a Publish by Enter left it on).
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     cancel.current?.focus()
     prepare().then(
       (r) => {
@@ -57,7 +67,10 @@ export function PublishReviewDialog({title, prepare, refresh, confirm, canPublis
       },
       (err) => live.current && (setError(say(err)), setLoading(false)),
     )
-    return () => void (live.current = false)
+    return () => {
+      live.current = false
+      if (opener?.isConnected) opener.focus()
+    }
   }, [])
   const close = () => {
     setReview(null) // the signed review is never kept past the dialog
@@ -69,7 +82,9 @@ export function PublishReviewDialog({title, prepare, refresh, confirm, canPublis
     setLoading(true)
     try {
       const fresh = await refresh()
-      if (live.current) setReview(fresh)
+      if (!live.current) return
+      if (!fresh) return close() // nothing left to publish
+      setReview(fresh)
     } catch (err) {
       if (live.current) setError(say(err))
     } finally {
@@ -101,7 +116,7 @@ export function PublishReviewDialog({title, prepare, refresh, confirm, canPublis
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <DialogBox className="dialog publish-review" aria-modal="true" aria-labelledby="publish-review-title" onClose={close} data-testid="publish-review">
         <header>
-          <h2 id="publish-review-title">{t('Review and publish “{title}”', {title})}</h2>
+          <h2 id="publish-review-title">{heading ?? t('Review and publish “{title}”', {title})}</h2>
           <button type="button" className="icon-btn" aria-label={t('Close')} onClick={close}>
             <Close />
           </button>
@@ -157,7 +172,7 @@ export function PublishReviewDialog({title, prepare, refresh, confirm, canPublis
             {t('Cancel')}
           </button>
           <button type="button" className="publish" data-testid="publish-review-confirm" disabled={!review || loading || busy || !canPublish} onClick={() => void go()}>
-            {busy ? t('Publishing…') : t('Publish this version')}
+            {busy ? (busyAction ?? t('Publishing…')) : (action ?? t('Publish this version'))}
           </button>
         </footer>
       </DialogBox>
@@ -198,7 +213,11 @@ function ResultItem({row, label}: {row: ReviewRow; label: string}) {
 export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {reviews: {name: string; review: PublishReview}[]; canPublish: boolean; onAnswer: (confirmed: boolean) => void}) {
   const t = useT()
   const cancel = useRef<HTMLButtonElement>(null)
-  useEffect(() => cancel.current?.focus(), [])
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    cancel.current?.focus()
+    return () => void (opener?.isConnected && opener.focus())
+  }, [])
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onAnswer(false)}>
       <DialogBox className="dialog publish-review" aria-modal="true" aria-labelledby="bulk-publish-review-title" onClose={() => onAnswer(false)} data-testid="bulk-publish-review">

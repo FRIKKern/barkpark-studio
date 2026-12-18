@@ -104,6 +104,8 @@ test('@local J60 + J63: the Barkpark site follows typing live, and Published / D
   await expect(h1).toHaveText('Fixture post 01 live')
   // Published: the published page catches up (Barkpark's listen stream).
   await page.locator('.presentation-panel .doc-footer').getByRole('button', {name: 'Publish'}).click()
+  // I6014: Publish opens the full review; nothing is published until it is confirmed.
+  await t.confirmPublish(page)
   await page.locator('.presentation-panel').getByRole('button', {name: /^Published/}).first().click()
   await expect(h1).toHaveText('Fixture post 01 live')
 })

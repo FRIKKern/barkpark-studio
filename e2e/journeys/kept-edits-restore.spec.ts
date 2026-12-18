@@ -1,7 +1,7 @@
 import {writeFileSync} from 'node:fs'
 import {expect, test, type Locator, type Request, type Route} from '../rig/test'
 import {saveReport, type Exchange} from '../rig/save-report'
-import {bpMutate, bpRemove, signInIfAsked, target, closeAndSettle, savesLanded} from '../rig/targets'
+import {bpMutate, bpMutateReviewed, bpRemove, signInIfAsked, target, closeAndSettle, savesLanded} from '../rig/targets'
 
 // J32 widen (task-6612fd882f8b8b63): someone deletes the doc while you type. The save
 // that was on its way meets the delete (404); every keystroke is kept, the deleted
@@ -30,7 +30,7 @@ test('kept edits put back by Restore survive a newer version meanwhile', async (
   const t = target(info)
   test.skip(t.name !== 'studio', 'ours only')
   // The author is made while the browser gets ready (as refs.spec, #935).
-  await Promise.all([t.prepare(page.context()), bpMutate([{createOrReplace: {_id: ID, _type: 'author', title: 'Kept Author', name: 'Kept Author'}}, {publish: {id: ID, type: 'author'}}])])
+  await Promise.all([t.prepare(page.context()), bpMutateReviewed([{createOrReplace: {_id: ID, _type: 'author', title: 'Kept Author', name: 'Kept Author'}}, {publish: {id: ID, type: 'author'}}])])
   await page.goto(t.docPath('author', ID))
   await signInIfAsked(page)
   await t.settle(page)

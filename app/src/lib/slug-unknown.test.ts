@@ -38,7 +38,7 @@ const E = await import('./edits.ts')
 E.setKeepScope('s')
 after(() => E.forgetEdits())
 const {slugsTakenAmong} = await import('./slug-unique.ts')
-const {runBulk} = await import('./bulk-publish.ts')
+const {runBulk, checkedReview} = await import('./bulk-publish.ts')
 
 const schema = {name: 'side', title: 'Side', fields: [{name: 'tittel', title: 'Tittel', type: 'string'}, {name: 'lenke', title: 'Lenke', type: 'slug'}]}
 const draft = (id: string, slug: string) => ({_id: `drafts.${id}`, _publishedId: id, _type: 'side', _rev: 'r1', _draft: true, _hasPublished: false, tittel: id, lenke: {current: slug}})
@@ -49,13 +49,15 @@ const client = (docs: Draft[]) => {
   for (const d of docs) qc.setQueryData(['doc', d._publishedId], d)
   return qc
 }
-/** The footer's Publish: readied, reviewed and the review confirmed ("published", or its refusal's words). */
+/** The footer's Publish: reviewed, the reviewed revision checked, the review confirmed ("published", or its refusal's words). */
 async function footer(d: Draft) {
   published.length = 0
-  // As the footer's review dialog does: ready the draft (its slugs asked), review it, publish the confirmed review.
+  // As the footer's review dialog does (bulk-publish.ts checkedReview): the review is offered only
+  // once the exact revision it reviewed passes its slug ask and rules; then the confirmed review goes.
   const qc = client([d])
-  const said = await E.readyForReview(qc, d as never)
-    .then(async (now) => now && E.publishReviewed(qc, await E.reviewPublish(now)))
+  const judge = {conditions: undefined, schemaFor: () => schema, rulesFor: () => [], t: (s: string) => s, readDoc: async () => d, readRef: async () => null}
+  const said = await checkedReview(qc, d as never, {} as never, judge as never, (s) => s)
+    .then(async (review) => review && E.publishReviewed(qc, review))
     .then(() => 'published', (e: Error) => e.message)
   return {said, published: [...published]}
 }

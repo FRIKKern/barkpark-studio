@@ -46,6 +46,8 @@ test('@evidence J16: history timeline, an old revision read-only, revert', async
   // revisions for edits it has indexed, and the newest are the reliable ones.
   await retitle(t, page, FIRST)
   await page.getByRole('button', {name: /^Publish$/}).last().click()
+  // I6014: Publish opens the full review; nothing is published until it is confirmed.
+  await t.confirmPublish(page)
   await expect.poll(() => t.versions(ID), {timeout: 10_000}).toEqual({draft: undefined, published: FIRST})
   await retitle(t, page, 'History fixture v5')
 

@@ -1,5 +1,5 @@
 import {expect, test, type Locator, type Page} from '../rig/test'
-import {bpMutate, target, closeAndSettle} from '../rig/targets'
+import {bpMutateReviewed, target, closeAndSettle} from '../rig/targets'
 
 // D09 (Freeform side track, ours only), in a fresh note's canvas: the block gutter is
 // whole and clickable inside the pane (+ and grip were clipped by the pane edge);
@@ -17,7 +17,8 @@ const flat = (xs: Inline[] = []): string => xs.map((x) => (x.type === 'link' ? `
 const line = (b: Block) => `${b.type} ${b.text ?? (b.items ? b.items.map(flat).join(' / ') : flat(b.content))}`.trim()
 
 // The rig's writer: it waits out a 429 (the suite shares one token's budget).
-const mutate = (mutations: unknown[]) => bpMutate(mutations).then(() => {})
+// I6014: a publish in a fixture batch goes as its confirmed review (rig/targets.ts bpMutateReviewed).
+const mutate = (mutations: unknown[]) => bpMutateReviewed(mutations)
 test.afterEach(async ({page}, info) => {
   await closeAndSettle(page)
   if (target(info).name === 'studio') for (const id of [ID, OVER]) await mutate([{delete: {id, type: 'note', force: true}}]).catch(() => {})

@@ -1,6 +1,6 @@
 import type {QueryClient} from '@tanstack/react-query'
 import type {Doc, Field, Schema} from './data'
-import {advisoriesOf, flush, publishReviewed, readyForReview, reasonOf, reviewPublish, unpublish, whenSaved} from './edits.ts'
+import {advisoriesOf, assertSlugsFree, flush, publishReviewed, reasonOf, reviewPublish, unpublish, whenSaved} from './edits.ts'
 import {approvalRefusal, type PublishReview} from './publish-review.ts'
 import {isWall, type Outcome} from './bulk.ts'
 import type {CustomRule} from './custom-rules.ts'
@@ -36,6 +36,9 @@ export type Judge = Omit<Ask, 'target'> & {
   slugsAmong: (docs: Doc[]) => Promise<Map<string, string[]>>
 }
 
+/** What one document's own check reads: the bar's judge without its naming and its one slug ask for all. */
+export type CheckJudge = Omit<Judge, 'nameOf' | 'slugsAmong'>
+
 /** The draft as it will go: its edits saved, then read whole. Undefined: the read failed. */
 async function fullDraft(qc: QueryClient, doc: Doc, judge: Judge): Promise<Doc | null | undefined> {
   const id = doc._publishedId
@@ -45,7 +48,7 @@ async function fullDraft(qc: QueryClient, doc: Doc, judge: Judge): Promise<Doc |
 }
 
 /** What holds this draft's Publish, said as a reason (its first error); null when nothing does. */
-async function publishHold(doc: Doc, who: Person, judge: Judge, t: T): Promise<string | null> {
+export async function publishHold(doc: Doc, who: Person, judge: CheckJudge, t: T): Promise<string | null> {
   const schema = judge.schemaFor(doc._type)
   if (!schema) return t('Its type could not be read: open it to check')
   // The pane's reads for its reference check (a strong reference must point at a published document).
@@ -88,8 +91,12 @@ async function send(write: () => Promise<unknown>, name?: string, t?: T): Promis
     await write()
     return {kind: 'done'}
   } catch (e) {
-    // Changed after its review (or the approval was refused): not published, not retried, its draft kept.
-    if (name && t && approvalRefusal((e as Error).message)) return {kind: 'stale', doc: name, reason: t('It changed after you reviewed it: review it again')}
+    // Refused for its approval: not published, not retried, its draft kept and left ticked.
+    // A draft or published version that moved after the review (409/412) is said apart
+    // from a confirmation Barkpark did not take (428).
+    const refused = name && t ? approvalRefusal((e as Error).message) : null
+    if (refused === 'stale') return {kind: 'stale', doc: name!, reason: t!('It changed after you reviewed it: review it again')}
+    if (refused === 'required') return {kind: 'unconfirmed', doc: name!, reason: t!('Barkpark needs a new confirmation of it: review it again')}
     return failure(e)
   }
 }
@@ -145,28 +152,23 @@ export async function runBulk(
       outcomes.push(judged.outcome)
       continue
     }
-    // The slugs were asked of the draft as first read: changed since, its review asks its own.
+    // The slugs were asked of the draft as first read: changed since, this revision asks its own.
     const same = judged.ready._rev === now._rev
-    let ready: Doc | null
     let got: PublishReview
     try {
-      ready = await readyForReview(qc, judged.ready, {slugsChecked: same && taken !== null})
-      if (!ready) {
-        outcomes.push({kind: 'skipped'})
-        continue
-      }
-      got = await reviewPublish(ready)
+      if (!same || taken === null) await assertSlugsFree(qc, judged.ready)
+      got = await reviewPublish(judged.ready)
     } catch (e) {
       outcomes.push(failure(e))
       continue
     }
     // Barkpark reviewed another draft than the one judged (an edit landed in between): held, never published unjudged.
-    if (got.draftRevision && ready._rev && got.draftRevision !== ready._rev) {
-      outcomes.push({kind: 'held', doc: judge.nameOf(ready, judge.schemaFor(row._type)), reason: t('It changed while it was checked: open it to check')})
+    if (got.draftRevision !== judged.ready._rev) {
+      outcomes.push({kind: 'held', doc: name(), reason: t('It changed while it was checked: open it to check')})
       continue
     }
     outcomes.push({kind: 'skipped'}) // replaced below once confirmed
-    reviewed.push({i, name: judge.nameOf(ready, judge.schemaFor(row._type)), review: got})
+    reviewed.push({i, name: judge.nameOf(judged.ready, judge.schemaFor(row._type)), review: got})
   }
   if (!reviewed.length) return outcomes
   // Nothing goes without the publisher's confirmation of every reviewed draft.
@@ -181,4 +183,31 @@ export async function runBulk(
 function failure(e: unknown): Outcome {
   const msg = (e as Error).message
   return {kind: isWall(msg) ? 'walled' : 'failed', reason: reasonOf(msg) ?? msg}
+}
+
+/**
+ * One document's publish review, given only once the exact revision Barkpark reviewed passes
+ * what its Publish asks (I6014): the draft is read fresh until its revision is the review's
+ * (an edit landing in between asks both again, at most REJUDGES times more), then that very
+ * revision's slugs are asked and its rules judged (required fields, references, cross and
+ * custom rules: publishHold). Used on opening the review and on every fresh review after a
+ * refusal, by the footer's Publish, Schedule publish and Publish now, and the Releases tool's
+ * Publish now. Null: no draft to publish. Nothing is written.
+ */
+export async function checkedReview(qc: QueryClient, doc: Pick<Doc, '_publishedId' | '_type'>, who: Person, judge: CheckJudge, t: T): Promise<PublishReview | null> {
+  const id = doc._publishedId
+  flush(qc, id)
+  await whenSaved(id)
+  for (let round = 0; round <= REJUDGES; round++) {
+    const review = await reviewPublish(doc)
+    const now = await judge.readDoc(doc._type, id)
+    if (!now?._draft) return null
+    // Another revision than the reviewed one (an edit landed in between): ask both again.
+    if (now._rev !== review.draftRevision) continue
+    await assertSlugsFree(qc, now)
+    const held = await publishHold(now, who, judge, t)
+    if (held) throw new Error(held)
+    return review
+  }
+  throw new Error(t('It changed while it was checked: open it to check'))
 }
