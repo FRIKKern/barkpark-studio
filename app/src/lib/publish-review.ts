@@ -102,6 +102,26 @@ const isText = (v: unknown): v is string => typeof v === 'string' && v !== ''
 /** One version as reviewed: a plain object whose content is a plain object (the title may be null). */
 const isValues = (v: unknown): v is ReviewedValues => isPlain(v) && isPlain(v.content) && (v.title === undefined || v.title === null || typeof v.title === 'string')
 
+/**
+ * A Barkpark from before publish review has no `/v1/data/publish-review/:dataset`: its
+ * catch-all answers 404 ("document not found"), a proxy a bare 404. Never read as a missing
+ * document and never a way round the review: nothing is published or scheduled, and the
+ * editor is told the server needs an update (plain-reason.ts says it in their language).
+ */
+export const REVIEW_UNSUPPORTED = 'publish_review_unsupported'
+export const REVIEW_UNSUPPORTED_MESSAGE = 'This Barkpark server cannot show a publish review yet, so nothing was published. Barkpark needs an update before you can publish from this studio.'
+
+/**
+ * A refused publish-review request as the error thrown: `publish-review <status>: {error}`.
+ * A 404 is always the unsupported code, whatever body came with it.
+ */
+export function reviewRequestFailure(status: number, body: unknown): Error {
+  if (status === 404) return new Error(`publish-review 404: ${JSON.stringify({error: {code: REVIEW_UNSUPPORTED, message: REVIEW_UNSUPPORTED_MESSAGE}})}`)
+  const error = isPlain(body) && isPlain(body.error) ? body.error : undefined
+  const {hint: _, ...short} = error ?? {}
+  return new Error(`publish-review ${status}: ${JSON.stringify(error ? {error: short} : body).slice(0, 600)}`)
+}
+
 const unreadable = (code: string, message: string) => new Error(`publish-review 502: ${JSON.stringify({error: {code, message}})}`)
 
 /**

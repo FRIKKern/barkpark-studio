@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {approvalRefusal, approvedPublish, asPublishReview, confirmedApproval, reviewChanges, reviewFromServer, reviewRows, showSlot, TITLE_PATH, type PublishReview} from './publish-review'
+import {approvalRefusal, approvedPublish, asPublishReview, REVIEW_UNSUPPORTED, REVIEW_UNSUPPORTED_MESSAGE, reviewRequestFailure, confirmedApproval, reviewChanges, reviewFromServer, reviewRows, showSlot, TITLE_PATH, type PublishReview} from './publish-review'
 
 // I6014 (Option B): what Publish shows and sends (Barkpark docs/contracts/publish-approval.md).
 const review = (over: Partial<PublishReview> = {}): PublishReview => ({
@@ -142,5 +142,23 @@ describe('publish review: a schedule’s approval at run time', () => {
       expect(() => confirmedApproval({id: 'havlys', type: 'event', publishAt: '2030-06-10T12:00:00Z', publishApproval})).toThrow(/schedule 428: .*publish_approval_required/)
     }
     expect(() => confirmedApproval(null)).toThrow(/publish_approval_required/)
+  })
+})
+
+describe('publish review: an older Barkpark without the route (404)', () => {
+  it('reads every 404 as "this Barkpark cannot review", never as a missing document, and never as a stale review to retry', () => {
+    for (const body of [{error: {code: 'not_found', message: 'document not found', hint: 'x'}}, {}, '<html>404</html>', null]) {
+      const e = reviewRequestFailure(404, body)
+      expect(e.message).toBe(`publish-review 404: {"error":{"code":"${REVIEW_UNSUPPORTED}","message":"${REVIEW_UNSUPPORTED_MESSAGE}"}}`)
+      expect(e.message).not.toMatch(/document not found/)
+      expect(approvalRefusal(e.message)).toBeNull()
+    }
+    expect(REVIEW_UNSUPPORTED_MESSAGE).toMatch(/nothing was published/)
+    expect(REVIEW_UNSUPPORTED_MESSAGE).toMatch(/needs an update/)
+  })
+
+  it('any other refusal keeps Barkpark\'s code and message, without its hint', () => {
+    expect(reviewRequestFailure(403, {error: {code: 'forbidden', message: 'No access.', hint: 'Ask an admin.'}}).message).toBe('publish-review 403: {"error":{"code":"forbidden","message":"No access."}}')
+    expect(reviewRequestFailure(500, {oops: 1}).message).toBe('publish-review 500: {"oops":1}')
   })
 })

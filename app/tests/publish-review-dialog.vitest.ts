@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {LocaleProvider} from '../src/lib/i18n'
 import {canPublishNow} from '../src/lib/publish-phase'
-import {approvedPublish, type PublishReview} from '../src/lib/publish-review'
+import {approvedPublish, REVIEW_UNSUPPORTED_MESSAGE, reviewRequestFailure, type PublishReview} from '../src/lib/publish-review'
 
 // I6014 (Option B): Publish's review dialog, no browser. Barkpark is the mocked prepare / refresh /
 // confirm the footer passes in (components/DocumentPane.tsx), and confirm records what it would send.
@@ -94,6 +94,22 @@ describe('Publish review dialog', () => {
     expect(props.confirm).toHaveBeenCalledTimes(1)
     expect(sent).toEqual([{publish: {id: 'havlys', type: 'event', publishApproval: {review: 'signed-1', confirm: true}}}])
     expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('an older Barkpark without publish review (404) fails closed: its clear reason, no review, no confirmation, nothing sent', async () => {
+    const older = reviewRequestFailure(404, {error: {code: 'not_found', message: 'document not found'}})
+    const {props, sent} = dialog({prepare: vi.fn(async () => Promise.reject(older))})
+    await render(createElement(PublishReviewDialog, props))
+    expect(text()).toContain(REVIEW_UNSUPPORTED_MESSAGE)
+    expect(text()).not.toContain('document not found')
+    expect(node.querySelector('.publish-review-changes')).toBeNull()
+    expect(confirmButton().disabled).toBe(true)
+    await act(async () => confirmButton().click())
+    await settle()
+    expect(props.confirm).not.toHaveBeenCalled()
+    expect(props.refresh).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+    expect(props.onClose).not.toHaveBeenCalled() // stays open with the reason until the editor closes it
   })
 
   it('Cancel sends nothing', async () => {

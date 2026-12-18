@@ -14,7 +14,7 @@ import {startValues, type Start} from './today-start'
 import {setFooterOffline} from './footer-offline'
 import {heldFor} from './held-for'
 import {slugsTakenNow} from './slug-unique'
-import {approvedPublish, asPublishReview, reviewFromServer, type PublishReview} from './publish-review'
+import {approvedPublish, asPublishReview, reviewFromServer, reviewRequestFailure, type PublishReview} from './publish-review'
 import {plainReason} from './plain-reason'
 import {onto, revertSteps} from './merge'
 import {answered, overlaySpots, rebase, same, sentNotesOf, takeBase, unsent, type Spots} from './edit-bases'
@@ -1114,8 +1114,7 @@ export const requestPublishReview = createServerFn({method: 'POST'})
     if (!res.ok) {
       const {error} = body as {error?: {[k: string]: Json}}
       if (res.status === 401 && (error?.code === 'session_lost' || currentEditor())) (void signOut(), throwLost())
-      const {hint: _, ...short} = error ?? {}
-      throw new Error(`publish-review ${res.status}: ${JSON.stringify(error ? {error: short} : body).slice(0, 600)}`)
+      throw reviewRequestFailure(res.status, body)
     }
     // The dataset goes back with the review: the browser holds it to the same one (reviewFromServer).
     return {review: asPublishReview(body, {id: data.id, type: data.type, dataset: dataset()}), dataset: dataset()} as unknown as Json

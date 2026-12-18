@@ -45,6 +45,8 @@ const sent: Record<string, {id: string; publishApproval?: {review: string; confi
 const reviewsAsked: string[] = []
 /** A publish Barkpark refuses for its approval, by document. */
 const publishRefusals = new Map<string, {status: number; code: string}>()
+/** A Barkpark from before publish review, by document: its catch-all's 404 body, or a bare 404 (a proxy's page). */
+const reviewMissing = new Map<string, 'catch-all' | 'bare'>()
 /** A review of another revision than the stored one (an edit landed between the check and the review). */
 const reviewRevs = new Map<string, string>()
 ;(globalThis as Record<string, unknown>).saveFlowServer = {
@@ -55,6 +57,10 @@ const reviewRevs = new Map<string, string>()
     // I6014: Barkpark's publish review of the stored draft (its revision is the server's now).
     if (url.includes('/publish-review/')) {
       const {id, type} = JSON.parse(init.body) as {id: string; type: string}
+      const missing = reviewMissing.get(id)
+      if (missing) reviewsAsked.push(id)
+      if (missing === 'catch-all') return {ok: false, status: 404, json: async () => ({error: {code: 'not_found', message: 'document not found', hint: 'Check the id.'}})}
+      if (missing === 'bare') return {ok: false, status: 404, json: async () => Promise.reject(new SyntaxError('Unexpected token <'))}
       const held = server.get(id) as Draft
       reviewsAsked.push(id)
       const rev = reviewRevs.get(id) ?? held._rev
@@ -459,4 +465,40 @@ test('opening and cancelling a publish review of a draft with waiting references
   const bulk = await run([waiting], {review: async () => false})
   assert.equal(bulk.cancelled, true)
   assert.deepEqual(sent, [])
+})
+
+// I6014 requirement 4: a Barkpark from before publish review (no /v1/data/publish-review/:dataset,
+// 404) stops the publish, fail-closed, in words that say the server needs an update; never its
+// raw "document not found", never a publish without a review.
+const UNSUPPORTED = 'This Barkpark server cannot show a publish review yet, so nothing was published. Barkpark needs an update before you can publish from this studio.'
+
+test('an older Barkpark without publish review (404) stops the footer\'s review: a clear reason, no review offered, nothing sent', async () => {
+  for (const kind of ['catch-all', 'bare'] as const) {
+    reviewMissing.set('gammel', kind)
+    try {
+      const {review, error, sent} = await footerReview(draft('gammel', {tittel: 'Sal C'}))
+      assert.equal(review, undefined, kind)
+      assert.match(error ?? '', /^publish-review 404: /, kind)
+      assert.equal(E.reasonOf(error!), UNSUPPORTED, kind)
+      assert.doesNotMatch(E.reasonOf(error!) ?? '', /document not found/i)
+      assert.deepEqual(reviewsAsked, ['gammel'])
+      assert.deepEqual(sent, [], kind) // 0 publish, 0 mutate
+    } finally {
+      reviewMissing.clear()
+    }
+  }
+})
+
+test('an older Barkpark without publish review (404) fails Publish selected closed: named with the clear reason, never shown for confirmation, 0 mutations sent', async () => {
+  reviewMissing.set('gammel', 'catch-all')
+  try {
+    const shown: unknown[] = []
+    const {outcomes, published} = await run([draft('gammel', {tittel: 'Gammel'})], {review: async (r: unknown) => (shown.push(r), true)})
+    assert.deepEqual(outcomes, [{kind: 'failed', reason: UNSUPPORTED}])
+    assert.deepEqual(shown, []) // no review to confirm: the dialog never opens
+    assert.deepEqual(published, [])
+    assert.deepEqual(sent, [])
+  } finally {
+    reviewMissing.clear()
+  }
 })

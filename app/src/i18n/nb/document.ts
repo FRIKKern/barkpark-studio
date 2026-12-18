@@ -512,4 +512,5 @@ export default {
   '(empty text)': '(tom tekst)',
   '(empty list)': '(tom liste)',
   '(empty object)': '(tomt objekt)',
+  'This Barkpark server cannot show a publish review yet, so nothing was published. Barkpark needs an update before you can publish from this studio.': 'Denne Barkpark-serveren kan ikke vise en publiseringsgjennomgang ennå, så ingenting ble publisert. Barkpark må oppdateres før du kan publisere fra dette studioet.',
 } satisfies Record<string, string>
