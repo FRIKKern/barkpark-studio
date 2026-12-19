@@ -2,7 +2,7 @@ import {useZone} from '../lib/now'
 import {createContext, forwardRef, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
 import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
+import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
 import {composerKeepsFocus, foldReplies, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
@@ -11,7 +11,8 @@ import {ago} from './HistoryPanel'
 import {dateTitle, useLocale, useT} from '../lib/i18n'
 import {AddComment, Check, ChevronDown, Close, CommentIcon, Ellipsis, LinkRemoved, Mention, Send, Undo} from './icons'
 import {toast} from './Toasts'
-import {reasonOf} from '../lib/edits'
+import {publishReviewed, reasonOf, reviewPublish} from '../lib/edits'
+import {PublishReviewDialog} from './PublishReviewDialog'
 import {PersonName} from './Presence'
 import {localPart, usePersonName} from '../lib/person'
 import {peopleNamesQuery} from '../lib/people'
@@ -573,7 +574,9 @@ function CommentItem({comment, head, replyIds = [], resolved, onToggle, link}: {
   // The author by name (lib/person.ts); a shared-token comment is the studio's.
   const author = usePersonName(comment.authorEmail) ?? t('Studio')
   // A read seat writes its comments but never deletes (Barkpark #22790 refuses it).
-  const {canWrite} = useCanWrite()
+  const {canWrite, canPublish} = useCanWrite()
+  const [reviewing, setReviewing] = useState(false)
+  const reviewComment = () => reviewPublish({_publishedId: comment._id, _type: COMMENT_TYPE})
   const thread = head && replyIds.length > 0
   return (
     <div className="comment-item" id={`comment-${comment._id}`}>
@@ -612,6 +615,11 @@ function CommentItem({comment, head, replyIds = [], resolved, onToggle, link}: {
                     {mine && (
                       <button type="button" role="menuitem" className="menu-item danger" disabled={!canWrite} title={canWrite ? undefined : t('Your role Viewer does not have permission to delete this comment.')} onClick={() => (setMenu(false), setDeleting(true))}>
                         {t('Delete comment')}
+                      </button>
+                    )}
+                    {comment._draft && canPublish && (
+                      <button type="button" role="menuitem" className="menu-item" onClick={() => (setMenu(false), setReviewing(true))}>
+                        {t('Review and publish comment')}
                       </button>
                     )}
                     {/* Sanity's: a link that opens this document's comments at this one. */}
@@ -657,6 +665,22 @@ function CommentItem({comment, head, replyIds = [], resolved, onToggle, link}: {
         )}
         <Reactions comment={comment} />
       </div>
+      {reviewing && canPublish && (
+        <PaneOverlay>
+          <PublishReviewDialog
+            title={comment.message}
+            heading={t('Review and publish comment')}
+            prepare={reviewComment}
+            refresh={reviewComment}
+            canPublish={canPublish}
+            confirm={async (review) => {
+              await publishReviewed(qc, review)
+              void qc.invalidateQueries({queryKey: ['comments']})
+            }}
+            onClose={() => setReviewing(false)}
+          />
+        </PaneOverlay>
+      )}
       {deleting && (
         <ConfirmDialog
           title={thread ? t('Delete this comment thread?') : t('Delete this comment?')}

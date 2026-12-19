@@ -1,3 +1,4 @@
+import {COMMENT_TYPE} from './comment-threads.ts'
 import {approvedPublish} from './publish-review.ts'
 
 // I6014 on Barkpark Core #37156 (publish approval, Option B). Barkpark publishes a stored
@@ -15,17 +16,14 @@ import {approvedPublish} from './publish-review.ts'
 //      The bare create + publish pair goes only for the studio's own kept types, never for an
 //      editor's document. The direct publish (`{createOrReplace: doc, publish: true}`) carries
 //      no approval at all: it is refused for every type (the kept modules never send it).
-//   2. sendKept: the studio's own kept types (comments, tasks, translation metadata, shared
-//      Vision queries) are bookkeeping, never an editor's document: there is no editorial
-//      review to show. Their modules keep writing them whole, and each bare publish of one is
-//      sent with Barkpark's review of exactly what is stored (or, for a document born in the
-//      same request, of exactly what it creates), confirmed by the studio's server. Any other
-//      type's bare publish is refused by rule 1 first.
+//   2. Stored comments can contain another person's edits. Only the publisher can confirm
+//      them after seeing the review. Tasks, translation metadata and shared Vision queries
+//      still use the server's kept-type review, once per publish.
 
 type Json = string | number | boolean | null | Json[] | {[k: string]: Json}
 
 /** The studio's own kept types: written whole by their own modules, never shown in a document pane. */
-export const KEPT_TYPES: ReadonlySet<string> = new Set(['studioComment', 'studioTask', 'translation.metadata', 'studioVisionQuery'])
+export const KEPT_TYPES: ReadonlySet<string> = new Set([COMMENT_TYPE, 'studioTask', 'translation.metadata', 'studioVisionQuery'])
 
 export const APPROVAL_REQUIRED = {error: {code: 'publish_approval_required', message: 'Review the full document and confirm publication.'}} as const
 
@@ -45,7 +43,7 @@ const directPublish = (m: unknown) => isPlain(m) && 'publish' in m && m.publish 
 const confirmed = (p: Record<string, unknown>) => isPlain(p.publishApproval) && p.publishApproval.confirm === true && typeof p.publishApproval.review === 'string' && p.publishApproval.review !== ''
 const publishedId = (id: unknown) => (typeof id === 'string' && id ? id.replace(/^drafts\./, '') : null)
 /** A kept type's publish with no approval at all: the one kind sendKept asks a review for. */
-const keptBare = (p: Record<string, unknown>) => p.publishApproval === undefined && typeof p.id === 'string' && typeof p.type === 'string' && KEPT_TYPES.has(p.type)
+const keptBare = (p: Record<string, unknown>) => p.publishApproval === undefined && typeof p.id === 'string' && typeof p.type === 'string' && p.type !== COMMENT_TYPE && KEPT_TYPES.has(p.type)
 
 /**
  * Barkpark's atomic birth (PublishBatch.start) of a kept document: exactly two mutations, a
@@ -66,7 +64,7 @@ export function atomicBirth(mutations: readonly unknown[]): boolean {
 /**
  * Why the studio will not forward `mutations` (428 publish_approval_required), or null: it may
  * go. Every publish needs its confirmed approval, unless the request is a kept type's atomic
- * birth. With `kept`, a kept type's bare publish may go too: sendKept asks its review first.
+ * birth. With `kept`, sendKept may review other kept types, never a stored comment.
  * An unconfirmed approval (`confirm` not `true`) is refused as a missing one, and a direct
  * publish (`createOrReplace` with any `publish` but `false`, which has no place for an approval) always.
  */
@@ -87,20 +85,7 @@ export type KeptIo = {
   send: (mutations: Json[]) => Promise<Response>
   /** Barkpark's POST /v1/data/publish-review/:dataset with this body (`create`: a document not stored yet). */
   review: (body: {id: string; type: string; create?: Json}) => Promise<Response>
-  /**
-   * J49 (comments.ts): a read seat's change to a stored document it may write. Barkpark lets a
-   * read seat call mutate only (its review route answers 403 `forbidden`), and holds a read
-   * seat's publish to a document written earlier in the same request, which a stored draft's
-   * publish can never be once publication needs a review of the saved draft (Barkpark
-   * ReaderWrites + PublishApproval). With this set, such a refused review keeps the change this
-   * request wrote as the document's draft (what the studio reads, perspective=drafts): the
-   * answer is the writes' own, with `unpublished` naming each one left so.
-   */
-  draftWhenReadSeat?: boolean
 }
-
-/** A stored kept document's review and publish asked again when another write landed in between (409 stale). */
-const REVIEW_TRIES = 3
 
 const unreadable = () => Response.json({error: {code: 'publish_review_unreadable', message: 'Barkpark sent no review to confirm.'}}, {status: 502})
 async function signedOf(res: Response): Promise<string | null> {
@@ -122,43 +107,25 @@ function bornIn(batch: readonly unknown[], i: number, id: string, type: string):
   return 'create' in m ? {doc: m.create!, ifNotExists: false} : {doc: m.createIfNotExists!, ifNotExists: true}
 }
 
-/** Barkpark's refusal of a seat that may not write here (RequireWritePermission): a read seat. */
-async function readSeatRefusal(res: Response): Promise<boolean> {
-  if (res.status !== 403) return false
-  const body: unknown = await res.clone().json().catch(() => null)
-  return isPlain(body) && isPlain(body.error) && body.error.code === 'forbidden'
+/** Non-comment kept types only. A stale approval ends the request. */
+async function publishStored(id: string, type: string, bare: Json, io: KeptIo): Promise<Response> {
+  const asked = await io.review({id, type})
+  // A Barkpark from before publish review has no such route.
+  if (asked.status === 404) return io.send([bare])
+  if (!asked.ok) return asked
+  const signed = await signedOf(asked)
+  if (!signed) return unreadable()
+  return io.send([approvedPublish({id, type, review: signed}) as unknown as Json])
 }
 
 /**
- * Publish one kept document as stored now: its review, then that review confirmed. `'draft'`:
- * a read seat's review refused, the stored change kept as the draft (KeptIo.draftWhenReadSeat).
- */
-async function publishStored(id: string, type: string, bare: Json, io: KeptIo, wrote: boolean): Promise<Response | 'draft'> {
-  let res: Response | undefined
-  for (let tries = 0; tries < REVIEW_TRIES; tries++) {
-    const asked = await io.review({id, type})
-    // A Barkpark from before publish review has no such route: it takes the publish as it always did.
-    if (asked.status === 404) return io.send([bare])
-    if (wrote && io.draftWhenReadSeat && (await readSeatRefusal(asked))) return 'draft'
-    if (!asked.ok) return asked
-    const signed = await signedOf(asked)
-    if (!signed) return unreadable()
-    res = await io.send([approvedPublish({id, type, review: signed}) as unknown as Json])
-    // Another write to it landed between the review and the publish: review what is stored now.
-    if (res.status !== 409) return res
-  }
-  return res!
-}
-
-/**
- * Send `mutations` to Barkpark with every bare publish of a kept type confirmed (rule 2 above).
+ * Forward confirmed publishes unchanged. Only non-comment kept types get server reviews.
  * Anything rule 1 refuses is answered 428 here and nothing is sent. Barkpark's atomic birth, and
  * a request with no bare publish, go as they are, in one request. A kept document born in the
  * request is reviewed as it is created (Barkpark's `create` review), so the request stays one
  * transaction. A kept document that already exists is written first (the rest of the request,
  * in one transaction, its fences included), then reviewed as stored and published with that
- * review: one answer is returned, the publishes' results after the writes'. A read seat's
- * refused review keeps what it wrote as the draft, where the caller asks so (draftWhenReadSeat).
+ * review: one answer is returned, the publishes' results after the writes'.
  */
 export async function sendKept(mutations: Json[], io: KeptIo): Promise<Response> {
   const refusal = publishRefusal(mutations, {kept: true})
@@ -204,17 +171,12 @@ export async function sendKept(mutations: Json[], io: KeptIo): Promise<Response>
     body = ((await res.json().catch(() => ({}))) ?? {}) as {[k: string]: Json}
     if (Array.isArray(body.results)) results.push(...body.results)
   }
-  const unpublished: Json[] = []
   for (const {id, type, bare} of stored) {
-    const res = await publishStored(id, type, bare, io, writes.some((m) => names(m, id)))
-    if (res === 'draft') {
-      unpublished.push({id, type, reason: 'read_seat'})
-      continue
-    }
+    const res = await publishStored(id, type, bare, io)
     if (!res.ok) return res
     const got = ((await res.json().catch(() => ({}))) ?? {}) as {[k: string]: Json}
     if (Array.isArray(got.results)) results.push(...got.results)
     body = {...body, ...got}
   }
-  return Response.json({...body, results, ...(unpublished.length ? {unpublished} : {})})
+  return Response.json({...body, results})
 }
