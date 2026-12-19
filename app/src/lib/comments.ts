@@ -27,12 +27,9 @@ async function write(mutations: Json[]) {
   if (fault?.kind === 'hang') await new Promise((go) => setTimeout(go, fault.ms ?? 0))
   // A long thread's delete goes in batches under Barkpark's cap (scripts/lib/batches.mjs).
   const batched = async (all: Json[]) => (await sendBatches(all, (part) => bpFetch(`/v1/data/mutate/${dataset()}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mutations: part})}))) ?? Response.json({results: []})
-  // A comment is a kept type (I6014): its publish goes with Barkpark's review of it, confirmed here (lib/kept-publish.ts).
-  // J49: a viewer's resolve, re-open or own edit of a stored comment is saved and stays its draft
-  // (the threads read perspective=drafts): Barkpark lets a read seat neither ask a review nor
-  // publish a stored draft on its own, and a member's next reviewed publish keeps the change.
-  // A viewer's new comment is published whole (create + publish, Barkpark's atomic birth).
-  const res = await sendKept(mutations, {send: batched, review: bpReview, draftWhenReadSeat: true})
+  // Only new comments publish on save (atomic create + publish). All changes to an
+  // existing thread stay in perspective=drafts until a publisher confirms its full review.
+  const res = await sendKept(mutations, {send: batched, review: bpReview})
   if (!res.ok) throw new Error(`Could not save the comment (${res.status})`)
   if (fault?.kind === 'reset') throw new Error('Could not save the comment (the answer was lost)')
 }
@@ -98,7 +95,7 @@ export const postComment = createServerFn({method: 'POST'})
 export const setThreadStatus = createServerFn({method: 'POST'})
   .validator((d: {threadId: string; status: CommentStatus}) => d)
   .handler(async ({data}) => {
-    await write([{patch: {id: data.threadId, type: COMMENT_TYPE, set: {state: data.status}}}, {publish: {id: data.threadId, type: COMMENT_TYPE}}])
+    await write([{patch: {id: data.threadId, type: COMMENT_TYPE, set: {state: data.status}}}])
     return {ok: true}
   })
 
@@ -110,10 +107,9 @@ export const moveCommentSelections = createServerFn({method: 'POST'})
   .validator((d: {moves: {id: string; selection: CommentSelection | null; text?: string}[]}) => d)
   .handler(async ({data}) => {
     await write(
-      data.moves.flatMap(({id, selection, text}): Json[] => [
-        {patch: {id, type: COMMENT_TYPE, set: (selection ? {selection: selection as unknown as Json, ...(typeof text === 'string' ? {selectionText: text} : {})} : {textDeleted: true}) as Json}},
-        {publish: {id, type: COMMENT_TYPE}},
-      ]),
+      data.moves.map(({id, selection, text}) => ({
+        patch: {id, type: COMMENT_TYPE, set: (selection ? {selection: selection as unknown as Json, ...(typeof text === 'string' ? {selectionText: text} : {})} : {textDeleted: true}) as Json},
+      })),
     )
     return {ok: true}
   })
@@ -133,7 +129,7 @@ export const editComment = createServerFn({method: 'POST'})
     await own(data.id)
     const message = data.message.trim()
     if (!message) throw new Error('A comment needs some text.')
-    await write([{patch: {id: data.id, type: COMMENT_TYPE, set: {message, mentions: mentionsIn(message), editedAt: new Date().toISOString()}}}, {publish: {id: data.id, type: COMMENT_TYPE}}])
+    await write([{patch: {id: data.id, type: COMMENT_TYPE, set: {message, mentions: mentionsIn(message), editedAt: new Date().toISOString()}}}])
     return {ok: true}
   })
 
@@ -160,6 +156,6 @@ export const reactToComment = createServerFn({method: 'POST'})
     if (!res.ok) throw new Error(`Comment not found (${res.status})`)
     const c = ((await res.json()) as {result: Comment}).result
     const reactions = toggleReaction(c.reactions, data.shortName, currentEditor()?.email ?? null)
-    await write([{patch: {id: data.id, type: COMMENT_TYPE, set: {reactions}}}, {publish: {id: data.id, type: COMMENT_TYPE}}])
+    await write([{patch: {id: data.id, type: COMMENT_TYPE, set: {reactions}}}])
     return {ok: true}
   })

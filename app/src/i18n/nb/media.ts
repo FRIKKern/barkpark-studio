@@ -185,6 +185,7 @@ export default {
   'Mark as resolved': 'Merk som løst',
   'Open comment actions menu': 'Åpne kommentarmeny',
   'Edit comment': 'Rediger kommentar',
+  'Review and publish comment': 'Se gjennom og publiser kommentar',
   'Copy link to comment': 'Kopier lenke til kommentar',
   'Unable to copy link to clipboard': 'Kunne ikke kopiere lenke til utklippstavlen',
   'Add reaction': 'Legg til reaksjon',

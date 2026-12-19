@@ -1,8 +1,6 @@
 // I6014 review finding P2 (Barkpark Core #37156, publish approval): no studio door forwards a
 // publish without its confirmed review, outside Barkpark's atomic create + publish of a new
-// document; and the studio's own kept types (comments, tasks, translation metadata, shared
-// Vision queries) publish with Barkpark's review of exactly what is stored, confirmed by the
-// studio's server, never bare.
+// document. A stored comment requires the publisher's explicit confirmation.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -109,8 +107,8 @@ test('the generic proxy lets through what Barkpark takes: a confirmed review, th
   assert.equal(atomicBirth([{create: {_id: 'drafts.c', _type: COMMENT_TYPE}}, {publish: {id: 'c', type: COMMENT_TYPE}}]), true)
   assert.equal(atomicBirth([{create: {_id: 'c', _type: COMMENT_TYPE}, extra: 1}, {publish: {id: 'c', type: COMMENT_TYPE}}]), false)
   assert.equal(atomicBirth([{create: {_id: 'p', _type: 'post'}}, {publish: {id: 'p', type: 'post'}}]), false)
-  // A kept type's bare publish may go only where sendKept confirms it.
-  assert.equal(publishRefusal([{patch: {id: 'c1', type: COMMENT_TYPE, set: {}}}, {publish: {id: 'c1', type: COMMENT_TYPE}}], {kept: true}), null)
+  // A stored comment never qualifies for server confirmation, even through sendKept.
+  assert.equal(publishRefusal([{patch: {id: 'c1', type: COMMENT_TYPE, set: {}}}, {publish: {id: 'c1', type: COMMENT_TYPE}}], {kept: true})?.status, 428)
   assert.deepEqual(publishRefusal([{publish: {id: 'post-1', type: 'post'}}], {kept: true})?.status, 428)
 })
 
@@ -181,14 +179,18 @@ test('sendKept: a fence that refuses (412) stops there: nothing is reviewed or p
   assert.equal(calls.length, 1)
 })
 
-test('sendKept: a write landing between the review and the publish (409) is reviewed again, at most three times', async () => {
-  let publishes = 0
-  const {io, calls} = barkpark({send: (m) => ('publish' in (m[0] as object) && ++publishes < 3 ? Response.json({error: {code: 'publish_review_stale'}}, {status: 409}) : undefined)})
-  assert.equal((await sendKept([{publish: {id: 'c1', type: COMMENT_TYPE}}], io)).status, 200)
-  assert.equal(calls.filter(([k]) => k === 'review').length, 3)
-  const stuck = barkpark({send: (m) => ('publish' in (m[0] as object) ? Response.json({error: {code: 'publish_review_stale'}}, {status: 409}) : undefined)})
-  assert.equal((await sendKept([{publish: {id: 'c1', type: COMMENT_TYPE}}], stuck.io)).status, 409)
-  assert.equal(stuck.calls.filter(([k]) => k === 'review').length, 3)
+test('sendKept: a stale approval returns 409 without refreshing or retrying', async () => {
+  const stale = () => Response.json({error: {code: 'publish_review_stale'}}, {status: 409})
+  const comment = approved('c1', COMMENT_TYPE, 'stored')
+  const publisher = barkpark({send: stale})
+  assert.equal((await sendKept([comment], publisher.io)).status, 409)
+  assert.deepEqual(publisher.calls, [['send', [comment]]])
+
+  // The stored publish helper must also stop on the first stale response.
+  const task = {id: 't1', type: TASK_TYPE}
+  const {io, calls} = barkpark({send: stale})
+  assert.equal((await sendKept([{publish: task}], io)).status, 409)
+  assert.deepEqual(calls, [['review', task], ['send', [approved(task.id, task.type, 'stored')]]])
 })
 
 test('sendKept: a kept document born in the request is reviewed as it is created, and the request stays one transaction', async () => {
@@ -227,10 +229,10 @@ test('sendKept: linking a translation writes the new document and the fenced met
 
 test('sendKept: an older Barkpark (no review route, 404) takes a kept publish as it always did; any other refused review stops it', async () => {
   const old = barkpark({review: () => new Response('not found', {status: 404})})
-  const bare = {publish: {id: 'c1', type: COMMENT_TYPE}}
-  const patch = {patch: {id: 'c1', type: COMMENT_TYPE, set: {state: 'resolved'}}}
+  const bare = {publish: {id: 't1', type: TASK_TYPE}}
+  const patch = {patch: {id: 't1', type: TASK_TYPE, set: {state: 'resolved'}}}
   assert.equal((await sendKept([patch, bare], old.io)).status, 200)
-  assert.deepEqual(old.calls, [['send', [patch]], ['review', {id: 'c1', type: COMMENT_TYPE}], ['send', [bare]]])
+  assert.deepEqual(old.calls, [['send', [patch]], ['review', {id: 't1', type: TASK_TYPE}], ['send', [bare]]])
   const denied = barkpark({review: () => Response.json({error: {code: 'publish_not_permitted'}}, {status: 403})})
   assert.equal((await sendKept([patch, bare], denied.io)).status, 403)
   assert.deepEqual(denied.calls.map(([k]) => k), ['send', 'review'])
@@ -240,41 +242,31 @@ test('sendKept: an older Barkpark (no review route, 404) takes a kept publish as
   assert.deepEqual(empty.calls.map(([k]) => k), ['send', 'review'])
 })
 
-// R6 P2, J49 (Barkpark Core ReaderWrites + RequireWritePermission + PublishApproval): a read seat
-// may call mutate only (its publish-review answers 403 `forbidden`), and may publish only a
-// document written earlier in the same request, which a stored draft's reviewed publish never is.
-const forbidden = () => Response.json({error: {code: 'forbidden', message: 'token lacks required permission'}}, {status: 403})
-
-test('J49: a viewer’s resolve of a stored comment is saved and stays its draft (draftWhenReadSeat), nothing published', async () => {
-  const patch = {patch: {id: 'c1', type: COMMENT_TYPE, set: {state: 'resolved'}}}
-  const bare = {publish: {id: 'c1', type: COMMENT_TYPE}}
-  const viewer = barkpark({review: forbidden})
-  const res = await sendKept([patch, bare], {...viewer.io, draftWhenReadSeat: true})
-  assert.equal(res.status, 200)
-  // The resolve alone (the read seat's allowed patch), then the review Barkpark refuses; no publish.
-  assert.deepEqual(viewer.calls, [['send', [patch]], ['review', {id: 'c1', type: COMMENT_TYPE}]])
-  const body = (await res.json()) as {results: {operation: string}[]; unpublished: unknown}
-  assert.deepEqual(body.results.map((r) => r.operation), ['patch'])
-  assert.deepEqual(body.unpublished, [{id: 'c1', type: COMMENT_TYPE, reason: 'read_seat'}])
-  // The comment module asks for it; nothing else does.
-  assert.match(readFileSync(new URL('./comments.ts', import.meta.url), 'utf8'), /sendKept\(mutations, \{send: batched, review: bpReview, draftWhenReadSeat: true\}\)/)
-  for (const f of ['./tasks.ts', './vision-shared.ts', './edits.ts']) assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /draftWhenReadSeat/, f)
+test('sendKept: an unconfirmed stored comment publish is refused before any write or review', async () => {
+  const id = 'c1'
+  const type = COMMENT_TYPE
+  const bare = {publish: {id, type}}
+  const patch = {patch: {id, type, set: {state: 'resolved'}}}
+  for (const mutations of [
+    [bare],
+    [patch, bare],
+    [{createIfNotExists: {_id: id, _type: type}}, bare],
+    [{publish: {id, type, publishApproval: {review: 'signed', confirm: false}}}],
+  ] as Json[][]) {
+    const {io, calls} = barkpark()
+    const res = await sendKept(mutations, io)
+    assert.equal(res.status, 428)
+    assert.deepEqual(await res.json(), APPROVAL_REQUIRED)
+    assert.deepEqual(calls, [])
+  }
 })
 
-test('J49: without the option, another refusal, or nothing written in the request, a refused review stays a refusal', async () => {
-  const patch = {patch: {id: 'c1', type: COMMENT_TYPE, set: {state: 'open'}}}
-  const bare = {publish: {id: 'c1', type: COMMENT_TYPE}}
-  assert.equal((await sendKept([patch, bare], barkpark({review: forbidden}).io)).status, 403)
-  // A member whose review Barkpark refuses for what it cannot see: not a read seat, never kept as a draft.
-  const hidden = barkpark({review: () => Response.json({error: {code: 'publish_not_permitted'}}, {status: 403})})
-  assert.equal((await sendKept([patch, bare], {...hidden.io, draftWhenReadSeat: true})).status, 403)
-  // A lone publish wrote nothing: there is no change to keep.
-  const lone = barkpark({review: forbidden})
-  assert.equal((await sendKept([bare], {...lone.io, draftWhenReadSeat: true})).status, 403)
-  assert.deepEqual(lone.calls.map(([k]) => k), ['review'])
-  // A viewer's new comment is Barkpark's atomic birth: one request, published whole.
-  const born = barkpark({review: forbidden})
+test('J49: changing a stored comment saves only the draft, and a new comment still publishes atomically', async () => {
+  const patch = {patch: {id: 'c1', type: COMMENT_TYPE, set: {state: 'resolved'}}}
+  const viewer = barkpark()
+  assert.equal((await sendKept([patch], viewer.io)).status, 200)
+  assert.deepEqual(viewer.calls, [['send', [patch]]])
   const create = [{create: {_id: 'c2', _type: COMMENT_TYPE, message: 'hei'}}, {publish: {id: 'c2', type: COMMENT_TYPE}}] as Json[]
-  assert.equal((await sendKept(create, {...born.io, draftWhenReadSeat: true})).status, 200)
-  assert.deepEqual(born.calls, [['send', create]])
+  assert.equal((await sendKept(create, viewer.io)).status, 200)
+  assert.deepEqual(viewer.calls.at(-1), ['send', create])
 })
