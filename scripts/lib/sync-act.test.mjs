@@ -278,6 +278,8 @@ ${shim.check('gh')}
 [ -z "$ACT_PLANT" ] || [ -e "$ACT_PLANT/planted" ] || { LEAK='${KEY}' cat < /dev/null; : > "$ACT_PLANT/planted"; while [ ! -e "$ACT_PLANT/go" ]; do sleep 0.02; done; }
 [ -z "$ACT_LOSE" ] || env -u KEY_SEEN_LOG LEAK='${KEY}' cat < /dev/null
 echo "$*" >> "\${ACT_DIR:?}/calls.log"
+# A case's own answer to \`pr create\` (its create.sh: an error, a moved branch), sourced here.
+[ "$1 $2" != "pr create" ] || [ ! -f "$ACT_DIR/create.sh" ] || . "$ACT_DIR/create.sh"
 case "$1 $2" in
   "pr list") cat "$ACT_DIR/prs.json" ;;
   "pr view") echo MERGED ;;
@@ -292,9 +294,9 @@ git(TEMPLATE, 'config', 'core.hooksPath', HOOKS)
  * holds only those and the shared git and gh. Origin's pre-receive hook logs the key file as a push sees it.
  * `keyWhile`: each git command run while the key file exists; `keyLeft`: key files left in RUNNER_TEMP;
  * `sshCommand`: the checkout's core.sshCommand; `waited`: whether it waited for a slot. `plant` (a folder;
- * outside the slots) and `lose`: see gh.
+ * outside the slots) and `lose`: see gh. `create`: gh's answer to `pr create`, a shell snippet it sources.
  */
-const act = (w, runnerTemp, prs = [], urgent = false, {plant, lose} = {}) => {
+const act = (w, runnerTemp, prs = [], urgent = false, {plant, lose, create} = {}) => {
   const start = plant ? (fn) => fn(false) : (fn) => slot(fn, urgent)
   return start(async (waited) => {
     const own = (prefix) => (ownFolders.push(mkdtempSync(join(tmpdir(), prefix))), ownFolders.at(-1))
@@ -309,6 +311,7 @@ const act = (w, runnerTemp, prs = [], urgent = false, {plant, lose} = {}) => {
   async function actIn(dir, checkout) {
     const seenLog = join(dir, 'seen.log')
     writeFileSync(join(dir, 'prs.json'), JSON.stringify(prs))
+    if (create) writeFileSync(join(dir, 'create.sh'), create)
     // --no-local: the checkout holds only what origin's refs reach, never the objects origin borrows.
     await gitRun(base, ['clone', '-q', '--no-local', w.origin, checkout])
     const out = join(dir, 'out')
@@ -421,6 +424,64 @@ earlyTest('act pushes a sync commit on main and opens the PR; it refuses to push
     assert.doesNotMatch(r.err, /^::set-output/m)
   }
   await cases([['a push', pushes()], ...REFUSED.map((row, i) => [row[0], refused(row, i)]), ['a forged plan value', forged()]])
+})
+
+// "Allow GitHub Actions to create and approve pull requests" stays off on purpose (decision B, 2026-12-19):
+// GitHub refuses the PR. Green, with a notice, only once the branch is confirmed on origin at the pushed
+// commit; then a lead opens the PR by hand and the next run edits it. Every other way it goes is red.
+const DENIED = "echo 'pull request create failed: GraphQL: GitHub Actions is not permitted to create or approve pull requests (createPullRequest)' >&2; exit 1\n"
+earlyTest('act, when GitHub refuses Actions a PR: green with a notice only for the pushed branch confirmed on origin', async () => {
+  const notice = new RegExp(`^::notice::Branch ready, waiting for O2 to open the PR: ${BRANCH} was pushed at ([0-9a-f]{40})\\. GitHub Actions may not open PRs in this repo \\(a deliberate repo setting\\), so a lead must open the sync PR from ${BRANCH}; the next run edits it\\.$`, 'm')
+  const handedOver = async () => {
+    const w = world()
+    const r = await act(w, await plan({action: 'push', main: S.main}, S.synced), [], false, {create: DENIED})
+    assert.equal(r.status, 0, r.err)
+    const at = landed(w, S.synced)
+    assert.equal(r.err.match(notice)?.[1], at, r.err)
+    assert.doesNotMatch(r.err.match(notice)[0], /synced|done/i, 'a pushed branch is not a finished sync')
+    assert.doesNotMatch(r.err, /must be on/)
+    assert.deepEqual(r.summary, [r.err.match(notice)[0].slice('::notice::'.length)])
+    // No PR, so no second push to start its checks: the branch is the sync commit alone.
+    assert.deepEqual(r.pushedWith, ['the deploy key'])
+    assert.deepEqual(r.writes.map((c) => c.split(' ').slice(0, 2).join(' ')), ['pr create'])
+    assert.deepEqual(r.keyLeft, [])
+  }
+  // Refused, but the branch on origin is not the commit just pushed (moved, or gone): red.
+  const unconfirmed = async (name, move, needle) => {
+    const w = world()
+    const r = await act(w, await plan({action: 'push', main: S.main}, S.synced), [], false, {create: `git -C "$DEPLOY_PUSH_URL" update-ref ${move}\n${DENIED}`})
+    assert.equal(r.status, 1, `${name}: ${r.err}`)
+    assert.match(r.err, needle, name)
+    assert.doesNotMatch(r.err, /::notice::/, name)
+    assert.deepEqual(r.summary, [], name)
+    assert.deepEqual(r.pushedWith, ['the deploy key'], name)
+  }
+  // Any other create error: red, as before, and no checks started.
+  const otherError = async () => {
+    const w = world()
+    const r = await act(w, await plan({action: 'push', main: S.main}, S.synced), [], false, {create: "echo 'HTTP 502: Bad Gateway' >&2; exit 1\n"})
+    assert.equal(r.status, 1, r.err)
+    assert.match(r.err, /^::error::The sync PR cannot be opened: gh pr create exited 1\.$/m)
+    assert.doesNotMatch(r.err, /::notice::/)
+    landed(w, S.synced)
+    assert.deepEqual(r.pushedWith, ['the deploy key'])
+  }
+  // With the sync PR open, act edits it and never asks to create one: the refusal never comes up.
+  const edits = async () => {
+    const w = world(S.main, S.hand)
+    const r = await act(w, await plan({action: 'push', number: 9, main: S.main}, S['on-head'], [S.hand]), [syncPr(9)], false, {create: DENIED})
+    assert.equal(r.status, 0, r.err)
+    landed(w, S['on-head'])
+    assert.deepEqual(r.writes.map((c) => c.split(' ').slice(0, 3).join(' ')), ['pr edit 9'])
+    assert.doesNotMatch(r.err, /::notice::/)
+  }
+  await cases([
+    ['refused, the branch confirmed', handedOver()],
+    ['refused, the branch moved', unconfirmed('moved', `refs/heads/${BRANCH} ${S.main}`, new RegExp(`${BRANCH} is at ${S.main} on origin, not at the pushed [0-9a-f]{40}$`, 'm'))],
+    ['refused, the branch gone', unconfirmed('gone', `-d refs/heads/${BRANCH}`, new RegExp(`${BRANCH} is not on origin after the push$`, 'm'))],
+    ['another create error', otherError()],
+    ['the sync PR open', edits()],
+  ])
 })
 
 test("act's Barkpark paths are the sync's: conformance.mjs and its types from Barkpark's conformance/", () => {

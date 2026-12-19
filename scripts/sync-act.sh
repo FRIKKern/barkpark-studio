@@ -148,8 +148,26 @@ case "$action" in
     if [ -n "$number" ]; then
       gh pr edit "$number" --title "$title" --body-file "$body"
     else
-      gh pr create --head "$branch" --base main --title "$title" --body-file "$body" ||
-        fail 'The sync PR cannot be opened. Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests" must be on.'
+      created=0
+      said=$(gh pr create --head "$branch" --base main --title "$title" --body-file "$body" 2>&1) || created=$?
+      printf '%s\n' "$said"
+      if [ "$created" != 0 ]; then
+        # GitHub's refusal to let Actions open PRs is the one failure that ends green: "Allow GitHub Actions to
+        # create and approve pull requests" stays off on purpose (decision B, 2026-12-19), so a lead opens the
+        # sync PR from the branch by hand and the next run edits it. Only once the branch is confirmed on
+        # origin at the commit just pushed; anything else is red.
+        [[ $said == *'not permitted to create or approve pull requests'* ]] || fail "The sync PR cannot be opened: gh pr create exited $created."
+        remote=$(git ls-remote origin "refs/heads/$branch") || fail "$branch cannot be read back from origin after the push"
+        remote=${remote%%[[:space:]]*}
+        [ -n "$remote" ] || fail "$branch is not on origin after the push"
+        [ "$remote" = "$sync" ] || fail "$branch is at $remote on origin, not at the pushed $sync"
+        said="Branch ready, waiting for O2 to open the PR: $branch was pushed at $sync. GitHub Actions may not open PRs in this repo (a deliberate repo setting), so a lead must open the sync PR from $branch; the next run edits it."
+        printf '::notice::%s\n' "$said" || fail 'the notice cannot be written'
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '%s\n' "$said" >> "$GITHUB_STEP_SUMMARY" || fail 'the step summary cannot be written'
+        fi
+        exit 0
+      fi
       # A PR the workflow token opens starts no checks; a push by the deploy key does.
       start=$(git commit-tree "$sync^{tree}" -p "$sync" -m 'Start the checks')
       deploy_push "$start:refs/heads/$branch" --force-with-lease="$branch:$sync"
