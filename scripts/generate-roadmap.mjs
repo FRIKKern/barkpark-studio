@@ -2,7 +2,7 @@
 // from JOURNEYS.md (Sanity journeys by phase, Freeform D-journeys in their own lane),
 // progress from the task board (scripts/lib/board.mjs).
 import fs from 'node:fs';
-import { tasks, journeyPhases, phases, freeformJourneys, nativeJourneys } from './lib/board.mjs';
+import { tasks, roadmapJourneys, phases } from './lib/board.mjs';
 
 const OUT = new URL('../docs/images/roadmap.svg', import.meta.url);
 // The picture's one <style>, byte for byte; scripts/lib/svg-check.py lets no other <style> reach main.
@@ -14,10 +14,9 @@ const cut = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
 const ICON = { done: '✓', built: '◆', in_progress: '◐', open: '○', cancelled: '✕' };
 
 // Short journey label: the JOURNEYS.md text up to its first separator.
-const journeyText = Object.fromEntries(
-  [...fs.readFileSync(new URL('../JOURNEYS.md', import.meta.url), 'utf8').matchAll(/^\| ([JDB]\d\d) \| [^|]+\| ([^|]+)\|/gm)]
-    .map(([, id, text]) => [id, text.replace(/\*\*/g, '').split(/[:;,→(]/)[0].replace(/"/g, '').trim()]),
-);
+const roadmap = roadmapJourneys();
+const journeyText = Object.fromEntries(roadmap.map(({ id, description }) =>
+  [id, description.replace(/\*\*/g, '').split(/[:;,→(]/)[0].replace(/"/g, '').trim()]));
 const CLS = { done: 'done', built: 'built', in_progress: 'now', open: 'todo', cancelled: 'todo' };
 
 // Items in a box of `width`: one labelled row each while they fit, else compact
@@ -124,7 +123,9 @@ function render(board, jPhase, phaseRows, dIds, bIds) {
   return out.join('\n');
 }
 
-const svg = render(await tasks(), journeyPhases(), phases(), freeformJourneys(), nativeJourneys());
+const sanityPhases = Object.fromEntries(roadmap.filter(({ id }) => id.startsWith('J')).map(({ id, group }) => [id, group]));
+const trackIds = (prefix) => roadmap.filter(({ id }) => id.startsWith(prefix)).map(({ id }) => id);
+const svg = render(await tasks(), sanityPhases, phases(), trackIds('D'), trackIds('B'));
 if (!fs.existsSync(OUT) || fs.readFileSync(OUT, 'utf8') !== svg) {
   fs.mkdirSync(new URL('.', OUT), { recursive: true });
   fs.writeFileSync(OUT, svg);
