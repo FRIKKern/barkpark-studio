@@ -21,7 +21,7 @@
       "job": "sync-pack.yml act",
       "sha256": "9a1b13f037cdaf0a4001eff5eeceadb55b9cc28ac2531b7ad2c9452c930774f6",
       "runs": {
-        "scripts/sync-act.sh": "a88bcf5238c0c6f57378ab6fd09e85958092de88f27577168075a95b7ebd0592",
+        "scripts/sync-act.sh": "8685cbc0dc32a619dc74b146ba4c05ec779d8dfb2131f9aa81c8c0b04720db20",
         "scripts/lib/deploy-push.sh": "16149248f006123f94d50b8e31749b928f5a1157a33dd55e3bd3f3a52da3abe9"
       }
     },
