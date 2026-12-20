@@ -4,7 +4,7 @@ import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset, underPressure} from '../server/barkpark'
 
 // A document's PortableDoc block list, for the Freeform canvas (decision 0004).
-// Reads take `?perspective=drafts` (the draft when there is one: `raw` answers the
+// Document and field reads take `?perspective=drafts` (the draft when there is one: `raw` answers the
 // published row by its exact id, so a Classic edit's draft was missing); a canvas
 // batch is one atomic write (applyBlockOps).
 
@@ -19,10 +19,11 @@ const fetchBlocks = createServerFn({method: 'GET'})
   .validator((d: {type: string; id: string; field?: string; withDoc?: boolean}) => d)
   .handler(async ({data}) => {
     const paper = data.type === 'paper' && !data.field
-    // Visibility can change at the same paper rev. Only the fingerprint
-    // returned with these JSON blocks can authorize replacing them. A shared
-    // GET drops custom headers, so the paper read must be fresh.
-    const path = `${docPath(data.type, data.id)}?perspective=drafts${paper ? '&bpmlView=true' : ''}`
+    // Native proof covers the exact JSON blocks, including images BPML cannot
+    // print. Read the paper by slug and keep its headers (a shared GET drops
+    // them): visibility can change even at the same revision.
+    const query = paper ? 'perspective=raw&bpmlView=blocks' : 'perspective=drafts'
+    const path = `${docPath(data.type, data.id)}?${query}`
     const res = await bpFetch(path, {}, undefined, {fresh: paper || data.withDoc})
     if (!res.ok) throw new Error(`Barkpark ${res.status} reading ${data.id}`)
     const doc = ((await res.json()) as {result: {_rev: string; _updatedAt?: string; blocks?: Json[]; rev?: number} & Record<string, Json>}).result
