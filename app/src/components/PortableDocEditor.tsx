@@ -22,7 +22,7 @@ import {detachMaster, insertMaster, mastersQuery, pinMaster, saveMaster, type Ma
 import {ago, t as translate, useCanvasStrings, useT, useLocale} from '../lib/i18n'
 import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import {meQuery} from '../lib/session'
-import {finishKept, keep, keptKey, missingKeptTarget, putBackOps, readKept, restoreOps, sameOffer, type Kept} from '../lib/kept-words'
+import {finishKept, keep, keptKey, keptText, missingKeptTarget, putBackOps, readKept, restoreOps, sameOffer, type Kept} from '../lib/kept-words'
 import {editedBy} from '../lib/history'
 import {useRouter} from '@tanstack/react-router'
 import {FindBar, findKey, type FindCanvas} from './FindBar'
@@ -1102,6 +1102,10 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
       {offer && !problem && editable && (
         <div className="pd-conflict" role="alert" data-kept-words>
           <strong>{t('Words were not saved:')}</strong> {!memoryOnly && t('Your unsaved words from {date} are kept in this browser.', {date: new Date(offer.at).toLocaleString(locale)})}
+          <label className="pd-kept-preview">
+            {t('Select and copy your unsaved text')}
+            <textarea className="input" rows={4} readOnly value={keptText(offer.blocks)} />
+          </label>
           <div>
             <button type="button" className="btn-text" disabled={save.state === 'restoring'} onClick={() => armed ? void recover({kind: 'restore', draft: offer}) : setArmed(true)}>
               {armed ? t('Confirm: replace this text with the kept words') : t('Put the words back')}

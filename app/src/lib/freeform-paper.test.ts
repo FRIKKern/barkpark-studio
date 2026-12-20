@@ -4,7 +4,7 @@ import {register, registerHooks} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
-import {Window, type HTMLButtonElement as Button} from 'happy-dom'
+import {Window, type HTMLButtonElement as Button, type HTMLTextAreaElement as TextArea} from 'happy-dom'
 import {act, createElement as h, useState} from 'react'
 import type {Block, BlockOp, Blocks, OpsResult} from './blocks.ts'
 import type {Field} from './data.ts'
@@ -467,10 +467,30 @@ test('Put back clears an exact same-row match without writing', async (t) => {
   assert.equal(box.querySelector('[data-kept-words]'), null)
 })
 
-test('Put back keeps a legacy offer whose paper row is unknown', async (t) => {
-  keep(key, {at: 1, rev: 1, blocks: [b]})
+test('legacy words stay selectable after Put back is refused and after reopening', async (t) => {
+  const blocks = [
+    {id: 'title', type: 'heading', role: 'title', text: 'Private heading'},
+    {id: 'p', type: 'paragraph', content: [{type: 'text', value: 'Kept '}, {type: 'strong', children: [{type: 'text', value: 'words'}]}]},
+    {id: 'button', type: 'action', label: 'Go now'},
+    code,
+  ]
+  keep(key, {at: 1, rev: 1, blocks})
+  const checkPreview = ({box}: Awaited<ReturnType<typeof mount>>) => {
+    const preview = box.querySelector<TextArea>('[data-kept-words] textarea')
+    assert.ok(preview, 'the offer shows the retained text')
+    assert.equal(preview.readOnly, true)
+    assert.equal(preview.disabled, false)
+    assert.match(preview.closest('label')?.textContent ?? '', /select.*copy/i)
+    preview.focus()
+    preview.select()
+    assert.equal(preview.value.slice(preview.selectionStart, preview.selectionEnd), 'Private heading\nKept words\nGo now\nold code')
+  }
   const editor = await mount(t, [version(2), version(2), version(3, [b])], [saved(3)])
   await expectKeptRefusal(t, editor)
+  checkPreview(editor)
+  await editor.unmount()
+  checkPreview(await mount(t, [version(2)], []))
+  assert.deepEqual(readKept(key)?.blocks, blocks)
 })
 
 test('an offered draft survives an unrelated save and Put the words back uses its own fresh read', async (t) => {

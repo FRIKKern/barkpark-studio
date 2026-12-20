@@ -79,6 +79,7 @@ export default {
   'A draft is not saved to this browser. Keep this editor open until you restore or copy your words.': 'Et utkast er ikke lagret i denne nettleseren. Hold redigeringsvinduet åpent til du har gjenopprettet eller kopiert teksten.',
   'Words were not saved:': 'Ordene ble ikke lagret:',
   'Your unsaved words from {date} are kept in this browser.': 'Det du skrev {date}, er tatt vare på i denne nettleseren.',
+  'Select and copy your unsaved text': 'Merk og kopier teksten som ikke ble lagret',
   'Put the words back': 'Legg ordene tilbake',
   // D20: the conflict card (after Barkdown's)
   'The paper version changed. Reload before editing.': 'Dokumentversjonen er endret. Last inn på nytt før du redigerer.',

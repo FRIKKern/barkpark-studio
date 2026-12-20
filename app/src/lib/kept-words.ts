@@ -8,6 +8,22 @@ import type {Block, BlockOp, Rev} from './blocks'
 
 export type Kept = {at: number; rev: Rev; paperId?: string; blocks: Block[]; id?: string; previous?: Kept}
 
+// Keep inline runs together and separate blocks and list items for copying.
+// Only render text, never a retained block's markup or interactive controls.
+export function keptText(blocks: Block[]): string {
+  const words = (part: unknown, separator = ''): string => {
+    if (typeof part === 'string') return part
+    if (Array.isArray(part)) return part.map((item) => words(item)).join(separator)
+    if (!part || typeof part !== 'object') return ''
+    const b = part as Record<string, unknown>
+    const rows = Array.isArray(b.rows) ? b.rows.map((row) => words(row, '\t')) : []
+    const body = b.text ?? b.content ?? b.value ?? b.children
+    const lines = [b.title, body, b.label, b.alt, b.caption, words(b.items, '\n'), words(b.head, '\t'), ...rows]
+    return lines.map((line) => words(line)).filter(Boolean).join('\n')
+  }
+  return words(blocks, '\n')
+}
+
 const KEY = 'bp-kept-words:'
 export const keptKey = (scope: string, editor: string | null, type: string, id: string, field?: string) => `${KEY}${scope}|${editor ?? '-'}|${type}|${id}${field ? `|${field}` : ''}`
 
