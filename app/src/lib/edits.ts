@@ -1,4 +1,5 @@
 import {useSyncExternalStore} from 'react'
+import type {Kept} from './kept-words'
 import type {QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {getRequest} from '@tanstack/react-start/server'
@@ -329,9 +330,7 @@ export const isNetworkError = (err: unknown) => !online() || err instanceof Type
 const waiting = new Map<string, () => void>()
 if (typeof window !== 'undefined') {
   addEventListener('online', () => {
-    const go = [...waiting.values()]
-    waiting.clear()
-    go.forEach((f) => f())
+    for (const retry of [...waiting.values()]) retry()
   })
   // B11: closing the tab (or reloading, or leaving the studio) with anything not yet
   // saved asks first, as Sanity does: edits still batching or on their way, a save
@@ -347,9 +346,13 @@ if (typeof window !== 'undefined') {
 
 /** B11: unsaved state held outside the field edits below (a Freeform canvas registers here). */
 export const unsavedElsewhere = new Set<() => boolean>()
+// Failed browser writes must survive closing a pane. Keep them in this tab
+// until recovery, explicit discard, or the existing session reset.
+export const canvasMemoryDrafts = new Map<string, Kept[]>()
 const UNSAVED_STATES: SaveState[] = ['stalled', 'offline', 'recovering', 'error', 'signedOut', 'refused']
 /** Whether anything typed here has not reached Barkpark yet (or was refused). */
 export function hasUnsaved() {
+  if (canvasMemoryDrafts.size) return true
   for (const d of docs.values()) if (d.dirty.size || d.inflight || d.createRequested || UNSAVED_STATES.includes(d.snap.state)) return true
   for (const check of unsavedElsewhere) if (check()) return true
   return false
@@ -657,7 +660,9 @@ export function undo(qc: QueryClient, id: string, back = true): string | undefin
 /** Send whatever is waiting right away (field blur, pane close). */
 export function flush(qc: QueryClient, id: string) {
   const e = docs.get(id)
-  if (!e) return
+  // A blur or pane close must not turn a failed POST into an immediate
+  // second write. Its retry already owns the unsent edits.
+  if (!e || waiting.has(id)) return
   clearTimeout(e.timer)
   e.timer = undefined
   void send(qc, id)
@@ -672,7 +677,7 @@ export async function saveAll(qc: QueryClient, ms = 5000) {
 /** Page is going away: hand every unsent change to the browser to deliver. */
 export function flushOnUnload() {
   const mutations = [...docs].flatMap(([id, e]) => {
-    if (e.snap.state === 'signedOut' || e.snap.state === 'refused') return []
+    if (e.snap.state === 'signedOut' || e.snap.state === 'refused' || (waiting.has(id) && !writeAllowed('replay', id))) return []
     // A save on its way goes again too: the page's own request dies with it (the studio's
     // server stops forwarding it), so the last word typed before closing was lost when
     // nothing followed it (3 of 24 closes in the unsaved-changes sweep). Sent twice, it
@@ -780,6 +785,7 @@ export function forgetEdits() {
   docs.clear()
   waiting.clear()
   canvasSnaps.clear()
+  canvasMemoryDrafts.clear()
   canvasProblems.clear()
   canvasOffline.clear()
   canvasSlow.clear()
@@ -794,12 +800,16 @@ function waitForNetwork(qc: QueryClient, id: string, e: DocEdits) {
   // That one is "Not saved — retrying".
   const up = online()
   setState(e, up ? 'error' : 'offline')
-  waiting.set(id, () => void send(qc, id))
-  // On a live connection, again as soon as any failed write is (2 s), not after the offline wait.
-  setTimeout(() => waiting.has(id) && online() && (waiting.delete(id), void send(qc, id)), up ? 2000 : OFFLINE_RETRY_MS)
+  // An old timer must not spend a newer wait after typing or reconnecting.
+  const retry = () => {
+    if (waiting.get(id) === retry && online()) void send(qc, id)
+  }
+  waiting.set(id, retry)
+  setTimeout(retry, up ? 2000 : OFFLINE_RETRY_MS)
 }
 
 async function send(qc: QueryClient, id: string) {
+  const retrying = waiting.delete(id)
   const e = docs.get(id)
   if (!e || e.inflight || (e.dirty.size === 0 && !e.createRequested)) return
   // Signed out: nothing goes until the editor is back (resumeSaving) — not even a flush on blur.
@@ -809,7 +819,9 @@ async function send(qc: QueryClient, id: string) {
   // Stopped at the rebase cap: nothing goes, not even a flush on blur, until restart (Retry, typing on, a newer read).
   if (e.stoppedAt !== undefined) return
   if (e.pendingCreate) e.createRequested = true
-  if (!online()) return waitForNetwork(qc, id, e)
+  // The pane may now show a revision. Keep the edit and check again
+  // on the next retry, just as recovery waits for an editable draft.
+  if (!online() || (retrying && !writeAllowed('replay', id))) return waitForNetwork(qc, id, e)
   const hold = (e.holdUntil ?? 0) - Date.now()
   if (hold > 0) return void (e.timer ??= setTimeout(() => ((e.timer = undefined), void send(qc, id)), hold))
   e.inflight = e.dirty
