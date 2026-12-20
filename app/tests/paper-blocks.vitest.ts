@@ -18,7 +18,7 @@ test('the paper batch carries the exact fingerprint of its matching BPML read an
   core.mockResolvedValueOnce(doc(7)).mockResolvedValueOnce(source(7, view)).mockResolvedValueOnce(Response.json({rev: 8, bpmlView: next}))
   const read = await readBlocks('paper', id)
   expect(core.mock.calls[0]?.[0]).toBe('/v1/data/doc/stage/paper/a%2Fb?perspective=drafts')
-  expect(core.mock.calls[1]?.[0]).toBe('/v1/papers/a%2Fb/source?format=bpml&dataset=stage&perspective=drafts')
+  expect(core.mock.calls[1]?.[0]).toBe('/papers/a%2Fb/source?format=bpml&dataset=stage&perspective=drafts')
   // Shared GETs only keep content-type. Proof must come from this read.
   expect(core.mock.calls[1]?.[3]?.fresh).toBe(true)
   expect(read).toMatchObject({rev: 7, docRev: 'doc-rev', bpmlView: view})
@@ -88,6 +88,6 @@ test.each([{rev: 8}, {rev: 8, bpmlView: null}])('scoped receipt %j requires the 
   const saved = await applyBlockOps({data: {...batch, ifRev: 7, bpmlView: 'a'.repeat(64)}})
   const echo = await readBlocks('paper', 'p', undefined, undefined, saved as typeof receipt)
   await applyBlockOps({data: {...batch, ifRev: echo.rev, bpmlView: echo.bpmlView}})
-  expect(core.mock.calls[2]?.[0]).toBe('/v1/papers/p/source?format=bpml&dataset=stage&perspective=drafts')
+  expect(core.mock.calls[2]?.[0]).toBe('/papers/p/source?format=bpml&dataset=stage&perspective=drafts')
   expect(JSON.parse(String(core.mock.calls[3]?.[1]?.body))).toEqual({ifRev: 8, bpmlView: next, ops})
 })

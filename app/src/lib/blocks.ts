@@ -31,7 +31,7 @@ const fetchBlocks = createServerFn({method: 'GET'})
     if (paper && data.receiptRev !== (doc.rev ?? 0)) {
       // Only the paper's own integer rev binds the two reads. A shared bpFetch
       // drops custom headers. Read both afresh once more if a write split them.
-      const path = `/v1/papers/${encodeURIComponent(data.id)}/source?format=bpml&dataset=${encodeURIComponent(dataset())}&perspective=drafts`
+      const path = `/papers/${encodeURIComponent(data.id)}/source?format=bpml&dataset=${encodeURIComponent(dataset())}&perspective=drafts`
       for (let attempt = 0; ; attempt++) {
         const source = await bpFetch(path, {}, undefined, {fresh: true})
         await source.body?.cancel()
