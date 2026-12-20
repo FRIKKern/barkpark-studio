@@ -57,14 +57,14 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Saturday 19 December.** Editing a stored comment, or moving its anchor in the text, now saves a draft instead of publishing it, and only a publisher’s explicit Review and publish comment makes it public. Before, a publisher’s text change could publish a viewer’s edited comment under the publisher’s name with no review; an unconfirmed stored comment publish is now refused with 428, and 101 Node and 134 Vitest tests passed. The scheduled pack sync no longer turns main red when GitHub refuses to let Actions open its pull request, with 1,814 of 1,814 Node tests passing. Friday’s recap reached the README. [The full day](docs/news/2026-12-19.md)
+- **Comment approval:** Comment edits, status, reactions and moved anchors stay drafts until a publisher reviews the diff and presses Publish this version. ([#1820](https://github.com/FRIKKern/barkpark-studio/pull/1820))
+- **Pack sync:** When Actions may not open the sync pull request, the run ends green with a notice once the pushed branch is confirmed. ([#1819](https://github.com/FRIKKern/barkpark-studio/pull/1819))
+- **News:** Open the recap for 18 December from the project front page. ([#1817](https://github.com/FRIKKern/barkpark-studio/pull/1817))
+
 **Friday 18 December.** Before anything goes public, Studio now shows the whole public result and every change against the last published version, and publishes only after Publish this version. The same review guards Schedule publish, Publish now and Publish selected, and a publish without a confirmed review is refused with 428 while the draft is kept. It pairs with Barkpark’s own approval check, merged the same day with 18,967 Core tests passing. Thursday’s recap reached the README. [The full day](docs/news/2026-12-18.md)
 - **Publish review:** Publish, Schedule publish, Publish now and Publish selected open a full review first, and only an explicit confirmation publishes. ([#1816](https://github.com/FRIKKern/barkpark-studio/pull/1816))
 - **News:** Open the recap for 17 December from the project front page. ([#1815](https://github.com/FRIKKern/barkpark-studio/pull/1815))
-
-**Thursday 17 December.** Three fixes reached the studio on Thursday. A custom role that Barkpark lets administer a workspace can now manage its members, kept edits wait while a restored document is still scheduled, and a document that no longer fits a list’s filter leaves that list. Each fix came with a test that failed on main first, and the last run passed 1,582 library tests. Wednesday’s recap reached the README. [The full day](docs/news/2026-12-17.md)
-- **Members:** A custom role with Barkpark’s admin verdict manages the roster like a built-in admin seat. ([#1812](https://github.com/FRIKKern/barkpark-studio/pull/1812))
-- **Restore and lists:** A restored, still scheduled document holds its kept edits until Pause to edit, and a moved tree child leaves its old level. ([#1813](https://github.com/FRIKKern/barkpark-studio/pull/1813), [#1814](https://github.com/FRIKKern/barkpark-studio/pull/1814))
-- **News:** Open the recap for 16 December from the project front page. ([#1811](https://github.com/FRIKKern/barkpark-studio/pull/1811))
 <!-- news:end -->
 
 ## Barkpark family
