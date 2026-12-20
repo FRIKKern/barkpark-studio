@@ -7,7 +7,7 @@
 // has every word once; then the same frames, faults and the editor's own value come again (a
 // resend, a blur) and the stored text is the same.
 import assert from 'node:assert/strict'
-import {register} from 'node:module'
+import {register, registerHooks} from 'node:module'
 import {test, type TestContext} from 'node:test'
 import {QueryClient} from '@tanstack/react-query'
 import type {FieldLock} from './doc-lock.ts'
@@ -1190,4 +1190,66 @@ test('restoring a scheduled deleted doc keeps the old kept entries when the Inde
     idb.delete(deadKey)
     server.gone.add(`?page=${page.name}`)
   }
+})
+
+// Exercise the journey's source tab with a final blur after page routing stops.
+test('the kept title stays local across source-tab blur and revision wake', async (t) => {
+  server = new Server({_type: 'fieldTypes', title: 'Kept draft'})
+  const source = await open('titleSource')
+  const scope = 'kept-revision'
+  source.E.setKeepScope(scope)
+  // Run the same source-tab setup as locked-kept-revision without Playwright.
+  // Check the actual IndexedDB entry and server below instead of DOM assertions.
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      const stub = specifier === './targets' ? 'export const bpApproval=0,bpBase=0,bpDataset=0,bpMutateReviewed=()=>{}'
+        : specifier === './test' ? 'export const test={},expect=Object.assign(()=>({toContainText(){}}),{poll:()=>({toBe(){}})})' : null
+      if (context.parentURL?.endsWith('/rig/kept.ts') && stub) return {url: 'data:text/javascript,' + encodeURIComponent(stub), shortCircuit: true}
+      return next(specifier, context)
+    },
+  })
+  const {keptTitle} = await import(new URL('../../../e2e/rig/kept.ts', import.meta.url).href).finally(() => hooks.deregister())
+  const key = source.E.keepKeyOf(ID)!
+  const page = {
+    addInitScript: (script: () => void) => script(),
+    goto() {}, locator: () => ({first: () => null}),
+    route() { t.mock.method(server, 'fetch', async () => { throw new TypeError('Failed to fetch') }) },
+    keyboard: {press() {}, type: async (suffix: string) => {
+      source.E.edit(source.qc, source.held() as never, 'title', 'Kept draft' + suffix)
+      await tick(210)
+      assert.deepEqual((idb.get(key) as Pending).fields, [['title', 'Kept draft kept']])
+    }},
+    close: () => {
+      t.mock.restoreAll()
+      source.E.flush(source.qc, ID)
+      source.E.flushOnUnload()
+    },
+  }
+  const target = {prepare() {}, settle() {}, docPath() {}, field: () => ({click() {}, inputValue: () => source.held().title})}
+  try {
+    await keptTitle({newPage: () => page}, target, ID)
+  } finally {
+    server.gone.add(`?page=${source.name}`)
+    Reflect.deleteProperty(navigator, 'sendBeacon')
+    Object.defineProperty(navigator, 'onLine', {value: true, configurable: true})
+  }
+  const tab = await open('titleRevision')
+  const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${tab.name}`)
+  const {parsePanes} = await import('./panes.ts')
+  const {formLocked} = await import('./form-lock.ts')
+  const pane = parsePanes(`fieldTypes;${ID},rev=published`).at(-1)!
+  t.after(() => {
+    DL.hideDoc(ID, pane)
+    server.gone.add(`?page=${tab.name}`)
+  })
+  tab.E.setKeepScope(scope)
+  DL.showDoc(ID, pane, formLocked({revision: pane.kind === 'doc' && !!pane.rev, published: false, scheduled: false, gone: false, canWrite: true}))
+  assert.equal(await tab.E.recoverPending(tab.qc, tab.held() as never), null)
+  await tab.drain()
+  assert.equal(server.doc.title, 'Kept draft')
+  assert.equal(idb.has(key), true)
+  DL.showDoc(ID, pane, false)
+  await tab.E.recoverPending(tab.qc, tab.held() as never)
+  await tab.drain()
+  assert.equal(server.doc.title, 'Kept draft kept')
 })

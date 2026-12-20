@@ -66,10 +66,14 @@ export async function keptTitle(context: BrowserContext, t: Target, id: string) 
   ]
   await Promise.all([bpMutateReviewed(seed), t.prepare(context)])
   const page = await context.newPage()
-  await page.addInitScript(() => (navigator.sendBeacon = () => true))
+  // Only the dying tab is offline. Its form flushes again on blur, even
+  // during close when a page route may no longer intercept that last POST.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', {value: false, configurable: true})
+    navigator.sendBeacon = () => true
+  })
   await page.goto(t.docPath('fieldTypes', id))
   await t.settle(page)
-  await page.route('**/_serverFn/**', (route) => (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('mutations') ? route.abort('failed') : route.continue()))
   await t.field(page, 'title').click()
   await page.keyboard.press('End')
   await page.keyboard.type(' kept')

@@ -1153,6 +1153,7 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
   // Text, Enter as a paragraph break, and the caret moves an author makes before typing
   // (line start and end, the arrows, Backspace: task-6a29d198c08c9123), in the order typed.
   const typed = useRef<string[]>([])
+  const wakeDone = useRef(false)
   const wakeRetry = useRef<(() => void) | null>(null)
   const deferForWake = (retry: () => void) => {
     if (!typed.current.length) return false
@@ -1179,14 +1180,15 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
     setActive(true)
     box.current?.scrollIntoView({block: 'center'})
   }, [urlPath, field, readOnly])
-  useEffect(() => {
-    if (!active) return
+  // A revision can lock the form while the canvas or its selection is
+  // loading. Suspend replay until the draft is editable again.
+  useLayoutEffect(() => {
+    if (!active || readOnly || wakeDone.current) return
     const wokeFrom = document.activeElement
     // Until the caret is where the click put it, every key is kept here: before, one could
     // reach the canvas the moment it took focus, at its own first caret (task-6a29d198c08c9123).
-    let placed = false
     const keep = (e: KeyboardEvent) => {
-      if (placed || e.altKey || e.isComposing) return
+      if (wakeDone.current || e.altKey || e.isComposing) return
       // Keys for another field the author went to meanwhile are that field's, not the body's.
       const at = document.activeElement
       if (at && at !== document.body && !box.current?.contains(at)) return
@@ -1208,9 +1210,9 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
       if (!pm) return
       clearInterval(timer)
       const done = () => {
-        placed = true
         removeEventListener('keydown', keep, true)
         if (gone) return
+        wakeDone.current = true
         const retry = wakeRetry.current
         wakeRetry.current = null
         retry?.()
@@ -1264,8 +1266,11 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         while (!gone && typed.current.length) {
           const run = typed.current[0]!
           const move = MOVES[run]
-          if (move) sel?.modify('move', ...move), await read()
-          else if (run === BACKSPACE) document.execCommand('delete')
+          if (move) {
+            sel?.modify('move', ...move)
+            await read()
+            if (gone) return
+          } else if (run === BACKSPACE) document.execCommand('delete')
           else document.execCommand(run === '\n' ? 'insertParagraph' : 'insertText', false, run === '\n' ? undefined : run)
           typed.current.shift()
         }
@@ -1273,8 +1278,13 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         if (elsewhere && !gone) now.focus()
       })()
     }, 30)
-    return () => ((gone = true), clearInterval(timer), removeEventListener('keydown', keep, true))
-  }, [active])
+    return () => {
+      gone = true
+      wakeRetry.current = null
+      clearInterval(timer)
+      removeEventListener('keydown', keep, true)
+    }
+  }, [active, readOnly])
   if (!id || !type) return null
   const blocks = (value as {blocks?: PortableBlock[]} | undefined)?.blocks
   if (!active)
@@ -1358,7 +1368,7 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         {!readOnly && <BodyToolbar host={box} vocabulary={vocabulary} />}
         <ExpandButton expanded={expanded} aria-pressed={expanded} onMouseDown={(e) => e.preventDefault()} onClick={toggle} />
       </div>
-      <PortableDocEditor type={type} id={id} field={field} deferForWake={deferForWake} vocabulary={vocabulary} labelledBy={`${field}-label`} editable={!readOnly} commentsTitle={title} openDoc={openDoc} />
+      <PortableDocEditor type={type} id={id} field={field} deferForWake={readOnly ? undefined : deferForWake} vocabulary={vocabulary} labelledBy={`${field}-label`} editable={!readOnly} commentsTitle={title} openDoc={openDoc} />
       {id && <BlockPresence docId={id} field={field} />}
     </div>
   )

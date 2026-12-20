@@ -5,7 +5,7 @@ import {after, test, type TestContext} from 'node:test'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
 import {Window, type HTMLButtonElement as Button} from 'happy-dom'
-import {act, createElement as h} from 'react'
+import {act, createElement as h, useState} from 'react'
 import type {Block, BlockOp, Blocks, OpsResult} from './blocks.ts'
 import type {Field} from './data.ts'
 
@@ -684,15 +684,59 @@ type BodyHost = InstanceType<typeof win.HTMLElement> & {
   flushPendingChanges(): void
 }
 
-async function renderBody(t: TestContext, blocks: Block[]) {
+async function renderBody(t: TestContext, blocks: Block[], wrap = (body: React.ReactElement) => body) {
   const schema = JSON.parse(readFileSync(new URL('../../../fixtures/barkpark-schema/post.json', import.meta.url), 'utf8'))
   const field = schema.fields.find((f: Field) => f.name === 'body')
   const {FieldView, DocIdContext, DocTypeContext} = await import('../components/Fields.tsx')
   const {loadDocEditors} = await import('../components/DocEditors.tsx')
   await loadDocEditors()
-  return renderEditor(t, h(DocIdContext.Provider, {value: 'post-29'}, h(DocTypeContext.Provider, {value: 'post'},
-    h(FieldView, {field, path: 'body', value: {blocks}, openRef: () => ({href: '', selected: false, active: false}), onChange: () => {}}))))
+  return renderEditor(t, wrap(h(DocIdContext.Provider, {value: 'post-29'}, h(DocTypeContext.Provider, {value: 'post'},
+    h(FieldView, {field, path: 'body', value: {blocks}, openRef: () => ({href: '', selected: false, active: false}), onChange: () => {}})))))
 }
+
+test('J10 pauses a waking field with kept words when the URL switches to a revision', async (t) => {
+  const {FormDisabledContext} = await import('../components/Fields.tsx')
+  const {parsePanes} = await import('./panes.ts')
+  const {formLocked} = await import('./form-lock.ts')
+  let navigate!: (url: string) => void
+  const draft = 'post;post-29'
+  function Pane({body}: {body: React.ReactElement}) {
+    const [url, setUrl] = useState(draft)
+    navigate = setUrl
+    const pane = parsePanes(url).at(-1)!
+    const locked = formLocked({revision: pane.kind === 'doc' && !!pane.rev, published: false, scheduled: false, gone: false, canWrite: true})
+    return h(FormDisabledContext.Provider, {value: locked}, body)
+  }
+  const key = keptKey('-', null, 'post', 'post-29', 'body')
+  keep(key, {at: 1, rev: 'r1', blocks: [b]})
+  const first = delayedRead()
+  read = () => first.promise
+  const replayed: string[] = []
+  Object.assign(win.document, {execCommand: (_cmd: string, _ui: boolean, text: string) => replayed.push(text)})
+  t.after(() => { Reflect.deleteProperty(win.document, 'execCommand') })
+  // The kept copy wakes the editor. Switch before the first read finishes.
+  const {box} = await renderBody(t, [a], (body) => h(Pane, {body}))
+  win.dispatchEvent(new win.KeyboardEvent('keydown', {key: 'x', cancelable: true}))
+  await act(async () => navigate(draft + ',rev=published'))
+  await first.release({rev: 'r1', blocks: [a]})
+  const settle = async () => {
+    const canvas = box.querySelector<BodyHost>('bp-paper-canvas')!
+    if (!canvas._editor) {
+      const pm = win.document.createElement('div')
+      pm.className = 'ProseMirror'
+      canvas.appendChild(pm)
+    }
+    await act(async () => { await new Promise((done) => setTimeout(done, 70)) })
+  }
+  await settle()
+  assert.deepEqual(replayed, [])
+  assert.equal(box.querySelector('[data-kept-words]'), null)
+  assert.equal(readKept(key)?.blocks[0]?.id, 'b')
+  await act(async () => navigate(draft))
+  await settle()
+  assert.deepEqual(replayed, ['x'])
+  assert.ok(box.querySelector('[data-kept-words]'))
+})
 
 test('J10 applies a live update when a long wake replay ends with caret moves only', async (t) => {
   const first = delayedRead()
