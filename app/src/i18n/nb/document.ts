@@ -76,10 +76,13 @@ export default {
   'Confirm': 'Bekreft',
   // D21: words a failed save kept (after Barkdown's "Put the words back")
   'Your words are kept on this computer.': 'Ordene dine er tatt vare på på denne maskinen.',
+  'A draft is not saved to this browser. Keep this editor open until you restore or copy your words.': 'Et utkast er ikke lagret i denne nettleseren. Hold redigeringsvinduet åpent til du har gjenopprettet eller kopiert teksten.',
   'Words were not saved:': 'Ordene ble ikke lagret:',
   'Your unsaved words from {date} are kept in this browser.': 'Det du skrev {date}, er tatt vare på i denne nettleseren.',
+  'Select and copy your unsaved text': 'Merk og kopier teksten som ikke ble lagret',
   'Put the words back': 'Legg ordene tilbake',
   // D20: the conflict card (after Barkdown's)
+  'The paper version changed. Reload before editing.': 'Dokumentversjonen er endret. Last inn på nytt før du redigerer.',
   'Someone else changed this document': 'Noen andre har endret dokumentet',
   '{who} changed this document': '{who} endret dette dokumentet',
   'Your unsaved edits are still on screen.': 'Endringene dine som ikke er lagret, vises fortsatt.',
@@ -91,6 +94,8 @@ export default {
   'Confirm: replace this text with the kept words': 'Bekreft: erstatt teksten med ordene som ble tatt vare på',
   'The kept words are back in the document.': 'Ordene er tilbake i dokumentet.',
   'The text they replaced is in its history.': 'Teksten de erstattet ligger i historikken.',
+  'The kept words cannot be matched to this paper version. They are still kept.': 'Vi kan ikke bekrefte at ordene tilhører denne dokumentversjonen. Vi har fortsatt tatt vare på dem.',
+  'The title or field is missing. Your words are still kept.': 'Tittelen eller feltet mangler. Vi har fortsatt tatt vare på ordene dine.',
   'Could not put the words back': 'Kunne ikke legge ordene tilbake',
   'Finish saving your edit first.': 'Fullfør lagringen av endringen først.',
   // D22: another writer's edit, with Undo (after Barkdown's agent-edit row)

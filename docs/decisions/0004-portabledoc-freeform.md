@@ -10,9 +10,9 @@
   in [0001](0001-stack-and-backend.md).
 - **Host it by the contract:** load the bundle from the connected Barkpark
   (browser only, no SSR), wrap it in one React component (`<PortableDocEditor>`).
-  Follows EMBED-CONTRACT HTTP host @cad5a11f7 (one batch in flight, a 412 resends
-  on `details.actual`, echo before `acknowledgeOps`); reads use `perspective=drafts`
-  (we edit the draft). Barkdown's `docs/EDITOR-PARITY.md` is the editor's bar.
+  Read with `perspective=drafts`, one batch in flight, echo before `acknowledgeOps`.
+  Papers send the JSON read’s `bpmlView` when present. Only documents retry a 412.
+  Loading the server paper keeps the draft until discard or Put the words back (D20).
 - **Where it appears, per document type:**
   - **Freeform-main:** types defined as PortableDoc open in the canvas by default.
   - **Freeform-alternative:** types with an Expectation (`layout`) open in the

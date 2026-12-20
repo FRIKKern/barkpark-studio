@@ -1191,3 +1191,79 @@ test('restoring a scheduled deleted doc keeps the old kept entries when the Inde
     server.gone.add(`?page=${page.name}`)
   }
 })
+
+const settleTitle = () => new Promise<void>((done) => setImmediate(done))
+
+// locked-kept-revision: the browser is online. Fail the mutation, then let
+// requests through again before the original field blurs on tab close.
+async function failedTitle(t: TestContext, name: string) {
+  server = new Server({_type: 'fieldTypes', title: 'Kept draft'})
+  const page = await open(name)
+  page.E.setKeepScope(name)
+  t.after(() => { server.gone.add(`?page=${name}`) })
+  assert.equal(navigator.onLine, true)
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: Date.now()})
+  const post = t.mock.method(server, 'fetch', async () => { throw new TypeError('Failed to fetch') })
+  page.E.edit(page.qc, page.held() as never, 'title', 'Kept draft kept')
+  await settleTitle()
+  t.mock.timers.tick(210) // KEEP_GAP_MS
+  await settleTitle()
+  assert.equal(post.mock.callCount(), 1)
+  assert.equal(page.E.saveStateOf(ID), 'error')
+  const key = page.E.keepKeyOf(ID)!
+  assert.deepEqual((idb.get(key) as Pending).fields, [['title', 'Kept draft kept']])
+  post.mock.restore()
+  return {...page, key}
+}
+
+test('a kept title waits across the closing tab’s blur and a revision URL until the draft opens', async (t) => {
+  const source = await failedTitle(t, 'titleSource')
+  source.E.flush(source.qc, ID)
+  await settleTitle()
+  assert.equal(server.doc.title, 'Kept draft', 'blur must not bypass the pending network retry')
+  server.gone.add(`?page=${source.name}`)
+  t.mock.timers.reset() // Closing the source tab cancels its retry.
+
+  const tab = await open('titleRevision')
+  const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${tab.name}`)
+  const {parsePanes} = await import('./panes.ts')
+  const {formLocked} = await import('./form-lock.ts')
+  const pane = parsePanes(`fieldTypes;${ID},rev=published`).at(-1)!
+  t.after(() => {
+    DL.hideDoc(ID, pane)
+    server.gone.add(`?page=${tab.name}`)
+  })
+  tab.E.setKeepScope(source.name)
+  DL.showDoc(ID, pane, formLocked({revision: pane.kind === 'doc' && !!pane.rev, published: false, scheduled: false, gone: false, canWrite: true}))
+  assert.equal(await tab.E.recoverPending(tab.qc, tab.held() as never), null)
+  await tab.drain()
+  assert.equal(server.doc.title, 'Kept draft')
+  assert.equal(idb.has(source.key), true)
+  DL.showDoc(ID, pane, false)
+  await tab.E.recoverPending(tab.qc, tab.held() as never)
+  await tab.drain()
+  assert.equal(server.doc.title, 'Kept draft kept')
+  assert.equal(server.whole.get('title'), 1)
+})
+
+test('a failed title save cannot retry on a revision in the same tab and resumes on the draft', async (t) => {
+  const page = await failedTitle(t, 'titleRetry')
+  const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${page.name}`)
+  const pane = {}
+  DL.showDoc(ID, pane, true)
+  t.after(() => DL.hideDoc(ID, pane))
+  t.mock.timers.tick(2000) // let the online retry fire while the revision is open
+  await settleTitle()
+  assert.equal(server.doc.title, 'Kept draft')
+  assert.equal(idb.has(page.key), true)
+  const beacon = t.mock.fn(() => true)
+  Object.defineProperty(navigator, 'sendBeacon', {value: beacon, configurable: true})
+  t.after(() => { Reflect.deleteProperty(navigator, 'sendBeacon') })
+  page.E.flushOnUnload()
+  assert.equal(beacon.mock.callCount(), 0)
+  DL.showDoc(ID, pane, false)
+  t.mock.timers.tick(2000)
+  await settleTitle()
+  assert.equal(server.doc.title, 'Kept draft kept')
+  assert.equal(server.whole.get('title'), 1)
+})

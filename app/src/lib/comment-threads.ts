@@ -4,6 +4,7 @@ export const COMMENT_TYPE = 'studioComment'
 export type CommentStatus = 'open' | 'resolved'
 export type Comment = {
   _id: string
+  _draft?: boolean
   documentId: string
   documentType: string
   fieldPath: string

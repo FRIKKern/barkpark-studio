@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import {act, createElement} from 'react'
 import {createRoot} from 'react-dom/client'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {COMMENT_TYPE, threadsOf} from '../src/lib/comment-threads'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {LocaleProvider} from '../src/lib/i18n'
 import {canPublishNow} from '../src/lib/publish-phase'
@@ -10,8 +12,15 @@ import {approvedPublish, REVIEW_UNSUPPORTED_MESSAGE, reviewRequestFailure, type 
 // confirm the footer passes in (components/DocumentPane.tsx), and confirm records what it would send.
 vi.mock('../src/server/barkpark', () => ({workspaceLocale: vi.fn()}))
 vi.mock('../src/lib/edits', () => ({
+  reviewPublish: vi.fn(),
+  publishReviewed: vi.fn(),
   reasonOf: (msg: string) => /"message":"([^"]*)"/.exec(msg)?.[1],
 }))
+vi.mock('../src/lib/session', () => ({meQuery: {queryKey: ['me'], enabled: false}, useCanWrite: () => ({canPublish: true})}))
+vi.mock('../src/lib/people', () => ({peopleNamesQuery: {queryKey: ['names'], queryFn: async () => ({})}}))
+vi.mock('../src/lib/comments', async () => import('../src/lib/comment-threads'))
+vi.mock('../src/components/HistoryPanel', () => ({ago: () => 'now'}))
+vi.mock('../src/components/Presence', () => ({}))
 const {PublishReviewDialog, BulkPublishReviewDialog} = await import('../src/components/PublishReviewDialog')
 
 const published = {title: 'Havlys', content: {title: 'Havlys', room: 'Sal C', note: 'Doors 19:00', poster: 'removed by a colleague'}}
@@ -186,6 +195,29 @@ describe('Publish review dialog', () => {
     expect(props.onClose).toHaveBeenCalledTimes(1)
     expect(props.confirm).not.toHaveBeenCalled()
   })
+})
+
+it('the comment menu shows the viewer’s change and only publishes the displayed review on confirmation', async () => {
+  const {ThreadCard} = await import('../src/components/Comments')
+  const {reviewPublish, publishReviewed} = await import('../src/lib/edits')
+  const qc = new QueryClient()
+  const thread = threadsOf([{
+    _id: 'c1', _draft: true, threadId: 'c1', documentId: 'post', documentType: 'post', fieldPath: 'body',
+    authorEmail: 'viewer@example.org', message: 'Viewer edit', createdAt: '2026-12-18T12:00:00Z', state: 'resolved',
+  }])[0]!
+  const shown = {...review('Sal D', 'comment-review'), id: 'c1', type: COMMENT_TYPE,
+    before: {content: {message: 'Original'}}, result: {content: {message: 'Viewer edit'}}}
+  vi.mocked(reviewPublish).mockResolvedValue(shown)
+  node.className = 'pane doc'
+  await render(createElement(QueryClientProvider, {client: qc}, createElement(ThreadCard, {thread, docId: 'post', docType: 'post'})))
+  await act(async () => node.querySelector<HTMLButtonElement>('[aria-label="Open comment actions menu"]')!.click())
+  await act(async () => [...node.querySelectorAll('button')].find((b) => b.textContent === 'Review and publish comment')!.click())
+  await settle()
+  expect(reviewPublish).toHaveBeenCalledWith({_publishedId: 'c1', _type: COMMENT_TYPE})
+  expect(change('message')?.textContent).toMatch(/Original[\s\S]*Viewer edit/)
+  expect(publishReviewed).not.toHaveBeenCalled()
+  await act(async () => confirmButton().click())
+  expect(publishReviewed).toHaveBeenCalledExactlyOnceWith(qc, shown)
 })
 
 describe('Bulk publish review dialog', () => {

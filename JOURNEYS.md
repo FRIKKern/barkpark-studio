@@ -47,7 +47,7 @@ status lives on the task board. A scout's honest gap adds a row: never a shrinki
 | J37 | after | Navbar shell: tool switcher (Vision; Dashboard, Sanity's @sanity/dashboard: live widgets of unpublished changes, recent edits, my tasks, scheduled publishes, members and document lists, a row opens its document), "+" create new document by type, user menu | F10 |
 | J38 | after | Global search filters: type picker, field filters with Sanity's operators, ordering; the search survives a reopen; recent searches (filters included) reapply, remove one, clear all; full screen at phone width; never fewer hits than Sanity for title vs body, prefixes, phrases, -exclusions and references by name; titles also match æ/ø/å typed as ae/o/a, the exact spelling first (search-quality.spec) | F2 F5 |
 | J39 | after | Broken values: wrong-type or unknown field shows Convert / Remove, bad array keys alert, invalid rich text gets a fix-it card | F9 |
-| J40 | after | Field comments: add, reply, mention, resolve; inline comments on a span of text, in the canvas body (Barkpark canvas 1.8+) and in Portable Text fields (Mod+Alt+M adds one from the keyboard); the Comments panel (open / resolved). Scheduled publish of a draft ("Schedule draft for publishing"), run as the person who scheduled it ([0006](docs/decisions/0006-owner-calls-roles-comments-scheduling.md)); the Releases tool lists them (Scheduled drafts). Content releases are not on the reference plan ("Upgrade to unlock", checked 2026-10-16) | F4 F10 |
+| J40 | after | Field comments: add, reply, mention, resolve; inline comments on a span of text, in the canvas body (Barkpark canvas 1.8+) and in Portable Text fields (Mod+Alt+M adds one from the keyboard); the Comments panel (open / resolved). Changes to existing comments stay in drafts until a publisher chooses “Review and publish comment” and confirms the full review. Scheduled publish of a draft ("Schedule draft for publishing"), run as the person who scheduled it ([0006](docs/decisions/0006-owner-calls-roles-comments-scheduling.md)); the Releases tool lists them (Scheduled drafts). Content releases are not on the reference plan ("Upgrade to unlock", checked 2026-10-16) | F4 F10 |
 | J41 | 1 | Big list: 5,000 docs scroll smoothly, more load near the bottom (growing to 2,000 never stalls a frame), "max items" note at 2,000, list search finds docs beyond the first page | F2 F11 |
 | J42 | 1 | Narrow window: below the minimum width one pane shows with a Back button; panes and URL stay right both ways | F2 F12 |
 | J44 | 4 | Very long doc: 200 fields + a 300-item array, or a 400-paragraph body, still meet F1 and F2 | F1 F2 F11 |
@@ -88,7 +88,7 @@ Side track, counted apart. Editor bar: Barkdown's `docs/EDITOR-PARITY.md`.
 | D02 | alternative | Classic ⇄ Freeform toggle on an Expectation type: lossless both ways; a Classic edit never moves free blocks | F9 F10 |
 | D03 | both | Edit a bound field in Freeform; the Classic view in a 2nd browser updates, and back | F4 F6 |
 | D04 | both | New doc from an Expectation: layout scaffold + prefill, cursor in the first block | F2 F5 |
-| D05 | main | Two tabs, same doc: a 412 resends the batch on the other's rev (block ops are id-keyed), both kept, nothing lost | F8 F9 |
+| D05 | main | Two tabs edit separate blocks. Documents can retry a 412 on the other revision. Papers stop at the first 412 and show D20 | F8 F9 |
 | D06 | main | A wikilink/link in the canvas opens its target in the next Studio pane; hover preview | F2 F5 |
 | D07 | both | Drop or paste an image into the canvas: uploads to Barkpark media, badge while uploading, failure on the block | F9 |
 | D08 | both | Undo/redo incl. undo of a paste; the server holds the undone state | F7 F9 |
@@ -103,7 +103,7 @@ Side track, counted apart. Editor bar: Barkdown's `docs/EDITOR-PARITY.md`.
 | D17 | both | Every block the slash menu offers inserts as an editable block and saves (code, divider, expandable, steps, tabs, equation, video…) | F9 |
 | D18 | both | Full marks (strike, code, underline, highlight, sub/sup), headings 4–6, nested checklists and alignment survive a reload; Cmd/Ctrl+K on a selection is the link row, not search | F9 |
 | D19 | both | Find and replace in the canvas (Ctrl+F / Ctrl+H) with one-step undo | F5 F7 |
-| D20 | both | When retries run out on a conflict: a card offering "load theirs" or "re-apply mine", nothing lost | F8 F9 |
+| D20 | both | Paper conflicts offer Load the server version and keep the draft until discard or Put the words back. Documents also offer Re-apply | F8 F9 |
 | D21 | both | A failed save followed by a closed tab or crash keeps a local draft that is offered back on reopen | F8 F9 |
 | D22 | both | An agent's edit to an open doc is shown and can be undone in one click | F4 F7 |
 
