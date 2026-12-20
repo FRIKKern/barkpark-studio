@@ -88,7 +88,7 @@ Side track, counted apart. Editor bar: Barkdown's `docs/EDITOR-PARITY.md`.
 | D02 | alternative | Classic ⇄ Freeform toggle on an Expectation type: lossless both ways; a Classic edit never moves free blocks | F9 F10 |
 | D03 | both | Edit a bound field in Freeform; the Classic view in a 2nd browser updates, and back | F4 F6 |
 | D04 | both | New doc from an Expectation: layout scaffold + prefill, cursor in the first block | F2 F5 |
-| D05 | main | Two tabs, same doc: a 412 resends the batch on the other's rev (block ops are id-keyed), both kept, nothing lost | F8 F9 |
+| D05 | main | Two tabs, same doc: a 412 on separate blocks resends on the other rev. Paper batches go straight to D20 | F8 F9 |
 | D06 | main | A wikilink/link in the canvas opens its target in the next Studio pane; hover preview | F2 F5 |
 | D07 | both | Drop or paste an image into the canvas: uploads to Barkpark media, badge while uploading, failure on the block | F9 |
 | D08 | both | Undo/redo incl. undo of a paste; the server holds the undone state | F7 F9 |
@@ -103,7 +103,7 @@ Side track, counted apart. Editor bar: Barkdown's `docs/EDITOR-PARITY.md`.
 | D17 | both | Every block the slash menu offers inserts as an editable block and saves (code, divider, expandable, steps, tabs, equation, video…) | F9 |
 | D18 | both | Full marks (strike, code, underline, highlight, sub/sup), headings 4–6, nested checklists and alignment survive a reload; Cmd/Ctrl+K on a selection is the link row, not search | F9 |
 | D19 | both | Find and replace in the canvas (Ctrl+F / Ctrl+H) with one-step undo | F5 F7 |
-| D20 | both | When retries run out on a conflict: a card offering "load theirs" or "re-apply mine", nothing lost | F8 F9 |
+| D20 | both | On a paper conflict or when document retries run out: a card offering "load theirs" or "re-apply mine", nothing lost | F8 F9 |
 | D21 | both | A failed save followed by a closed tab or crash keeps a local draft that is offered back on reopen | F8 F9 |
 | D22 | both | An agent's edit to an open doc is shown and can be undone in one click | F4 F7 |
 

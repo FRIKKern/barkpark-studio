@@ -10,9 +10,9 @@
   in [0001](0001-stack-and-backend.md).
 - **Host it by the contract:** load the bundle from the connected Barkpark
   (browser only, no SSR), wrap it in one React component (`<PortableDocEditor>`).
-  Follows EMBED-CONTRACT HTTP host @cad5a11f7 (one batch in flight, a 412 resends
-  on `details.actual`, echo before `acknowledgeOps`); reads use `perspective=drafts`
-  (we edit the draft). Barkdown's `docs/EDITOR-PARITY.md` is the editor's bar.
+  Read with `perspective=drafts`, one batch in flight, echo before `acknowledgeOps`.
+  A paper batch carries its read’s `bpmlView` and integer rev. On 412, keep the
+  draft and ask (D20). Only document batches can retry on `details.actual`.
 - **Where it appears, per document type:**
   - **Freeform-main:** types defined as PortableDoc open in the canvas by default.
   - **Freeform-alternative:** types with an Expectation (`layout`) open in the
@@ -36,5 +36,5 @@ apart (D-journeys) so the Sanity 1:1 number stays honest.
 ## Known limit (D11)
 
 Carets are shared over presence (Barkpark #22510, #22512); text is not merged
-live. Remote saves apply when idle, after any pending local edit. Id-keyed ops
-keep edits to separate blocks; avoid editing the same block at once.
+live. Remote saves apply when idle, after any pending local edit. See D05 and
+D20 in [JOURNEYS.md](../../JOURNEYS.md) for conflicts.
