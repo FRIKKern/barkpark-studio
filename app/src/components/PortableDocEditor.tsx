@@ -199,7 +199,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   const remoteKey = JSON.stringify(remote)
   useEffect(() => canvas.current?.setRemoteSelections(remoteRef.current), [remoteKey])
   // `back`: the next batch is the first sent again after the network came back (sendAgain).
-  const loop = useRef<{version: BlockVersion; saving: number; requests: number; lastSent: number; merge?: boolean; back?: boolean}>({version: {rev: ''}, saving: 0, requests: 0, lastSent: 0})
+  const loop = useRef<{version: BlockVersion; saving: number; requests: number; lastSent: number; back?: boolean}>({version: {rev: ''}, saving: 0, requests: 0, lastSent: 0})
   const [save, setSave] = useState<Save>({state: 'idle'})
   const [problem, setProblem] = useState<Problem | null>(null)
   // D22: the server's blocks as this canvas last read them, and the other writer's
@@ -260,7 +260,11 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
     // The conflict card's "who": the history row of the server's version (D22's lookup).
     const whoWrote = (server: Blocks) =>
       server.docRev && void editedBy({data: {type, id, rev: server.docRev}}).then((who) => !gone && setProblem((p) => (p?.conflict?.server === server ? {...p, conflict: {...p.conflict, who}} : p)))
-    async function applyOps(ops: BlockOp[], seq: number) {
+    // Discard and acknowledgement can synchronously dispatch another batch,
+    // before React renders the card. Only an explicit re-apply may cross it.
+    let paperConflict = false
+    let reapplying = false
+    async function applyOps(ops: BlockOp[], seq: number, overlap: boolean, merge: boolean) {
       const el = canvas.current
       if (!el || !ops.length) return
       const requestId = `http-${++l.requests}`
@@ -282,14 +286,25 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         // No answer within STALL_MS (a bad connection): both here and the footer say so.
         stall = setTimeout(() => !gone && (setSave({state: 'stalled'}), setCanvasStalled(id, field ?? '', 'stalled')), STALL_MS)
         const conflict = (server: Blocks, message: LocalizedMessage = (t) => t('Someone else changed this document')) => {
-          el.discardInflightOps(seq)
+          paperConflict = paper
           refused.current = true
           setSave({state: 'error'})
           setProblem({message, kept: keepNow(), conflict: {server}})
+          el.discardInflightOps(seq)
           whoWrote(server)
         }
-        // An older server returned only the rev and the save's echo failed.
-        // Never send the previous proof, or adopt a different rev over a draft.
+        const review = async () => {
+          paperConflict = paper
+          const server = await read().catch(() => null)
+          if (gone) return
+          if (!server) throw new CanvasSaveError((t) => t('Conflict, and the server copy could not be fetched'))
+          conflict(server)
+        }
+        // The canvas diffed against a visible block that a deferred echo
+        // changed. Its newer proof cannot authorize overwriting that block.
+        if (paper && overlap && !merge) return await review()
+        // A save without proof or a restore whose refresh failed needs a read.
+        // Never adopt a different rev over a draft.
         if (paper && l.version.bpmlView === undefined) {
           const server = await read()
           if (gone) return
@@ -334,25 +349,24 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         }
         if (gone) return
         // D20: ask immediately for a paper, or once a document's retries run out.
-        if (!r.ok && r.status === 412) {
-          const server = await read().catch(() => null)
-          if (gone) return
-          if (!server) throw new CanvasSaveError((t) => t('Conflict, and the server copy could not be fetched'))
-          return conflict(server)
-        }
+        if (!r.ok && r.status === 412) return await review()
         if (!r.ok) throw new CanvasSaveError(r.message)
-        l.version = r
+        // Only an explicit BPML source refusal means an unprintable view.
+        // A missing or null receipt proof means we still need to read it.
+        l.version = r.bpmlView ? r : {rev: r.rev}
         const echo = await read(r).catch(() => null) // the receipt still stands if the echo fails
         if (gone) return
         if (echo) {
-          l.version = echo
+          if (!paper || echo.rev === r.rev) l.version = echo
           // After "Re-apply my edit on top" the server also holds the other writer's
           // blocks: with nothing pending here, take the server's truth.
-          if (l.merge && !el.hasPendingChanges()) el.resolveConflictWithServerBlocks(echo.blocks)
+          if (merge && !el.hasPendingChanges()) el.resolveConflictWithServerBlocks(echo.blocks)
           else el.applyServerBlocks(echo.blocks, {mode: 'own', requestId})
-          l.merge = false
         }
         el.acknowledgeOps(seq, true)
+        // A newer echo may still be queued behind focus or another edit.
+        // The canvas's acknowledged baseline tells us whether it landed.
+        if (paper && echo && echo.rev !== r.rev && JSON.stringify(el.blocks) === JSON.stringify(echo.blocks)) l.version = echo
         setOtherEdit(null) // the author wrote after it: Undo would take their words too
         if (paper) void qc.invalidateQueries({queryKey: ['fleet', id]})
         setProblem(null)
@@ -406,7 +420,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       theirs: (server) => {
         canvas.current?.resolveConflictWithServerBlocks(server.blocks)
         l.version = server
-        l.merge = false
+        paperConflict = false
         setOtherEdit(null)
         setProblem(null)
         forget(keyRef.current)
@@ -414,12 +428,20 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       },
       mine: (server) => {
         l.version = server
-        l.merge = true
+        paperConflict = false
         setProblem(null)
         setSave({state: 'saving'})
-        if (!canvas.current?.resendPendingOps()) (setSave({state: 'saved'}), (l.merge = false))
+        reapplying = true
+        try {
+          if (!canvas.current?.resendPendingOps()) setSave({state: 'saved'})
+        } finally {
+          reapplying = false
+        }
       },
       retry: () => {
+        // When the conflict read failed, Retry must fetch it before a write.
+        if (paperConflict) l.version = {rev: ''}
+        paperConflict = false
         setProblem(null)
         setSave({state: 'saving'})
         if (!canvas.current?.resendPendingOps()) setSave({state: 'saved'})
@@ -429,6 +451,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         if (gone) return
         canvas.current?.resolveConflictWithServerBlocks(fresh.blocks)
         l.version = fresh
+        paperConflict = false
         setProblem(null)
         forget(keyRef.current)
         setSave({state: 'saved'})
@@ -461,8 +484,14 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
           reportSelection(id, caret)
         })
         el.addEventListener('bp-canvas-ops', (e) => {
-          const {ops, seq} = (e as CustomEvent<{ops: BlockOp[]; seq: number}>).detail
-          void applyOps(ops, seq)
+          const {ops, seq, conflictBlocks} = (e as CustomEvent<{ops: BlockOp[]; seq: number; conflictBlocks?: Block[]}>).detail
+          if (paperConflict) {
+            // Release the queued head too, so Re-apply can diff the live draft.
+            el.discardInflightOps(seq)
+            keepNow()
+            return
+          }
+          void applyOps(ops, seq, !!conflictBlocks, reapplying)
         })
         // F7, as Sanity's: a field's body takes part in the document's undo (Mod+Z from the
         // form walks back into it). Its steps stay the canvas's; the document's undo follows
@@ -491,8 +520,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
           const refresh = async () => {
             const fresh = await read()
             if (gone) return
-            l.version = fresh
-            if (!el.applyServerBlocksIfIdle(fresh.blocks)) el.applyServerBlocks(fresh.blocks)
+            if (el.applyServerBlocksIfIdle(fresh.blocks)) l.version = fresh
+            else el.applyServerBlocks(fresh.blocks)
           }
           masterActions.current = {refresh, idle}
           const refused = (r: MasterResult, title: string) => !r.ok && (toast({key: JSON.stringify([title, r.message]), tone: 'critical', title: (t) => t(title), description: r.message}), true)
@@ -683,6 +712,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
           throw new CanvasSaveError((t) => t('Someone else changed this document'))
         }
         if (!r.ok) throw new CanvasSaveError(r.message)
+        if (paper) l.version = {rev: l.version.rev} // the canvas still shows the pre-restore blocks
       }
       const now = await readBase()
       l.version = now
@@ -788,6 +818,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         const r = await sendOps({data: {type, id, field, ops: ops as never, ...fence(fresh)}})
         if (!r.ok && paper && r.status === 412) await readBase().catch(() => null)
         if (!r.ok) throw new CanvasSaveError(r.status === 412 ? (t) => t('The document changed again. Undo was not applied.') : r.message)
+        if (paper) l.version = {rev: l.version.rev} // do not reuse the pre-Undo proof if the read fails
       }
       const now = await readBase()
       l.version = now

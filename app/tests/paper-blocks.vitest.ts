@@ -79,3 +79,15 @@ test('a 412 with an actual rev comes back to the editor without another write', 
   expect(refused).toMatchObject({ok: false, status: 412, code: 'precondition_failed', actual: 8})
   expect(core).toHaveBeenCalledTimes(1)
 })
+
+test.each([{rev: 8}, {rev: 8, bpmlView: null}])('scoped receipt %j requires the saved BPML source before another write', async (receipt) => {
+  const next = 'b'.repeat(64)
+  core.mockResolvedValueOnce(Response.json(receipt)).mockResolvedValueOnce(doc(8))
+    .mockResolvedValueOnce(source(8, next)).mockResolvedValueOnce(Response.json({rev: 9}))
+  const batch = {type: 'paper', id: 'p', ops}
+  const saved = await applyBlockOps({data: {...batch, ifRev: 7, bpmlView: 'a'.repeat(64)}})
+  const echo = await readBlocks('paper', 'p', undefined, undefined, saved as typeof receipt)
+  await applyBlockOps({data: {...batch, ifRev: echo.rev, bpmlView: echo.bpmlView}})
+  expect(core.mock.calls[2]?.[0]).toBe('/v1/papers/p/source?format=bpml&dataset=stage&perspective=drafts')
+  expect(JSON.parse(String(core.mock.calls[3]?.[1]?.body))).toEqual({ifRev: 8, bpmlView: next, ops})
+})

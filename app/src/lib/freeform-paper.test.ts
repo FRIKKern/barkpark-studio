@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
 import {register, registerHooks} from 'node:module'
-import {test} from 'node:test'
+import {after, test, type TestContext} from 'node:test'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
-import {Window} from 'happy-dom'
+import {Window, type CustomEvent as CanvasEvent, type HTMLButtonElement as Button} from 'happy-dom'
 import {act, createElement as h} from 'react'
-import type {Block, Blocks} from './blocks.ts'
+import type {Block, Blocks, OpsResult} from './blocks.ts'
 
 register('./tsx.hooks.mjs', import.meta.url)
 const stub = (source: string) => ({url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true})
 registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/components/PortableDocEditor.tsx')) {
+      if (specifier === './Toasts') return stub('export const toast = () => {}')
       if (specifier === '../lib/canvas-bundle') return stub('export const loadCanvas = async () => {}; export const canvasAtLeast = () => false')
       if (specifier === '../lib/blocks') return stub('export const {readBlocks, applyBlockOps} = globalThis.paperIO')
     }
@@ -19,63 +20,106 @@ registerHooks({
   },
 })
 
-test('paper saves rotate the proof and a 412 keeps the draft until explicit re-apply, even for an unchanged block', async (t) => {
-  const win = new Window({url: 'http://localhost/structure/paper;p'})
-  t.after(() => win.happyDOM.close())
-  const g = globalThis as Record<string, unknown>
-  for (const name of Object.getOwnPropertyNames(win)) {
-    if (!(name in globalThis)) g[name] = (win as unknown as Record<string, unknown>)[name]
-  }
-  Object.assign(g, {
-    window: win, document: win.document, IS_REACT_ACT_ENVIRONMENT: true, BroadcastChannel: undefined,
-    EventSource: class extends EventTarget { close() {} },
-    fetch: async () => { throw new Error('no network in this test') },
-  })
-  const interval = globalThis.setInterval
-  globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...args).unref()) as typeof interval
+const win = new Window({url: 'http://localhost/structure/paper;p'})
+after(() => win.happyDOM.close())
+const g = globalThis as Record<string, unknown>
+for (const name of Object.getOwnPropertyNames(win)) {
+  if (!(name in globalThis)) g[name] = (win as unknown as Record<string, unknown>)[name]
+}
+Object.assign(g, {
+  window: win, document: win.document, CustomEvent: win.CustomEvent, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true, BroadcastChannel: undefined,
+  EventSource: class extends EventTarget { close() {} },
+  fetch: async () => { throw new Error('no network in this test') },
+})
+const interval = globalThis.setInterval
+globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...args).unref()) as typeof interval
 
-  const block = {id: 'a', type: 'paragraph', text: 'original'}
-  const draft = {...block, text: 'my words'}
-  const version = (rev: number): Blocks => ({rev, bpmlView: String(rev).repeat(64), blocks: [block]})
-  const writes: unknown[] = []
-  // Both echoes fail. The first receipt suffices, the second must be refreshed before writing.
-  const snapshots = [version(1), null, null, version(3), version(4), version(5)]
-  let reads = 0
-  g.paperIO = {
-    readBlocks: async () => {
-      const snapshot = snapshots[reads++]
-      if (!snapshot) throw new Error('echo unavailable')
-      return snapshot
-    },
-    applyBlockOps: async ({data}: {data: {ifRev: number; bpmlView: string}}) => {
-      writes.push([data.ifRev, data.bpmlView])
-      if (writes.length === 1) return {ok: true, rev: 2, bpmlView: version(2).bpmlView}
-      if (writes.length === 2) return {ok: true, rev: 3} // old server
-      if (writes.length === 3) return {ok: false, status: 412, code: 'precondition_failed', rev: 3, actual: 4}
-      return {ok: true, rev: 5, bpmlView: version(5).bpmlView}
-    },
+const a = {id: 'a', type: 'paragraph', text: 'A'}
+const b = {id: 'b', type: 'paragraph', text: 'B'}
+const version = (rev: number, blocks = [a]) => ({rev, bpmlView: String(rev).repeat(64), blocks})
+const saved = (rev: number): OpsResult => ({ok: true, rev, bpmlView: version(rev).bpmlView})
+const refused = (rev: number): OpsResult => ({ok: false, status: 412, code: 'precondition_failed', message: 'Conflict', rev, actual: rev + 1})
+
+// With a Core checkout, run the same cases through the shipped canvas and its
+// real ProseMirror transactions. Standalone Studio CI has no Core assets.
+class Canvas extends win.HTMLElement {
+  blocks: Block[] = []
+  draft?: Block[]
+  pending?: Block[]
+  inflight?: {seq: number; after: Block[]}
+  seq = 0
+  dirty = false
+  setRemoteSelections() {}
+  hasPendingChanges() { return !!this.inflight }
+  identifyOpsRequest() {}
+  recoverySnapshot() { return {blocks: this.draft ?? this.blocks} }
+  applyServerBlocks(next: Block[]) { this.pending = next }
+  applyServerBlocksIfIdle(next: Block[]) {
+    if (this.inflight) return false
+    this.resolveConflictWithServerBlocks(next)
+    return true
   }
-  class Canvas extends win.HTMLElement {
-    blocks: Block[] = []
-    seq = 0
-    setRemoteSelections() {}
-    hasPendingChanges() { return false }
-    identifyOpsRequest() {}
-    acknowledgeOps() {}
-    discardInflightOps() {}
-    recoverySnapshot() { return {blocks: this.blocks} }
-    applyServerBlocks(next: Block[]) { this.blocks = next }
-    resolveConflictWithServerBlocks(next: Block[]) { this.blocks = next }
-    resendPendingOps() {
-      const ops = [{op: 'replace-block', id: block.id, block: draft}]
-      this.blocks = [draft]
-      this.dispatchEvent(new win.CustomEvent('bp-canvas-ops', {detail: {ops, seq: ++this.seq}}))
-      return true
+  resolveConflictWithServerBlocks(next: Block[]) {
+    this.blocks = next
+    this.draft = this.pending = this.inflight = undefined
+  }
+  acknowledgeOps(seq: number) {
+    if (this.inflight?.seq !== seq) return
+    this.blocks = this.inflight.after
+    this.discardInflightOps(seq)
+    if (!this.inflight && this.pending) this.resolveConflictWithServerBlocks(this.pending)
+  }
+  discardInflightOps(seq: number) {
+    if (this.inflight?.seq !== seq) return
+    this.inflight = undefined
+    // canvas-ops.js releases queued typing synchronously before returning.
+    if (this.dirty) {
+      this.dirty = false
+      this.resendPendingOps()
     }
   }
-  win.customElements.define('bp-paper-canvas', Canvas)
+  typeAt(index: number, text: string) {
+    this.draft = (this.draft ?? this.blocks).map((block, i) => i === index ? {...block, text: text + block.text} : block)
+    if (this.inflight) this.dirty = true
+    else this.resendPendingOps()
+  }
+  resendPendingOps() {
+    if (this.inflight || !this.draft) return false
+    const ops = this.draft.flatMap(({id, text}, i) => this.blocks[i]?.text === text ? [] : [{op: 'patch-block', id, patch: {text}}])
+    if (!ops.length) return false
+    const conflictBlocks = this.pending && ops.some(({id}) => this.pending?.find((x) => x.id === id)?.text !== this.blocks.find((x) => x.id === id)?.text) ? this.pending : undefined
+    const seq = ++this.seq
+    this.inflight = {seq, after: this.draft}
+    this.dispatchEvent(new win.CustomEvent('bp-canvas-ops', {detail: {ops, seq, conflictBlocks}}))
+    return true
+  }
+}
+if (process.env.BARKPARK_CANVAS_BUNDLE) await import(process.env.BARKPARK_CANVAS_BUNDLE)
+else win.customElements.define('bp-paper-canvas', Canvas)
+
+type Write = {ifRev: number; bpmlView: string}
+let read: () => Blocks
+let write: (data: Write) => OpsResult
+g.paperIO = {
+  readBlocks: async () => read(),
+  applyBlockOps: async ({data}: {data: Write}) => write(data),
+}
+const {keep, keptKey, readKept} = await import('./kept-words.ts')
+const key = keptKey('-', null, 'paper', 'p')
+
+async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsResult[]) {
+  const writes: unknown[] = []
+  let reads = 0
+  read = () => {
+    const snapshot = snapshots[reads++]
+    if (!snapshot) throw new Error('echo unavailable')
+    return snapshot
+  }
+  write = (data) => {
+    writes.push([data.ifRev, data.bpmlView])
+    return results[writes.length - 1] ?? refused(data.ifRev)
+  }
   const {PortableDocEditor} = await import('../components/PortableDocEditor.tsx')
-  const {keptKey, readKept} = await import('./kept-words.ts')
   const {createRoot} = await import('react-dom/client')
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc}, history: createMemoryHistory({initialEntries: ['/']})})
@@ -83,31 +127,124 @@ test('paper saves rotate the proof and a 412 keeps the draft until explicit re-a
   const box = win.document.createElement('div')
   win.document.body.appendChild(box)
   const root = createRoot(box as unknown as Element)
-  try {
-    await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never,
-      h(PortableDocEditor, {type: 'paper', id: 'p'}),
-    ))))
-    const canvas = box.querySelector<Canvas>('bp-paper-canvas')!
-    const edit = () => act(async () => { canvas.resendPendingOps() })
-    await edit()
-    assert.equal(reads, 2)
-    await edit()
-    assert.equal(reads, 3, 'the receipt provided the second proof')
-    await edit()
-    assert.deepEqual(writes, [1, 2, 3].map((n) => [n, version(n).bpmlView]))
-    assert.equal(reads, 5, 'one recovery read before saving and one fresh read after the 412')
-    const conflict = box.querySelector('[data-conflict]')
-    assert.match(conflict?.textContent ?? '', /Your unsaved edits are still on screen/)
-    assert.deepEqual(canvas.blocks, [draft])
-    const key = keptKey('-', null, 'paper', 'p')
-    assert.deepEqual(readKept(key)?.blocks, [draft])
-    const mine = [...conflict!.querySelectorAll('button')].find((b) => b.textContent.includes('Re-apply'))!
-    await act(async () => mine.click())
-    assert.deepEqual(writes[3], [4, version(4).bpmlView])
-    assert.equal(box.querySelector('[data-conflict]'), null)
-    assert.equal(readKept(key), null)
-  } finally {
+  t.after(async () => {
     await act(async () => root.unmount())
     qc.clear()
+    box.remove()
+    localStorage.clear()
+  })
+  await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never,
+    h(PortableDocEditor, {type: 'paper', id: 'p'}),
+  ))))
+  type CoreCanvas = InstanceType<typeof win.HTMLElement> & {
+    recoverySnapshot(): {blocks: Block[]}
+    flushPendingChanges(): void
+    _editor: {
+      state: {doc: {child(i: number): {nodeSize: number}}}
+      commands: {insertContentAt(pos: number, text: string): void}
+    }
   }
+  const canvas = box.querySelector<Canvas | CoreCanvas>('bp-paper-canvas')!
+  const type = (index = 0, text = 'x') => {
+    if (canvas instanceof Canvas) return canvas.typeAt(index, text)
+    const pos = index === 0 ? 1 : canvas._editor.state.doc.child(0).nodeSize + 1
+    canvas._editor.commands.insertContentAt(pos, text)
+    canvas.flushPendingChanges()
+  }
+  const edit = () => act(async () => type())
+  const conflict = () => box.querySelector('[data-conflict]')
+  const reapply = () => act(async () => [...conflict()!.querySelectorAll('button')].find((button) => button.textContent.includes('Re-apply'))!.click())
+  return {box, canvas, qc, type, edit, writes, reads: () => reads, conflict, reapply}
+}
+
+test('paper saves rotate the proof and a 412 keeps the draft until explicit re-apply, even for an unchanged block', async (t) => {
+  const {edit, writes, reads, conflict, canvas, reapply} = await mount(t,
+    [version(1), null, null, version(3), version(4), version(5)],
+    [saved(2), {ok: true, rev: 3}, refused(3), saved(5)])
+  await edit()
+  assert.equal(reads(), 2)
+  await edit()
+  assert.equal(reads(), 3, 'the receipt provided the second proof')
+  await edit()
+  assert.deepEqual(writes, [1, 2, 3].map((n) => [n, version(n).bpmlView]))
+  assert.equal(reads(), 5, 'one recovery read before saving and one fresh read after the 412')
+  assert.match(conflict()?.textContent ?? '', /Your unsaved edits are still on screen/)
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'xxxA')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xxxA')
+  await reapply()
+  assert.deepEqual(writes[3], [4, version(4).bpmlView])
+  assert.equal(conflict(), null)
+  assert.equal(readKept(key), null)
 })
+
+test('a null receipt proof and a failed echo require another read before the next save', async (t) => {
+  const {edit, writes, reads} = await mount(t,
+    [version(1), null, version(2, [{...a, text: 'xA'}]), version(3)],
+    [{ok: true, rev: 2, bpmlView: null}, saved(3)])
+  await edit()
+  await edit()
+  assert.equal(reads(), 4)
+  assert.deepEqual(writes, [[1, version(1).bpmlView], [2, version(2).bpmlView]])
+})
+
+test('discard emits queued typing inside the 412 handler and further typing waits for the author', async (t) => {
+  const {type, edit, canvas, conflict, writes, reapply} = await mount(t,
+    [version(1), version(2), version(3)], [refused(1), saved(3)])
+  let emitted = 0
+  canvas.addEventListener('bp-canvas-ops', () => emitted++)
+  await act(async () => { type(); type() })
+  assert.equal(emitted, 2, 'discard synchronously dispatched the dirty draft')
+  assert.deepEqual(writes, [[1, version(1).bpmlView]])
+  await edit()
+  assert.ok(conflict())
+  assert.equal(writes.length, 1)
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xxxA')
+  await reapply()
+  assert.deepEqual(writes[1], [2, version(2).bpmlView])
+  assert.equal(conflict(), null)
+})
+
+test('a deferred echo changing B cannot authorize the queued edit to B after A saves', async (t) => {
+  const remote = version(3, [{...a, text: 'xA'}, {...b, text: 'other B'}])
+  const {type, canvas, writes, conflict, reapply} = await mount(t,
+    [version(1, [a, b]), remote, remote, version(4)], [{ok: true, rev: 2}, saved(4)])
+  let overlap = false
+  canvas.addEventListener('bp-canvas-ops', (event) => {
+    if ((event as CanvasEvent).detail.conflictBlocks) overlap = true
+  })
+  await act(async () => { type(); type(1) })
+  assert.ok(overlap, 'the canvas flagged the queued change to B')
+  assert.deepEqual(writes, [[1, version(1).bpmlView]])
+  assert.ok(conflict())
+  assert.equal(readKept(key)?.blocks[1]?.text, 'xB')
+  await reapply()
+  assert.deepEqual(writes[1], [3, version(3).bpmlView])
+})
+
+for (const action of ['Undo', 'recovery']) {
+  test(`a failed refresh after ${action} requires a new read before saving more typing`, async (t) => {
+    const other = version(2, [a, b])
+    if (action === 'recovery') keep(key, {at: Date.now(), rev: 1, blocks: [a]})
+    const {box, qc, edit, writes, reads, conflict, reapply} = await mount(t,
+      [...(action === 'Undo' ? [version(1)] : []), other, other, null, version(3), version(4)], [saved(3), saved(4)])
+    if (action === 'Undo') {
+      await act(async () => {
+        qc.setQueryData(['doc', 'p'], {_rev: 'remote'})
+        await new Promise((done) => setTimeout(done, 0))
+      })
+      await act(async () => box.querySelector<Button>('[data-other-edit] button')!.click())
+    } else {
+      const button = box.querySelector<Button>('[data-kept-words] button')!
+      await act(async () => button.click())
+      await act(async () => button.click())
+    }
+    assert.deepEqual(writes, [[2, version(2).bpmlView]])
+    const before = reads()
+    await edit()
+    assert.equal(reads(), before + 1)
+    assert.equal(writes.length, 1, 'the canvas still shows the pre-restore version')
+    assert.ok(conflict())
+    await reapply()
+    assert.deepEqual(writes[1], [3, version(3).bpmlView])
+  })
+}

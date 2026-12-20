@@ -74,7 +74,7 @@ export const readBlocks = async (type: string, id: string, field?: string, withD
  * or none, fenced on `ifRev`; `rev` is the doc's rev after it. A field's own list
  * goes to /fields/:field/ops, the doc's to /ops.
  */
-export type OpsResult<Message = string> = ({ok: true; rev: Rev; bpmlView?: string} | {ok: false; status: number; code?: string; message: Message; rev: Rev; actual?: Rev}) & {throttled?: boolean}
+export type OpsResult<Message = string> = ({ok: true; rev: Rev; bpmlView?: string | null} | {ok: false; status: number; code?: string; message: Message; rev: Rev; actual?: Rev}) & {throttled?: boolean}
 export const applyBlockOps = createServerFn({method: 'POST'})
   .validator((d: {type: string; id: string; field?: string; ops: Json[]; ifRev: Rev; bpmlView?: string | null; strictRev?: boolean}) => d)
   .handler(async ({data}) => {
@@ -100,7 +100,7 @@ export const applyBlockOps = createServerFn({method: 'POST'})
       // object conditions were checked, the whole revision must still be the one judged.
       body: JSON.stringify({ops: data.ops, ifRev: data.ifRev, ...(paper && {bpmlView: data.bpmlView}), ...(data.field && !data.strictRev ? {fence: 'blocks'} : {})}),
     })
-    const body = (await res.json().catch(() => ({}))) as {result?: {rev: string}; rev?: number; bpmlView?: string; error?: {code?: string; message?: string; details?: {actual?: Rev}}}
+    const body = (await res.json().catch(() => ({}))) as {result?: {rev: string}; rev?: number; bpmlView?: string | null; error?: {code?: string; message?: string; details?: {actual?: Rev}}}
     const throttled = underPressure()
     if (!res.ok) return {ok: false, status: res.status, code: body.error?.code, message: body.error?.message ?? `Barkpark ${res.status}`, rev: data.ifRev, actual: body.error?.details?.actual, throttled} as Json
     // The document route answers {result: {rev}}, the paper route its receipt {rev, …}.
