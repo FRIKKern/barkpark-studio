@@ -119,7 +119,7 @@ g.paperIO = {
 const {keep, keptKey, readKept} = await import('./kept-words.ts')
 const key = keptKey('-', null, 'paper', 'p')
 
-async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[]) {
+async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[], target: {type: string; field?: string} = {type: 'paper'}) {
   const writes: Write[] = []
   let reads = 0
   read = () => {
@@ -146,7 +146,7 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
     localStorage.clear()
   })
   await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never,
-    h(PortableDocEditor, {type: 'paper', id: 'p'}),
+    h(PortableDocEditor, {...target, id: 'p'}),
   ))))
   type CoreCanvas = InstanceType<typeof win.HTMLElement> & {
     flushPendingChanges(): void
@@ -416,6 +416,66 @@ for (const action of ['Put back', 'Undo']) {
     assert.ok(canvas.hasPendingChanges())
     await last.release(version(3))
     assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+  })
+}
+
+for (const field of [undefined, 'body']) {
+  test(`Put back finishes only the offered copy when newer typing arrives in a ${field ? 'field' : 'document'}`, async (t) => {
+    const docKey = keptKey('-', null, 'article', 'p', field)
+    keep(docKey, {at: 1, rev: 'before', blocks: [b]})
+    const last = delayedRead()
+    const {box, type, click, reads, writes} = await mount(t, [version(1), version(1), last.promise], [saved(2)], {type: 'article', field})
+    await click('[data-kept-words] button')
+    await click('[data-kept-words] button')
+    assert.equal(reads(), 3)
+    await act(async () => type(true))
+    await last.release(version(2, [b]))
+    assert.equal(writes.length, 1)
+    assert.equal(readKept(docKey)?.blocks[0]?.text, 'xA')
+    assert.ok(box.querySelector('[data-kept-words]'))
+    await click('[data-kept-words] button:last-child')
+    assert.equal(readKept(docKey), null, 'the restored copy has already been retired')
+  })
+}
+
+// Core's code textarea has its own 300 ms timer outside ProseMirror. Use
+// the actual node view whenever the shipped bundle is available.
+for (const action of ['Put back', 'Undo', 'Unmount']) {
+  test(action + ' captures a code input before the private node timer fires', async (t) => {
+    const code = {id: 'code', type: 'code', value: 'old code', lang: 'text'}
+    const last = delayedRead()
+    const shown = version(2, [a, code])
+    const undo = action === 'Undo'
+    if (action === 'Put back') keep(key, {at: 1, rev: 1, blocks: [b]})
+    const {canvas, click, remoteEdit, reads, unmount, writes} = await mount(t,
+      undo ? [version(1), shown, shown, last.promise] : [shown, shown, last.promise], [saved(3)])
+    if (undo) {
+      await remoteEdit()
+      await click('[data-other-edit] button')
+    } else if (action === 'Put back') {
+      await click('[data-kept-words] button')
+      await click('[data-kept-words] button')
+    }
+    if (action !== 'Unmount') assert.equal(reads(), undo ? 4 : 3)
+    if (canvas instanceof Canvas) {
+      const node = win.document.createElement('pre')
+      node.setAttribute('data-bp-type', 'code')
+      const area = win.document.createElement('textarea')
+      node.appendChild(area)
+      canvas.appendChild(node)
+      node.addEventListener('bp-flush-node', () => {
+        canvas.draft = [a, {...code, value: area.value}]
+        canvas.timer = setTimeout(() => canvas.flushPendingChanges(), 300)
+      })
+    }
+    const area = canvas.querySelector('textarea')!
+    area.value = 'new code'
+    area.dispatchEvent(new win.Event('input', {bubbles: true}))
+    assert.equal(canvas.hasPendingChanges(), false, 'Core cannot see this node timer yet')
+    if (action === 'Unmount') await unmount()
+    else await last.release(version(3, [b]))
+    assert.equal(writes.length, action === 'Unmount' ? 0 : 1)
+    assert.equal(readKept(key)?.blocks.find((block) => block.id === 'code')?.value, 'new code')
   })
 }
 

@@ -11,11 +11,11 @@ export type Kept = {at: number; rev: Rev; blocks: Block[]; id?: string; previous
 const KEY = 'bp-kept-words:'
 export const keptKey = (scope: string, editor: string | null, type: string, id: string, field?: string) => `${KEY}${scope}|${editor ?? '-'}|${type}|${id}${field ? `|${field}` : ''}`
 
-// Paper snapshots are immutable. A different tab can add another between
+// Versioned snapshots are immutable. A different tab can add another between
 // compare and remove without either operation touching the other's key.
 // Keep the usual prefix and suffix for sign-out, keptFor and keptAt.
-const PAPER = KEY + 'paper:'
-const entryKey = (key: string, draft: Kept) => draft.id ? PAPER + draft.id + ':' + key : key
+const SNAPSHOT = KEY + 'paper:' // retain the original paper snapshot namespace
+const entryKey = (key: string, draft: Kept) => draft.id ? SNAPSHOT + draft.id + ':' + key : key
 
 export function keep(key: string, kept: Kept) {
   try {
@@ -37,11 +37,10 @@ function readEntry(key: string): Kept | null {
 
 export function readKept(key: string): Kept | null {
   let latest = readEntry(key) // documents and legacy paper drafts
-  if (!key.includes('|paper|')) return latest
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
-      if (!k?.startsWith(PAPER) || k.slice(k.indexOf(':', PAPER.length) + 1) !== key) continue
+      if (!k?.startsWith(SNAPSHOT) || k.slice(k.indexOf(':', SNAPSHOT.length) + 1) !== key) continue
       const draft = readEntry(k)
       if (draft && (!latest || draft.at > latest.at)) latest = draft
     }
@@ -54,10 +53,13 @@ export function sameOffer(current: Kept | null, offered: Kept) {
 }
 
 export function finishKept(key: string, offered: Kept) {
-  if (!sameOffer(readKept(key), offered)) return
+  // A newer draft may already be on top. Only compare and retire the
+  // exact entry that was restored or explicitly discarded.
+  const entry = entryKey(key, offered)
+  if (!sameOffer(readEntry(entry), offered)) return
   // Before separate storage keys, a prior offer was embedded in the entry.
   if (!offered.id && offered.previous) keep(key, offered.previous)
-  else forget(entryKey(key, offered))
+  else forget(entry)
 }
 
 /** Whether this browser keeps words for a doc's canvas (any scope or editor: the canvas checks its own). */
