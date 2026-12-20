@@ -38,6 +38,7 @@ globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...
 
 const a = {id: 'a', type: 'paragraph', text: 'A'}
 const b = {id: 'b', type: 'paragraph', text: 'B'}
+const code = {id: 'code', type: 'code', value: 'old code', lang: 'text'}
 const version = (rev: number, blocks: Block[] = [a]) => ({rev, bpmlView: String(rev).repeat(64), blocks})
 const saved = (rev: number): OpsResult => ({ok: true, rev, bpmlView: version(rev).bpmlView})
 const refused = (rev: number): OpsResult => ({ok: false, status: 412, code: 'precondition_failed', message: 'Conflict', rev, actual: rev + 1})
@@ -55,6 +56,7 @@ class Canvas extends win.HTMLElement {
   setRemoteSelections() {}
   hasPendingChanges() { return !!this.inflight || !!this.timer }
   flushPendingChanges() {
+    this.querySelectorAll('[data-bp-type]').forEach((node) => node.dispatchEvent(new win.CustomEvent('bp-flush-node')))
     if (!this.timer) return
     clearTimeout(this.timer)
     this.timer = undefined
@@ -63,9 +65,11 @@ class Canvas extends win.HTMLElement {
   }
   identifyOpsRequest() {}
   recoverySnapshot() { return {blocks: this.draft ?? this.blocks} }
-  applyServerBlocks(next: Block[]) { this.pending = next }
+  applyServerBlocks(next: Block[], echo?: {mode: string}) {
+    if (echo?.mode !== 'own-stale') this.pending = next
+  }
   applyServerBlocksIfIdle(next: Block[]) {
-    if (this.hasPendingChanges()) return false
+    if (this.hasPendingChanges() || this.querySelector('textarea:focus')) return false
     this.resolveConflictWithServerBlocks(next)
     return true
   }
@@ -73,6 +77,7 @@ class Canvas extends win.HTMLElement {
     clearTimeout(this.timer)
     this.timer = undefined
     this.blocks = next
+    if (!next.some((block) => block.type === 'code')) this.querySelector('pre')?.remove()
     this.draft = this.pending = this.inflight = undefined
   }
   acknowledgeOps(seq: number) {
@@ -98,7 +103,8 @@ class Canvas extends win.HTMLElement {
   }
   resendPendingOps() {
     if (this.inflight || !this.draft) return false
-    const ops = this.draft.flatMap(({id, text}, i) => this.blocks[i]?.text === text ? [] : [{op: 'patch-block', id, patch: {text}}])
+    const ops = this.draft.flatMap((block, i) => JSON.stringify(this.blocks[i]) === JSON.stringify(block)
+      ? [] : [{op: 'patch-block', id: block.id, patch: block.type === 'code' ? {value: block.value} : {text: block.text}}])
     if (!ops.length) return false
     const seq = ++this.seq
     this.inflight = {seq, after: this.draft}
@@ -156,6 +162,25 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
     _editor: {view: {dom: HTMLElement}; commands: {insertContentAt(pos: number, text: string): void}}
   }
   const canvas = box.querySelector<Canvas | CoreCanvas>('bp-paper-canvas')!
+  const codeArea = () => {
+    if (canvas instanceof Canvas) {
+      const node = win.document.createElement('pre')
+      node.setAttribute('data-bp-type', 'code')
+      const area = win.document.createElement('textarea')
+      area.value = code.value
+      node.appendChild(area)
+      canvas.appendChild(node)
+      let dirty = false
+      area.addEventListener('input', () => { dirty = true })
+      node.addEventListener('bp-flush-node', () => {
+        if (!dirty) return
+        dirty = false
+        canvas.draft = canvas.recoverySnapshot().blocks.map((block) => block.id === code.id ? {...block, value: area.value} : block)
+        canvas.timer = setTimeout(() => canvas.flushPendingChanges(), 300)
+      })
+    }
+    return canvas.querySelector('textarea')!
+  }
   const type = (debounce = false) => {
     if (canvas instanceof Canvas) return canvas.type(debounce)
     canvas._editor.commands.insertContentAt(1, 'x')
@@ -178,7 +203,7 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
     await new Promise((done) => setTimeout(done, 10))
   })
   const unmount = () => act(async () => root.unmount())
-  return {box, canvas, type, edit, defer, blur, writes, click, remoteEdit, reconnect, unmount, reads: () => reads}
+  return {box, canvas, codeArea, type, edit, defer, blur, writes, click, remoteEdit, reconnect, unmount, reads: () => reads}
 }
 
 test('412 stops queued typing, Load keeps the draft, and another save leaves it on offer until discard', async (t) => {
@@ -420,6 +445,23 @@ for (const action of ['Put back', 'Undo']) {
 }
 
 for (const field of [undefined, 'body']) {
+  test(`discarding a second ${field ? 'field' : 'document'} refusal preserves the first across reopen`, async (t) => {
+    const docKey = keptKey('-', null, 'article', 'p', field)
+    const invalid = {ok: false, status: 422, rev: 1, message: 'Invalid'} as const
+    const target = {type: 'article', field}
+    const first = await mount(t, [version(1)], [invalid], target)
+    await first.edit()
+    await first.unmount()
+    assert.equal(readKept(docKey)?.blocks[0]?.text, 'xA')
+    const second = await mount(t, [version(2, [b]), version(2, [b])], [invalid], target)
+    assert.ok(second.box.querySelector('[data-kept-words]'))
+    await second.edit()
+    assert.equal(readKept(docKey)?.blocks[0]?.text, 'xB')
+    await second.click('.pd-conflict button:last-child')
+    await second.unmount()
+    assert.equal(readKept(docKey)?.blocks[0]?.text, 'xA')
+  })
+
   test(`Put back finishes only the offered copy when newer typing arrives in a ${field ? 'field' : 'document'}`, async (t) => {
     const docKey = keptKey('-', null, 'article', 'p', field)
     keep(docKey, {at: 1, rev: 'before', blocks: [b]})
@@ -442,12 +484,11 @@ for (const field of [undefined, 'body']) {
 // the actual node view whenever the shipped bundle is available.
 for (const action of ['Put back', 'Undo', 'Unmount']) {
   test(action + ' captures a code input before the private node timer fires', async (t) => {
-    const code = {id: 'code', type: 'code', value: 'old code', lang: 'text'}
     const last = delayedRead()
     const shown = version(2, [a, code])
     const undo = action === 'Undo'
     if (action === 'Put back') keep(key, {at: 1, rev: 1, blocks: [b]})
-    const {canvas, click, remoteEdit, reads, unmount, writes} = await mount(t,
+    const {canvas, codeArea, click, remoteEdit, reads, unmount, writes} = await mount(t,
       undo ? [version(1), shown, shown, last.promise] : [shown, shown, last.promise], [saved(3)])
     if (undo) {
       await remoteEdit()
@@ -457,18 +498,7 @@ for (const action of ['Put back', 'Undo', 'Unmount']) {
       await click('[data-kept-words] button')
     }
     if (action !== 'Unmount') assert.equal(reads(), undo ? 4 : 3)
-    if (canvas instanceof Canvas) {
-      const node = win.document.createElement('pre')
-      node.setAttribute('data-bp-type', 'code')
-      const area = win.document.createElement('textarea')
-      node.appendChild(area)
-      canvas.appendChild(node)
-      node.addEventListener('bp-flush-node', () => {
-        canvas.draft = [a, {...code, value: area.value}]
-        canvas.timer = setTimeout(() => canvas.flushPendingChanges(), 300)
-      })
-    }
-    const area = canvas.querySelector('textarea')!
+    const area = codeArea()
     area.value = 'new code'
     area.dispatchEvent(new win.Event('input', {bubbles: true}))
     assert.equal(canvas.hasPendingChanges(), false, 'Core cannot see this node timer yet')
@@ -492,6 +522,66 @@ test('a late 422 discard cannot dismiss a newer 412 or strand the conflict guard
   await click('[data-conflict] button')
   await edit()
   assert.equal(writes[2]?.bpmlView, version(2).bpmlView)
+})
+
+test('a deferred live view lands on blur and only then supplies the next save fence', async (t) => {
+  const {canvas, codeArea, box, remoteEdit, edit, writes} = await mount(t,
+    [version(1, [a, code]), version(2, [b]), version(3)], [saved(3)])
+  const area = codeArea()
+  area.focus()
+  await remoteEdit()
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'A')
+  assert.equal(box.querySelector('[data-other-edit]'), null)
+  await act(async () => {
+    area.blur()
+    await new Promise((done) => setTimeout(done, 10))
+  })
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'B')
+  assert.ok(box.querySelector('[data-other-edit]'))
+  await edit()
+  assert.equal(writes[0]?.bpmlView, version(2).bpmlView)
+})
+
+test('a divergent own echo also waits for Studio to capture code typing on blur', async (t) => {
+  const {canvas, codeArea, edit, writes, unmount} = await mount(t,
+    [version(1, [a, code]), version(3, [b])], [saved(2)])
+  const area = codeArea()
+  area.focus()
+  await edit()
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'xA')
+  area.value = 'edited during echo'
+  area.dispatchEvent(new win.Event('input', {bubbles: true}))
+  await act(async () => {
+    area.blur()
+    await new Promise((done) => setTimeout(done, 10))
+  })
+  assert.equal(readKept(key)?.blocks.find((block) => block.id === 'code')?.value, 'edited during echo')
+  assert.equal(writes.length, 1)
+  await unmount()
+})
+
+test('a live update deferred before 412 cannot erase a code edit on blur', async (t) => {
+  const live = delayedRead()
+  const remote = version(2, [b])
+  const {remoteEdit, type, canvas, codeArea, box, click, writes} = await mount(t,
+    [version(1, [a, code]), live.promise, remote], [refused(1)])
+  await remoteEdit()
+  await act(async () => type(true))
+  await live.release(remote)
+  await act(async () => canvas.flushPendingChanges())
+  assert.ok(box.querySelector('[data-conflict]'))
+  const area = codeArea()
+  area.focus()
+  area.value = 'new code'
+  area.dispatchEvent(new win.Event('input', {bubbles: true}))
+  assert.equal(canvas.hasPendingChanges(), false)
+  await act(async () => {
+    area.blur()
+    await new Promise((done) => setTimeout(done, 10))
+  })
+  await click('[data-conflict] button')
+  assert.equal(writes.length, 1)
+  assert.equal(readKept(key)?.blocks.find((block) => block.id === 'code')?.value, 'new code')
 })
 
 test('a live read that races the debounce captures the unsent words before deferring', async (t) => {
@@ -520,4 +610,8 @@ test('only replaceCanvas may seed, defer, echo or replace the editor blocks', ()
   const replacements = /\.(?:resolveConflictWithServerBlocks|applyServerBlocks(?:IfIdle)?|acknowledgeOps|setBlocks)\s*\(|\.blocks\s*=(?!=)/g
   assert.deepEqual(outside.match(replacements) ?? [], [])
   assert.ok(source.match(replacements)?.length)
+  // Core can queue both unmarked live updates and divergent 'own' echoes.
+  for (const call of source.matchAll(/\.applyServerBlocks\((.*)\)/g)) {
+    assert.match(call[1]!, /mode: 'own-stale'/)
+  }
 })

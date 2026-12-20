@@ -78,7 +78,7 @@ type Canvas = HTMLElement & {
   discardInflightOps(seq: number, refusal?: {reason: string}): boolean
   resendPendingOps(): boolean
   flushPendingChanges?(): boolean
-  applyServerBlocks(blocks: Block[], echo?: {mode?: 'own' | 'own-stale'; requestId?: string}): void
+  applyServerBlocks(blocks: Block[], echo: {mode: 'own-stale'; requestId: string}): void
   applyServerBlocksIfIdle(blocks: Block[]): boolean
   resolveConflictWithServerBlocks(blocks: Block[]): void
   linkPreviewSource: ((t: LinkTarget) => Promise<{title?: string; excerpt?: string; href?: string; subtitle?: string; badge?: string} | null>) | null
@@ -123,9 +123,11 @@ type Save =
   | {state: 'conflict' | 'error'; problem: Problem}
 type Current = () => boolean
 type MasterAction = (write: () => Promise<unknown>, title: string) => Promise<void>
+type LiveRender = {kind: 'live'; blocks: Block[]; current: Current; applied: () => void}
 type Replacement =
-  | {kind: 'initial' | 'live' | 'load' | 'discard' | 'restore' | 'undo'; blocks: Block[]}
-  | {kind: 'echo'; blocks?: Block[]; seq: number; requestId: string; merge: boolean}
+  | LiveRender
+  | {kind: 'initial' | 'load' | 'discard' | 'restore' | 'undo'; blocks: Block[]}
+  | {kind: 'echo'; blocks?: Block[]; seq: number; requestId: string}
 // D20: who wrote the version that won, and when (the card names them, not revision ids).
 type Problem = {message: LocalizedMessage; kept?: boolean; conflict?: {server: Blocks | null; who?: string | null}}
 
@@ -207,7 +209,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   useEffect(() => canvas.current?.setRemoteSelections(remoteRef.current), [remoteKey])
   // The canvas emits synchronously, including inside discard and acknowledge.
   // Publish each transition to its event handlers before asking React to paint.
-  const loop = useRef({version: {rev: ''} as BlockVersion, sequence: 0, lastSent: 0, merge: false, save: {state: 'idle'} as Save})
+  const loop = useRef({version: {rev: ''} as BlockVersion, sequence: 0, lastSent: 0, save: {state: 'idle'} as Save})
   const [save, renderSave] = useState<Save>(loop.current.save)
   const problem = save.problem
   const setSave = (next: Save) => {
@@ -217,7 +219,9 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
     setCanvasStalled(id, field ?? '', next.state === 'stalled' || next.state === 'recovering' ? next.state : null)
     renderSave(next)
   }
+  const [deferred, setDeferred] = useState<LiveRender | null>(null)
   const begin = (): Current => {
+    setDeferred(null)
     const sequence = ++loop.current.sequence
     return () => sequence === loop.current.sequence
   }
@@ -267,28 +271,20 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   }
   // Ordinary document retries can clear only the refusal this editor kept.
   const documentDraft = useRef<Kept | null>(null)
-  const finishDocumentDraft = () => {
-    if (documentDraft.current) finishKept(keyRef.current, documentDraft.current)
-    documentDraft.current = null
-  }
-  const keepNow = (blocks = canvas.current?.recoverySnapshot?.()?.blocks, independent = paper) => {
+  const keepNow = (blocks = canvas.current?.recoverySnapshot?.()?.blocks, retainAfterSave = paper) => {
     if (!Array.isArray(blocks)) return false
     const rev = loop.current.version.rev
-    if (!independent) {
-      const draft = {at: Date.now(), rev, blocks}
-      const stored = keep(keyRef.current, draft)
-      documentDraft.current = stored ? draft : null
-      return stored
-    }
     const latest = latestOffer()
-    // Discard can synchronously re-emit a queued batch. Only identical
-    // snapshots are duplicates, even during a single conflict.
-    if (latest && JSON.stringify(latest.blocks) === JSON.stringify(blocks)) {
+    // Discard can synchronously re-emit a batch. Deduplicate identical
+    // words without giving a document retry ownership of an older offer.
+    const ownRefusal = documentDraft.current && sameOffer(latest, documentDraft.current)
+    if (latest && (retainAfterSave || ownRefusal) && JSON.stringify(latest.blocks) === JSON.stringify(blocks)) {
       setOffer(latest)
       return latest !== canvasMemoryDrafts.get(keyRef.current)?.at(-1)
     }
     const at = Math.max(Date.now(), (latest?.at ?? 0) + 1)
     const draft = {at, rev, blocks, id: crypto.randomUUID()}
+    if (!retainAfterSave) documentDraft.current = draft
     const stored = keep(keyRef.current, draft)
     if (!stored) {
       const stack = canvasMemoryDrafts.get(keyRef.current) ?? []
@@ -305,8 +301,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   const flushNodeInputs = (el: Canvas) => {
     el.querySelectorAll('[data-bp-type]').forEach((node) => node.dispatchEvent(new CustomEvent('bp-flush-node')))
   }
-  // Refusals have already been captured. After blur an idle paper may
-  // show a deferred server render, which isn't another unsaved edit.
+  // A refused paper is already kept. Capture any newer typing before
+  // disconnecting the node views, including their private input timers.
   const keepOnLeave = () => {
     const el = canvas.current
     if (!el) return
@@ -317,13 +313,18 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   const finishOffer = (draft: Kept | null) => {
     if (draft) {
       const stack = canvasMemoryDrafts.get(keyRef.current)
-      if (stack?.at(-1) === draft) {
-        stack.pop()
+      const index = stack?.indexOf(draft) ?? -1
+      if (stack && index >= 0) {
+        stack.splice(index, 1)
         if (!stack.length) canvasMemoryDrafts.delete(keyRef.current)
       } else finishKept(keyRef.current, draft)
     }
     setOffer(latestOffer())
     setArmed(false)
+  }
+  const finishDocumentDraft = () => {
+    if (documentDraft.current) finishOffer(documentDraft.current)
+    documentDraft.current = null
   }
   // The failure card's buttons, bound to the save loop below.
   const resolveRef = useRef<{retry: () => void; discard: (draft: Kept | null) => Promise<void>; theirs: (server: Blocks | null) => void; mine: (rev: Rev) => void} | null>(null)
@@ -331,9 +332,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   const decorate = useRef((blocks: Block[]) => blocks)
   decorate.current = (blocks) => (labels ? blocks.map((b) => (typeof b.fieldName === 'string' && !b.label && labels[b.fieldName] ? {...b, label: labels[b.fieldName]} : b)) : blocks)
 
-  // Core can replay a deferred render when the host acknowledges a batch.
-  // Flush newer input into Core's queue before that acknowledgement. For a
-  // server replacement, preserve any unsent draft before cancelling its timer.
+  // Only Studio may defer a server render. Core's own queue can replay on
+  // blur or acknowledgement without first flushing a code node's timer.
   function replaceCanvas(el: Canvas, next: Replacement) {
     if (next.kind === 'initial') {
       el.blocks = next.blocks
@@ -344,12 +344,9 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
     if ((next.kind === 'echo' || (paper && next.kind === 'load')) && el.flushPendingChanges) el.flushPendingChanges()
     else flushNodeInputs(el)
     if (next.kind === 'echo') {
-      // The in-flight snapshot is already saved. A new transaction behind
-      // it must be emitted by acknowledgeOps, not offered as a failed save.
-      if (next.blocks) {
-        if (next.merge && !el.hasPendingChanges()) el.resolveConflictWithServerBlocks(next.blocks)
-        else el.applyServerBlocks(next.blocks, {mode: 'own', requestId: next.requestId})
-      }
+      // Core's own-stale mode confirms an exact in-flight echo but never
+      // queues a divergent payload. Inspect the acknowledged baseline below.
+      if (next.blocks) el.applyServerBlocks(next.blocks, {mode: 'own-stale', requestId: next.requestId})
       el.acknowledgeOps(next.seq, true)
       return true
     }
@@ -361,14 +358,50 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       keepNow(snapshot, true)
     }
     if (next.kind === 'live') {
-      if (el.applyServerBlocksIfIdle(next.blocks)) return true
-      // Core defers a focused editor until blur. Keep its current fence.
-      el.applyServerBlocks(next.blocks)
-      return false
+      if (!next.current() || blocked()) return false
+      if (!el.applyServerBlocksIfIdle(next.blocks)) {
+        setDeferred(next)
+        return false
+      }
+      setDeferred(null)
+      next.applied()
+      return true
     }
     el.resolveConflictWithServerBlocks(next.blocks)
     return true
   }
+
+  // Wait for settled focus (including the toolbar outside the canvas),
+  // composition end, or a debounce that finishes without emitting a batch.
+  useEffect(() => {
+    if (!mounted || !deferred) return
+    const retry = () => {
+      if (deferred.current() && !blocked() && !busy()) replaceCanvas(mounted, deferred)
+    }
+    // A blur can precede a zero-op debounce. Keep the idle check armed
+    // even if the immediate focus-release attempt finds pending input.
+    let release: ReturnType<typeof setTimeout>
+    let idle = setTimeout(retry, 350)
+    const schedule = (event: Event) => {
+      clearTimeout(idle)
+      idle = setTimeout(retry, 350)
+      if (event.type !== 'input') {
+        clearTimeout(release)
+        release = setTimeout(retry, 0)
+      }
+    }
+    const doc = mounted.ownerDocument
+    doc.addEventListener('focusout', schedule)
+    mounted.addEventListener('compositionend', schedule)
+    mounted.addEventListener('input', schedule)
+    return () => {
+      clearTimeout(release)
+      clearTimeout(idle)
+      doc.removeEventListener('focusout', schedule)
+      mounted.removeEventListener('compositionend', schedule)
+      mounted.removeEventListener('input', schedule)
+    }
+  }, [mounted, deferred])
 
   // Own the element through layout cleanup so we can read its live draft before React detaches it.
   useLayoutEffect(() => {
@@ -478,15 +511,22 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         }
         if (!r.ok) throw new CanvasSaveError(r.message)
         l.version = r.bpmlView ? r : {rev: r.rev}
-        const echo = await read(current).catch(() => null)
+        const echo = await readBlocks(type, id, field).catch(() => null)
         if (!current()) return
-        if (echo && !paper) l.version = echo
-        const merge = l.merge
-        l.merge = false
+        const blocks = echo && decorate.current(echo.blocks)
         setOtherEdit(null)
         if (paper) void qc.invalidateQueries({queryKey: ['fleet', id]})
-        replaceCanvas(el, {kind: 'echo', blocks: echo?.blocks, requestId, seq, merge})
+        replaceCanvas(el, {kind: 'echo', blocks: blocks ?? undefined, requestId, seq})
         if (!current()) return // acknowledge can start the next save
+        if (echo && blocks) {
+          const applied = () => {
+            base.current = echo
+            track(echo.blocks)
+            if (!paper) l.version = echo
+          }
+          if (JSON.stringify(el.blocks) === JSON.stringify(blocks)) applied()
+          else replaceCanvas(el, {kind: 'live', blocks, current, applied})
+        }
         if (!paper && !el.hasPendingChanges()) finishDocumentDraft()
         setSave({state: el.hasPendingChanges() ? 'pending' : 'saved'})
       } catch (e) {
@@ -530,7 +570,6 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         if (!latest) return toast({tone: 'critical', title: t('Conflict, and the server copy could not be fetched')})
         if (!replaceCanvas(canvas.current, {kind: 'load', blocks: latest.blocks})) return
         l.version = latest
-        l.merge = false
         setOtherEdit(null)
         if (!paper) finishDocumentDraft()
         setSave({state: 'saved'})
@@ -539,9 +578,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         if (l.save.state !== 'conflict') return
         begin()
         l.version = {rev}
-        l.merge = true
         setSave({state: 'saving'})
-        if (!canvas.current?.resendPendingOps()) (setSave({state: 'saved'}), (l.merge = false))
+        if (!canvas.current?.resendPendingOps()) setSave({state: 'saved'})
       },
       retry: () => {
         if (l.save.state !== 'error') return
@@ -632,8 +670,14 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
             try {
               const result = await write() as MasterResult
               if (!current() || refused(result, title)) return
-              const fresh = await read(current)
-              if (current() && replaceCanvas(el, {kind: 'live', blocks: fresh.blocks})) l.version = fresh
+              const fresh = await readBlocks(type, id, field)
+              if (!current()) return
+              const applied = () => {
+                base.current = fresh
+                l.version = fresh
+                track(fresh.blocks)
+              }
+              replaceCanvas(el, {kind: 'live', blocks: decorate.current(fresh.blocks), current, applied})
             } catch (e) {
               if (current()) toast({tone: 'critical', title: (t) => t(title), description: canvasErrorMessage(e)})
             } finally {
@@ -751,6 +795,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       // D21: hiding a layout field unmounts Freeform. Its editor can release the live
       // draft on disconnect, so snapshot unsaved words while it is still attached.
       keepOnLeave()
+      documentDraft.current = null
       clearTimeout(offlineRetry)
       clearTimeout(mountRetry)
       removeEventListener('online', sendAgain)
@@ -887,16 +932,17 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
     const before = base.current
     void readBlocks(type, id, field).then((fresh) => {
       if (gone || !current() || sameVersion(fresh, l.version)) return
-      track(fresh.blocks)
-      if (before && sameVersion(before, l.version)) {
-        setOtherEdit({before: before.blocks, after: fresh, who: null})
-        if (fresh.docRev) void editedBy({data: {type, id, rev: fresh.docRev}}).then((who) => !gone && current() && setOtherEdit((e) => (e?.after === fresh ? {...e, who} : e)))
-      } else setOtherEdit(null)
-      // Keep the old fence until the canvas takes a deferred render.
-      if (replaceCanvas(el, {kind: 'live', blocks: decorate.current(fresh.blocks)})) {
+      // Keep the old baseline, fence and Undo target until the view lands.
+      const applied = () => {
+        track(fresh.blocks)
+        if (before && sameVersion(before, l.version)) {
+          setOtherEdit({before: before.blocks, after: fresh, who: null})
+          if (fresh.docRev) void editedBy({data: {type, id, rev: fresh.docRev}}).then((who) => !gone && current() && setOtherEdit((e) => (e?.after === fresh ? {...e, who} : e)))
+        } else setOtherEdit(null)
         base.current = fresh
         l.version = fresh
       }
+      replaceCanvas(el, {kind: 'live', blocks: decorate.current(fresh.blocks), current: () => !gone && current(), applied})
     })
     return () => {
       gone = true
