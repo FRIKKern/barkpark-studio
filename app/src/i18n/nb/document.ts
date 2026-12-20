@@ -81,6 +81,7 @@ export default {
   'Your unsaved words from {date} are kept in this browser.': 'Det du skrev {date}, er tatt vare på i denne nettleseren.',
   'Put the words back': 'Legg ordene tilbake',
   // D20: the conflict card (after Barkdown's)
+  'The paper version changed. Reload before editing.': 'Dokumentversjonen er endret. Last inn på nytt før du redigerer.',
   'Someone else changed this document': 'Noen andre har endret dokumentet',
   '{who} changed this document': '{who} endret dette dokumentet',
   'Your unsaved edits are still on screen.': 'Endringene dine som ikke er lagret, vises fortsatt.',

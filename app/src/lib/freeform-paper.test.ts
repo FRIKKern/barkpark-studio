@@ -16,6 +16,11 @@ registerHooks({
     if (context.parentURL?.endsWith('/components/PortableDocEditor.tsx')) {
       if (specifier === './Toasts') return stub('export const toast = () => {}')
       if (specifier === '../lib/canvas-bundle') return stub('export const loadCanvas = async () => {}; export const canvasAtLeast = () => false')
+      if (specifier === '../lib/paper-masters') return stub(`
+        export const mastersQuery = () => ({queryKey: ['masters'], queryFn: () => []})
+        export const insertMaster = ({data}) => globalThis.insertMaster(data)
+        export const pinMaster = insertMaster, detachMaster = insertMaster, saveMaster = insertMaster
+      `)
       if (specifier === '../lib/blocks') return stub('export const {readBlocks, applyBlockOps} = globalThis.paperIO')
     }
     return next(specifier, context)
@@ -119,7 +124,7 @@ class Canvas extends win.HTMLElement {
 if (process.env.BARKPARK_CANVAS_BUNDLE) await import(process.env.BARKPARK_CANVAS_BUNDLE)
 else win.customElements.define('bp-paper-canvas', Canvas)
 
-type Write = {ifRev: number; bpmlView?: string; ops: BlockOp[]}
+type Write = {paperId?: string; ifRev: number; bpmlView?: string; ops: BlockOp[]}
 let read: () => Blocks | Promise<Blocks>
 let write: (data: Write) => OpsResult
 g.paperIO = {
@@ -155,7 +160,7 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
   read = () => {
     const snapshot = snapshots[reads++]
     if (!snapshot) throw new Error('echo unavailable')
-    return snapshot
+    return target.type === 'paper' && !target.field ? Promise.resolve(snapshot).then((row) => ({paperId: 'p', ...row})) : snapshot
   }
   write = (data) => {
     writes.push(data)
@@ -212,7 +217,7 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
     await new Promise((done) => setTimeout(done, 10))
   })
   const unmount = () => act(async () => root.unmount())
-  return {box, canvas, codeArea, type, edit, defer, blur, writes, click, remoteEdit, reconnect, unmount, reads: () => reads}
+  return {box, qc, canvas, codeArea, type, edit, defer, blur, writes, click, remoteEdit, reconnect, unmount, reads: () => reads}
 }
 
 test('412 stops queued typing, Load keeps the draft, and another save leaves it on offer until discard', async (t) => {
@@ -369,6 +374,43 @@ test('a failed 412 read leaves the card open and loading the server retries only
   assert.equal(writes.length, 1)
   assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
   assert.ok(box.querySelector('[data-kept-words]'))
+})
+
+test('a draft save keeps its row through a receipt and a failed echo', async (t) => {
+  const first = {...version(1), paperId: 'drafts.p'}
+  const {edit, writes} = await mount(t, [first, null, null], [saved(2), saved(3)])
+  await edit()
+  await edit()
+  assert.deepEqual(writes.map(({paperId, ifRev}) => [paperId, ifRev]), [['drafts.p', 1], ['drafts.p', 2]])
+})
+
+test('master insertion targets the same draft as the canvas', async (t) => {
+  const first = {...version(1), paperId: 'drafts.p'}
+  const {canvas} = await mount(t, [first, first], [])
+  const insert = t.mock.fn(async (_data: {slug: string}) => ({ok: true}))
+  g.insertMaster = insert
+  t.after(() => { delete g.insertMaster })
+  await act(async () => {
+    canvas.dispatchEvent(new win.CustomEvent('bp-master-insert', {detail: {master_id: 'm', after_id: 'a'}}))
+  })
+  assert.equal(insert.mock.calls[0]?.arguments[0]?.slug, 'drafts.p')
+})
+
+test('the pane and canvas must agree on the paper row before a write', async (t) => {
+  const {edit, writes, box, qc} = await mount(t, [version(1)], [saved(2)])
+  qc.setQueryData(['doc', 'p'], {_id: 'drafts.p'})
+  await edit()
+  assert.equal(writes.length, 0)
+  assert.match(box.textContent, /paper.*reload/i)
+})
+
+test('a paper echo from the other twin stops further edits with a clear warning', async (t) => {
+  const first = {...version(1), paperId: 'drafts.p'}
+  const {edit, writes, box} = await mount(t, [first, {...version(2, [b]), paperId: 'p'}], [saved(2)])
+  await edit()
+  assert.match(box.textContent, /paper.*reload/i)
+  await edit()
+  assert.equal(writes.length, 1)
 })
 
 test('receipt proof rotates and a missing proof plus failed echo requires another read', async (t) => {
