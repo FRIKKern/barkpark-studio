@@ -140,11 +140,11 @@ type Problem = {message: LocalizedMessage; kept?: boolean; conflict?: {server: B
  * `label` / `labelledBy`: the editable area's accessible name (F13);
  * `commentsTitle`: a field canvas takes inline comments on its text, named so.
  */
-export function PortableDocEditor({type, id, field, hasWakeInput, vocabulary, labels, openDoc, label, labelledBy, editable = true, commentsTitle}: {
+export function PortableDocEditor({type, id, field, deferForWake, vocabulary, labels, openDoc, label, labelledBy, editable = true, commentsTitle}: {
   type: string
   id: string
   field?: string
-  hasWakeInput?: () => boolean
+  deferForWake?: (retry: () => void) => boolean
   vocabulary?: unknown
   labels?: Record<string, string>
   /** D06: open a linked doc (a wikilink) in the next pane. */
@@ -362,7 +362,8 @@ export function PortableDocEditor({type, id, field, hasWakeInput, vocabulary, la
       if (!next.current() || blocked()) return false
       // J10: a waking field owns keys that Core cannot see until caret
       // placement finishes. Let it replay them before testing for idle.
-      if (hasWakeInput?.() || !el.applyServerBlocksIfIdle(next.blocks)) {
+      if (deferForWake?.(() => retryLive(el, next))) return false
+      if (!el.applyServerBlocksIfIdle(next.blocks)) {
         setDeferred(next)
         return false
       }
@@ -374,13 +375,15 @@ export function PortableDocEditor({type, id, field, hasWakeInput, vocabulary, la
     return true
   }
 
+  function retryLive(el: Canvas, next: LiveRender) {
+    if (next.current() && !blocked() && !busy()) replaceCanvas(el, next)
+  }
+
   // Wait for settled focus (including the toolbar outside the canvas),
   // composition end, or a debounce that finishes without emitting a batch.
   useEffect(() => {
     if (!mounted || !deferred) return
-    const retry = () => {
-      if (deferred.current() && !blocked() && !busy()) replaceCanvas(mounted, deferred)
-    }
+    const retry = () => retryLive(mounted, deferred)
     // A blur can precede a zero-op debounce. Keep the idle check armed
     // even if the immediate focus-release attempt finds pending input.
     let release: ReturnType<typeof setTimeout>

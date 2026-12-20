@@ -149,7 +149,7 @@ async function renderEditor(t: TestContext, content: React.ReactElement) {
   return {box, root, qc}
 }
 
-async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[], target: {type: string; field?: string; hasWakeInput?: () => boolean} = {type: 'paper'}) {
+async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[], target: {type: string; field?: string; deferForWake?: (retry: () => void) => boolean} = {type: 'paper'}) {
   const writes: Write[] = []
   let reads = 0
   read = () => {
@@ -661,7 +661,7 @@ test('only replaceCanvas may seed, defer, echo or replace the editor blocks', ()
 test('J10 holds a live replacement while the waking body has keys outside Core', async (t) => {
   let waking = true
   const {canvas, remoteEdit, edit, writes} = await mount(t, [version(1), version(2, [b]), null], [saved(3)],
-    {type: 'post', field: 'body', hasWakeInput: () => waking})
+    {type: 'post', field: 'body', deferForWake: () => waking})
   await remoteEdit()
   assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'A')
   waking = false
@@ -684,6 +684,59 @@ type BodyHost = InstanceType<typeof win.HTMLElement> & {
   flushPendingChanges(): void
 }
 
+async function renderBody(t: TestContext, blocks: Block[]) {
+  const schema = JSON.parse(readFileSync(new URL('../../../fixtures/barkpark-schema/post.json', import.meta.url), 'utf8'))
+  const field = schema.fields.find((f: Field) => f.name === 'body')
+  const {FieldView, DocIdContext, DocTypeContext} = await import('../components/Fields.tsx')
+  const {loadDocEditors} = await import('../components/DocEditors.tsx')
+  await loadDocEditors()
+  return renderEditor(t, h(DocIdContext.Provider, {value: 'post-29'}, h(DocTypeContext.Provider, {value: 'post'},
+    h(FieldView, {field, path: 'body', value: {blocks}, openRef: () => ({href: '', selected: false, active: false}), onChange: () => {}}))))
+}
+
+test('J10 applies a live update when a long wake replay ends with caret moves only', async (t) => {
+  const first = delayedRead()
+  let reads = 0
+  read = () => ++reads === 1 ? first.promise : {rev: 'r2', blocks: [b]}
+  const {box, qc} = await renderBody(t, [a])
+  // happy-dom has no Selection.modify. Hold each move until selectionchange
+  // or the field's 150 ms fallback. No input or blur will trigger a retry.
+  const selection = win.getSelection()!
+  let moves = 0
+  Object.assign(selection, {modify: () => { moves++ }})
+  Object.assign(win.document, {caretRangeFromPoint: () => null})
+  t.after(() => {
+    Reflect.deleteProperty(selection, 'modify')
+    Reflect.deleteProperty(win.document, 'caretRangeFromPoint')
+  })
+  await act(async () => { box.querySelector<InstanceType<typeof win.HTMLElement>>('#body')!.click() })
+  const count = 8
+  for (let i = 0; i < count; i++) win.dispatchEvent(new win.KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true}))
+  await first.release({rev: 'r1', blocks: [a]})
+  const canvas = box.querySelector<BodyHost & {blocks: Block[]}>('bp-paper-canvas')!
+  if (!canvas._editor) {
+    const pm = win.document.createElement('div')
+    pm.className = 'ProseMirror'
+    canvas.appendChild(pm)
+  }
+  await act(async () => {
+    qc.setQueryData(['doc', 'post-29'], {_rev: 'r2'})
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  })
+  assert.equal(reads, 2)
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)) })
+  assert.ok(moves > 0 && moves < count)
+  assert.equal(canvas.blocks[0]?.id, 'a')
+  await act(async () => {
+    for (let i = moves; i <= count; i++) {
+      win.document.dispatchEvent(new win.Event('selectionchange'))
+      await Promise.resolve()
+    }
+  })
+  assert.equal(moves, count)
+  assert.equal(canvas.blocks[0]?.id, 'b')
+})
+
 for (const early of [true, false]) {
   test(`J10 keeps text, Enter and text typed ${early ? 'before mount' : 'while selecting the waking card'}`, async (t) => {
     const blocks = [
@@ -691,11 +744,6 @@ for (const early of [true, false]) {
       {id: 'p29', type: 'paragraph', content: [{type: 'text', value: 'Body paragraph for post 29.'}]},
       {id: 'co29', type: 'callout', tone: 'info', content: [{type: 'text', value: 'A custom block.'}]},
     ]
-    const schema = JSON.parse(readFileSync(new URL('../../../fixtures/barkpark-schema/post.json', import.meta.url), 'utf8'))
-    const field = schema.fields.find((f: Field) => f.name === 'body')
-    const {FieldView, DocIdContext, DocTypeContext} = await import('../components/Fields.tsx')
-    const {loadDocEditors} = await import('../components/DocEditors.tsx')
-    await loadDocEditors()
     const first = delayedRead()
     const writes: Write[] = []
     read = () => first.promise
@@ -705,8 +753,7 @@ for (const early of [true, false]) {
       read = () => ({rev: 'r2', blocks: [...blocks, ...added]})
       return {ok: true, rev: 'r2'}
     }
-    const {box} = await renderEditor(t, h(DocIdContext.Provider, {value: 'post-29'}, h(DocTypeContext.Provider, {value: 'post'},
-      h(FieldView, {field, path: 'body', value: {blocks}, openRef: () => ({href: '', selected: false, active: false}), onChange: () => {}}))))
+    const {box} = await renderBody(t, blocks)
     const card = box.querySelector<InstanceType<typeof win.HTMLElement>>('[data-bp-id="co29"]')!
     const range = win.document.createRange()
     range.setStart(card.querySelector('span')!.firstChild!, 0)

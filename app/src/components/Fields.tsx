@@ -1153,7 +1153,12 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
   // Text, Enter as a paragraph break, and the caret moves an author makes before typing
   // (line start and end, the arrows, Backspace: task-6a29d198c08c9123), in the order typed.
   const typed = useRef<string[]>([])
-  const hasWakeInput = () => typed.current.length > 0
+  const wakeRetry = useRef<(() => void) | null>(null)
+  const deferForWake = (retry: () => void) => {
+    if (!typed.current.length) return false
+    wakeRetry.current = retry
+    return true
+  }
   // The read-only body scrolls inside its box: the canvas opens scrolled (and sized,
   // when its corner was dragged) the same.
   const scrolled = useRef({top: 0, height: ''})
@@ -1202,7 +1207,14 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
       const pm = box.current?.querySelector<HTMLElement>('.ProseMirror')
       if (!pm) return
       clearInterval(timer)
-      const done = () => ((placed = true), removeEventListener('keydown', keep, true))
+      const done = () => {
+        placed = true
+        removeEventListener('keydown', keep, true)
+        if (gone) return
+        const retry = wakeRetry.current
+        wakeRetry.current = null
+        retry?.()
+      }
       if (quiet.current && !typed.current.length) return void (done(), (quiet.current = false))
       quiet.current = false
       // The author went to another field while it woke (J10): the caret stays there. What
@@ -1248,11 +1260,14 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         else if (sel) sel.selectAllChildren(pm), sel.collapseToEnd()
         // The canvas reads it as typed input (beforeinput), so it saves and undoes as typing
         // does. Keys typed meanwhile join the queue, in order.
-        for (let run = typed.current.shift(); run !== undefined && !gone; run = typed.current.shift()) {
+        // Keep the last move queued until the canvas has read the selection.
+        while (!gone && typed.current.length) {
+          const run = typed.current[0]!
           const move = MOVES[run]
           if (move) sel?.modify('move', ...move), await read()
           else if (run === BACKSPACE) document.execCommand('delete')
           else document.execCommand(run === '\n' ? 'insertParagraph' : 'insertText', false, run === '\n' ? undefined : run)
+          typed.current.shift()
         }
         done()
         if (elsewhere && !gone) now.focus()
@@ -1343,7 +1358,7 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         {!readOnly && <BodyToolbar host={box} vocabulary={vocabulary} />}
         <ExpandButton expanded={expanded} aria-pressed={expanded} onMouseDown={(e) => e.preventDefault()} onClick={toggle} />
       </div>
-      <PortableDocEditor type={type} id={id} field={field} hasWakeInput={hasWakeInput} vocabulary={vocabulary} labelledBy={`${field}-label`} editable={!readOnly} commentsTitle={title} openDoc={openDoc} />
+      <PortableDocEditor type={type} id={id} field={field} deferForWake={deferForWake} vocabulary={vocabulary} labelledBy={`${field}-label`} editable={!readOnly} commentsTitle={title} openDoc={openDoc} />
       {id && <BlockPresence docId={id} field={field} />}
     </div>
   )
