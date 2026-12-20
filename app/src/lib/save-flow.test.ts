@@ -7,7 +7,7 @@
 // has every word once; then the same frames, faults and the editor's own value come again (a
 // resend, a blur) and the stored text is the same.
 import assert from 'node:assert/strict'
-import {register, registerHooks} from 'node:module'
+import {register} from 'node:module'
 import {test, type TestContext} from 'node:test'
 import {QueryClient} from '@tanstack/react-query'
 import type {FieldLock} from './doc-lock.ts'
@@ -1192,47 +1192,38 @@ test('restoring a scheduled deleted doc keeps the old kept entries when the Inde
   }
 })
 
-// Exercise the journey's source tab with a final blur after page routing stops.
-test('the kept title stays local across source-tab blur and revision wake', async (t) => {
+const settleTitle = () => new Promise<void>((done) => setImmediate(done))
+
+// locked-kept-revision: the browser is online. Fail the mutation, then let
+// requests through again before the original field blurs on tab close.
+async function failedTitle(t: TestContext, name: string) {
   server = new Server({_type: 'fieldTypes', title: 'Kept draft'})
-  const source = await open('titleSource')
-  const scope = 'kept-revision'
-  source.E.setKeepScope(scope)
-  // Run the same source-tab setup as locked-kept-revision without Playwright.
-  // Check the actual IndexedDB entry and server below instead of DOM assertions.
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      const stub = specifier === './targets' ? 'export const bpApproval=0,bpBase=0,bpDataset=0,bpMutateReviewed=()=>{}'
-        : specifier === './test' ? 'export const test={},expect=Object.assign(()=>({toContainText(){}}),{poll:()=>({toBe(){}})})' : null
-      if (context.parentURL?.endsWith('/rig/kept.ts') && stub) return {url: 'data:text/javascript,' + encodeURIComponent(stub), shortCircuit: true}
-      return next(specifier, context)
-    },
-  })
-  const {keptTitle} = await import(new URL('../../../e2e/rig/kept.ts', import.meta.url).href).finally(() => hooks.deregister())
-  const key = source.E.keepKeyOf(ID)!
-  const page = {
-    addInitScript: (script: () => void) => script(),
-    goto() {}, locator: () => ({first: () => null}),
-    route() { t.mock.method(server, 'fetch', async () => { throw new TypeError('Failed to fetch') }) },
-    keyboard: {press() {}, type: async (suffix: string) => {
-      source.E.edit(source.qc, source.held() as never, 'title', 'Kept draft' + suffix)
-      await tick(210)
-      assert.deepEqual((idb.get(key) as Pending).fields, [['title', 'Kept draft kept']])
-    }},
-    close: () => {
-      t.mock.restoreAll()
-      source.E.flush(source.qc, ID)
-      source.E.flushOnUnload()
-    },
-  }
-  const target = {prepare() {}, settle() {}, docPath() {}, field: () => ({click() {}, inputValue: () => source.held().title})}
-  try {
-    await keptTitle({newPage: () => page}, target, ID)
-  } finally {
-    server.gone.add(`?page=${source.name}`)
-    Reflect.deleteProperty(navigator, 'sendBeacon')
-    Object.defineProperty(navigator, 'onLine', {value: true, configurable: true})
-  }
+  const page = await open(name)
+  page.E.setKeepScope(name)
+  t.after(() => { server.gone.add(`?page=${name}`) })
+  assert.equal(navigator.onLine, true)
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: Date.now()})
+  const post = t.mock.method(server, 'fetch', async () => { throw new TypeError('Failed to fetch') })
+  page.E.edit(page.qc, page.held() as never, 'title', 'Kept draft kept')
+  await settleTitle()
+  t.mock.timers.tick(210) // KEEP_GAP_MS
+  await settleTitle()
+  assert.equal(post.mock.callCount(), 1)
+  assert.equal(page.E.saveStateOf(ID), 'error')
+  const key = page.E.keepKeyOf(ID)!
+  assert.deepEqual((idb.get(key) as Pending).fields, [['title', 'Kept draft kept']])
+  post.mock.restore()
+  return {...page, key}
+}
+
+test('a kept title waits across the closing tab’s blur and a revision URL until the draft opens', async (t) => {
+  const source = await failedTitle(t, 'titleSource')
+  source.E.flush(source.qc, ID)
+  await settleTitle()
+  assert.equal(server.doc.title, 'Kept draft', 'blur must not bypass the pending network retry')
+  server.gone.add(`?page=${source.name}`)
+  t.mock.timers.reset() // Closing the source tab cancels its retry.
+
   const tab = await open('titleRevision')
   const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${tab.name}`)
   const {parsePanes} = await import('./panes.ts')
@@ -1242,14 +1233,37 @@ test('the kept title stays local across source-tab blur and revision wake', asyn
     DL.hideDoc(ID, pane)
     server.gone.add(`?page=${tab.name}`)
   })
-  tab.E.setKeepScope(scope)
+  tab.E.setKeepScope(source.name)
   DL.showDoc(ID, pane, formLocked({revision: pane.kind === 'doc' && !!pane.rev, published: false, scheduled: false, gone: false, canWrite: true}))
   assert.equal(await tab.E.recoverPending(tab.qc, tab.held() as never), null)
   await tab.drain()
   assert.equal(server.doc.title, 'Kept draft')
-  assert.equal(idb.has(key), true)
+  assert.equal(idb.has(source.key), true)
   DL.showDoc(ID, pane, false)
   await tab.E.recoverPending(tab.qc, tab.held() as never)
   await tab.drain()
   assert.equal(server.doc.title, 'Kept draft kept')
+  assert.equal(server.whole.get('title'), 1)
+})
+
+test('a failed title save cannot retry on a revision in the same tab and resumes on the draft', async (t) => {
+  const page = await failedTitle(t, 'titleRetry')
+  const DL: typeof import('./doc-lock.ts') = await import(`./doc-lock.ts?page=${page.name}`)
+  const pane = {}
+  DL.showDoc(ID, pane, true)
+  t.after(() => DL.hideDoc(ID, pane))
+  t.mock.timers.tick(2000) // let the online retry fire while the revision is open
+  await settleTitle()
+  assert.equal(server.doc.title, 'Kept draft')
+  assert.equal(idb.has(page.key), true)
+  const beacon = t.mock.fn(() => true)
+  Object.defineProperty(navigator, 'sendBeacon', {value: beacon, configurable: true})
+  t.after(() => { Reflect.deleteProperty(navigator, 'sendBeacon') })
+  page.E.flushOnUnload()
+  assert.equal(beacon.mock.callCount(), 0)
+  DL.showDoc(ID, pane, false)
+  t.mock.timers.tick(2000)
+  await settleTitle()
+  assert.equal(server.doc.title, 'Kept draft kept')
+  assert.equal(server.whole.get('title'), 1)
 })
