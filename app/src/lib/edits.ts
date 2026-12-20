@@ -1,4 +1,5 @@
 import {useSyncExternalStore} from 'react'
+import type {Kept} from './kept-words'
 import type {QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {getRequest} from '@tanstack/react-start/server'
@@ -347,9 +348,13 @@ if (typeof window !== 'undefined') {
 
 /** B11: unsaved state held outside the field edits below (a Freeform canvas registers here). */
 export const unsavedElsewhere = new Set<() => boolean>()
+// Failed browser writes must survive closing a pane. Keep them in this tab
+// until recovery, explicit discard, or the existing session reset.
+export const canvasMemoryDrafts = new Map<string, Kept[]>()
 const UNSAVED_STATES: SaveState[] = ['stalled', 'offline', 'recovering', 'error', 'signedOut', 'refused']
 /** Whether anything typed here has not reached Barkpark yet (or was refused). */
 export function hasUnsaved() {
+  if (canvasMemoryDrafts.size) return true
   for (const d of docs.values()) if (d.dirty.size || d.inflight || d.createRequested || UNSAVED_STATES.includes(d.snap.state)) return true
   for (const check of unsavedElsewhere) if (check()) return true
   return false
@@ -780,6 +785,7 @@ export function forgetEdits() {
   docs.clear()
   waiting.clear()
   canvasSnaps.clear()
+  canvasMemoryDrafts.clear()
   canvasProblems.clear()
   canvasOffline.clear()
   canvasSlow.clear()

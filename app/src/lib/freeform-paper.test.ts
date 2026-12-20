@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {register, registerHooks} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
@@ -57,13 +58,14 @@ class Canvas extends win.HTMLElement {
     if (!this.timer) return
     clearTimeout(this.timer)
     this.timer = undefined
-    this.resendPendingOps()
+    if (this.inflight) this.dirty = true
+    else this.resendPendingOps()
   }
   identifyOpsRequest() {}
   recoverySnapshot() { return {blocks: this.draft ?? this.blocks} }
   applyServerBlocks(next: Block[]) { this.pending = next }
   applyServerBlocksIfIdle(next: Block[]) {
-    if (this.inflight) return false
+    if (this.hasPendingChanges()) return false
     this.resolveConflictWithServerBlocks(next)
     return true
   }
@@ -108,7 +110,7 @@ if (process.env.BARKPARK_CANVAS_BUNDLE) await import(process.env.BARKPARK_CANVAS
 else win.customElements.define('bp-paper-canvas', Canvas)
 
 type Write = {ifRev: number; bpmlView?: string}
-let read: () => Blocks
+let read: () => Blocks | Promise<Blocks>
 let write: (data: Write) => OpsResult
 g.paperIO = {
   readBlocks: async () => read(),
@@ -117,7 +119,7 @@ g.paperIO = {
 const {keep, keptKey, readKept} = await import('./kept-words.ts')
 const key = keptKey('-', null, 'paper', 'p')
 
-async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsResult[]) {
+async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[]) {
   const writes: Write[] = []
   let reads = 0
   read = () => {
@@ -160,6 +162,7 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
     if (!debounce) canvas.flushPendingChanges()
   }
   const edit = () => act(async () => type())
+  const reconnect = () => act(async () => { win.dispatchEvent(new win.Event('online')) })
   const click = (selector: string) => act(async () => box.querySelector<Button>(selector)!.click())
   const remoteEdit = () => act(async () => {
     qc.setQueryData(['doc', 'p'], {_rev: 'remote'})
@@ -175,7 +178,7 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
     await new Promise((done) => setTimeout(done, 10))
   })
   const unmount = () => act(async () => root.unmount())
-  return {box, canvas, type, edit, defer, blur, writes, click, remoteEdit, unmount, reads: () => reads}
+  return {box, canvas, type, edit, defer, blur, writes, click, remoteEdit, reconnect, unmount, reads: () => reads}
 }
 
 test('412 stops queued typing, Load keeps the draft, and another save leaves it on offer until discard', async (t) => {
@@ -239,20 +242,41 @@ test('an offline failure keeps the new draft despite an earlier offer', async (t
   assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
 })
 
-test('full storage leaves the earlier offer intact and does not report the later refusal as stored', async (t) => {
-  keep(key, {at: 1, rev: 1, blocks: [b]})
-  const {edit, click, box} = await mount(t, [version(2), version(3)], [refused(2)])
+function fillStorage(t: TestContext) {
   const storage = localStorage
   const full = Object.create(storage, {setItem: {value: () => { throw new Error('full') }}})
   Object.defineProperty(globalThis, 'localStorage', {value: full, configurable: true})
   t.after(() => { Object.defineProperty(globalThis, 'localStorage', {value: storage, configurable: true}) })
+}
+
+test('full storage leaves the earlier offer intact and does not report the later refusal as stored', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const {edit, click, box} = await mount(t, [version(2), version(3)], [refused(2)])
+  fillStorage(t)
   await edit()
   assert.doesNotMatch(box.querySelector('[data-conflict]')!.textContent, /kept on this computer/)
   assert.equal(readKept(key)?.blocks[0]?.text, 'B')
   await click('[data-conflict] button')
+  assert.match(box.textContent, /not saved to this browser/i)
+  assert.doesNotMatch(box.textContent, /kept in this browser/)
   await click('[data-kept-words] button:last-child')
+  assert.doesNotMatch(box.textContent, /not saved to this browser/i)
   assert.ok(box.querySelector('[data-kept-words]'))
   assert.equal(readKept(key)?.blocks[0]?.text, 'B')
+})
+
+test('a memory-only draft survives closing the pane and keeps the tab unload guard active', async (t) => {
+  const {hasUnsaved} = await import('./edits.ts')
+  const first = await mount(t, [version(1), version(2)], [refused(1)])
+  fillStorage(t)
+  await first.edit()
+  await first.click('[data-conflict] button')
+  await first.unmount()
+  assert.equal(hasUnsaved(), true)
+  const second = await mount(t, [version(2)], [])
+  assert.ok(second.box.querySelector('[data-memory-only]'))
+  await second.click('[data-kept-words] button:last-child')
+  assert.equal(hasUnsaved(), false)
 })
 
 test('discarding a stale offer in one tab cannot delete the other tab’s refusal', async (t) => {
@@ -346,3 +370,94 @@ for (const changed of [true, false]) {
     assert.deepEqual(writes.map(({ifRev, bpmlView}) => [ifRev, bpmlView]), changed ? [] : [[2, after.bpmlView]])
   })
 }
+
+function delayedRead() {
+  let release!: (value: Blocks) => void
+  const promise = new Promise<Blocks>((resolve) => { release = resolve })
+  return {promise, release: (value: Blocks) => act(async () => release(value))}
+}
+
+test('offline → reconnect → 412 → Load releases both live updates and Put the words back', async (t) => {
+  const remote = version(3, [b])
+  const {edit, reconnect, click, box, remoteEdit, writes} = await mount(t,
+    [version(1), version(2), remote, remote, version(4)], [refused(1), saved(4)])
+  const send = write
+  write = () => { throw new TypeError('Failed to fetch') }
+  await edit()
+  write = send
+  await reconnect()
+  assert.ok(box.querySelector('[data-conflict]'))
+  await click('[data-conflict] button')
+  await remoteEdit()
+  assert.ok(box.querySelector('[data-other-edit]'), 'live updates resume after Load')
+  await click('[data-kept-words] button')
+  await click('[data-kept-words] button')
+  assert.equal(writes.length, 2)
+  assert.equal(readKept(key), null)
+})
+
+for (const action of ['Put back', 'Undo']) {
+  test(action + ' saves typing still in debounce when the final read lands', async (t) => {
+    const last = delayedRead()
+    const remote = version(2, [a, b])
+    const undo = action === 'Undo'
+    if (!undo) keep(key, {at: 1, rev: 1, blocks: [b]})
+    const {type, click, remoteEdit, reads, canvas} = await mount(t,
+      undo ? [version(1), remote, remote, last.promise] : [version(1), version(1), last.promise], [saved(3)])
+    if (undo) {
+      await remoteEdit()
+      await click('[data-other-edit] button')
+    } else {
+      await click('[data-kept-words] button')
+      await click('[data-kept-words] button')
+    }
+    assert.equal(reads(), undo ? 4 : 3)
+    await act(async () => type(true))
+    assert.ok(canvas.hasPendingChanges())
+    await last.release(version(3))
+    assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+  })
+}
+
+test('a late 422 discard cannot dismiss a newer 412 or strand the conflict guard', async (t) => {
+  const discard = delayedRead()
+  const {edit, click, box, writes} = await mount(t, [version(1), discard.promise, version(2), version(3)],
+    [{ok: false, status: 422, rev: 1, message: 'Invalid'}, refused(1), saved(3)])
+  await edit()
+  await click('.pd-conflict button:last-child')
+  await edit()
+  assert.ok(box.querySelector('[data-conflict]'))
+  await discard.release(version(1))
+  assert.ok(box.querySelector('[data-conflict]'), 'newer conflict card survives the old discard')
+  await click('[data-conflict] button')
+  await edit()
+  assert.equal(writes[2]?.bpmlView, version(2).bpmlView)
+})
+
+test('a live read that races the debounce captures the unsent words before deferring', async (t) => {
+  const live = delayedRead()
+  const {remoteEdit, type, canvas} = await mount(t, [version(1), live.promise], [])
+  await remoteEdit()
+  await act(async () => type(true))
+  assert.ok(canvas.hasPendingChanges())
+  await live.release(version(2, [b]))
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+})
+
+test('an own echo releases newer debounced typing as its own batch without an extra recovery offer', async (t) => {
+  const echo = delayedRead()
+  const {edit, type, writes} = await mount(t, [version(1), echo.promise, version(3, [{...a, text: 'xxA'}])], [saved(2), saved(3)])
+  await edit()
+  await act(async () => type(true))
+  await echo.release(version(2, [{...a, text: 'xA'}]))
+  assert.deepEqual(writes.map((w) => w.ifRev), [1, 2])
+  assert.equal(readKept(key), null)
+})
+
+test('only replaceCanvas may seed, defer, echo or replace the editor blocks', () => {
+  const source = readFileSync(new URL('../components/PortableDocEditor.tsx', import.meta.url), 'utf8')
+  const outside = source.replace(/  function replaceCanvas\([\s\S]*?\n  \}/, '')
+  const replacements = /\.(?:resolveConflictWithServerBlocks|applyServerBlocks(?:IfIdle)?|acknowledgeOps|setBlocks)\s*\(|\.blocks\s*=(?!=)/g
+  assert.deepEqual(outside.match(replacements) ?? [], [])
+  assert.ok(source.match(replacements)?.length)
+})

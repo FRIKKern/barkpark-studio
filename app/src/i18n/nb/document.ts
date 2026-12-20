@@ -76,6 +76,7 @@ export default {
   'Confirm': 'Bekreft',
   // D21: words a failed save kept (after Barkdown's "Put the words back")
   'Your words are kept on this computer.': 'Ordene dine er tatt vare på på denne maskinen.',
+  'A draft is not saved to this browser. Keep this editor open until you restore or copy your words.': 'Et utkast er ikke lagret i denne nettleseren. Hold redigeringsvinduet åpent til du har gjenopprettet eller kopiert teksten.',
   'Words were not saved:': 'Ordene ble ikke lagret:',
   'Your unsaved words from {date} are kept in this browser.': 'Det du skrev {date}, er tatt vare på i denne nettleseren.',
   'Put the words back': 'Legg ordene tilbake',
