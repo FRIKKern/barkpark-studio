@@ -3,30 +3,61 @@ import type {Block, BlockOp, Rev} from './blocks'
 // D21, after Barkdown's retained drafts ("Put the words back", tabs/paper.js): when a
 // canvas save fails, what the author wrote is kept on this computer at once, not at
 // quit, so a closed tab or a crash loses nothing. On reopen the document offers it back.
-// One entry per document (and field), per workspace scope and editor (another editor in
+// Entries are scoped by document, field, workspace and editor (another editor in
 // this browser is never offered them, task-78bb96e068c0550a); a new paper conflict retains the prior offer.
 
-export type Kept = {at: number; rev: Rev; blocks: Block[]; previous?: Kept}
+export type Kept = {at: number; rev: Rev; blocks: Block[]; id?: string; previous?: Kept}
 
 const KEY = 'bp-kept-words:'
 export const keptKey = (scope: string, editor: string | null, type: string, id: string, field?: string) => `${KEY}${scope}|${editor ?? '-'}|${type}|${id}${field ? `|${field}` : ''}`
 
+// Paper snapshots are immutable. A different tab can add another between
+// compare and remove without either operation touching the other's key.
+// Keep the usual prefix and suffix for sign-out, keptFor and keptAt.
+const PAPER = KEY + 'paper:'
+const entryKey = (key: string, draft: Kept) => draft.id ? PAPER + draft.id + ':' + key : key
+
 export function keep(key: string, kept: Kept) {
   try {
-    localStorage.setItem(key, JSON.stringify(kept))
+    localStorage.setItem(entryKey(key, kept), JSON.stringify(kept))
     return true
   } catch {
     return false // private mode or full: the card still says the edit is on screen only
   }
 }
 
-export function readKept(key: string): Kept | null {
+function readEntry(key: string): Kept | null {
   try {
     const kept = JSON.parse(localStorage.getItem(key) ?? 'null') as Kept | null
     return kept && Array.isArray(kept.blocks) ? kept : null
   } catch {
     return null
   }
+}
+
+export function readKept(key: string): Kept | null {
+  let latest = readEntry(key) // documents and legacy paper drafts
+  if (!key.includes('|paper|')) return latest
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k?.startsWith(PAPER) || k.slice(k.indexOf(':', PAPER.length) + 1) !== key) continue
+      const draft = readEntry(k)
+      if (draft && (!latest || draft.at > latest.at)) latest = draft
+    }
+  } catch {}
+  return latest
+}
+
+export function sameOffer(current: Kept | null, offered: Kept) {
+  return offered.id ? current?.id === offered.id : JSON.stringify(current) === JSON.stringify(offered)
+}
+
+export function finishKept(key: string, offered: Kept) {
+  if (!sameOffer(readKept(key), offered)) return
+  // Before separate storage keys, a prior offer was embedded in the entry.
+  if (!offered.id && offered.previous) keep(key, offered.previous)
+  else forget(entryKey(key, offered))
 }
 
 /** Whether this browser keeps words for a doc's canvas (any scope or editor: the canvas checks its own). */
@@ -48,7 +79,7 @@ export function keptAt(type: string, id: string) {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
       if (!k?.startsWith(KEY) || !(k.endsWith(`|${type}|${id}`) || k.includes(`|${type}|${id}|`))) continue
-      const kept = readKept(k)
+      const kept = readEntry(k)
       if (kept && (at === null || kept.at > at)) at = kept.at
     }
   } catch {}

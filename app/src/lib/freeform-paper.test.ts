@@ -50,8 +50,15 @@ class Canvas extends win.HTMLElement {
   inflight?: {seq: number; after: Block[]}
   seq = 0
   dirty = false
+  timer?: ReturnType<typeof setTimeout>
   setRemoteSelections() {}
-  hasPendingChanges() { return !!this.inflight }
+  hasPendingChanges() { return !!this.inflight || !!this.timer }
+  flushPendingChanges() {
+    if (!this.timer) return
+    clearTimeout(this.timer)
+    this.timer = undefined
+    this.resendPendingOps()
+  }
   identifyOpsRequest() {}
   recoverySnapshot() { return {blocks: this.draft ?? this.blocks} }
   applyServerBlocks(next: Block[]) { this.pending = next }
@@ -61,6 +68,8 @@ class Canvas extends win.HTMLElement {
     return true
   }
   resolveConflictWithServerBlocks(next: Block[]) {
+    clearTimeout(this.timer)
+    this.timer = undefined
     this.blocks = next
     this.draft = this.pending = this.inflight = undefined
   }
@@ -79,9 +88,10 @@ class Canvas extends win.HTMLElement {
       this.resendPendingOps()
     }
   }
-  type() {
+  type(debounce = false) {
     this.draft = (this.draft ?? this.blocks).map((block, i) => i === 0 ? {...block, text: 'x' + block.text} : block)
-    if (this.inflight) this.dirty = true
+    if (debounce) this.timer = setTimeout(() => this.flushPendingChanges(), 300)
+    else if (this.inflight) this.dirty = true
     else this.resendPendingOps()
   }
   resendPendingOps() {
@@ -138,13 +148,16 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
   ))))
   type CoreCanvas = InstanceType<typeof win.HTMLElement> & {
     flushPendingChanges(): void
-    _editor: {commands: {insertContentAt(pos: number, text: string): void}}
+    hasPendingChanges(): boolean
+    applyServerBlocks(next: Block[]): void
+    recoverySnapshot(): {blocks: Block[]}
+    _editor: {view: {dom: HTMLElement}; commands: {insertContentAt(pos: number, text: string): void}}
   }
   const canvas = box.querySelector<Canvas | CoreCanvas>('bp-paper-canvas')!
-  const type = () => {
-    if (canvas instanceof Canvas) return canvas.type()
+  const type = (debounce = false) => {
+    if (canvas instanceof Canvas) return canvas.type(debounce)
     canvas._editor.commands.insertContentAt(1, 'x')
-    canvas.flushPendingChanges()
+    if (!debounce) canvas.flushPendingChanges()
   }
   const edit = () => act(async () => type())
   const click = (selector: string) => act(async () => box.querySelector<Button>(selector)!.click())
@@ -152,7 +165,17 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
     qc.setQueryData(['doc', 'p'], {_rev: 'remote'})
     await new Promise((done) => setTimeout(done, 0))
   })
-  return {box, type, edit, writes, click, remoteEdit, reads: () => reads}
+  const defer = (blocks: Block[]) => {
+    if (!(canvas instanceof Canvas)) canvas._editor.view.dom.focus()
+    canvas.applyServerBlocks(blocks)
+  }
+  const blur = () => act(async () => {
+    if (canvas instanceof Canvas) canvas.resolveConflictWithServerBlocks(canvas.pending!)
+    else canvas._editor.view.dom.blur()
+    await new Promise((done) => setTimeout(done, 10))
+  })
+  const unmount = () => act(async () => root.unmount())
+  return {box, canvas, type, edit, defer, blur, writes, click, remoteEdit, unmount, reads: () => reads}
 }
 
 test('412 stops queued typing, Load keeps the draft, and another save leaves it on offer until discard', async (t) => {
@@ -170,7 +193,100 @@ test('412 stops queued typing, Load keeps the draft, and another save leaves it 
   assert.equal(readKept(key)?.blocks[0]?.text, 'xxxA')
   assert.ok(box.querySelector('[data-kept-words]'))
   await click('[data-kept-words] button:last-child')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xxA', 'the original refusal is still offered')
+  await click('[data-kept-words] button:last-child')
   assert.equal(readKept(key), null)
+})
+
+test('Load captures typing still inside the 300 ms debounce after a 412', async (t) => {
+  const {edit, type, canvas, click, writes} = await mount(t, [version(1), version(2, [b])], [refused(1)])
+  await edit()
+  await act(async () => type(true))
+  assert.ok(canvas.hasPendingChanges())
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+  await click('[data-conflict] button')
+  assert.equal(writes.length, 1)
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xxA')
+})
+
+test('typing after blur releases a deferred server render preserves the refused words too', async (t) => {
+  const {type, edit, defer, blur, canvas, click} = await mount(t, [version(1), version(2, [b])], [refused(1)])
+  await act(async () => { type(); defer([b]) })
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'xA')
+  await blur()
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'B')
+  await edit()
+  await click('[data-conflict] button')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xB')
+  await click('[data-kept-words] button:last-child')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+})
+
+test('a later 422 keeps the new words as well as an existing offer', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const {edit, click} = await mount(t, [version(2), version(2)], [{ok: false, status: 422, rev: 2, message: 'Invalid'}])
+  await edit()
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+  await click('.pd-conflict button:last-child')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'B')
+})
+
+test('an offline failure keeps the new draft despite an earlier offer', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const {edit} = await mount(t, [version(2)], [])
+  write = () => { throw new TypeError('Failed to fetch') }
+  await edit()
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+})
+
+test('full storage leaves the earlier offer intact and does not report the later refusal as stored', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const {edit, click, box} = await mount(t, [version(2), version(3)], [refused(2)])
+  const storage = localStorage
+  const full = Object.create(storage, {setItem: {value: () => { throw new Error('full') }}})
+  Object.defineProperty(globalThis, 'localStorage', {value: full, configurable: true})
+  t.after(() => { Object.defineProperty(globalThis, 'localStorage', {value: storage, configurable: true}) })
+  await edit()
+  assert.doesNotMatch(box.querySelector('[data-conflict]')!.textContent, /kept on this computer/)
+  assert.equal(readKept(key)?.blocks[0]?.text, 'B')
+  await click('[data-conflict] button')
+  await click('[data-kept-words] button:last-child')
+  assert.ok(box.querySelector('[data-kept-words]'))
+  assert.equal(readKept(key)?.blocks[0]?.text, 'B')
+})
+
+test('discarding a stale offer in one tab cannot delete the other tab’s refusal', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const first = await mount(t, [version(2)], [])
+  const second = await mount(t, [version(2), version(3)], [refused(2)])
+  await second.edit()
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+  await first.click('[data-kept-words] button:last-child')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+  assert.ok(first.box.querySelector('[data-kept-words]'))
+})
+
+test('unmount keeps an unsent debounced edit even when a draft is already offered', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const {type, unmount, writes} = await mount(t, [version(2)], [])
+  await act(async () => type(true))
+  await unmount()
+  assert.equal(writes.length, 0)
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+})
+
+test('Put the words back stops when a pending save returns 412 while it waits', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const {type, box, click, writes} = await mount(t, [version(2), version(3), version(3), version(4)], [refused(2), saved(4)])
+  await click('[data-kept-words] button')
+  await act(async () => {
+    type()
+    box.querySelector<Button>('[data-kept-words] button')!.click()
+    await new Promise((done) => setTimeout(done, 160))
+  })
+  assert.equal(writes.length, 1)
+  assert.ok(box.querySelector('[data-conflict]'))
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
 })
 
 test('a second paper conflict keeps both drafts until each is explicitly discarded', async (t) => {

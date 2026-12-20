@@ -22,7 +22,7 @@ import {detachMaster, insertMaster, mastersQuery, pinMaster, saveMaster, type Ma
 import {ago, t as translate, useCanvasStrings, useT, useLocale} from '../lib/i18n'
 import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import {meQuery} from '../lib/session'
-import {forget, keep, keptKey, putBackOps, readKept, restoreOps, type Kept} from '../lib/kept-words'
+import {finishKept, forget, keep, keptKey, putBackOps, readKept, restoreOps, sameOffer, type Kept} from '../lib/kept-words'
 import {editedBy} from '../lib/history'
 import {useRouter} from '@tanstack/react-router'
 import {FindBar, findKey, type FindCanvas} from './FindBar'
@@ -77,6 +77,7 @@ type Canvas = HTMLElement & {
   /** `refusal.reason`: the server's "path: why"; a refused inline-object save reopens its dialog on that field. */
   discardInflightOps(seq: number, refusal?: {reason: string}): boolean
   resendPendingOps(): boolean
+  flushPendingChanges?(): boolean
   applyServerBlocks(blocks: Block[], echo?: {mode?: 'own' | 'own-stale'; requestId?: string}): void
   applyServerBlocksIfIdle(blocks: Block[]): boolean
   resolveConflictWithServerBlocks(blocks: Block[]): void
@@ -239,32 +240,55 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   // J11: the canvas asks the studio to edit a declared object (a block or an inline
   // object): our modal with our fields answers, or null when nothing changed.
   const [objectEdit, setObjectEdit] = useState<{request: BlockObjectRequest; done: (value: Record<string, unknown> | null) => void} | null>(null)
-  const keepNow = (reason: 'snapshot' | 'conflict' | 'typing' = 'snapshot') => {
-    // A blur or page hide can follow a deferred server render. Keep the
-    // refused snapshot until the author restores or discards it.
-    const kept = paper ? readKept(keyRef.current) : null
-    if (kept && reason === 'snapshot') return true
+  // Storage can fill up. Keep failed snapshots available in this editor,
+  // but never claim they were persisted on this computer.
+  const inMemory = useRef(new Map<string, Kept[]>())
+  const latestOffer = () => {
+    const local = inMemory.current.get(keyRef.current)?.at(-1)
+    const stored = readKept(keyRef.current)
+    return local && (!stored || local.at > stored.at) ? local : stored
+  }
+  const keepNow = () => {
     const blocks = canvas.current?.recoverySnapshot?.()?.blocks
     if (!Array.isArray(blocks)) return false
-    // Continued typing updates this refusal. A separate conflict must
-    // leave any earlier offer available after this one is resolved.
-    const previous = reason === 'typing' ? kept?.previous : kept
-    const draft = {at: Date.now(), rev: loop.current.version.rev, blocks, ...(previous && {previous})}
-    if (paper) {
-      setArmed(false)
-      setOffer(draft) // keep the offer even if browser storage is full
+    const rev = loop.current.version.rev
+    if (!paper) return keep(keyRef.current, {at: Date.now(), rev, blocks})
+    const latest = latestOffer()
+    // Discard can synchronously re-emit a queued batch. Only identical
+    // snapshots are duplicates, even during a single conflict.
+    if (latest && JSON.stringify(latest.blocks) === JSON.stringify(blocks)) {
+      setOffer(latest)
+      return latest !== inMemory.current.get(keyRef.current)?.at(-1)
     }
-    return keep(keyRef.current, draft)
+    const at = Math.max(Date.now(), (latest?.at ?? 0) + 1)
+    const draft = {at, rev, blocks, id: crypto.randomUUID()}
+    const stored = keep(keyRef.current, draft)
+    if (!stored) {
+      const stack = inMemory.current.get(keyRef.current) ?? []
+      stack.push(draft)
+      inMemory.current.set(keyRef.current, stack)
+    }
+    setArmed(false)
+    setOffer(draft)
+    return stored
+  }
+  // Refusals have already been captured. After blur an idle paper may
+  // show a deferred server render, which isn't another unsaved edit.
+  const keepOnLeave = () => {
+    if (paper ? canvas.current?.hasPendingChanges() : hasUnsavedWords()) keepNow()
   }
   const finishOffer = (draft: Kept | null) => {
-    const previous = paper ? draft?.previous : null
-    if (previous) keep(keyRef.current, previous)
-    else forget(keyRef.current)
-    setOffer(previous ?? null)
+    if (!paper) forget(keyRef.current)
+    else if (draft) {
+      const stack = inMemory.current.get(keyRef.current)
+      if (stack?.at(-1) === draft) stack.pop()
+      else finishKept(keyRef.current, draft)
+    }
+    setOffer(paper ? latestOffer() : null)
     setArmed(false)
   }
   // The failure card's buttons, bound to the save loop below.
-  const resolveRef = useRef<{retry: () => void; discard: () => Promise<void>; theirs: (server: Blocks | null) => void; mine: (rev: Rev) => void} | null>(null)
+  const resolveRef = useRef<{retry: () => void; discard: (draft: Kept | null) => Promise<void>; theirs: (server: Blocks | null) => void; mine: (rev: Rev) => void} | null>(null)
   // D01: a bound field block shows its field's title (the server's projection carries none).
   const decorate = useRef((blocks: Block[]) => blocks)
   decorate.current = (blocks) => (labels ? blocks.map((b) => (typeof b.fieldName === 'string' && !b.label && labels[b.fieldName] ? {...b, label: labels[b.fieldName]} : b)) : blocks)
@@ -362,7 +386,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
           const message: LocalizedMessage = (t) => t('Someone else changed this document')
           if (paper) {
             setSave({state: 'error'})
-            setProblem({message, kept: keepNow('conflict'), conflict: {server: null}})
+            setProblem({message, kept: keepNow(), conflict: {server: null}})
             el.discardInflightOps(seq)
           }
           const server = await read().catch(() => null)
@@ -447,6 +471,12 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         const latest = server ?? (await read().catch(() => null))
         if (gone || (paper && !paperConflict)) return
         if (!latest) return toast({tone: 'critical', title: t('Conflict, and the server copy could not be fetched')})
+        // Flush while the conflict guard still diverts emitted ops to
+        // recovery. Loading the server cancels the canvas's 300 ms timer.
+        if (paper) {
+          canvas.current?.flushPendingChanges?.()
+          if (canvas.current?.hasPendingChanges() && !keepNow()) return
+        }
         canvas.current?.resolveConflictWithServerBlocks(latest.blocks)
         l.version = latest
         paperConflict = false
@@ -468,13 +498,13 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         setSave({state: 'saving'})
         if (!canvas.current?.resendPendingOps()) setSave({state: 'saved'})
       },
-      discard: async () => {
+      discard: async (draft) => {
         const fresh = await read()
         if (gone) return
         canvas.current?.resolveConflictWithServerBlocks(fresh.blocks)
         l.version = fresh
         setProblem(null)
-        finishOffer(readKept(keyRef.current))
+        finishOffer(draft)
         setSave({state: 'saved'})
       },
     }
@@ -507,8 +537,9 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         el.addEventListener('bp-canvas-ops', (e) => {
           const {ops, seq} = (e as CustomEvent<{ops: BlockOp[]; seq: number}>).detail
           if (paperConflict) {
+            const kept = keepNow()
             el.discardInflightOps(seq)
-            keepNow('typing')
+            setProblem((current) => current && {...current, kept})
             return
           }
           void applyOps(ops, seq)
@@ -631,7 +662,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         setMounted(el)
         setSave({state: 'saved'})
         // Paper drafts remain on offer until explicit discard or restoration.
-        const kept = readKept(keyRef.current)
+        const kept = latestOffer()
         if (kept && (paper || putBackOps(first.blocks, kept.blocks).length)) setOffer(kept)
         else if (kept) forget(keyRef.current)
       } catch (e) {
@@ -655,7 +686,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       gone = true
       // D21: hiding a layout field unmounts Freeform. Its editor can release the live
       // draft on disconnect, so snapshot unsaved words while it is still attached.
-      if (hasUnsavedWords()) keepNow()
+      keepOnLeave()
       clearTimeout(offlineRetry)
       clearTimeout(mountRetry)
       removeEventListener('online', sendAgain)
@@ -701,9 +732,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
 
   // D21: leaving with a refused or unsent batch keeps the words as they are now.
   useEffect(() => {
-    const leaving = () => void (hasUnsavedWords() && keepNow())
-    addEventListener('pagehide', leaving)
-    return () => (removeEventListener('pagehide', leaving), leaving())
+    addEventListener('pagehide', keepOnLeave)
+    return () => (removeEventListener('pagehide', keepOnLeave), keepOnLeave())
   }, [])
 
   // D21: "Put the words back": one write, fenced on the document's rev, then the
@@ -719,9 +749,21 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
       // back, though the author had done nothing more (kept-edits-deleted :94 on CI).
       for (const end = Date.now() + 5000; (l.saving || canvas.current?.hasPendingChanges()) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100))
       if (l.saving || canvas.current?.hasPendingChanges()) throw new CanvasSaveError((t) => t('Finish saving your edit first.'))
+      // A save we waited for may have been refused, or another tab may
+      // have replaced the offer the author confirmed.
+      const superseded = () => {
+        if (!paper) return false
+        const current = latestOffer()
+        if (!refused.current && !offline.current && sameOffer(current, offer)) return false
+        setOffer(current)
+        setArmed(false)
+        return true
+      }
+      if (superseded()) return
       l.saving++ // our own write's frame is not another writer's edit (D22)
       held = true
       const fresh = await readBase()
+      if (superseded()) return
       const ops = putBackOps(fresh.blocks, offer.blocks)
       if (ops.length) {
         const r = await sendOps({data: {type, id, field, ops: ops as never, ...fence(fresh)}})
@@ -919,7 +961,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
             <button type="button" className="btn-text" onClick={() => resolveRef.current?.retry()}>
               {t('Retry')}
             </button>
-            <button type="button" className="btn-text" onClick={() => void resolveRef.current?.discard()}>
+            <button type="button" className="btn-text" onClick={() => void resolveRef.current?.discard(offer)}>
               {t('Discard unsaved edits')}
             </button>
           </div>
