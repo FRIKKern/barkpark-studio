@@ -4,9 +4,9 @@ import type {Block, BlockOp, Rev} from './blocks'
 // canvas save fails, what the author wrote is kept on this computer at once, not at
 // quit, so a closed tab or a crash loses nothing. On reopen the document offers it back.
 // One entry per document (and field), per workspace scope and editor (another editor in
-// this browser is never offered them, task-78bb96e068c0550a); a later failure overwrites it.
+// this browser is never offered them, task-78bb96e068c0550a); a new paper conflict retains the prior offer.
 
-export type Kept = {at: number; rev: Rev; blocks: Block[]}
+export type Kept = {at: number; rev: Rev; blocks: Block[]; previous?: Kept}
 
 const KEY = 'bp-kept-words:'
 export const keptKey = (scope: string, editor: string | null, type: string, id: string, field?: string) => `${KEY}${scope}|${editor ?? '-'}|${type}|${id}${field ? `|${field}` : ''}`
