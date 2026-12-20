@@ -4,15 +4,14 @@
 
 ## Decision
 
-- **One PortableDoc editor, shared with Barkdown:** Barkpark's `bp-paper-canvas`
-  web component (source `barkpark/api/assets/paper-editor`). Barkdown hosts it;
-  so do we. We never build our own Tiptap editor. Supersedes the rich-text line
-  in [0001](0001-stack-and-backend.md).
-- **Host it by the contract:** load the bundle from the connected Barkpark
-  (browser only, no SSR), wrap it in one React component (`<PortableDocEditor>`).
-  Read with `perspective=drafts`, one batch in flight, echo before `acknowledgeOps`.
-  A paper batch carries its read’s `bpmlView` and integer rev. On 412, keep the
-  draft and ask (D20). Only document batches can retry on `details.actual`.
+- Studio and Barkdown share Barkpark’s `bp-paper-canvas` (`barkpark/api/assets/paper-editor`).
+  This supersedes the rich-text choice in [0001](0001-stack-and-backend.md).
+- `<PortableDocEditor>` loads Core’s bundle in the browser, reads with `perspective=drafts`,
+  and echoes one batch at a time before `acknowledgeOps`. Only documents retry on `details.actual`.
+- For papers, `&bpmlView=true` asks the scoped JSON document route for `x-bpml-view`,
+  the BPML fingerprint of the exact projection in `result.blocks`. Visibility can change
+  at the same rev. Send that proof as `bpmlView` with `ifRev` from `result.rev`.
+  Without proof, only add or reorder intact blocks. On 412 keep the draft and ask (D20).
 - **Where it appears, per document type:**
   - **Freeform-main:** types defined as PortableDoc open in the canvas by default.
   - **Freeform-alternative:** types with an Expectation (`layout`) open in the

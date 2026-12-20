@@ -37,7 +37,7 @@ globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...
 
 const a = {id: 'a', type: 'paragraph', text: 'A'}
 const b = {id: 'b', type: 'paragraph', text: 'B'}
-const version = (rev: number, blocks = [a]) => ({rev, bpmlView: String(rev).repeat(64), blocks})
+const version = (rev: number, blocks: Block[] = [a]) => ({rev, bpmlView: String(rev).repeat(64), blocks})
 const saved = (rev: number): OpsResult => ({ok: true, rev, bpmlView: version(rev).bpmlView})
 const refused = (rev: number): OpsResult => ({ok: false, status: 412, code: 'precondition_failed', message: 'Conflict', rev, actual: rev + 1})
 
@@ -51,6 +51,11 @@ class Canvas extends win.HTMLElement {
   seq = 0
   dirty = false
   setRemoteSelections() {}
+  connectedCallback() {
+    this.addEventListener('focusout', () => {
+      if (!this.inflight && this.pending) this.resolveConflictWithServerBlocks(this.pending)
+    })
+  }
   hasPendingChanges() { return !!this.inflight }
   identifyOpsRequest() {}
   recoverySnapshot() { return {blocks: this.draft ?? this.blocks} }
@@ -86,7 +91,11 @@ class Canvas extends win.HTMLElement {
   }
   resendPendingOps() {
     if (this.inflight || !this.draft) return false
-    const ops = this.draft.flatMap(({id, text}, i) => this.blocks[i]?.text === text ? [] : [{op: 'patch-block', id, patch: {text}}])
+    const ops = this.draft.flatMap(({id, text, label}, i) => {
+      const old = this.blocks[i]
+      if (old?.text === text && old?.label === label) return []
+      return [{op: 'patch-block', id, patch: old?.label !== label ? {label} : {text}}]
+    })
     if (!ops.length) return false
     const conflictBlocks = this.pending && ops.some(({id}) => this.pending?.find((x) => x.id === id)?.text !== this.blocks.find((x) => x.id === id)?.text) ? this.pending : undefined
     const seq = ++this.seq
@@ -140,6 +149,7 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
   type CoreCanvas = InstanceType<typeof win.HTMLElement> & {
     recoverySnapshot(): {blocks: Block[]}
     undo(): boolean
+    resolveConflictWithServerBlocks(next: Block[]): void
     flushPendingChanges(): void
     _editor: {
       state: {doc: {child(i: number): {nodeSize: number}}}
@@ -157,6 +167,7 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
   const undo = () => act(async () => {
     if (canvas instanceof Canvas) {
       canvas.draft = canvas.blocks
+      canvas.dispatchEvent(new win.CustomEvent('bp-canvas-history', {detail: {kind: 'undo'}}))
       canvas.resendPendingOps()
     } else {
       assert.ok(canvas.undo())
@@ -271,6 +282,78 @@ for (const online of [true, false]) {
     assert.equal(box.querySelector('.pd-status')?.textContent, 'Saved')
   })
 }
+
+test('D16 keeps a refused label-only action edit after the conflict read fails', async (t) => {
+  const action = {id: 'bare', type: 'action', label: 'Go'}
+  const {canvas, box, writes, reads} = await mount(t, [version(1, [action]), null, version(2, [action])], [refused(1)])
+  t.mock.timers.enable({apis: ['setInterval']})
+  await act(async () => {
+    if (canvas instanceof Canvas) {
+      canvas.draft = [{...action, label: 'Go now'}]
+      canvas.resendPendingOps()
+    } else {
+      const label = canvas.querySelector('[data-test-id="paper-action-label"]')!
+      label.textContent = 'Go now'
+      label.dispatchEvent(new win.Event('input', {bubbles: true}))
+      canvas.flushPendingChanges()
+    }
+  })
+  assert.equal(writes.length, 1)
+  assert.equal(readKept(key)?.blocks[0]?.label, 'Go now')
+  await act(async () => t.mock.timers.tick(700))
+  assert.equal(reads(), 3)
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.label, 'Go now')
+  assert.equal(readKept(key)?.blocks[0]?.label, 'Go now')
+  assert.equal(box.querySelector('.pd-status')?.textContent, 'Not saved')
+})
+
+test('blur while the conflict is open cannot flush the deferred echo over the refused B', async (t) => {
+  const remote = version(3, [{...a, text: 'xA'}, {...b, text: 'other B'}])
+  const {type, canvas, conflict, reapply, writes} = await mount(t,
+    [version(1, [a, b]), remote, remote, version(4, [{...a, text: 'xA'}, {...b, text: 'xB'}])],
+    [{ok: true, rev: 2}, saved(4)])
+  const editor = canvas.querySelector<InstanceType<typeof win.HTMLElement>>('.ProseMirror') ?? canvas
+  await act(async () => { editor.focus(); type(); type(1) })
+  assert.ok(conflict())
+  assert.equal(readKept(key)?.blocks[1]?.text, 'xB')
+  await act(async () => {
+    editor.blur()
+    await new Promise((done) => setTimeout(done, 10))
+  })
+  assert.equal(canvas.recoverySnapshot().blocks[1]?.text, 'xB')
+  assert.equal(readKept(key)?.blocks[1]?.text, 'xB')
+  await reapply()
+  assert.deepEqual(writes[1], [3, remote.bpmlView])
+  assert.equal(readKept(key), null)
+})
+
+test('an empty Re-apply diff without an Undo event keeps the recovery copy and the card', async (t) => {
+  const {canvas, edit, reapply, writes, conflict} = await mount(t, [version(1), version(2)], [refused(1)])
+  await edit()
+  // A programmatic update can remove the diff without an author decision.
+  await act(async () => canvas.resolveConflictWithServerBlocks([a]))
+  await reapply()
+  assert.equal(writes.length, 1)
+  assert.ok(conflict())
+  win.dispatchEvent(new win.Event('pagehide'))
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+})
+
+test('a deferred sibling change cannot flush over a separate 412 on blur', async (t) => {
+  const remote = version(3, [{...a, text: 'xA'}, {...b, text: 'other B'}])
+  const {type, canvas, conflict, writes} = await mount(t,
+    [version(1, [a, b]), remote, remote], [saved(2), refused(2)])
+  const editor = canvas.querySelector<InstanceType<typeof win.HTMLElement>>('.ProseMirror') ?? canvas
+  await act(async () => { editor.focus(); type(); type() })
+  assert.equal(writes.length, 2)
+  assert.ok(conflict())
+  await act(async () => {
+    editor.blur()
+    await new Promise((done) => setTimeout(done, 10))
+  })
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'xxA')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xxA')
+})
 
 test('a deferred echo changing B cannot authorize the queued edit to B after A saves', async (t) => {
   const remote = version(3, [{...a, text: 'xA'}, {...b, text: 'other B'}])
