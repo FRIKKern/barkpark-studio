@@ -6,7 +6,7 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
 import {Window, type HTMLButtonElement as Button} from 'happy-dom'
 import {act, createElement as h} from 'react'
-import type {Block, Blocks, OpsResult} from './blocks.ts'
+import type {Block, BlockOp, Blocks, OpsResult} from './blocks.ts'
 
 register('./tsx.hooks.mjs', import.meta.url)
 const stub = (source: string) => ({url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true})
@@ -95,16 +95,19 @@ class Canvas extends win.HTMLElement {
       this.resendPendingOps()
     }
   }
-  type(debounce = false) {
-    this.draft = (this.draft ?? this.blocks).map((block, i) => i === 0 ? {...block, text: 'x' + block.text} : block)
+  type(debounce = false, index = 0) {
+    this.draft = (this.draft ?? this.blocks).map((block, i) => i === index ? {...block, text: 'x' + block.text} : block)
     if (debounce) this.timer = setTimeout(() => this.flushPendingChanges(), 300)
     else if (this.inflight) this.dirty = true
     else this.resendPendingOps()
   }
   resendPendingOps() {
     if (this.inflight || !this.draft) return false
-    const ops = this.draft.flatMap((block, i) => JSON.stringify(this.blocks[i]) === JSON.stringify(block)
-      ? [] : [{op: 'patch-block', id: block.id, patch: block.type === 'code' ? {value: block.value} : {text: block.text}}])
+    const ops = this.draft.flatMap<BlockOp>((block, i) => {
+      if (!this.blocks[i]) return [{op: 'insert-after', afterId: this.blocks[i - 1]?.id, block}]
+      if (JSON.stringify(this.blocks[i]) === JSON.stringify(block)) return []
+      return [{op: 'patch-block', id: block.id, patch: block.type === 'code' ? {value: block.value} : {text: block.text}}]
+    })
     if (!ops.length) return false
     const seq = ++this.seq
     this.inflight = {seq, after: this.draft}
@@ -115,7 +118,7 @@ class Canvas extends win.HTMLElement {
 if (process.env.BARKPARK_CANVAS_BUNDLE) await import(process.env.BARKPARK_CANVAS_BUNDLE)
 else win.customElements.define('bp-paper-canvas', Canvas)
 
-type Write = {ifRev: number; bpmlView?: string}
+type Write = {ifRev: number; bpmlView?: string; ops: BlockOp[]}
 let read: () => Blocks | Promise<Blocks>
 let write: (data: Write) => OpsResult
 g.paperIO = {
@@ -159,7 +162,7 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
     hasPendingChanges(): boolean
     applyServerBlocks(next: Block[]): void
     recoverySnapshot(): {blocks: Block[]}
-    _editor: {view: {dom: HTMLElement}; commands: {insertContentAt(pos: number, text: string): void}}
+    _editor: {view: {dom: HTMLElement}; commands: {insertContentAt(pos: number, content: string | object): void}}
   }
   const canvas = box.querySelector<Canvas | CoreCanvas>('bp-paper-canvas')!
   const codeArea = () => {
@@ -603,6 +606,39 @@ test('an own echo releases newer debounced typing as its own batch without an ex
   assert.deepEqual(writes.map((w) => w.ifRev), [1, 2])
   assert.equal(readKept(key), null)
 })
+
+for (const overlap of [true, false]) {
+  test(`synchronous batch 2 after acknowledgement ${overlap ? 'conflicts on the new paragraph' : 'retries a disjoint change'}`, async (t) => {
+    const echo = delayedRead()
+    const race = delayedRead()
+    const {canvas, writes, box} = await mount(t,
+      [version(1, overlap ? [b] : [b, a]), echo.promise, race.promise, version(4, [b, {...a, text: 'xxA'}])],
+      [saved(2), refused(2), saved(4)], {type: 'article'})
+    // B occupies positions 0–3. Batch 1 creates or changes the paragraph after it.
+    const typeInSecond = () => {
+      if (canvas instanceof Canvas) canvas.type(true, 1)
+      else canvas._editor.commands.insertContentAt(4, 'x')
+    }
+    await act(async () => {
+      if (!overlap) typeInSecond()
+      else if (canvas instanceof Canvas) {
+        canvas.draft = [b, a]
+        canvas.resendPendingOps()
+      } else canvas._editor.commands.insertContentAt(3, {type: 'paragraph', content: [{type: 'text', text: 'A'}]})
+      canvas.flushPendingChanges()
+    })
+    const paragraph = overlap ? writes[0]!.ops.find((op) => op.op === 'insert-after')?.block as Block : {...a, text: 'xA'}
+    assert.ok(paragraph?.id)
+    await act(async () => typeInSecond())
+    assert.equal(writes.length, 1)
+    await echo.release(version(2, [b, paragraph]))
+    assert.deepEqual(writes.map((w) => w.ifRev), [1, 2])
+    assert.equal(writes[1]?.ops[0]?.id, paragraph.id)
+    await race.release(version(3, overlap ? [b, {...paragraph, text: 'theirs'}] : [{...b, text: 'theirs'}, paragraph]))
+    assert.deepEqual(writes.map((w) => w.ifRev), overlap ? [1, 2] : [1, 2, 3])
+    assert.equal(!!box.querySelector('[data-conflict]'), overlap)
+  })
+}
 
 test('only replaceCanvas may seed, defer, echo or replace the editor blocks', () => {
   const source = readFileSync(new URL('../components/PortableDocEditor.tsx', import.meta.url), 'utf8')

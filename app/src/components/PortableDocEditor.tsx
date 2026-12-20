@@ -516,6 +516,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         const blocks = echo && decorate.current(echo.blocks)
         setOtherEdit(null)
         if (paper) void qc.invalidateQueries({queryKey: ['fleet', id]})
+        if (echo) base.current = echo
         replaceCanvas(el, {kind: 'echo', blocks: blocks ?? undefined, requestId, seq})
         if (!current()) return // acknowledge can start the next save
         if (echo && blocks) {

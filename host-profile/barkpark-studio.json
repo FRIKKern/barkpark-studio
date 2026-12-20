@@ -62,6 +62,7 @@
         "discardInflightOps",
         "editBlockObject",
         "findClear",
+        "flushPendingChanges",
         "focusFirstBodyBlock",
         "focusSelection",
         "hasPendingChanges",
@@ -127,6 +128,12 @@
     }
   },
   "internals": [
+    {
+      "names": [
+        "data-bp-type"
+      ],
+      "why": "Studio flushes pending node inputs into recovery before replacement or teardown while Core adds its own flush before replacement in barkpark o2/canvas-flush-before-replace."
+    },
     {
       "names": [
         "ProseMirror-selectednode",
