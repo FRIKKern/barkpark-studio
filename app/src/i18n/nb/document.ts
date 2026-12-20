@@ -93,6 +93,8 @@ export default {
   'Confirm: replace this text with the kept words': 'Bekreft: erstatt teksten med ordene som ble tatt vare på',
   'The kept words are back in the document.': 'Ordene er tilbake i dokumentet.',
   'The text they replaced is in its history.': 'Teksten de erstattet ligger i historikken.',
+  'The kept words cannot be matched to this paper version. They are still kept.': 'Vi kan ikke bekrefte at ordene tilhører denne dokumentversjonen. Vi har fortsatt tatt vare på dem.',
+  'The title or field is missing. Your words are still kept.': 'Tittelen eller feltet mangler. Vi har fortsatt tatt vare på ordene dine.',
   'Could not put the words back': 'Kunne ikke legge ordene tilbake',
   'Finish saving your edit first.': 'Fullfør lagringen av endringen først.',
   // D22: another writer's edit, with Undo (after Barkdown's agent-edit row)

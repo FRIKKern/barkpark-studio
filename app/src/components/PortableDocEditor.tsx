@@ -22,7 +22,7 @@ import {detachMaster, insertMaster, mastersQuery, pinMaster, saveMaster, type Ma
 import {ago, t as translate, useCanvasStrings, useT, useLocale} from '../lib/i18n'
 import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import {meQuery} from '../lib/session'
-import {finishKept, keep, keptKey, putBackOps, readKept, restoreOps, sameOffer, type Kept} from '../lib/kept-words'
+import {finishKept, keep, keptKey, missingKeptTarget, putBackOps, readKept, restoreOps, sameOffer, type Kept} from '../lib/kept-words'
 import {editedBy} from '../lib/history'
 import {useRouter} from '@tanstack/react-router'
 import {FindBar, findKey, type FindCanvas} from './FindBar'
@@ -288,17 +288,17 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
   const documentDraft = useRef<Kept | null>(null)
   const keepNow = (blocks = canvas.current?.recoverySnapshot?.()?.blocks, retainAfterSave = paper) => {
     if (!Array.isArray(blocks)) return false
-    const rev = loop.current.version.rev
+    const {rev, paperId} = loop.current.version
     const latest = latestOffer()
     // Discard can synchronously re-emit a batch. Deduplicate identical
     // words without giving a document retry ownership of an older offer.
     const ownRefusal = documentDraft.current && sameOffer(latest, documentDraft.current)
-    if (latest && (retainAfterSave || ownRefusal) && JSON.stringify(latest.blocks) === JSON.stringify(blocks)) {
+    if (latest && latest.paperId === paperId && (retainAfterSave || ownRefusal) && JSON.stringify(latest.blocks) === JSON.stringify(blocks)) {
       setOffer(latest)
       return latest !== canvasMemoryDrafts.get(keyRef.current)?.at(-1)
     }
     const at = Math.max(Date.now(), (latest?.at ?? 0) + 1)
-    const draft = {at, rev, blocks, id: crypto.randomUUID()}
+    const draft = {at, rev, paperId, blocks, id: crypto.randomUUID()}
     if (!retainAfterSave) documentDraft.current = draft
     const stored = keep(keyRef.current, draft)
     if (!stored) {
@@ -804,7 +804,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
         setSave({state: 'saved'})
         // Paper drafts remain on offer until explicit discard or restoration.
         const kept = latestOffer()
-        if (kept && (paper || putBackOps(first.blocks, kept.blocks).length)) setOffer(kept)
+        if (kept && (paper || missingKeptTarget(first.blocks, kept.blocks) || putBackOps(first.blocks, kept.blocks).length)) setOffer(kept)
         else if (kept) finishKept(keyRef.current, kept)
       } catch (e) {
         if (!opening()) return
@@ -913,6 +913,10 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
       const fresh = await readBase(current)
       if (superseded()) return
       if (paper) paperRow(fresh)
+      if (action.kind === 'restore') {
+        if (paper && action.draft.paperId !== fresh.paperId) throw new CanvasSaveError((t) => t('The kept words cannot be matched to this paper version. They are still kept.'))
+        if (missingKeptTarget(fresh.blocks, action.draft.blocks)) throw new CanvasSaveError((t) => t('The title or field is missing. Your words are still kept.'))
+      }
       const changed: LocalizedMessage = (t) => t('The document changed again. Undo was not applied.')
       if (action.kind === 'undo' && !sameVersion(fresh, action.edit.after)) throw new CanvasSaveError(changed)
       const ops = action.kind === 'undo' ? restoreOps(fresh.blocks, action.edit.before) : putBackOps(fresh.blocks, action.draft.blocks)
@@ -923,7 +927,8 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
         if (!r.ok) throw new CanvasSaveError(action.kind === 'undo' && r.status === 412 ? changed : r.message)
         if (paper) l.version = {rev: l.version.rev, paperId: l.version.paperId}
       }
-      const now = await readBase(current)
+      // With no write, use the exact read we checked for all retained words.
+      const now = action.kind === 'restore' && !ops.length ? fresh : await readBase(current)
       if (!current()) return
       if (paper) paperRow(now)
       if (!replaceCanvas(el, {kind: action.kind, blocks: decorate.current(now.blocks)})) return

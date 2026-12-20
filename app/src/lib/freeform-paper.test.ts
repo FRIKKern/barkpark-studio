@@ -14,7 +14,7 @@ const stub = (source: string) => ({url: `data:text/javascript,${encodeURICompone
 registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/components/PortableDocEditor.tsx')) {
-      if (specifier === './Toasts') return stub('export const toast = () => {}')
+      if (specifier === './Toasts') return stub('export const toast = (notice) => globalThis.paperToast?.(notice)')
       if (specifier === '../lib/canvas-bundle') return stub('export const loadCanvas = async () => {}; export const canvasAtLeast = () => false')
       if (specifier === '../lib/paper-masters') return stub(`
         export const mastersQuery = () => ({queryKey: ['masters'], queryFn: () => []})
@@ -424,8 +424,57 @@ test('receipt proof rotates and a missing proof plus failed echo requires anothe
   assert.deepEqual(writes.map(({ifRev, bpmlView}) => [ifRev, bpmlView]), [1, 2, 3].map(n => [n, version(n).bpmlView]))
 })
 
+async function expectKeptRefusal(t: TestContext, editor: Awaited<ReturnType<typeof mount>>) {
+  const {box, click, writes} = editor
+  const before = readKept(key)
+  const notice = t.mock.fn((_notice: {tone: string}) => {})
+  g.paperToast = notice
+  t.after(() => { delete g.paperToast })
+  const sent = writes.length
+  await click('[data-kept-words] button')
+  await click('[data-kept-words] button')
+  assert.equal(writes.length, sent)
+  assert.deepEqual(readKept(key), before)
+  assert.ok(box.querySelector('[data-kept-words]'))
+  assert.equal(notice.mock.calls.at(-1)?.arguments[0]?.tone, 'critical')
+}
+
+test('Put back cannot publish a refused draft after Load selects the published twin', async (t) => {
+  const draft = {...version(1), paperId: 'drafts.p'}
+  const published = version(1, [b])
+  const editor = await mount(t, [draft, published, published, published], [refused(1), saved(2)])
+  await editor.edit()
+  await editor.click('[data-conflict] button')
+  await expectKeptRefusal(t, editor)
+  assert.equal(readKept(key)?.paperId, 'drafts.p')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+})
+
+test('a missing retained title cannot turn zero operations into a successful Put back', async (t) => {
+  const title = {id: 'title', role: 'title', type: 'heading', text: 'Unpublished title'}
+  keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [title, a]})
+  const editor = await mount(t, [version(2), version(2), version(2)], [])
+  await expectKeptRefusal(t, editor)
+})
+
+test('Put back clears an exact same-row match without writing', async (t) => {
+  keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [a]})
+  const {click, writes, box} = await mount(t, [version(2), version(2)], [])
+  await click('[data-kept-words] button')
+  await click('[data-kept-words] button')
+  assert.equal(writes.length, 0)
+  assert.equal(readKept(key), null)
+  assert.equal(box.querySelector('[data-kept-words]'), null)
+})
+
+test('Put back keeps a legacy offer whose paper row is unknown', async (t) => {
+  keep(key, {at: 1, rev: 1, blocks: [b]})
+  const editor = await mount(t, [version(2), version(2), version(3, [b])], [saved(3)])
+  await expectKeptRefusal(t, editor)
+})
+
 test('an offered draft survives an unrelated save and Put the words back uses its own fresh read', async (t) => {
-  keep(key, {at: Date.now(), rev: 1, blocks: [b]})
+  keep(key, {at: Date.now(), rev: 1, paperId: 'p', blocks: [b]})
   const {edit, click, writes} = await mount(t, [version(2), version(3), version(4), version(5, [b])], [saved(3), saved(5)])
   await edit()
   assert.equal(readKept(key)?.blocks[0]?.text, 'B')
@@ -477,7 +526,7 @@ for (const action of ['Put back', 'Undo']) {
     const last = delayedRead()
     const remote = version(2, [a, b])
     const undo = action === 'Undo'
-    if (!undo) keep(key, {at: 1, rev: 1, blocks: [b]})
+    if (!undo) keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [b]})
     const {type, click, remoteEdit, reads, canvas} = await mount(t,
       undo ? [version(1), remote, remote, last.promise] : [version(1), version(1), last.promise], [saved(3)])
     if (undo) {
@@ -538,7 +587,7 @@ for (const action of ['Put back', 'Undo', 'Unmount']) {
     const last = delayedRead()
     const shown = version(2, [a, code])
     const undo = action === 'Undo'
-    if (action === 'Put back') keep(key, {at: 1, rev: 1, blocks: [b]})
+    if (action === 'Put back') keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [b]})
     const {canvas, codeArea, click, remoteEdit, reads, unmount, writes} = await mount(t,
       undo ? [version(1), shown, shown, last.promise] : [shown, shown, last.promise], [saved(3)])
     if (undo) {
