@@ -102,16 +102,17 @@ type LinkTarget = {kind: 'link' | 'wikilink'; href: string | null; target: strin
 
 
 /**
- * Two block lists say the same thing: block ids and labels aside (a paste mints new
- * ids), keys in any order, and a block's plain `text` the same as one text run.
+ * A paste can mint new ids. Comparing drafts ignores ids and labels, but
+ * a save must match the exact blocks the canvas uses as its diff baseline.
+ * Key order and plain text versus a single text run do not matter in either.
  */
-const sameContent = (a: Block[], b: Block[]) => {
+const sameContent = (a: Block[], b: Block[], mode: 'draft' | 'baseline' = 'draft') => {
   const strip = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(strip)
     if (!v || typeof v !== 'object') return v
     const o = {...(v as Record<string, unknown>)}
     if (typeof o.text === 'string' && !('content' in o) && 'type' in o && o.type !== 'text') (o.content = [{type: 'text', value: o.text}]), delete o.text
-    return Object.fromEntries(Object.keys(o).filter((k) => k !== 'id' && k !== 'label').sort().map((k) => [k, strip(o[k])]))
+    return Object.fromEntries(Object.keys(o).filter((k) => mode === 'baseline' || (k !== 'id' && k !== 'label')).sort().map((k) => [k, strip(o[k])]))
   }
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b))
 }
@@ -263,8 +264,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
     // Discard and acknowledgement can synchronously dispatch another batch,
     // before React renders the card. Only an explicit re-apply may cross it.
     let paperConflict = false
-    let reapplying = false
-    async function applyOps(ops: BlockOp[], seq: number, overlap: boolean, merge: boolean) {
+    let reapplying: Blocks | undefined
+    async function applyOps(ops: BlockOp[], seq: number, overlap: boolean, merge?: Blocks) {
       const el = canvas.current
       if (!el || !ops.length) return
       const requestId = `http-${++l.requests}`
@@ -304,14 +305,15 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         // changed. Its newer proof cannot authorize overwriting that block.
         if (paper && overlap && !merge) return await review()
         // A save without proof or a restore whose refresh failed needs a read.
-        // Never adopt a different rev over a draft.
-        if (paper && l.version.bpmlView === undefined) {
+        // A Re-apply can save A while the canvas still shows an old B. Even
+        // at the receipt's rev, proof must match the canvas's diff baseline.
+        if (paper && !merge && l.version.bpmlView === undefined) {
           const server = await read()
           if (gone) return
-          if (server.rev !== l.version.rev) return conflict(server)
+          if (server.rev !== l.version.rev || !sameContent(el.blocks, server.blocks, 'baseline')) return conflict(server)
           l.version = server
         }
-        const send = () => sendOps({data: {type, id, field, ops: ops as never, ...fence(l.version)}})
+        const send = () => sendOps({data: {type, id, field, ops: ops as never, ...fence(paper && merge ? merge : l.version)}})
         let r = await send()
         paced(!!r.throttled || (!r.ok && r.status === 429))
         // Barkpark's write budget ran out (429) on a batch that never landed: it waits its turn
@@ -353,11 +355,14 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         if (!r.ok) throw new CanvasSaveError(r.message)
         // Only an explicit BPML source refusal means an unprintable view.
         // A missing or null receipt proof means we still need to read it.
-        l.version = r.bpmlView ? r : {rev: r.rev}
+        // Re-apply authorized just this batch. Its receipt may include unseen
+        // siblings, so withhold proof until the canvas takes the merged view.
+        const mergingPaper = paper && !!merge
+        l.version = !mergingPaper && r.bpmlView ? r : {rev: r.rev}
         const echo = await read(r).catch(() => null) // the receipt still stands if the echo fails
         if (gone) return
         if (echo) {
-          if (!paper || echo.rev === r.rev) l.version = echo
+          if (!mergingPaper && (!paper || echo.rev === r.rev)) l.version = echo
           // After "Re-apply my edit on top" the server also holds the other writer's
           // blocks: with nothing pending here, take the server's truth.
           if (merge && !el.hasPendingChanges()) el.resolveConflictWithServerBlocks(echo.blocks)
@@ -366,7 +371,7 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         el.acknowledgeOps(seq, true)
         // A newer echo may still be queued behind focus or another edit.
         // The canvas's acknowledged baseline tells us whether it landed.
-        if (paper && echo && echo.rev !== r.rev && JSON.stringify(el.blocks) === JSON.stringify(echo.blocks)) l.version = echo
+        if (paper && echo && (mergingPaper || echo.rev !== r.rev) && sameContent(el.blocks, echo.blocks, 'baseline')) l.version = echo
         setOtherEdit(null) // the author wrote after it: Undo would take their words too
         if (paper) void qc.invalidateQueries({queryKey: ['fleet', id]})
         setProblem(null)
@@ -379,7 +384,8 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         // No network (offline, or a connection that died): not a refusal. The batch stays
         // pending and goes again once the network is back, as a field's edits do
         // (lib/edits.ts waitForNetwork); its words are kept on this computer meanwhile.
-        if (isNetworkError(e)) {
+        // A 412 is still a refusal if the connection died during its read.
+        if (!paperConflict && isNetworkError(e)) {
           el.discardInflightOps(seq)
           offline.current = true
           keepNow()
@@ -427,16 +433,25 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         setSave({state: 'saved'})
       },
       mine: (server) => {
-        l.version = server
-        paperConflict = false
-        setProblem(null)
-        setSave({state: 'saving'})
-        reapplying = true
+        const el = canvas.current
+        if (!el) return
+        if (!paper) l.version = server
+        reapplying = server
         try {
-          if (!canvas.current?.resendPendingOps()) setSave({state: 'saved'})
+          if (el.resendPendingOps()) return
         } finally {
-          reapplying = false
+          reapplying = undefined
         }
+        if (!paper) {
+          setProblem(null)
+          setSave({state: 'saved'})
+          return
+        }
+        // Undo can cancel the entire edit while the card is open. Only
+        // take the server copy if there really is no draft left to send.
+        if (el.hasPendingChanges()) return
+        const draft = el.recoverySnapshot?.()?.blocks
+        if (draft && sameContent(draft, el.blocks, 'baseline')) resolveRef.current?.theirs(server)
       },
       retry: () => {
         // When the conflict read failed, Retry must fetch it before a write.
@@ -485,13 +500,19 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         })
         el.addEventListener('bp-canvas-ops', (e) => {
           const {ops, seq, conflictBlocks} = (e as CustomEvent<{ops: BlockOp[]; seq: number; conflictBlocks?: Block[]}>).detail
+          const merge = reapplying
+          if (merge) {
+            reapplying = undefined
+            paperConflict = false
+            setProblem(null)
+          }
           if (paperConflict) {
             // Release the queued head too, so Re-apply can diff the live draft.
             el.discardInflightOps(seq)
             keepNow()
             return
           }
-          void applyOps(ops, seq, !!conflictBlocks, reapplying)
+          void applyOps(ops, seq, !!conflictBlocks, merge)
         })
         // F7, as Sanity's: a field's body takes part in the document's undo (Mod+Z from the
         // form walks back into it). Its steps stay the canvas's; the document's undo follows
@@ -659,14 +680,19 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
   useEffect(() => {
     if (!problem || problem.conflict) return
     let busy = false
+    let cancelled = false
     const timer = setInterval(async () => {
       const el = canvas.current
       if (busy || !el || loop.current.saving || el.hasPendingChanges()) return
       busy = true
       try {
-        const mine = el.recoverySnapshot?.()?.blocks
         const server = await readBase()
-        if (mine && sameContent(mine, decorate.current(server.blocks))) {
+        if (cancelled || el !== canvas.current || loop.current.saving || el.hasPendingChanges()) return
+        const mine = el.recoverySnapshot?.()?.blocks
+        const blocks = decorate.current(server.blocks)
+        if (mine && sameContent(mine, blocks)) {
+          // Reset the diff baseline and the synchronous conflict guard together.
+          if (paper) return resolveRef.current?.theirs({...server, blocks})
           loop.current.version = server
           forget(keyRef.current)
           setProblem(null)
@@ -677,7 +703,10 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
         busy = false
       }
     }, 700)
-    return () => clearInterval(timer)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
   }, [problem, type, id, field])
 
   // D21: leaving with a refused or unsent batch keeps the words as they are now.

@@ -31,6 +31,7 @@ Object.assign(g, {
   EventSource: class extends EventTarget { close() {} },
   fetch: async () => { throw new Error('no network in this test') },
 })
+Object.defineProperty(globalThis.navigator, 'onLine', {value: true, configurable: true})
 const interval = globalThis.setInterval
 globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...args).unref()) as typeof interval
 
@@ -138,6 +139,7 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
   ))))
   type CoreCanvas = InstanceType<typeof win.HTMLElement> & {
     recoverySnapshot(): {blocks: Block[]}
+    undo(): boolean
     flushPendingChanges(): void
     _editor: {
       state: {doc: {child(i: number): {nodeSize: number}}}
@@ -152,14 +154,23 @@ async function mount(t: TestContext, snapshots: (Blocks | null)[], results: OpsR
     canvas.flushPendingChanges()
   }
   const edit = () => act(async () => type())
+  const undo = () => act(async () => {
+    if (canvas instanceof Canvas) {
+      canvas.draft = canvas.blocks
+      canvas.resendPendingOps()
+    } else {
+      assert.ok(canvas.undo())
+      canvas.flushPendingChanges()
+    }
+  })
   const conflict = () => box.querySelector('[data-conflict]')
   const reapply = () => act(async () => [...conflict()!.querySelectorAll('button')].find((button) => button.textContent.includes('Re-apply'))!.click())
-  return {box, canvas, qc, type, edit, writes, reads: () => reads, conflict, reapply}
+  return {box, canvas, qc, type, edit, undo, writes, reads: () => reads, conflict, reapply}
 }
 
 test('paper saves rotate the proof and a 412 keeps the draft until explicit re-apply, even for an unchanged block', async (t) => {
   const {edit, writes, reads, conflict, canvas, reapply} = await mount(t,
-    [version(1), null, null, version(3), version(4), version(5)],
+    [version(1), null, null, version(3, [{...a, text: 'xxA'}]), version(4), version(5)],
     [saved(2), {ok: true, rev: 3}, refused(3), saved(5)])
   await edit()
   assert.equal(reads(), 2)
@@ -203,6 +214,63 @@ test('discard emits queued typing inside the 412 handler and further typing wait
   assert.deepEqual(writes[1], [2, version(2).bpmlView])
   assert.equal(conflict(), null)
 })
+
+test('Re-apply after undoing A takes the other writer’s B before using their proof', async (t) => {
+  const other = version(2, [a, {...b, text: 'other B'}])
+  const {edit, undo, conflict, reapply, canvas, writes, type} = await mount(t,
+    [version(1, [a, b]), other, version(3, [a, {...b, text: 'xother B'}])], [refused(1), saved(3)])
+  await edit()
+  assert.ok(conflict())
+  await undo()
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'A')
+  await reapply()
+  assert.equal(writes.length, 1, 'there was nothing to re-apply')
+  assert.equal(conflict(), null)
+  assert.equal(canvas.recoverySnapshot().blocks[1]?.text, 'other B')
+  assert.equal(readKept(key), null)
+  await act(async () => type(1))
+  assert.deepEqual(writes[1], [2, other.bpmlView])
+})
+
+for (const receipt of [saved(3), {ok: true, rev: 3} as const]) {
+  test(`a failed Re-apply echo cannot authorize an unseen change to B (${'bpmlView' in receipt ? 'with' : 'without'} receipt proof)`, async (t) => {
+    const changed = {...b, text: 'other B'}
+    const {edit, reapply, conflict, type, writes, canvas} = await mount(t,
+      [version(1, [a, b]), version(2, [a, changed]), null, version(3, [{...a, text: 'xA'}, changed])],
+      [refused(1), receipt])
+    await edit()
+    await reapply()
+    assert.deepEqual(writes[1], [2, version(2).bpmlView])
+    assert.equal(canvas.recoverySnapshot().blocks[1]?.text, 'B')
+    await act(async () => type(1))
+    assert.equal(writes.length, 2, 'editing the unseen block needs a new decision')
+    assert.ok(conflict())
+    assert.equal(readKept(key)?.blocks[1]?.text, 'xB')
+  })
+}
+
+for (const online of [true, false]) {
+  test(`a failed 412 refresh (${online ? 'online' : 'offline'}) resumes saving once content matches`, async (t) => {
+    const matched = version(2, [{...a, text: 'xA'}])
+    const {edit, box, writes, reads} = await mount(t,
+      [version(1), null, matched, version(3, [{...a, text: 'xxA'}])], [refused(1), saved(3)])
+    t.mock.timers.enable({apis: ['setInterval']})
+    Object.defineProperty(navigator, 'onLine', {value: online})
+    try {
+      await edit()
+      assert.match(box.textContent, /Conflict, and the server copy could not be fetched/)
+    } finally {
+      Object.defineProperty(navigator, 'onLine', {value: true})
+    }
+    await act(async () => t.mock.timers.tick(700))
+    assert.equal(reads(), 3)
+    assert.equal(box.querySelector('.pd-status')?.textContent, 'Saved')
+    assert.equal(readKept(key), null)
+    await edit()
+    assert.deepEqual(writes, [[1, version(1).bpmlView], [2, matched.bpmlView]])
+    assert.equal(box.querySelector('.pd-status')?.textContent, 'Saved')
+  })
+}
 
 test('a deferred echo changing B cannot authorize the queued edit to B after A saves', async (t) => {
   const remote = version(3, [{...a, text: 'xA'}, {...b, text: 'other B'}])
