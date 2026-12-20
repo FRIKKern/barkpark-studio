@@ -140,10 +140,11 @@ type Problem = {message: LocalizedMessage; kept?: boolean; conflict?: {server: B
  * `label` / `labelledBy`: the editable area's accessible name (F13);
  * `commentsTitle`: a field canvas takes inline comments on its text, named so.
  */
-export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc, label, labelledBy, editable = true, commentsTitle}: {
+export function PortableDocEditor({type, id, field, hasWakeInput, vocabulary, labels, openDoc, label, labelledBy, editable = true, commentsTitle}: {
   type: string
   id: string
   field?: string
+  hasWakeInput?: () => boolean
   vocabulary?: unknown
   labels?: Record<string, string>
   /** D06: open a linked doc (a wikilink) in the next pane. */
@@ -359,7 +360,9 @@ export function PortableDocEditor({type, id, field, vocabulary, labels, openDoc,
     }
     if (next.kind === 'live') {
       if (!next.current() || blocked()) return false
-      if (!el.applyServerBlocksIfIdle(next.blocks)) {
+      // J10: a waking field owns keys that Core cannot see until caret
+      // placement finishes. Let it replay them before testing for idle.
+      if (hasWakeInput?.() || !el.applyServerBlocksIfIdle(next.blocks)) {
         setDeferred(next)
         return false
       }

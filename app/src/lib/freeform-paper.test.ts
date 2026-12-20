@@ -7,6 +7,7 @@ import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvide
 import {Window, type HTMLButtonElement as Button} from 'happy-dom'
 import {act, createElement as h} from 'react'
 import type {Block, BlockOp, Blocks, OpsResult} from './blocks.ts'
+import type {Field} from './data.ts'
 
 register('./tsx.hooks.mjs', import.meta.url)
 const stub = (source: string) => ({url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true})
@@ -128,19 +129,7 @@ g.paperIO = {
 const {keep, keptKey, readKept} = await import('./kept-words.ts')
 const key = keptKey('-', null, 'paper', 'p')
 
-async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[], target: {type: string; field?: string} = {type: 'paper'}) {
-  const writes: Write[] = []
-  let reads = 0
-  read = () => {
-    const snapshot = snapshots[reads++]
-    if (!snapshot) throw new Error('echo unavailable')
-    return snapshot
-  }
-  write = (data) => {
-    writes.push(data)
-    return results[writes.length - 1] ?? refused(data.ifRev)
-  }
-  const {PortableDocEditor} = await import('../components/PortableDocEditor.tsx')
+async function renderEditor(t: TestContext, content: React.ReactElement) {
   const {createRoot} = await import('react-dom/client')
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc}, history: createMemoryHistory({initialEntries: ['/']})})
@@ -155,8 +144,25 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
     localStorage.clear()
   })
   await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never,
-    h(PortableDocEditor, {...target, id: 'p'}),
+    content,
   ))))
+  return {box, root, qc}
+}
+
+async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[], target: {type: string; field?: string; hasWakeInput?: () => boolean} = {type: 'paper'}) {
+  const writes: Write[] = []
+  let reads = 0
+  read = () => {
+    const snapshot = snapshots[reads++]
+    if (!snapshot) throw new Error('echo unavailable')
+    return snapshot
+  }
+  write = (data) => {
+    writes.push(data)
+    return results[writes.length - 1] ?? refused(data.ifRev)
+  }
+  const {PortableDocEditor} = await import('../components/PortableDocEditor.tsx')
+  const {box, root, qc} = await renderEditor(t, h(PortableDocEditor, {...target, id: 'p'}))
   type CoreCanvas = InstanceType<typeof win.HTMLElement> & {
     flushPendingChanges(): void
     hasPendingChanges(): boolean
@@ -651,3 +657,122 @@ test('only replaceCanvas may seed, defer, echo or replace the editor blocks', ()
     assert.match(call[1]!, /mode: 'own-stale'/)
   }
 })
+
+test('J10 holds a live replacement while the waking body has keys outside Core', async (t) => {
+  let waking = true
+  const {canvas, remoteEdit, edit, writes} = await mount(t, [version(1), version(2, [b]), null], [saved(3)],
+    {type: 'post', field: 'body', hasWakeInput: () => waking})
+  await remoteEdit()
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'A')
+  waking = false
+  await edit()
+  assert.equal(writes[0]?.ifRev, 1)
+  assert.equal(canvas.recoverySnapshot().blocks[0]?.text, 'xA')
+})
+
+// happy-dom has no execCommand. Dispatch through Core's input handlers when
+// mounted, including the card keymap that consumes text on a selected object.
+type BodyView = {
+  state: {selection: {from: number; to: number}; tr: {insertText(text: string): unknown}}
+  dispatch(tr: unknown): void
+  someProp(name: string, visit: (handle: (view: BodyView, ...args: unknown[]) => boolean) => boolean): boolean
+}
+type BodyHost = InstanceType<typeof win.HTMLElement> & {
+  _editor?: {view: BodyView}
+  selectBlock(id: string): boolean
+  run(command: string, args: {type: string}): boolean
+  flushPendingChanges(): void
+}
+
+for (const early of [true, false]) {
+  test(`J10 keeps text, Enter and text typed ${early ? 'before mount' : 'while selecting the waking card'}`, async (t) => {
+    const blocks = [
+      {id: 'h29', type: 'heading', level: 2, content: [{type: 'text', value: 'Heading'}]},
+      {id: 'p29', type: 'paragraph', content: [{type: 'text', value: 'Body paragraph for post 29.'}]},
+      {id: 'co29', type: 'callout', tone: 'info', content: [{type: 'text', value: 'A custom block.'}]},
+    ]
+    const schema = JSON.parse(readFileSync(new URL('../../../fixtures/barkpark-schema/post.json', import.meta.url), 'utf8'))
+    const field = schema.fields.find((f: Field) => f.name === 'body')
+    const {FieldView, DocIdContext, DocTypeContext} = await import('../components/Fields.tsx')
+    const {loadDocEditors} = await import('../components/DocEditors.tsx')
+    await loadDocEditors()
+    const first = delayedRead()
+    const writes: Write[] = []
+    read = () => first.promise
+    write = (data) => {
+      writes.push(data)
+      const added = data.ops.filter((op) => op.op === 'insert-after').map((op) => op.block as Block)
+      read = () => ({rev: 'r2', blocks: [...blocks, ...added]})
+      return {ok: true, rev: 'r2'}
+    }
+    const {box} = await renderEditor(t, h(DocIdContext.Provider, {value: 'post-29'}, h(DocTypeContext.Provider, {value: 'post'},
+      h(FieldView, {field, path: 'body', value: {blocks}, openRef: () => ({href: '', selected: false, active: false}), onChange: () => {}}))))
+    const card = box.querySelector<InstanceType<typeof win.HTMLElement>>('[data-bp-id="co29"]')!
+    const range = win.document.createRange()
+    range.setStart(card.querySelector('span')!.firstChild!, 0)
+    const keys = () => {
+      for (const key of [...'XYZZY', 'Enter', ...'Plugh']) win.dispatchEvent(new win.KeyboardEvent('keydown', {key, cancelable: true}))
+    }
+    const lines: string[] = []
+    let replayed = false
+    const host = () => box.querySelector<BodyHost>('bp-paper-canvas')!
+    const prepare = () => {
+      const canvas = host()
+      if (!canvas._editor) {
+        const pm = win.document.createElement('div')
+        pm.className = 'ProseMirror'
+        canvas.appendChild(pm)
+        canvas.selectBlock = (id) => id === 'co29'
+        canvas.run = () => (lines.push(''), true)
+      }
+      const select = canvas.selectBlock.bind(canvas)
+      canvas.selectBlock = (id) => {
+        const selected = select(id)
+        if (!early) keys()
+        return selected
+      }
+    }
+    // Observe the new element before the field polls for its caret.
+    const observer = new win.MutationObserver(() => {
+      if (host()) { observer.disconnect(); prepare() }
+    })
+    observer.observe(box, {childList: true, subtree: true})
+    t.after(() => observer.disconnect())
+    Object.assign(win.document, {
+      caretRangeFromPoint: () => range,
+      execCommand(command: string, _: boolean, text: string) {
+        const view = host()._editor?.view
+        if (text === 'Plugh') replayed = true
+        if (!view) {
+          if (command === 'insertParagraph') lines.push('')
+          else if (lines.length) lines[lines.length - 1] += text
+        } else if (command === 'insertParagraph') {
+          const enter = new win.KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13})
+          view.someProp('handleKeyDown', (handler) => handler(view, enter))
+        } else {
+          const {from, to} = view.state.selection
+          if (!view.someProp('handleTextInput', (handler) => handler(view, from, to, text))) view.dispatch(view.state.tr.insertText(text))
+        }
+        return true
+      },
+    })
+    t.after(() => {
+      Reflect.deleteProperty(win.document, 'execCommand')
+      Reflect.deleteProperty(win.document, 'caretRangeFromPoint')
+    })
+    await act(async () => { card.click() })
+    assert.equal(host(), null)
+    if (early) keys()
+    await first.release({rev: 'r1', blocks})
+    await act(async () => {
+      for (let i = 0; !replayed && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    if (host()._editor) {
+      await act(async () => host().flushPendingChanges())
+      for (const op of writes.flatMap((w) => w.ops)) {
+        if (op.op === 'insert-after') lines.push((op.block as {content: {value: string}[]}).content[0]!.value)
+      }
+    }
+    assert.deepEqual(lines, ['XYZZY', 'Plugh'])
+  })
+}

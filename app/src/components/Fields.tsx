@@ -1153,6 +1153,7 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
   // Text, Enter as a paragraph break, and the caret moves an author makes before typing
   // (line start and end, the arrows, Backspace: task-6a29d198c08c9123), in the order typed.
   const typed = useRef<string[]>([])
+  const hasWakeInput = () => typed.current.length > 0
   // The read-only body scrolls inside its box: the canvas opens scrolled (and sized,
   // when its corner was dragged) the same.
   const scrolled = useRef({top: 0, height: ''})
@@ -1226,13 +1227,24 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         // below the text: the end, typed at once as before; read first, the canvas puts an
         // Enter there inside the last block's trailing break ("Two\n", J10).
         const target = at.current && caretIn(pm.querySelector<HTMLElement>(`[data-bp-id="${CSS.escape(at.current.block)}"]`), at.current.offset)
-        // A click on an image or object card selects that card, as Sanity's (canvas 1.12.0
-        // selectBlock): never a caret past it, the gap cursor under a trailing card. Not when
-        // keys were typed meanwhile: typed onto the card they would have nowhere to go.
-        const canvas = box.current?.querySelector('bp-paper-canvas') as (HTMLElement & {selectBlock?: (id: string) => boolean}) | null
-        const card = !target && !typed.current.length && !!at.current && !!canvas?.selectBlock?.(at.current.block)
-        if (card) await read()
-        else if (sel && target) sel.collapse(target.node, target.offset), await read()
+        // A card consumes typed text. Keys can arrive both before mount and
+        // while the card selection settles, so choose the typing position
+        // only after that wait. A plain click still leaves the card selected.
+        const canvas = box.current?.querySelector('bp-paper-canvas') as (HTMLElement & {
+          selectBlock?: (id: string) => boolean
+          run?: (command: 'insertBlock', args: {type: 'paragraph'}) => boolean
+          blocks: {id: string}[]
+        }) | null
+        const block = at.current?.block ?? (typed.current.length ? canvas?.blocks.at(-1)?.id : undefined)
+        const card = !target && block && canvas?.selectBlock?.(block)
+        if (card) {
+          await read()
+          const first = typed.current[0]
+          if (!gone && first && !first.startsWith(MOVE)) {
+            const opened = canvas?.run?.('insertBlock', {type: 'paragraph'})
+            if (opened && first === '\n') typed.current.shift()
+          }
+        } else if (sel && target) sel.collapse(target.node, target.offset), await read()
         else if (sel) sel.selectAllChildren(pm), sel.collapseToEnd()
         // The canvas reads it as typed input (beforeinput), so it saves and undoes as typing
         // does. Keys typed meanwhile join the queue, in order.
@@ -1331,7 +1343,7 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         {!readOnly && <BodyToolbar host={box} vocabulary={vocabulary} />}
         <ExpandButton expanded={expanded} aria-pressed={expanded} onMouseDown={(e) => e.preventDefault()} onClick={toggle} />
       </div>
-      <PortableDocEditor type={type} id={id} field={field} vocabulary={vocabulary} labelledBy={`${field}-label`} editable={!readOnly} commentsTitle={title} openDoc={openDoc} />
+      <PortableDocEditor type={type} id={id} field={field} hasWakeInput={hasWakeInput} vocabulary={vocabulary} labelledBy={`${field}-label`} editable={!readOnly} commentsTitle={title} openDoc={openDoc} />
       {id && <BlockPresence docId={id} field={field} />}
     </div>
   )
