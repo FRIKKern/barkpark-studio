@@ -22,7 +22,7 @@ import {detachMaster, insertMaster, mastersQuery, pinMaster, saveMaster, type Ma
 import {ago, t as translate, useCanvasStrings, useT, useLocale} from '../lib/i18n'
 import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import {meQuery} from '../lib/session'
-import {finishKept, keep, keptKey, putBackOps, readKept, restoreOps, sameOffer, type Kept} from '../lib/kept-words'
+import {finishKept, keep, keptKey, keptText, missingKeptTarget, putBackOps, readKept, restoreOps, sameOffer, type Kept} from '../lib/kept-words'
 import {editedBy} from '../lib/history'
 import {useRouter} from '@tanstack/react-router'
 import {FindBar, findKey, type FindCanvas} from './FindBar'
@@ -48,8 +48,8 @@ class CanvasSaveError extends Error {
 }
 const canvasErrorMessage = (error: unknown) => error instanceof CanvasSaveError ? error.reason : (error as Error).message
 
-const fence = ({rev, bpmlView}: BlockVersion) => ({ifRev: rev, ...(bpmlView && {bpmlView})})
-const sameVersion = (a: BlockVersion, b: BlockVersion) => a.rev === b.rev && a.bpmlView === b.bpmlView
+const differentPaper: LocalizedMessage = (t) => t('The paper version changed. Reload before editing.')
+const sameVersion = (a: BlockVersion, b: BlockVersion) => a.paperId === b.paperId && a.rev === b.rev && a.bpmlView === b.bpmlView
 
 type OpsArgs = Parameters<typeof applyBlockOps>[0]
 const refusal = (key: string): OpsResult<LocalizedMessage> => ({ok: false, status: 423, message: (t) => t(key), rev: ''})
@@ -122,7 +122,7 @@ type Save =
   | {state: 'idle' | 'saved' | 'saving' | 'pending' | 'stalled' | 'recovering' | 'restoring' | 'undoing' | 'offline'; problem?: never}
   | {state: 'conflict' | 'error'; problem: Problem}
 type Current = () => boolean
-type MasterAction = (write: () => Promise<unknown>, title: string) => Promise<void>
+type MasterAction = (write: (slug: string) => Promise<unknown>, title: string) => Promise<void>
 type LiveRender = {kind: 'live'; blocks: Block[]; current: Current; applied: () => void}
 type Replacement =
   | LiveRender
@@ -211,6 +211,20 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
   // The canvas emits synchronously, including inside discard and acknowledge.
   // Publish each transition to its event handlers before asking React to paint.
   const loop = useRef({version: {rev: ''} as BlockVersion, sequence: 0, lastSent: 0, save: {state: 'idle'} as Save})
+  // Keep the logical pane id for permissions. The exact row selected by
+  // the canvas read travels with its proof, including through a save receipt.
+  const paperRow = ({paperId}: BlockVersion) => {
+    const selected = qc.getQueryData<Doc>(['doc', id])?._id
+    if (!paperId || (selected && selected !== paperId) || (canvas.current && paperId !== loop.current.version.paperId)) {
+      throw new CanvasSaveError(differentPaper)
+    }
+    return paperId
+  }
+  const fence = (version: BlockVersion) => ({
+    ifRev: version.rev,
+    ...(paper && {paperId: paperRow(version)}),
+    ...(version.bpmlView && {bpmlView: version.bpmlView}),
+  })
   const [save, renderSave] = useState<Save>(loop.current.save)
   const problem = save.problem
   const setSave = (next: Save) => {
@@ -274,17 +288,17 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
   const documentDraft = useRef<Kept | null>(null)
   const keepNow = (blocks = canvas.current?.recoverySnapshot?.()?.blocks, retainAfterSave = paper) => {
     if (!Array.isArray(blocks)) return false
-    const rev = loop.current.version.rev
+    const {rev, paperId} = loop.current.version
     const latest = latestOffer()
     // Discard can synchronously re-emit a batch. Deduplicate identical
     // words without giving a document retry ownership of an older offer.
     const ownRefusal = documentDraft.current && sameOffer(latest, documentDraft.current)
-    if (latest && (retainAfterSave || ownRefusal) && JSON.stringify(latest.blocks) === JSON.stringify(blocks)) {
+    if (latest && latest.paperId === paperId && (retainAfterSave || ownRefusal) && JSON.stringify(latest.blocks) === JSON.stringify(blocks)) {
       setOffer(latest)
       return latest !== canvasMemoryDrafts.get(keyRef.current)?.at(-1)
     }
     const at = Math.max(Date.now(), (latest?.at ?? 0) + 1)
-    const draft = {at, rev, blocks, id: crypto.randomUUID()}
+    const draft = {at, rev, paperId, blocks, id: crypto.randomUUID()}
     if (!retainAfterSave) documentDraft.current = draft
     const stored = keep(keyRef.current, draft)
     if (!stored) {
@@ -452,6 +466,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
         if (paper && l.version.bpmlView === undefined) {
           const fresh = await read(current)
           if (!current()) return
+          paperRow(fresh)
           if (fresh.rev === l.version.rev && JSON.stringify(fresh.blocks) === JSON.stringify(el.blocks)) l.version = fresh
         }
         const send = () => sendOps({data: {type, id, field, ops: ops as never, ...fence(l.version)}})
@@ -516,9 +531,10 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
           return
         }
         if (!r.ok) throw new CanvasSaveError(r.message)
-        l.version = r.bpmlView ? r : {rev: r.rev}
+        l.version = {rev: r.rev, paperId: l.version.paperId, bpmlView: r.bpmlView || undefined}
         const echo = await readBlocks(type, id, field).catch(() => null)
         if (!current()) return
+        if (paper && echo) paperRow(echo)
         const blocks = echo && decorate.current(echo.blocks)
         setOtherEdit(null)
         if (paper) void qc.invalidateQueries({queryKey: ['fleet', id]})
@@ -539,6 +555,11 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
       } catch (e) {
         if (!current()) return
         const kept = keepNow()
+        if (e instanceof CanvasSaveError && e.reason === differentPaper) {
+          setSave({state: 'conflict', problem: {message: differentPaper, kept, conflict: {server: null}}})
+          el.discardInflightOps(seq)
+          return
+        }
         if (isNetworkError(e)) {
           setSave({state: 'offline'})
           el.discardInflightOps(seq)
@@ -615,6 +636,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
         // (synth-f-title-0, …) are the only ones its ops may name.
         const [first] = await Promise.all([read(opening), loadCanvas()])
         if (!opening() || !host.current) return
+        if (paper && editable) paperRow(first)
         const el = document.createElement('bp-paper-canvas') as Canvas
         el.acknowledgedSaves = true
         replaceCanvas(el, {kind: 'initial', blocks: first.blocks})
@@ -675,7 +697,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
             const current = begin()
             setSave({state: 'saving'})
             try {
-              const result = await write() as MasterResult
+              const result = await write(paperRow(l.version)) as MasterResult
               if (!current() || refused(result, title)) return
               const fresh = await readBlocks(type, id, field)
               if (!current()) return
@@ -698,7 +720,13 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
               await idle()
               if (gone || busy() || blocked()) return
               const current = begin()
-              const r = (await saveMaster({data: {slug: id, blockId: block_id}})) as MasterResult
+              let slug: string
+              try {
+                slug = paperRow(l.version)
+              } catch (e) {
+                return toast({tone: 'critical', title: canvasErrorMessage(e)})
+              }
+              const r = (await saveMaster({data: {slug, blockId: block_id}})) as MasterResult
               if (!current() || refused(r, 'Could not save the block as a master')) return
               void qc.invalidateQueries({queryKey: ['paper-masters', id]})
               toast({tone: 'positive', title: translate('Saved as master'), description: r.ok ? r.master?.title : undefined})
@@ -707,7 +735,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
           el.addEventListener('bp-master-insert', (e) => {
             const {master_id, after_id, mode} = (e as CustomEvent<{master_id: string; after_id: string | null; mode?: 'linked'}>).detail
             void changeMaster(
-              () => insertMaster({data: {slug: id, masterId: master_id, afterId: after_id, mode: mode ?? 'detached', requestId: crypto.randomUUID()}}),
+              (slug) => insertMaster({data: {slug, masterId: master_id, afterId: after_id, mode: mode ?? 'detached', requestId: crypto.randomUUID()}}),
               'Could not insert the master',
             )
           })
@@ -776,7 +804,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
         setSave({state: 'saved'})
         // Paper drafts remain on offer until explicit discard or restoration.
         const kept = latestOffer()
-        if (kept && (paper || putBackOps(first.blocks, kept.blocks).length)) setOffer(kept)
+        if (kept && (paper || missingKeptTarget(first.blocks, kept.blocks) || putBackOps(first.blocks, kept.blocks).length)) setOffer(kept)
         else if (kept) finishKept(keyRef.current, kept)
       } catch (e) {
         if (!opening()) return
@@ -884,6 +912,11 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
       setSave({state: action.kind === 'undo' ? 'undoing' : 'restoring'})
       const fresh = await readBase(current)
       if (superseded()) return
+      if (paper) paperRow(fresh)
+      if (action.kind === 'restore') {
+        if (paper && action.draft.paperId !== fresh.paperId) throw new CanvasSaveError((t) => t('The kept words cannot be matched to this paper version. They are still kept.'))
+        if (missingKeptTarget(fresh.blocks, action.draft.blocks)) throw new CanvasSaveError((t) => t('The title or field is missing. Your words are still kept.'))
+      }
       const changed: LocalizedMessage = (t) => t('The document changed again. Undo was not applied.')
       if (action.kind === 'undo' && !sameVersion(fresh, action.edit.after)) throw new CanvasSaveError(changed)
       const ops = action.kind === 'undo' ? restoreOps(fresh.blocks, action.edit.before) : putBackOps(fresh.blocks, action.draft.blocks)
@@ -892,10 +925,13 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
         if (!current()) return
         if (!r.ok && paper && r.status === 412) await readBase(current).catch(() => null)
         if (!r.ok) throw new CanvasSaveError(action.kind === 'undo' && r.status === 412 ? changed : r.message)
-        if (paper) l.version = {rev: l.version.rev}
+        if (paper) l.version = {rev: l.version.rev, paperId: l.version.paperId}
       }
-      const now = await readBase(current)
-      if (!current() || !replaceCanvas(el, {kind: action.kind, blocks: decorate.current(now.blocks)})) return
+      // With no write, use the exact read we checked for all retained words.
+      const now = action.kind === 'restore' && !ops.length ? fresh : await readBase(current)
+      if (!current()) return
+      if (paper) paperRow(now)
+      if (!replaceCanvas(el, {kind: action.kind, blocks: decorate.current(now.blocks)})) return
       l.version = now
       setOtherEdit(null)
       if (action.kind === 'restore') {
@@ -942,7 +978,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
       // Keep the old baseline, fence and Undo target until the view lands.
       const applied = () => {
         track(fresh.blocks)
-        if (before && sameVersion(before, l.version)) {
+        if (before && before.paperId === fresh.paperId && sameVersion(before, l.version)) {
           setOtherEdit({before: before.blocks, after: fresh, who: null})
           if (fresh.docRev) void editedBy({data: {type, id, rev: fresh.docRev}}).then((who) => !gone && current() && setOtherEdit((e) => (e?.after === fresh ? {...e, who} : e)))
         } else setOtherEdit(null)
@@ -1034,7 +1070,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
       )}
       {problem?.conflict && (
         <div className="pd-conflict" role="alert" data-conflict>
-          <strong>{problem.conflict.who ? t('{who} changed this document', {who: problem.conflict.who}) : t('Someone else changed this document')}</strong>
+          <strong>{problem.conflict.who ? t('{who} changed this document', {who: problem.conflict.who}) : paper ? messageText(problem.message, t) : t('Someone else changed this document')}</strong>
           {problem.conflict.server?.updatedAt && <> {ago(problem.conflict.server.updatedAt, locale, undefined, zone)}.</>} {!paper && t('Your unsaved edits are still on screen.')}
           {problem.kept && <> {t('Your words are kept on this computer.')}</>}
           <div>
@@ -1066,6 +1102,10 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
       {offer && !problem && editable && (
         <div className="pd-conflict" role="alert" data-kept-words>
           <strong>{t('Words were not saved:')}</strong> {!memoryOnly && t('Your unsaved words from {date} are kept in this browser.', {date: new Date(offer.at).toLocaleString(locale)})}
+          <label className="pd-kept-preview">
+            {t('Select and copy your unsaved text')}
+            <textarea className="input" rows={4} readOnly value={keptText(offer.blocks)} />
+          </label>
           <div>
             <button type="button" className="btn-text" disabled={save.state === 'restoring'} onClick={() => armed ? void recover({kind: 'restore', draft: offer}) : setArmed(true)}>
               {armed ? t('Confirm: replace this text with the kept words') : t('Put the words back')}
@@ -1084,7 +1124,7 @@ export function PortableDocEditor({type, id, field, deferForWake, vocabulary, la
         <div className="bp-paper-editor pd-masters">
           <div hidden data-paper-masters={JSON.stringify((masters ?? []).map((m) => ({id: m.docId, title: m.title, tier: m.tier, block_type: m.blockType})))} />
           <div className="pd-canvas" ref={host} data-strings={canvasStrings} />
-          {linked.length > 0 && <LinkedMasters slug={id} linked={linked} masters={masters ?? []} actions={masterActions} />}
+          {linked.length > 0 && <LinkedMasters linked={linked} masters={masters ?? []} actions={masterActions} />}
         </div>
       ) : (
         <div className="pd-canvas" ref={host} data-strings={canvasStrings} />
@@ -1102,10 +1142,10 @@ type LinkedRef = {id: string; master: string; pinned: boolean}
  * and Detach (LiveView's paper_editor.ex wording). An action writes, then the canvas
  * takes the paper's blocks again.
  */
-function LinkedMasters({slug, linked, masters, actions}: {slug: string; linked: LinkedRef[]; masters: Master[]; actions: {current: MasterAction | null}}) {
+function LinkedMasters({linked, masters, actions}: {linked: LinkedRef[]; masters: Master[]; actions: {current: MasterAction | null}}) {
   const t = useT()
   const [busy, setBusy] = useState<string | null>(null)
-  const run = async (blockId: string, write: () => Promise<unknown>) => {
+  const run = async (blockId: string, write: (slug: string) => Promise<unknown>) => {
     setBusy(blockId)
     try {
       await actions.current?.(write, 'Could not change the linked master')
@@ -1127,7 +1167,7 @@ function LinkedMasters({slug, linked, masters, actions}: {slug: string; linked: 
             className="btn"
             disabled={busy === l.id}
             title={l.pinned ? t("Unpin: follow the master's latest") : t("Pin to the master's published version")}
-            onClick={() => void run(l.id, () => pinMaster({data: {slug, blockId: l.id, pin: !l.pinned, requestId: crypto.randomUUID()}}))}
+            onClick={() => void run(l.id, (slug) => pinMaster({data: {slug, blockId: l.id, pin: !l.pinned, requestId: crypto.randomUUID()}}))}
           >
             {l.pinned ? t('Unpin') : t('Pin')}
           </button>
@@ -1136,7 +1176,7 @@ function LinkedMasters({slug, linked, masters, actions}: {slug: string; linked: 
             className="btn"
             disabled={busy === l.id}
             title={t('Detach: copy the published version readers see in as plain blocks')}
-            onClick={() => void run(l.id, () => detachMaster({data: {slug, blockId: l.id, requestId: crypto.randomUUID()}}))}
+            onClick={() => void run(l.id, (slug) => detachMaster({data: {slug, blockId: l.id, requestId: crypto.randomUUID()}}))}
           >
             {t('Detach')}
           </button>

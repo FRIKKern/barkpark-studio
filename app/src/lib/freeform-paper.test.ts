@@ -4,7 +4,7 @@ import {register, registerHooks} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
-import {Window, type HTMLButtonElement as Button} from 'happy-dom'
+import {Window, type HTMLButtonElement as Button, type HTMLTextAreaElement as TextArea} from 'happy-dom'
 import {act, createElement as h, useState} from 'react'
 import type {Block, BlockOp, Blocks, OpsResult} from './blocks.ts'
 import type {Field} from './data.ts'
@@ -14,8 +14,13 @@ const stub = (source: string) => ({url: `data:text/javascript,${encodeURICompone
 registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/components/PortableDocEditor.tsx')) {
-      if (specifier === './Toasts') return stub('export const toast = () => {}')
+      if (specifier === './Toasts') return stub('export const toast = (notice) => globalThis.paperToast?.(notice)')
       if (specifier === '../lib/canvas-bundle') return stub('export const loadCanvas = async () => {}; export const canvasAtLeast = () => false')
+      if (specifier === '../lib/paper-masters') return stub(`
+        export const mastersQuery = () => ({queryKey: ['masters'], queryFn: () => []})
+        export const insertMaster = ({data}) => globalThis.insertMaster(data)
+        export const pinMaster = insertMaster, detachMaster = insertMaster, saveMaster = insertMaster
+      `)
       if (specifier === '../lib/blocks') return stub('export const {readBlocks, applyBlockOps} = globalThis.paperIO')
     }
     return next(specifier, context)
@@ -119,7 +124,7 @@ class Canvas extends win.HTMLElement {
 if (process.env.BARKPARK_CANVAS_BUNDLE) await import(process.env.BARKPARK_CANVAS_BUNDLE)
 else win.customElements.define('bp-paper-canvas', Canvas)
 
-type Write = {ifRev: number; bpmlView?: string; ops: BlockOp[]}
+type Write = {paperId?: string; ifRev: number; bpmlView?: string; ops: BlockOp[]}
 let read: () => Blocks | Promise<Blocks>
 let write: (data: Write) => OpsResult
 g.paperIO = {
@@ -155,7 +160,7 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
   read = () => {
     const snapshot = snapshots[reads++]
     if (!snapshot) throw new Error('echo unavailable')
-    return snapshot
+    return target.type === 'paper' && !target.field ? Promise.resolve(snapshot).then((row) => ({paperId: 'p', ...row})) : snapshot
   }
   write = (data) => {
     writes.push(data)
@@ -212,7 +217,7 @@ async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null
     await new Promise((done) => setTimeout(done, 10))
   })
   const unmount = () => act(async () => root.unmount())
-  return {box, canvas, codeArea, type, edit, defer, blur, writes, click, remoteEdit, reconnect, unmount, reads: () => reads}
+  return {box, qc, canvas, codeArea, type, edit, defer, blur, writes, click, remoteEdit, reconnect, unmount, reads: () => reads}
 }
 
 test('412 stops queued typing, Load keeps the draft, and another save leaves it on offer until discard', async (t) => {
@@ -371,6 +376,43 @@ test('a failed 412 read leaves the card open and loading the server retries only
   assert.ok(box.querySelector('[data-kept-words]'))
 })
 
+test('a draft save keeps its row through a receipt and a failed echo', async (t) => {
+  const first = {...version(1), paperId: 'drafts.p'}
+  const {edit, writes} = await mount(t, [first, null, null], [saved(2), saved(3)])
+  await edit()
+  await edit()
+  assert.deepEqual(writes.map(({paperId, ifRev}) => [paperId, ifRev]), [['drafts.p', 1], ['drafts.p', 2]])
+})
+
+test('master insertion targets the same draft as the canvas', async (t) => {
+  const first = {...version(1), paperId: 'drafts.p'}
+  const {canvas} = await mount(t, [first, first], [])
+  const insert = t.mock.fn(async (_data: {slug: string}) => ({ok: true}))
+  g.insertMaster = insert
+  t.after(() => { delete g.insertMaster })
+  await act(async () => {
+    canvas.dispatchEvent(new win.CustomEvent('bp-master-insert', {detail: {master_id: 'm', after_id: 'a'}}))
+  })
+  assert.equal(insert.mock.calls[0]?.arguments[0]?.slug, 'drafts.p')
+})
+
+test('the pane and canvas must agree on the paper row before a write', async (t) => {
+  const {edit, writes, box, qc} = await mount(t, [version(1)], [saved(2)])
+  qc.setQueryData(['doc', 'p'], {_id: 'drafts.p'})
+  await edit()
+  assert.equal(writes.length, 0)
+  assert.match(box.textContent, /paper.*reload/i)
+})
+
+test('a paper echo from the other twin stops further edits with a clear warning', async (t) => {
+  const first = {...version(1), paperId: 'drafts.p'}
+  const {edit, writes, box} = await mount(t, [first, {...version(2, [b]), paperId: 'p'}], [saved(2)])
+  await edit()
+  assert.match(box.textContent, /paper.*reload/i)
+  await edit()
+  assert.equal(writes.length, 1)
+})
+
 test('receipt proof rotates and a missing proof plus failed echo requires another read', async (t) => {
   const {edit, writes, reads} = await mount(t,
     [version(1), null, null, version(3, [{...a, text: 'xxA'}]), version(4)],
@@ -382,8 +424,77 @@ test('receipt proof rotates and a missing proof plus failed echo requires anothe
   assert.deepEqual(writes.map(({ifRev, bpmlView}) => [ifRev, bpmlView]), [1, 2, 3].map(n => [n, version(n).bpmlView]))
 })
 
+async function expectKeptRefusal(t: TestContext, editor: Awaited<ReturnType<typeof mount>>) {
+  const {box, click, writes} = editor
+  const before = readKept(key)
+  const notice = t.mock.fn((_notice: {tone: string}) => {})
+  g.paperToast = notice
+  t.after(() => { delete g.paperToast })
+  const sent = writes.length
+  await click('[data-kept-words] button')
+  await click('[data-kept-words] button')
+  assert.equal(writes.length, sent)
+  assert.deepEqual(readKept(key), before)
+  assert.ok(box.querySelector('[data-kept-words]'))
+  assert.equal(notice.mock.calls.at(-1)?.arguments[0]?.tone, 'critical')
+}
+
+test('Put back cannot publish a refused draft after Load selects the published twin', async (t) => {
+  const draft = {...version(1), paperId: 'drafts.p'}
+  const published = version(1, [b])
+  const editor = await mount(t, [draft, published, published, published], [refused(1), saved(2)])
+  await editor.edit()
+  await editor.click('[data-conflict] button')
+  await expectKeptRefusal(t, editor)
+  assert.equal(readKept(key)?.paperId, 'drafts.p')
+  assert.equal(readKept(key)?.blocks[0]?.text, 'xA')
+})
+
+test('a missing retained title cannot turn zero operations into a successful Put back', async (t) => {
+  const title = {id: 'title', role: 'title', type: 'heading', text: 'Unpublished title'}
+  keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [title, a]})
+  const editor = await mount(t, [version(2), version(2), version(2)], [])
+  await expectKeptRefusal(t, editor)
+})
+
+test('Put back clears an exact same-row match without writing', async (t) => {
+  keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [a]})
+  const {click, writes, box} = await mount(t, [version(2), version(2)], [])
+  await click('[data-kept-words] button')
+  await click('[data-kept-words] button')
+  assert.equal(writes.length, 0)
+  assert.equal(readKept(key), null)
+  assert.equal(box.querySelector('[data-kept-words]'), null)
+})
+
+test('legacy words stay selectable after Put back is refused and after reopening', async (t) => {
+  const blocks = [
+    {id: 'title', type: 'heading', role: 'title', text: 'Private heading'},
+    {id: 'p', type: 'paragraph', content: [{type: 'text', value: 'Kept '}, {type: 'strong', children: [{type: 'text', value: 'words'}]}]},
+    {id: 'button', type: 'action', label: 'Go now'},
+    code,
+  ]
+  keep(key, {at: 1, rev: 1, blocks})
+  const checkPreview = ({box}: Awaited<ReturnType<typeof mount>>) => {
+    const preview = box.querySelector<TextArea>('[data-kept-words] textarea')
+    assert.ok(preview, 'the offer shows the retained text')
+    assert.equal(preview.readOnly, true)
+    assert.equal(preview.disabled, false)
+    assert.match(preview.closest('label')?.textContent ?? '', /select.*copy/i)
+    preview.focus()
+    preview.select()
+    assert.equal(preview.value.slice(preview.selectionStart, preview.selectionEnd), 'Private heading\nKept words\nGo now\nold code')
+  }
+  const editor = await mount(t, [version(2), version(2), version(3, [b])], [saved(3)])
+  await expectKeptRefusal(t, editor)
+  checkPreview(editor)
+  await editor.unmount()
+  checkPreview(await mount(t, [version(2)], []))
+  assert.deepEqual(readKept(key)?.blocks, blocks)
+})
+
 test('an offered draft survives an unrelated save and Put the words back uses its own fresh read', async (t) => {
-  keep(key, {at: Date.now(), rev: 1, blocks: [b]})
+  keep(key, {at: Date.now(), rev: 1, paperId: 'p', blocks: [b]})
   const {edit, click, writes} = await mount(t, [version(2), version(3), version(4), version(5, [b])], [saved(3), saved(5)])
   await edit()
   assert.equal(readKept(key)?.blocks[0]?.text, 'B')
@@ -435,7 +546,7 @@ for (const action of ['Put back', 'Undo']) {
     const last = delayedRead()
     const remote = version(2, [a, b])
     const undo = action === 'Undo'
-    if (!undo) keep(key, {at: 1, rev: 1, blocks: [b]})
+    if (!undo) keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [b]})
     const {type, click, remoteEdit, reads, canvas} = await mount(t,
       undo ? [version(1), remote, remote, last.promise] : [version(1), version(1), last.promise], [saved(3)])
     if (undo) {
@@ -496,7 +607,7 @@ for (const action of ['Put back', 'Undo', 'Unmount']) {
     const last = delayedRead()
     const shown = version(2, [a, code])
     const undo = action === 'Undo'
-    if (action === 'Put back') keep(key, {at: 1, rev: 1, blocks: [b]})
+    if (action === 'Put back') keep(key, {at: 1, rev: 1, paperId: 'p', blocks: [b]})
     const {canvas, codeArea, click, remoteEdit, reads, unmount, writes} = await mount(t,
       undo ? [version(1), shown, shown, last.promise] : [shown, shown, last.promise], [saved(3)])
     if (undo) {
