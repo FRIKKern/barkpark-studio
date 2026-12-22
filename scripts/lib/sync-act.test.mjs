@@ -272,10 +272,10 @@ const HOOKS = join(SHARED, 'hooks')
 const exe = (path, text) => (mkdirSync(join(path, '..'), {recursive: true}), writeFileSync(path, text), chmodSync(path, 0o755))
 exe(join(BIN, 'git'), `#!/bin/sh\n${shim.check('git')}\n[ ! -e "$RUNNER_TEMP/deploy-key" ] || echo "$1" >> "\${ACT_DIR:?}/key-while.log"\nexec "${REAL_GIT}" "$@"\n`)
 // ACT_PLANT (a folder): gh's first call starts a command with the key in its env, makes `planted` there and
-// waits for `go`. ACT_LOSE: gh starts one with the key in its env and KEY_SEEN_LOG gone.
+// waits for `go`, or until this test process is gone. ACT_LOSE: gh starts one with the key in its env and KEY_SEEN_LOG gone.
 exe(join(BIN, 'gh'), `#!/bin/sh
 ${shim.check('gh')}
-[ -z "$ACT_PLANT" ] || [ -e "$ACT_PLANT/planted" ] || { LEAK='${KEY}' cat < /dev/null; : > "$ACT_PLANT/planted"; while [ ! -e "$ACT_PLANT/go" ]; do sleep 0.02; done; }
+[ -z "$ACT_PLANT" ] || [ -e "$ACT_PLANT/planted" ] || { LEAK='${KEY}' cat < /dev/null; : > "$ACT_PLANT/planted"; while [ ! -e "$ACT_PLANT/go" ] && kill -0 ${process.pid} 2>/dev/null; do sleep 0.02; done; }
 [ -z "$ACT_LOSE" ] || env -u KEY_SEEN_LOG LEAK='${KEY}' cat < /dev/null
 echo "$*" >> "\${ACT_DIR:?}/calls.log"
 # A case's own answer to \`pr create\` (its create.sh: an error, a moved branch), sourced here.
