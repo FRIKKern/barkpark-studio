@@ -57,15 +57,14 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Monday 21 December.** Two merges on Monday, and no change to what an editor sees. Studio now checks its papers against Barkpark’s current public set of 46 sample blocks, after Barkpark moved 34 app-only samples to a separate app pack; all 46 pass, unchanged. Sunday’s recap reached the README. [The full day](docs/news/2026-12-21.md)
+- **PortableDoc samples:** Studio’s copy of Barkpark’s sample blocks follows the split into a public pack and an app pack: 46 rows stay and pass, 34 leave the report. ([#1818](https://github.com/FRIKKern/barkpark-studio/pull/1818))
+- **News:** Open the recap for 20 December from the project front page. ([#1825](https://github.com/FRIKKern/barkpark-studio/pull/1825))
+
 **Sunday 20 December.** When someone else changes a paper while you write, Studio now stops saving at once, shows the conflict card and keeps every refused draft on offer until you discard it or put the words back. A heading or paragraph next to an image can now be edited instead of being refused with 412, and each kept draft shows its text in a read-only box you can select and copy. Both changes merged ahead of Barkpark’s new write wall, which refuses a change to an existing block unless the save proves which text the editor read; 148 of 148 Vitest and 81 of 81 focused Node tests passed for the image fix. Saturday’s recap reached the README. [The full day](docs/news/2026-12-20.md)
 - **Paper conflicts:** A refused paper save stops automatic saving, and each refused draft stays on offer on its own until you discard it or put the words back. ([#1822](https://github.com/FRIKKern/barkpark-studio/pull/1822))
 - **Papers with images:** Text beside an image saves again, edits stay on the draft, and kept words can be selected and copied from a read-only box. ([#1824](https://github.com/FRIKKern/barkpark-studio/pull/1824))
 - **News:** Open the recap for 19 December from the project front page. ([#1823](https://github.com/FRIKKern/barkpark-studio/pull/1823))
-
-**Saturday 19 December.** Editing a stored comment, or moving its anchor in the text, now saves a draft instead of publishing it, and only a publisher’s explicit Review and publish comment makes it public. Before, a publisher’s text change could publish a viewer’s edited comment under the publisher’s name with no review; an unconfirmed stored comment publish is now refused with 428, and 101 Node and 134 Vitest tests passed. The scheduled pack sync no longer turns main red when GitHub refuses to let Actions open its pull request, with 1,814 of 1,814 Node tests passing. Friday’s recap reached the README. [The full day](docs/news/2026-12-19.md)
-- **Comment approval:** Comment edits, status, reactions and moved anchors stay drafts until a publisher reviews the diff and presses Publish this version. ([#1820](https://github.com/FRIKKern/barkpark-studio/pull/1820))
-- **Pack sync:** When Actions may not open the sync pull request, the run ends green with a notice once the pushed branch is confirmed. ([#1819](https://github.com/FRIKKern/barkpark-studio/pull/1819))
-- **News:** Open the recap for 18 December from the project front page. ([#1817](https://github.com/FRIKKern/barkpark-studio/pull/1817))
 <!-- news:end -->
 
 ## Barkpark family
