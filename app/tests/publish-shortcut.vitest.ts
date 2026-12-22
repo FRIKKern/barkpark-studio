@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {act, createElement, useState} from 'react'
 import {createRoot} from 'react-dom/client'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {LocaleProvider} from '../src/lib/i18n'
 import type {PublishReview} from '../src/lib/publish-review'
@@ -59,7 +60,8 @@ afterEach(() => {
 })
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))))
 async function render(start: Reviewing) {
-  await act(async () => root.render(createElement(LocaleProvider, {data: {locale: 'en'}, children: createElement(Pane, {start})})))
+  const qc = new QueryClient({defaultOptions: {queries: {retry: false, enabled: false}}})
+  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale: 'en'}, children: createElement(Pane, {start})})})))
   await settle()
 }
 async function press(from: Element) {

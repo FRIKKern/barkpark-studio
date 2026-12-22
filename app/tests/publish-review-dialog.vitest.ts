@@ -48,7 +48,8 @@ afterEach(() => {
 })
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))))
 async function render(el: ReturnType<typeof createElement>) {
-  await act(async () => root.render(createElement(LocaleProvider, {data: {locale: 'en'}, children: el})))
+  const qc = new QueryClient({defaultOptions: {queries: {retry: false, enabled: false}}})
+  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale: 'en'}, children: el})})))
   await settle()
 }
 const confirmButton = () => node.querySelector<HTMLButtonElement>('[data-testid="publish-review-confirm"]')!
