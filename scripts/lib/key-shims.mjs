@@ -8,8 +8,13 @@ import {join} from 'node:path'
 /** Every external command the two scripts, the helper, git's own children and the test hooks start. */
 export const COMMANDS = ['awk', 'basename', 'bash', 'cat', 'chmod', 'cut', 'dirname', 'env', 'grep', 'head', 'jq', 'ls', 'mkdir', 'python3', 'rm', 'sed', 'sh', 'sleep', 'ssh', 'touch', 'tr', 'wc']
 
-const real = (name) => execFileSync('sh', ['-c', `command -v ${name}`], {encoding: 'utf8'}).trim()
+// rm by its own path: the first rm in PATH may be a wrapper (a guard) that looks for the next rm in PATH,
+// which under these shims is the shim itself.
+const real = (name) => name === 'rm' ? '/bin/rm' : execFileSync('sh', ['-c', `command -v ${name}`], {encoding: 'utf8'}).trim()
 const REAL = Object.fromEntries(COMMANDS.map((name) => [name, real(name)]))
+
+/** How deep one command may be started inside itself: a script in a hook in a script is a few. */
+export const SHIM_DEPTH = 10
 
 /** The real bash, to start a script with: a shim would rightly see the key in the script's own env. */
 export const BASH = REAL.bash
@@ -33,7 +38,10 @@ export function keyShims(dir, key, {logFrom} = {}) {
   // `export -p` is the shell's own list of its env (a builtin, in a subshell: the check runs no other program).
   const check = (name) => `case "$(export -p)" in *'${key}'*) echo "${name}" >> "${log}" ;; esac`
   for (const name of COMMANDS) {
-    writeFileSync(join(dir, name), `#!/bin/sh\n${check(name)}\nexec "${REAL[name]}" "$@"\n`)
+    // Any other wrapper of that kind ends here: a shim started inside itself more than SHIM_DEPTH times fails.
+    const depth = `SHIM_DEPTH_${name}`
+    const stop = `[ "\${${depth}:-0}" -lt ${SHIM_DEPTH} ] || { echo "${name}: this shim starts itself (${REAL[name]} looks for ${name} in PATH)" >&2; exit 126; }`
+    writeFileSync(join(dir, name), `#!/bin/sh\n${check(name)}\n${stop}\nexport ${depth}=$((\${${depth}:-0} + 1))\nexec "${REAL[name]}" "$@"\n`)
     chmodSync(join(dir, name), 0o755)
   }
   let taken = 0
