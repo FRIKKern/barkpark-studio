@@ -154,7 +154,7 @@ async function renderEditor(t: TestContext, content: React.ReactElement) {
   return {box, root, qc}
 }
 
-async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[], target: {type: string; field?: string; deferForWake?: (retry: () => void) => boolean} = {type: 'paper'}) {
+async function mount(t: TestContext, snapshots: (Blocks | Promise<Blocks> | null)[], results: OpsResult[], target: {type: string; field?: string; labels?: Record<string, string>; deferForWake?: (retry: () => void) => boolean} = {type: 'paper'}) {
   const writes: Write[] = []
   let reads = 0
   read = () => {
@@ -978,3 +978,114 @@ for (const early of [true, false]) {
     assert.deepEqual(lines, ['XYZZY', 'Plugh'])
   })
 }
+
+// D16: the "Could not save" card goes when the page says what is stored, and only then.
+const invalid = {ok: false, status: 422, rev: 1, message: 'Invalid'} as const
+async function refusing(t: TestContext, blocks: Block[], field?: string) {
+  const every = globalThis.setInterval
+  globalThis.setInterval = ((run: () => void, ms: number) => every(run, ms / 20)) as typeof every // the check runs every 700 ms
+  t.after(() => { globalThis.setInterval = every })
+  // Only a document's own canvas is given its fields' titles.
+  const labels = field ? undefined : {title: 'Title'}
+  const page = await mount(t, Array.from({length: 40}, () => version(1, blocks)), Array(20).fill(invalid), {type: 'article', field, labels})
+  return {
+    ...page,
+    status: () => page.box.querySelector('.pd-status')?.textContent,
+    kept: () => readKept(keptKey('-', null, 'article', 'p', field)),
+    wait: () => act(async () => { await new Promise((done) => setTimeout(done, 120)) }),
+  }
+}
+const button = {id: 'k', type: 'action', href: '/a', label: 'Go'}
+const bare = {id: 'k', type: 'action', href: '/a'}
+const bound = {id: 'k', type: 'field-string', fieldName: 'title', value: 'V'}
+const tabs = (label?: string) => ({id: 'k', type: 'tabs', tabs: [{id: 'i', ...(label !== undefined && {label}), children: []}]})
+
+for (const field of [undefined, 'body']) {
+  const where = field ? 'a text field' : 'a document'
+  const cases: [string, Block, Block][] = [
+    ["a button's label", button, {...button, label: 'Go now'}],
+    ["a note's label", {id: 'k', type: 'note', label: 'Tip', text: 'N'}, {id: 'k', type: 'note', label: 'Warning', text: 'N'}],
+    ['a label in a section', {id: 'k', type: 'section', title: 'S', blocks: [button]}, {id: 'k', type: 'section', title: 'S', blocks: [{...button, label: 'Go now'}]}],
+    ...(field ? [] : [["a bound field block's label", bound, {...bound, label: 'Words'}] as [string, Block, Block]]),
+  ]
+  for (const [name, stored, changed] of cases) {
+    test(`${where}: a refused change of ${name} stays unsaved and kept, and clears once it is as stored`, {skip: !!process.env.BARKPARK_CANVAS_BUNDLE && 'drives the stand-in canvas'}, async (t) => {
+      const {canvas, status, kept, wait} = await refusing(t, [a, stored], field)
+      const page = canvas as Canvas
+      const put = (block: Block) => act(async () => { page.draft = [a, block]; page.resendPendingOps() })
+      if (stored === bound) assert.equal(page.blocks[1]?.label, 'Title', "the field's title is shown in its block")
+      await put(changed)
+      assert.equal(status(), 'Not saved')
+      await wait()
+      assert.equal(status(), 'Not saved')
+      assert.deepEqual(kept()?.blocks.at(-1), changed)
+      page.draft = page.blocks
+      await wait()
+      assert.equal(status(), 'Saved')
+      assert.equal(kept(), null)
+    })
+  }
+}
+
+for (const [name, stored, shown] of [
+  ['a button', bare, {...bare, label: ''}],
+  ['a tab', tabs(''), tabs()],
+] as [string, Block, Block][]) {
+  test(`an empty label on ${name} is the same as none`, {skip: !!process.env.BARKPARK_CANVAS_BUNDLE && 'drives the stand-in canvas'}, async (t) => {
+    const {canvas, status, wait} = await refusing(t, [a, stored])
+    const page = canvas as Canvas
+    await act(async () => { page.draft = [{...a, text: 'xA'}, shown]; page.resendPendingOps() })
+    assert.equal(status(), 'Not saved')
+    page.draft = [a, shown]
+    await wait()
+    assert.equal(status(), 'Saved')
+  })
+}
+
+// The same with the shipped canvas: words typed in the label itself.
+const shipped = {skip: !process.env.BARKPARK_CANVAS_BUNDLE && 'needs the shipped canvas'}
+type Shipped = {
+  flushPendingChanges(): void
+  recoverySnapshot(): {blocks: Block[]}
+  _editor: {commands: {insertContentAt(at: number, text: string): void; deleteRange(range: {from: number; to: number}): void}; view: {nodeDOM(at: number): unknown}; state: {doc: {firstChild: {nodeSize: number}}}}
+}
+type Html = InstanceType<typeof win.HTMLElement>
+function labelOf(canvas: Shipped) {
+  const {state, view} = canvas._editor
+  const block = view.nodeDOM(state.doc.firstChild.nodeSize) as Html
+  return [...block.querySelectorAll('*')].map((el) => el as unknown as Html).find((el) => el.contentEditable === 'plaintext-only')!
+}
+const typeLabel = (canvas: Shipped, words: string) => act(async () => {
+  const label = labelOf(canvas)
+  label.textContent = words
+  label.dispatchEvent(new win.Event('input', {bubbles: true}))
+  label.dispatchEvent(new win.Event('blur', {bubbles: true}))
+  canvas.flushPendingChanges()
+})
+const now = (canvas: Shipped) => canvas.recoverySnapshot().blocks[1]
+
+for (const [name, stored, words] of [['a button', button, 'Go'], ['a bound field block', bound, 'Title']] as [string, Block, string][]) {
+  test(`shipped canvas: a refused label typed on ${name} stays unsaved and kept, and clears once it is as stored`, shipped, async (t) => {
+    const {canvas, status, kept, wait} = await refusing(t, [a, stored])
+    const page = canvas as unknown as Shipped
+    await typeLabel(page, 'Typed')
+    assert.equal(now(page)?.label, 'Typed')
+    await wait()
+    assert.equal(status(), 'Not saved')
+    assert.equal(kept()?.blocks[1]?.label, 'Typed')
+    await typeLabel(page, words)
+    await wait()
+    assert.equal(status(), 'Saved')
+  })
+}
+
+test('shipped canvas: a tab stored with an empty label is as stored', shipped, async (t) => {
+  const {canvas, status, wait} = await refusing(t, [a, tabs('')])
+  const page = canvas as unknown as Shipped
+  await act(async () => { page._editor.commands.insertContentAt(1, 'x'); page.flushPendingChanges() })
+  assert.equal(status(), 'Not saved')
+  assert.equal('label' in (now(page)!.tabs as object[])[0]!, false)
+  await act(async () => { page._editor.commands.deleteRange({from: 1, to: 2}); page.flushPendingChanges() })
+  await wait()
+  assert.equal(status(), 'Saved')
+})

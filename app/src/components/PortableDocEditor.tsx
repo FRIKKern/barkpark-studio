@@ -104,8 +104,9 @@ type LinkTarget = {kind: 'link' | 'wikilink'; href: string | null; target: strin
 
 
 /**
- * Two block lists say the same thing: block ids and labels aside (a paste mints new
- * ids), keys in any order, and a block's plain `text` the same as one text run.
+ * Two block lists say the same thing: block ids aside (a paste mints new ids), keys in
+ * any order, a block's plain `text` the same as one text run, and an empty label the same
+ * as none (the canvas writes one for the other). Every label with words counts.
  */
 const sameContent = (a: Block[], b: Block[]) => {
   const strip = (v: unknown): unknown => {
@@ -113,7 +114,7 @@ const sameContent = (a: Block[], b: Block[]) => {
     if (!v || typeof v !== 'object') return v
     const o = {...(v as Record<string, unknown>)}
     if (typeof o.text === 'string' && !('content' in o) && 'type' in o && o.type !== 'text') (o.content = [{type: 'text', value: o.text}]), delete o.text
-    return Object.fromEntries(Object.keys(o).filter((k) => k !== 'id' && k !== 'label').sort().map((k) => [k, strip(o[k])]))
+    return Object.fromEntries(Object.keys(o).filter((k) => k !== 'id' && (k !== 'label' || o[k])).sort().map((k) => [k, strip(o[k])]))
   }
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b))
 }
