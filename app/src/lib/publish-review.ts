@@ -39,7 +39,7 @@ const absent: Slot = {present: false}
 const slotOf = (obj: Record<string, unknown> | null | undefined, key: string): Slot => (obj && Object.prototype.hasOwnProperty.call(obj, key) ? {present: true, value: obj[key]} : absent)
 
 /** Stable JSON: key order never reads as a change. */
-function stable(v: unknown): string {
+export function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
   if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`
   return JSON.stringify(v) ?? 'undefined'

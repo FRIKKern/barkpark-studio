@@ -514,6 +514,7 @@ export default {
   'Publish these {n} versions': 'Publiser disse {n} versjonene',
   '(not set)': '(ikke satt)',
   '(no value)': '(ingen verdi)',
+  '{title} (draft)': '{title} (utkast)',
   'The document does not exist': 'Dokumentet finnes ikke',
   'You do not have access': 'Du har ikke tilgang',
   '(empty text)': '(tom tekst)',

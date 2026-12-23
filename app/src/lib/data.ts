@@ -696,19 +696,35 @@ export const searchQuery = (type: string | string[], q: string, filter?: RefFilt
     },
   })
 
-/** D06: a doc by its id alone, whatever its type (a wikilink names only the id); null if none. */
+/**
+ * D06: a doc by its id alone, whatever its type (a wikilink names only the id); null if none, or none
+ * this studio can show. `fresh`: Barkpark's answer now, and null only for a document that does not
+ * exist: a refused or failed read throws, and a type the studio lacks is read too.
+ */
 const fetchDocAnyType = createServerFn({method: 'GET'})
-  .validator((d: {id: string}) => d)
+  .validator((d: {id: string; fresh?: boolean}) => d)
   .handler(async ({data}) => {
     // One read names its type, one reads it. A read per schema type was 64 at once for a
     // 64-type model, and 3.8 s to say an id is not there.
-    const [type, schemas] = await Promise.all([typesOf([data.id]).then((t) => t[data.id]), readSchemas()])
-    if (!type || !schemas.some((s) => s.name === type)) return null
-    const res = await bpFetch(`/v1/data/doc/${dataset()}/${encodeURIComponent(type)}/${encodeURIComponent(data.id)}?perspective=drafts`)
+    const [type, schemas] = await Promise.all([typesOf([data.id]).then((t) => t[data.id]), data.fresh ? null : readSchemas()])
+    if (!type || (schemas && !schemas.some((s) => s.name === type))) return null
+    const path = `/v1/data/doc/${dataset()}/${encodeURIComponent(type)}/${encodeURIComponent(data.id)}?perspective=drafts`
+    const res = await bpFetch(path, {}, undefined, {fresh: data.fresh})
+    if (data.fresh && !res.ok && res.status !== 404) throw new Error(`Barkpark ${path} → ${res.status}`)
     return res.ok ? ((await res.json()) as {result: Json}).result : null
   })
 export const anyDocQuery = (id: string) =>
   queryOptions({queryKey: ['doc-any', id], staleTime: 30_000, queryFn: async () => (await fetchDocAnyType({data: {id}})) as unknown as (Doc & {preview?: {description?: string}}) | null})
+
+/**
+ * A reference's target as Barkpark answers this moment, never one the browser read before: Publish's
+ * review may only show a title this editor may still see. Null only when no document has the id;
+ * a refused or failed read throws. Asked as the field's type first, then by the id alone.
+ */
+export async function readDocNow(types: string[], id: string): Promise<Doc | null> {
+  const typed = types.length ? await readServerDoc(types, id, {fresh: true}) : null
+  return typed ?? ((await fetchDocAnyType({data: {id, fresh: true}})) as unknown as Doc | null)
+}
 
 /**
  * A document a preview path crosses, as loaded: a typed read (`docQuery`, kept live)
