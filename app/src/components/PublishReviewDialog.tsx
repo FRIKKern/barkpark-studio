@@ -6,7 +6,7 @@ import {reasonOf} from '../lib/edits'
 import {useT} from '../lib/i18n'
 import {DialogBox} from './FocusScopes'
 import {Close} from './icons'
-import {AlsoChanged, ReviewValue, useReviewWords, type ReviewWords} from './ReviewValue'
+import {AlsoChanged, Difference, ReviewValue, useReviewWords, type ReviewWords} from './ReviewValue'
 import '../publish-review.css'
 
 /**
@@ -147,8 +147,8 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
                 {first
                   ? t('First publication: the whole document below becomes public.')
                   : changes.length === 1
-                    ? t('1 change against the published version, including changes made by others.')
-                    : t('{n} changes against the published version, including changes made by others.', {n: changes.length})}
+                    ? t('1 change since the last publish. It may have been made by someone other than you.')
+                    : t('{n} changes since the last publish. They may have been made by someone other than you.', {n: changes.length})}
               </p>
               {!first && (
                 <section aria-label={t('Changes')} className="publish-review-changes">
@@ -198,9 +198,15 @@ function ChangeItem({change, label, words}: {change: ReviewChange; label: string
     <li data-change={change.kind} data-path={change.path}>
       <strong>{label}</strong> <span className="publish-review-kind">{kind}</span>
       <div className="publish-review-pair">
-        <del aria-label={t('Published')}><ReviewValue words={words.before} /></del>
-        <span aria-hidden="true"> → </span>
-        <ins aria-label={t('Will be published')}><ReviewValue words={words.after} /></ins>
+        {words.diff ? (
+          <Difference diff={words.diff} />
+        ) : (
+          <>
+            <del aria-label={t('Published')}><ReviewValue words={words.before} /></del>
+            <span aria-hidden="true"> → </span>
+            <ins aria-label={t('Will be published')}><ReviewValue words={words.after} /></ins>
+          </>
+        )}
       </div>
       <AlsoChanged also={words.also} />
     </li>
@@ -254,8 +260,8 @@ export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {review
                   {first
                     ? t('First publication: the whole document below becomes public.')
                     : changes.length === 1
-                      ? t('1 change against the published version, including changes made by others.')
-                      : t('{n} changes against the published version, including changes made by others.', {n: changes.length})}
+                      ? t('1 change since the last publish. It may have been made by someone other than you.')
+                      : t('{n} changes since the last publish. They may have been made by someone other than you.', {n: changes.length})}
                 </p>
                 {!first && (
                   <ul>

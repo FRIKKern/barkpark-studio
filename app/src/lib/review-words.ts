@@ -222,15 +222,18 @@ export function waiting(w: Words): boolean {
 /** A stored difference no word shows: where it is, and both values as they are stored. */
 export type Also = {name: string; before: string; after: string}
 
-const signature = (v: unknown) => (v === ABSENT ? '' : stable(v))
+export const signature = (v: unknown) => (v === ABSENT ? '' : stable(v))
 /** How a text looks: blanks at its ends or doubled, invisible characters and split accents do not show. */
-const looks = (s: string) => s.normalize('NFC').replace(/[\p{Cf}\p{DI}\u2800]|(?!\s)\p{Cc}/gu, '').replace(/\s+/g, ' ').trim()
+export const looks = (s: string) => s.normalize('NFC').replace(/[\p{Cf}\p{DI}\u2800]|(?!\s)\p{Cc}/gu, '').replace(/\s+/g, ' ').trim()
 
 /** One character or run of a text: as stored (`raw`), as said (`said`), and whether a reader cannot see it. */
 type Piece = {raw: string; said: string; unseen: boolean}
-// An emoji with the parts that shape it; then what does not show: a letter in two parts, line breaks at the
+// An emoji with the parts that shape it, or the flag of England, Scotland or Wales; then what does not show: a letter in two parts, line breaks at the
 // ends, blanks at the ends or doubled, other blanks, invisible characters.
-const PIECES = /((?:\p{Extended_Pictographic}|[0-9#*])(?:\p{Emoji_Modifier}|[\uFE0E\uFE0F\u20E3]|\u200D\p{Extended_Pictographic})+|\u{1F3F4}[\u{E0020}-\u{E007F}]+)|(\P{M}\p{M}+)|(^\n+|\n+$)|(^ +| +$| {2,})|([^\S \n])|((?:[\p{Cf}\p{DI}\u2800]|(?!\s)\p{Cc})+)|[^]/gu
+const PIECES = /((?:\p{Extended_Pictographic}|[0-9#*])(?:\p{Emoji_Modifier}|[\uFE0E\uFE0F\u20E3]|\u200D\p{Extended_Pictographic})+|\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F})|(\P{M}\p{M}+)|(^\n+|\n+$)|(^ +| +$| {2,})|([^\S \n])|((?:[\p{Cf}\p{DI}\u2800]|(?!\s)\p{Cc})+)|[^]/gu
+
+/** The numbers of its characters: U+200B. */
+const numbers = (s: string) => [...s].map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`).join(' ')
 
 /** `ends`: blanks at the ends count. `emoji`: an emoji's own invisible parts count too. `codes`: with each character's number, where the words alone are the same. */
 function pieces(s: string, t: T, {ends = true, emoji = false, codes = false} = {}): Piece[] {
@@ -238,8 +241,7 @@ function pieces(s: string, t: T, {ends = true, emoji = false, codes = false} = {
   return [...s.matchAll(PIECES)].map((m) => {
     const raw = m[0]
     const seen = {raw, said: raw, unseen: false}
-    const numbers = () => [...raw].map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`).join(' ')
-    const at = (said: string) => ({raw, said: codes ? said.replace(']', `, ${numbers()}]`) : said, unseen: true})
+    const at = (said: string) => ({raw, said: codes ? said.replace(']', `, ${numbers(raw)}]`) : said, unseen: true})
     const first = m.index === 0
     const last = m.index + raw.length === s.length
     if (m[1] !== undefined) return emoji && looks(raw) !== raw ? at(`${looks(raw)}[${t('an invisible character')}]`) : seen
@@ -258,8 +260,8 @@ function pieces(s: string, t: T, {ends = true, emoji = false, codes = false} = {
 const textIn = (v: unknown): string => (typeof v === 'string' ? v : v && typeof v === 'object' ? Object.values(v).map(textIn).filter(Boolean).join('\n') : '')
 const LONG = 120
 
-/** Only what changed in a text, with the words around it, and what does not show said in words. */
-function changedPiece(before: Piece[], after: Piece[]): [string, string] {
+/** Only what changed in a text, with the words around it, and what does not show said in words. `numbered`: every changed character with its number. */
+function changedPiece(before: Piece[], after: Piece[], numbered = false): [string, string] {
   let start = 0
   while (start < before.length && start < after.length && before[start]!.raw === after[start]!.raw) start++
   let end = 0
@@ -281,15 +283,15 @@ function changedPiece(before: Piece[], after: Piece[]): [string, string] {
     // A long change: only around what does not show.
     if (!parts.length) for (let i = start; i < side.length - end; i++) if (side[i]!.unseen) parts.push([Math.max(from(i, side), parts.at(-1)?.[1] ?? 0), to(i + 1, side)])
     if (!parts.length) parts.push([from(start, side), to(start + LONG / 2, side)])
-    const said = parts.map(([i, j]) => side.slice(i, j).map((p) => p.said).join('')).join(' … ').replace(/ {2,}/g, ' ').trim()
+    const said = parts.map(([i, j]) => side.slice(i, j).map((p, n) => (numbered && !p.unseen && i + n >= start && i + n < side.length - end ? `${p.raw}[${numbers(p.raw)}]` : p.said)).join('')).join(' … ').replace(/ {2,}/g, ' ').trim()
     return `${parts[0]![0] > 0 ? '…' : ''}${said}${parts.at(-1)![1] < side.length ? '…' : ''}`
   }
   return [cut(before), cut(after)]
 }
-/** Two texts that differ, by the piece that changed: in words, else with the characters' numbers. */
+/** Two texts that differ, by the piece that changed: in words, else with the numbers of what does not show, else of every character that changed. */
 function twoTexts(before: string, after: string, t: T, o: {ends?: boolean; emoji?: boolean} = {}): [string, string] | undefined {
-  for (const codes of [false, true]) {
-    const said = changedPiece(pieces(before, t, {...o, codes}), pieces(after, t, {...o, codes}))
+  for (const [codes, numbered] of [[false, false], [true, false], [true, true]] as const) {
+    const said = changedPiece(pieces(before, t, {...o, codes}), pieces(after, t, {...o, codes}), numbered)
     if (looks(said[0]) !== looks(said[1])) return said
   }
   return undefined
@@ -369,7 +371,7 @@ function sameLook(b: Words, a: Words, name: string, t: T): Also[] {
   return keys.length ? keys.map((k) => keyLine(name, k, at(b, k), at(a, k), t)) : [also(name, b.stored, a.stored, t)]
 }
 
-const isRaw = (w: Words) => w.kind === 'text' && !!w.raw
+export const isRaw = (w: Words) => w.kind === 'text' && !!w.raw
 /** What a version holds under a key; a reference stored as its id alone holds only that. */
 const at = (w: Words, k: string): unknown => (isRecord(w.stored) ? (Object.hasOwn(w.stored, k) ? w.stored[k] : ABSENT) : k === '_ref' ? w.stored : ABSENT)
 const keysOf = (w: Words) => (isRecord(w.stored) ? Object.keys(w.stored) : ['_ref'])
@@ -426,7 +428,7 @@ function inKeys(b: Words, a: Words, name: string, t: T): Also[] {
     ...rowsOf(a).filter((row) => !rowsOf(b).some((r) => r.key === row.key)).flatMap((row) => added(row.words, `${name} · ${row.name}`, t)),
   ]
 }
-const rowsOf = (w: Words) => (w.kind === 'rows' ? w.rows : (w.kind === 'asset' || w.kind === 'text') && w.rest?.kind === 'rows' ? w.rest.rows : [])
+export const rowsOf = (w: Words) => (w.kind === 'rows' ? w.rows : (w.kind === 'asset' || w.kind === 'text') && w.rest?.kind === 'rows' ? w.rest.rows : [])
 
 /** One line for each place: many items that changed the same way are told together. */
 function merged(all: Also[]): Also[] {
@@ -440,19 +442,43 @@ function merged(all: Also[]): Also[] {
   )
 }
 
+const keyOf = (w: Words) => (isRecord(w.stored) && typeof w.stored._key === 'string' ? w.stored._key : undefined)
+/** Whether every item of a list has a key of its own: then it is known which item is which. */
+export const keyed = (side: Words[]) => side.every(keyOf) && new Set(side.map(keyOf)).size === side.length
+
+/** Which item before is which after, as index pairs: by key, else those stored the same (in order first, then anywhere), else in order. */
+export function pairsOf(b: Words[], a: Words[]): [number, number][] {
+  if (keyed(b) && keyed(a)) {
+    const at = new Map(a.map((w, j) => [keyOf(w), j]))
+    return b.flatMap((w, i) => (at.has(keyOf(w)) ? [[i, at.get(keyOf(w))!] as [number, number]] : []))
+  }
+  const pairs = samePairs(b, a)
+  const [usedB, usedA] = [new Set(pairs.map((p) => p[0])), new Set(pairs.map((p) => p[1]))]
+  const left = a.map((_, j) => j).filter((j) => !usedA.has(j))
+  b.map((_, i) => i).filter((i) => !usedB.has(i)).slice(0, left.length).forEach((i, n) => void pairs.push([i, left[n]!]))
+  return pairs
+}
+
+/** The items stored the same in both, as index pairs: in order first, then anywhere. */
+export function samePairs(b: Words[], a: Words[]): [number, number][] {
+  const [was, is] = [b, a].map((side) => side.map((w) => signature(w.stored))) as [string[], string[]]
+  const pairs = sameInOrder(was, is)
+  const [usedB, usedA] = [new Set(pairs.map((p) => p[0])), new Set(pairs.map((p) => p[1]))]
+  const free = new Map<string, number[]>()
+  is.forEach((x, j) => void (usedA.has(j) || free.set(x, [...(free.get(x) ?? []), j])))
+  was.forEach((x, i) => {
+    const j = usedB.has(i) ? undefined : free.get(x)?.shift()
+    if (j !== undefined) pairs.push([i, j])
+  })
+  return pairs
+}
+
 /**
- * A list. Items are paired by `_key` when all have one, else those stored the same, else in order; a
- * pair is compared as a value is. Then, for the items that read the same, the words show how many there
+ * A list. Items are paired by `pairsOf`; a pair is compared as a value is. Then, for the items that read the same, the words show how many there
  * are but not which: unless it is the same ones in the same order (or all are alike), it is said.
  */
 function inList(b: Words[], a: Words[], name: string, t: T): Also[] {
-  const key = (w: Words) => (isRecord(w.stored) && typeof w.stored._key === 'string' ? w.stored._key : undefined)
-  const keyed = [b, a].every((side) => side.every(key) && new Set(side.map(key)).size === side.length)
-  const pairs: [number, number][] = keyed ? b.flatMap((w, i) => (a.some((x) => key(x) === key(w)) ? [[i, a.findIndex((x) => key(x) === key(w))] as [number, number]] : [])) : sameInOrder(b.map((w) => signature(w.stored)), a.map((w) => signature(w.stored)))
-  if (!keyed) {
-    const left = [b, a].map((side, s) => side.map((_, i) => i).filter((i) => !pairs.some((p) => p[s] === i))) as [number[], number[]]
-    left[0].slice(0, left[1].length).forEach((i, n) => pairs.push([i, left[1][n]!]))
-  }
+  const pairs = pairsOf(b, a)
   const out = merged([...pairs.flatMap(([i, j]) => alsoChanged(b[i]!, a[j]!, name, t)), ...a.flatMap((w, j) => (pairs.some((p) => p[1] === j) ? [] : added(w, name, t)))])
   const who = [b.map((w) => signature(w.stored)), a.map((w) => signature(w.stored))] as [string[], string[]]
   pairs.forEach(([i, j], n) => void (who[0][i] = who[1][j] = `pair ${n}`))
