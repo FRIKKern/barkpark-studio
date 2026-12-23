@@ -187,7 +187,7 @@ it('a reference stored as a bare id, and one in a field the schema does not have
 
 it('references in a list, in an object and in a list’s rows', async () => {
   await show({partners: [ref('harbour')]}, {partners: [ref('harbour'), ref('library')], host: {place: ref('harbour'), since: '1999'}, acts: [{_key: 'a', _type: 'act', stage: ref('library'), minutes: 40}]})
-  expect(change('partners').querySelector('.publish-review-pair')!.textContent).toBe('Added: Old Library · library1 is the same')
+  expect(change('partners').querySelector('.publish-review-pair')!.textContent).toBe('Added: Old Library · library1 other is unchanged')
   expect([...node.querySelectorAll('.publish-review-result [data-path="partners"] li')].map((x) => x.textContent)).toEqual(['Harbour Café · harbour', 'Old Library · library'])
   expect(result('host')).toBe('Host placeHarbour Café · harbourSince1999')
   expect(result('acts')).toBe('StageOld Library · libraryMinutes40')
@@ -317,7 +317,7 @@ const together: Case[] = [
   ['another picture, whose key is the old one’s id', 'other', [{_key: '1', _type: 'image', assetId: '1', url: 'https://old.example/a'}], [{_key: '1', _type: 'image', assetId: '3', url: 'https://old.example/a'}], {also: []}],
   ['a word and a non-breaking space', 'note', 'Jazz\u00a0night', 'Blues night', {also: ['Also changed: note Jazz [a non-breaking space] night → Blues night']}],
   ['a whole list of ids to references', 'partners', ['harbour', 'library'], [ref('harbour'), ref('library')], {also: ['Also changed: Partners stored as the id alone → stored as a reference (×2)']}],
-  ['a section’s type and its text', 'page', [{_key: 'a', _type: 'hero', text: 'Hi'}], [{_key: 'a', _type: 'quoteBlock', text: 'Ho'}], {both: ['(list)', 'Changed: Quote · Ho Hero TextHi → Quote TextHo'], also: []}],
+  ['a section’s type and its text', 'page', [{_key: 'a', _type: 'hero', text: 'Hi'}], [{_key: 'a', _type: 'quoteBlock', text: 'Ho'}], {both: ['(list)', 'Changed: place 1Hero TextHi → Quote TextHo'], also: []}],
   ['a section’s type under two names of one member, and its text', 'page', [{_key: 'a', _type: 'quote', text: 'Hi'}], [{_key: 'a', _type: 'quoteBlock', text: 'Ho'}], {also: ['Also changed: Page · Type quote → quoteBlock']}],
   ['a value moved between two fields with one title, and another field', 'twins', {left: 'Hi', since: '1999'}, {right: 'Hi', since: '2001'}, {both: ['Side (left)HiSince1999', 'Side (right)HiSince2001'], also: []}],
   ['a word and a control character', 'note', 'Jazz night', 'Jazz\u0007 day', {also: ['Also changed: note Jazz night → Jazz[an invisible character] day']}],
@@ -666,7 +666,7 @@ describe('a changed list, item by item', () => {
 
   it('one item removed: only that one, and how many are the same', async () => {
     expect(await of(abc, [abc[0], abc[2]])).toEqual(['Removed: Quote · The best night of the year'])
-    expect(same()).toBe('2 are the same')
+    expect(same()).toBe('2 others are unchanged')
     expect(lines('page')).toEqual([])
     expect([...node.querySelectorAll('.publish-review-result [data-path="page"] li')]).toHaveLength(2)
   })
@@ -675,7 +675,7 @@ describe('a changed list, item by item', () => {
     expect(await of(abc, [abc[2], abc[0]], 'page', 'nb-NO')).toEqual(['Fjernet: Quote · The best night of the year', 'Flyttet: Hero · What is on, fra plass 1 til 2'])
     again()
     expect(await of(abc, [abc[2], abc[0], abc[1]], 'page', 'nb-NO')).toEqual(['Flyttet: bare · How to get here, fra plass 3 til 1'])
-    expect(same()).toBe('2 er like')
+    expect(same()).toBe('2 andre er uendret')
   })
 
   it('added in the middle says where, added last does not', async () => {
@@ -683,29 +683,29 @@ describe('a changed list, item by item', () => {
     expect((await of(abc, [abc[0], extra, abc[1], abc[2]]))[0]).toMatch(/^Added at place 2: Hero · Tickets/)
     again()
     expect((await of(abc, [...abc, extra]))[0]).toMatch(/^Added: Hero · Tickets/)
-    expect(same()).toBe('3 are the same')
+    expect(same()).toBe('3 others are unchanged')
   })
 
   it('a changed item: its name, then only the fields that changed', async () => {
     const turn = (key: string, minutes: number, stage: string) => ({_key: key, _type: 'act', stage: ref(stage), minutes})
-    expect(await of([turn('a', 40, 'harbour'), turn('b', 50, 'library')], [turn('a', 40, 'harbour'), turn('b', 55, 'library')], 'acts')).toEqual(['Changed: Old Library Minutes50 → 55'])
-    expect(same('acts')).toBe('1 is the same')
+    expect(await of([turn('a', 40, 'harbour'), turn('b', 50, 'library')], [turn('a', 40, 'harbour'), turn('b', 55, 'library')], 'acts')).toEqual(['Changed: Old Library, place 2Minutes50 → 55'])
+    expect(same('acts')).toBe('1 other is unchanged')
   })
 
   it('a field gone from an item and one that is new', async () => {
-    expect(await of([{_key: 'a', _type: 'act', minutes: 40}, {_key: 'b', _type: 'act', minutes: 1}], [{_key: 'a', _type: 'act', stage: ref('harbour')}, {_key: 'b', _type: 'act', minutes: 1}], 'acts')).toEqual(['Changed: Harbour Café MinutesRemoved: 40StageAdded: Harbour Café · harbour'])
+    expect(await of([{_key: 'a', _type: 'act', minutes: 40}, {_key: 'b', _type: 'act', minutes: 1}], [{_key: 'a', _type: 'act', stage: ref('harbour')}, {_key: 'b', _type: 'act', minutes: 1}], 'acts')).toEqual(['Changed: place 1MinutesRemoved: 40StageAdded: Harbour Café · harbour'])
   })
 
   it('moved and changed at once says both, and those that only shifted are not listed', async () => {
     const [a, b, c] = abc as [typeof abc[0], typeof abc[0], typeof abc[0]]
-    expect(await of([a, b, c], [{...c, text: 'The way here'}, a, b])).toEqual(['Changed: bare · The way here TextHow to get here → The way here', 'Moved: bare · The way here, from place 3 to 1'])
-    expect(same()).toBe('2 are the same')
+    expect(await of([a, b, c], [{...c, text: 'The way here'}, a, b])).toEqual(['Changed: bare, place 1TextHow to get here → The way here', 'Moved: bare · The way here, from place 3 to 1'])
+    expect(same()).toBe('2 others are unchanged')
   })
 
   it('never says that one of two alike moved', async () => {
     const twins = page(['a', 'hero', 'Tickets'], ['b', 'quote', 'Hi'], ['c', 'hero', 'Tickets'])
     expect(await of(twins, [twins[1], twins[0], twins[2]])).toEqual(['The order has changed'])
-    expect(same()).toBe('3 are the same')
+    expect(same()).toBe('Nothing else has changed in them')
     again()
     expect(await of(twins, [twins[2], twins[1], twins[0]])).toEqual(['The order has changed'])
     again()
@@ -714,7 +714,7 @@ describe('a changed list, item by item', () => {
 
   it('a list turned around', async () => {
     expect(await of(abc, [...abc].reverse())).toEqual(['The order has changed'])
-    expect(same()).toBe('3 are the same')
+    expect(same()).toBe('Nothing else has changed in them')
   })
 
   it('without keys, and much changed: the two versions side by side, as before', async () => {
@@ -738,26 +738,26 @@ describe('a changed list, item by item', () => {
   })
 
   it('without keys, and little changed', async () => {
-    expect(await of(['Jazz', 'Folk', 'Rock'], ['Jazz', 'Blues', 'Rock'], 'note')).toEqual(['Changed: Blues Folk → Blues'])
-    expect(same('note')).toBe('2 are the same')
+    expect(await of(['Jazz', 'Folk', 'Rock'], ['Jazz', 'Blues', 'Rock'], 'note')).toEqual(['Changed: place 2Folk → Blues'])
+    expect(same('note')).toBe('2 others are unchanged')
   })
 
   it('an item where only something no word shows has changed is named, and told below', async () => {
-    expect(await of([{...ref('harbour'), _key: 'a'}, {...ref('library'), _key: 'b'}], [{...ref('harbour'), _key: 'a', _weak: true}, {...ref('library'), _key: 'b'}], 'partners')).toEqual(['Changed: Harbour Café'])
-    expect(same('partners')).toBe('1 is the same')
+    expect(await of([{...ref('harbour'), _key: 'a'}, {...ref('library'), _key: 'b'}], [{...ref('harbour'), _key: 'a', _weak: true}, {...ref('library'), _key: 'b'}], 'partners')).toEqual(['Changed: Harbour Café, place 1'])
+    expect(same('partners')).toBe('1 other is unchanged')
     expect(lines('partners')).toEqual(['Also changed: Partners · Weak reference (not set) → On'])
   })
 
   it('an item whose type changed is shown whole', async () => {
-    expect(await of(abc, [{...abc[0]!, _type: 'quote'}, abc[1], abc[2]])).toEqual(['Changed: Quote · What is on Hero TextWhat is on → Quote TextWhat is on'])
+    expect(await of(abc, [{...abc[0]!, _type: 'quote'}, abc[1], abc[2]])).toEqual(['Changed: What is on, place 1Hero TextWhat is on → Quote TextWhat is on'])
   })
 
   it('a list inside a section, and inside an object', async () => {
     const section = (tags: string[]) => [{_key: 'a', _type: 'gallery', title: 'Hall', tags}, {_key: 'b', _type: 'gallery', title: 'Quay', tags: []}]
-    expect(await of(section(['Jazz', 'Folk']), section(['Jazz', 'Folk', 'Blues']), 'other')).toEqual(['Changed: gallery · Hall tagsAdded: Blues2 are the same'])
+    expect(await of(section(['Jazz', 'Folk']), section(['Jazz', 'Folk', 'Blues']), 'other')).toEqual(['Changed: gallery · Hall, place 1tagsAdded: Blues2 others are unchanged'])
     again()
     await show({other: {name: 'Hall', tags: ['Jazz', 'Folk']}}, {other: {name: 'Hall', tags: ['Jazz']}})
-    expect(change('other').querySelector('.publish-review-pair')!.textContent).toBe('tagsRemoved: Folk1 is the same')
+    expect(change('other').querySelector('.publish-review-pair')!.textContent).toBe('tagsRemoved: Folk1 other is unchanged')
   })
 
   it('a long item is cut, and all of it is one press away', async () => {
@@ -769,9 +769,17 @@ describe('a changed list, item by item', () => {
     expect(all).toContain(long)
   })
 
-  it('an item of more than one field has the rest behind “Vis alt”', async () => {
-    expect(await of([{_key: 'a', _type: 'x', by: 'Kari', words: 'Hi'}, {_key: 'b', _type: 'x', by: 'Ola'}], [{_key: 'b', _type: 'x', by: 'Ola'}], 'other', 'nb-NO')).toEqual(['Fjernet: x · Kari · Hi Vis altx byKariwordsHi'])
-    expect(change('other').querySelector('del details')!.hasAttribute('open')).toBe(false)
+  it('“Vis alt” only where there is more to see, beside the struck-out words and not among them', async () => {
+    const two = [{_key: 'a', _type: 'x', by: 'Kari', words: 'Hi'}, {_key: 'b', _type: 'x', by: 'Ola'}]
+    expect(await of(two, two.slice(1), 'other', 'nb-NO')).toEqual(['Fjernet: x · Kari · Hi'])
+    expect(change('other').querySelector('details')).toBeNull()
+    again()
+    const acts = [{_key: 'a', _type: 'act', stage: ref('harbour'), minutes: 40}, {_key: 'b', _type: 'act', minutes: 1}]
+    expect(await of(acts, acts.slice(1), 'acts', 'nb-NO')).toEqual(['Fjernet: Harbour Café · 40 Vis altStageHarbour Café · harbourMinutes40'])
+    const details = change('acts').querySelector('details')!
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(details.closest('del')).toBeNull()
+    expect(change('acts').querySelector('del')!.textContent).toBe('Harbour Café · 40')
   })
 
   it('rich text in a removed item reads as its words', async () => {

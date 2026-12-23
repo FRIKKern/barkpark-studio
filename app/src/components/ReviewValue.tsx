@@ -189,14 +189,14 @@ function AssetValue({asset}: {asset: Extract<Words, {kind: 'asset'}>}) {
 }
 
 /** An item that is gone or new: enough to know it by, and all of it on request. */
-function Item({words}: {words: Words}) {
+function Item({words, as: Mark}: {words: Words; as: 'del' | 'ins'}) {
   const t = useT()
   const short = shortOf(words)
-  if (short === undefined) return <ReviewItem words={words} />
-  if (short.all) return <>{short.text}</>
+  if (short === undefined) return <Mark><ReviewItem words={words} /></Mark>
+  if (short.all) return <Mark>{short.text}</Mark>
   return (
     <>
-      {short.text}{' '}
+      <Mark>{short.text}</Mark>{' '}
       <details>
         <summary>{t('Show everything')}</summary>
         <ReviewItem words={words} />
@@ -233,7 +233,7 @@ export function Difference({diff}: {diff: Diff}): ReactNode {
           <div key={f.key}>
             <dt>{f.name}</dt>
             <dd>
-              {f.diff ? <Difference diff={f.diff} /> : f.before ? <>{t('Removed')}: <del><Item words={f.before} /></del></> : <>{t('Added')}: <ins><Item words={f.after!} /></ins></>}
+              {f.diff ? <Difference diff={f.diff} /> : f.before ? <>{t('Removed')}: <Item words={f.before} as="del" /></> : <>{t('Added')}: <Item words={f.after!} as="ins" /></>}
             </dd>
           </div>
         ))}
@@ -249,15 +249,15 @@ export function Difference({diff}: {diff: Diff}): ReactNode {
         ))}
         {diff.reordered && <li data-item="order">{t('The order has changed')}</li>}
       </ul>
-      {diff.same > 0 && <p className="muted publish-review-same">{diff.same === 1 ? t('1 is the same') : t('{n} are the same', {n: diff.same})}</p>}
+      {diff.same > 0 && <p className="muted publish-review-same">{!diff.entries.length ? t('Nothing else has changed in them') : diff.same === 1 ? t('1 other is unchanged') : t('{n} others are unchanged', {n: diff.same})}</p>}
     </>
   )
 }
 
 function ListEntry({entry: e}: {entry: Entry}): ReactNode {
   const t = useT()
-  if (e.kind === 'removed') return <><b>{e.place ? t('Removed from place {n}', {n: e.place}) : t('Removed')}:</b> <del><Item words={e.words} /></del></>
-  if (e.kind === 'added') return <><b>{e.place ? t('Added at place {n}', {n: e.place}) : t('Added')}:</b> <ins><Item words={e.words} /></ins></>
-  if (e.kind === 'moved') return <><b>{t('Moved')}:</b> {e.name}, {t('from place {from} to {to}', {from: e.from, to: e.to})}</>
-  return <><b>{t('Changed')}:</b> {e.name}{e.diff && <> <Difference diff={e.diff} /></>}</>
+  if (e.kind === 'removed') return <><b>{e.place ? t('Removed from place {n}', {n: e.place}) : t('Removed')}:</b> <Item words={e.words} as="del" /></>
+  if (e.kind === 'added') return <><b>{e.place ? t('Added at place {n}', {n: e.place}) : t('Added')}:</b> <Item words={e.words} as="ins" /></>
+  if (e.kind === 'moved') return <><b>{t('Moved')}:</b> <strong>{e.name}</strong>, <span className="publish-review-places">{t('from place {from} to {to}', {from: e.from, to: e.to})}</span></>
+  return <><b>{t('Changed')}:</b> {e.name && `${e.name}, `}<span className="publish-review-places">{t('place {n}', {n: e.place})}</span>{e.diff && <div><Difference diff={e.diff} /></div>}</>
 }

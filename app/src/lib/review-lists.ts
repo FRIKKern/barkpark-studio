@@ -11,8 +11,8 @@ export type Entry =
   | {kind: 'removed'; words: Words; place?: number}
   /** `place`: from 1; none for one that is added last. */
   | {kind: 'added'; words: Words; place?: number}
-  /** No `diff`: only something no word shows, which "Also changed" tells. */
-  | {kind: 'changed'; name: string; diff?: Difference}
+  /** `name`: empty where nothing names it in both versions. No `diff`: only something no word shows, which "Also changed" tells. */
+  | {kind: 'changed'; name: string; place: number; diff?: Difference}
   | {kind: 'moved'; name: string; from: number; to: number}
 /** A field that changed; one that is gone has only `before`, a new one only `after`. */
 type FieldChange = {key: string; name: string; before?: Words; after?: Words; diff?: Difference}
@@ -65,7 +65,7 @@ function inItems(b: Words[], a: Words[]): Difference | undefined {
   const entries: Entry[] = [
     ...b.flatMap((words, i): Entry[] => (pairedB.has(i) ? [] : [{kind: 'removed', words, ...(b.some((w, n) => n !== i && reads(w) === reads(words)) && {place: i + 1})}])),
     ...a.flatMap((words, j): Entry[] => (pairedA.has(j) ? [] : [{kind: 'added', words, ...(j < lastKept && {place: j + 1})}])),
-    ...changed.map(([i, j]): Entry => ({kind: 'changed', name: nameOf(a[j]!), ...(reads(b[i]!) !== reads(a[j]!) && {diff: difference(b[i]!, a[j]!)})})),
+    ...changed.map(([i, j]): Entry => ({kind: 'changed', name: changedName(b[i]!, a[j]!), place: j + 1, ...(reads(b[i]!) !== reads(a[j]!) && {diff: difference(b[i]!, a[j]!)})})),
     ...(unclear ? [] : moved.map(([i, j]): Entry => ({kind: 'moved', name: nameOf(a[j]!), from: i + 1, to: j + 1}))),
   ]
   const same = pairs.length - changed.length - (unclear ? 0 : moved.filter(([i, j]) => alike(i, j)).length)
@@ -115,10 +115,19 @@ const words = (w: Words) => texts(w).map((x) => x.replace(/\s+/g, ' ').trim()).f
 /** What to call an item: its type and its first words. */
 const nameOf = (w: Words): string => cut([w.head, words(w)[0]].filter(Boolean).join(' · '), NAME)
 
+/** A changed item's: its type where that is the same, and its first words where they are; what changed is said after it. */
+const changedName = (b: Words, a: Words): string => {
+  const [was, is] = [words(b)[0], words(a)[0]]
+  return cut([b.head === a.head && a.head, was === is && is].filter(Boolean).join(' · '), NAME)
+}
+
+/** Whether an item's texts, one after another, are all there is to see of it: no id, no rich text, no picture. */
+const isPlain = (w: Words): boolean =>
+  w.kind === 'text' ? !w.id && !w.rest && !(isRaw(w) && !!w.stored && typeof w.stored === 'object') : w.kind === 'list' ? w.items.every(isPlain) : w.kind === 'rows' && w.rows.every((r) => isPlain(r.words))
+
 /** An item in at most two lines, and whether that is all of it; undefined where it is short enough to stand as it is. */
 export function shortOf(w: Words): {text: string; all: boolean} | undefined {
   if ((w.kind === 'text' && !w.rest && !(isRaw(w) && w.stored && typeof w.stored === 'object') && w.text.length <= SHORT) || (w.kind === 'asset' && !w.rest)) return undefined
   const all = [w.head, ...words(w)].filter(Boolean).join(' · ')
-  const [only, ...more] = rowsOf(w)
-  return {text: cut(all, SHORT), all: all.length <= SHORT && w.kind === 'rows' && !more.length && only?.words.kind === 'text' && !only.words.id && !isRaw(only.words)}
+  return {text: cut(all, SHORT), all: all.length <= SHORT && isPlain(w)}
 }

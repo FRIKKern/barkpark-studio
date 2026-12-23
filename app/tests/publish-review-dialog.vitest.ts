@@ -85,7 +85,7 @@ describe('Publish review dialog', () => {
     const result = node.querySelector('.publish-review-result')!
     expect(result.querySelector('[data-path="@title"]')?.textContent).toContain('Havlys')
     expect(result.querySelector('[data-path="note"]')?.textContent).toContain('Doors 19:00')
-    expect(text()).toContain('2 changes against the published version, including changes made by others.')
+    expect(text()).toContain('2 changes since the last publish. They may have been made by someone other than you.')
     expect(confirmButton().disabled).toBe(false)
   })
 

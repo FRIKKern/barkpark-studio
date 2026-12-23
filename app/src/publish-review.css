@@ -25,7 +25,13 @@
 .publish-review-list .publish-review-list, .publish-review-fields { margin: 0; padding-left: 12px; }
 .publish-review-fields dt { font-weight: 600; }
 .publish-review-fields dd { margin: 0; }
-.publish-review-list details { display: inline-block; vertical-align: top; }
-.publish-review-list summary { cursor: pointer; color: var(--muted); font-size: 0.85em; }
-.publish-review-list details[open] { display: block; }
-@media (max-width: 599px) { .publish-review-list summary { min-height: 44px; display: flex; align-items: center; } }
+.publish-review-places { white-space: nowrap; }
+/* "Show everything" on the item's own line, clear of the struck-out words; the finger's 44 px reach past the line. */
+.publish-review-list details { display: inline; margin-left: 8px; }
+.publish-review-list details[open] { display: block; margin-left: 0; }
+.publish-review-list summary { display: inline; cursor: pointer; color: var(--muted); font-size: 0.85em; text-decoration: underline; }
+@media (max-width: 599px) { .publish-review-list summary { display: inline-block; padding: 13px 8px; margin: -13px -8px; } }
+/* The four words weigh the same; what is gone and new has its colour from the text. */
+.publish-review-list > [data-item='removed'] > b { color: var(--danger-text); }
+.publish-review-list > [data-item='added'] > b { color: var(--positive-fg, #1b6e3a); }
+.publish-review-list > :is([data-item='changed'], [data-item='moved'], [data-item='order']) > b { color: var(--caution-code-fg); }

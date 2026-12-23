@@ -147,8 +147,8 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
                 {first
                   ? t('First publication: the whole document below becomes public.')
                   : changes.length === 1
-                    ? t('1 change against the published version, including changes made by others.')
-                    : t('{n} changes against the published version, including changes made by others.', {n: changes.length})}
+                    ? t('1 change since the last publish. It may have been made by someone other than you.')
+                    : t('{n} changes since the last publish. They may have been made by someone other than you.', {n: changes.length})}
               </p>
               {!first && (
                 <section aria-label={t('Changes')} className="publish-review-changes">
@@ -260,8 +260,8 @@ export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {review
                   {first
                     ? t('First publication: the whole document below becomes public.')
                     : changes.length === 1
-                      ? t('1 change against the published version, including changes made by others.')
-                      : t('{n} changes against the published version, including changes made by others.', {n: changes.length})}
+                      ? t('1 change since the last publish. It may have been made by someone other than you.')
+                      : t('{n} changes since the last publish. They may have been made by someone other than you.', {n: changes.length})}
                 </p>
                 {!first && (
                   <ul>
