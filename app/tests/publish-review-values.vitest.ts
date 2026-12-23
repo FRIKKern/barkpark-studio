@@ -35,6 +35,8 @@ const schemas = [
     field('day', 'Day', 'date', {options: {dateFormat: 'D MMMM'}}),
     field('doors', 'Doors', 'datetime', {options: {dateFormat: 'D MMMM', displayTimeZone: 'America/New_York', allowTimeZoneSwitch: false}}),
     field('closes', 'Closes', 'datetime', {options: {displayTimeZone: 'America/New_York', allowTimeZoneSwitch: false}}),
+    field('twins', 'Twins', 'composite', {fields: [field('left', 'Side', 'string'), field('right', 'Side', 'string'), field('since', 'Since', 'string')]}),
+    field('weakly', 'Weakly', 'reference', {refType: 'place', weak: true}),
     field('address', 'Address', 'slug'),
     field('page', 'Page', 'arrayOf', {of: [{name: 'hero', type: 'composite', title: 'Hero', fields: [field('text', 'Text', 'string')]}, {name: 'quote', type: 'composite', namedType: 'quoteBlock', fields: [field('text', 'Text', 'string')]}, {name: 'bare', type: 'composite', fields: [field('text', 'Text', 'string')]}]}),
     field('open', 'Open to all', 'boolean'),
@@ -258,7 +260,7 @@ const cases: Case[] = [
   ['which of two such leaves a list', 'partners', [ref('harbour'), ref('harbour-2')], [ref('harbour-2')], {also: []}],
   ['two such, in an object', 'host', {place: ref('harbour')}, {place: ref('harbour-2')}, {also: []}],
   ['two such, in a list’s rows', 'acts', [turn('a', {stage: ref('harbour'), minutes: 40})], [turn('a', {stage: ref('harbour-2'), minutes: 40})], {also: []}],
-  ['a field added to a reference', 'venue', ref('harbour'), {...ref('harbour'), _weak: true}, {also: ['Also changed: Venue · _weak (not set) → true']}],
+  ['a field added to a reference', 'venue', ref('harbour'), {...ref('harbour'), _weak: true}, {also: ['Also changed: Venue · Weak reference (not set) → On']}],
   ['two hidden documents', 'venue', ref('secret'), ref('secret-2'), {both: ['Not found, or you do not have access · secret', 'Not found, or you do not have access · secret-2']}],
   ['two documents that could not be read', 'venue', ref('broken'), ref('broken-2')],
   ['two documents without a title', 'venue', ref('nameless'), ref('nameless-2')],
@@ -266,7 +268,7 @@ const cases: Case[] = [
   ['a time’s seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T18:00:45Z', {both: [at('2027-03-01T18:00:05Z'), at('2027-03-01T18:00:45Z')], also: []}],
   ['two options with one title', 'mood', 'calm-01', 'calm-02', {both: ['Calm evening · calm-01', 'Calm evening · calm-02'], also: []}],
   ['an option’s title against the text itself', 'mood', 'calm-01', 'Calm evening'],
-  ['only _type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '1999'}, {also: ['Also changed: Host · _type host → band']}],
+  ['only _type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '1999'}, {also: ['Also changed: Host · Type host → band']}],
   ['only a hidden key, in an unknown object', 'other', {_kind: 'a'}, {_kind: 'b'}, {also: ['Also changed: other · _kind a → b']}],
   ['an older image’s url', 'photo', image('1', {url: 'https://old.example/a.jpg'}), image('1', {url: 'https://old.example/b.jpg'}), {also: ['Also changed: Photo · url https://old.example/a.jpg → https://old.example/b.jpg']}],
   ['another file with the same name', 'programme', {...image('1'), _type: 'file'}, {...image('2'), _type: 'file'}, {both: ['poster.jpg · asset-1', 'poster.jpg · asset-2'], also: []}],
@@ -274,44 +276,51 @@ const cases: Case[] = [
   ['an image in the older shape and the same in the new', 'photo', {assetId: '1'}, image('1')],
   ['true against "On"', 'open', true, 'On'],
   ['a bare id against a reference object', 'venue', 'harbour', ref('harbour')],
-  ['an item’s key', 'acts', [turn('a', {minutes: 40})], [turn('b', {minutes: 40})], {also: ['Also changed: Acts _key: a, _type: act → _key: b, _type: act']}],
+  ['an item’s key', 'acts', [turn('a', {minutes: 40})], [turn('b', {minutes: 40})], {also: ['Also changed: Acts Key: a → Key: b']}],
   ['"(no value)" against null', 'note', '(no value)', null],
   ['"(not set)" against no field', 'note', undefined, '(not set)'],
   ['an empty list against its words', 'note', [], '(empty list)'],
-  ['5 against "5"', 'seats', 5, '5', {also: ['Also changed: Seats 5 → "5"']}],
+  ['5 against "5"', 'seats', 5, '5', {also: ['Also changed: Seats 5 (number) → 5 (text)']}],
   ['5 against "5" in a list', 'note', [5], ['5']],
   ['a text against a list of that text', 'note', 'Jazz', ['Jazz']],
   ['a list against a list in a list', 'note', ['Jazz'], [['Jazz']]],
   ['a blank at the end', 'note', 'Jazz', 'Jazz '],
   ['a blank more inside', 'note', 'Jazz night', 'Jazz  night'],
-  ['an invisible character', 'note', 'Jazz', 'Ja\u200bzz', {also: ['Also changed: note "Jazz" → "Ja\\u200bzz"']}],
+  ['an invisible character', 'note', 'Jazz', 'Ja\u200bzz', {also: ['Also changed: note Jazz → Ja[an invisible character]zz']}],
   ['an accent stored in two characters', 'note', 'Caf\u00e9', 'Cafe\u0301'],
+  ['a control character', 'note', 'Jazz', 'Ja\u0007zz', {also: ['Also changed: note Jazz → Ja[an invisible character]zz']}],
+  ['a blank Braille letter', 'note', 'Jazz', 'Jazz\u2800'],
+  ['an emoji’s own invisible part, alone', 'note', 'We \u2764 jazz', 'We \u2764\ufe0f jazz', {also: ['Also changed: note We \u2764 jazz → We \u2764[an invisible character] jazz']}],
+  ['a value moved between two fields with one title', 'twins', {left: 'Hi'}, {right: 'Hi'}],
   ['a link inside rich text', 'note', text('https://a.example'), text('https://b.example')],
 ]
 // More than one thing changes, and the words show only some of it.
 const together: Case[] = [
-  ['another document, and weak', 'venue', ref('harbour'), {...ref('library'), _weak: true}, {both: ['Harbour Café · harbour', 'Old Library · library'], also: ['Also changed: Venue · _weak (not set) → true']}],
+  ['another document, and weak', 'venue', ref('harbour'), {...ref('library'), _weak: true}, {both: ['Harbour Café · harbour', 'Old Library · library'], also: ['Also changed: Venue · Weak reference (not set) → On']}],
   ['another file with another name, and its url', 'photo', image('1', {url: 'https://old.example/a.jpg'}), image('3'), {both: ['poster.jpg · asset-1', 'cover.jpg · asset-3'], also: ['Also changed: Photo · url https://old.example/a.jpg → (not set)']}],
   ['the hour and the seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T19:00:45Z', {both: [at('2027-03-01T18:00:05Z'), at('2027-03-01T19:00:45Z')], also: []}],
-  ['a row and the type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '2001'}, {also: ['Also changed: Host · _type host → band']}],
-  ['a row and a hidden key two levels down', 'acts', [turn('a', {stage: ref('harbour'), minutes: 40})], [turn('a', {stage: {...ref('harbour'), _weak: true}, minutes: 50})], {also: ['Also changed: Acts · Stage · _weak (not set) → true']}],
-  ['one item edited, and another item’s hidden key', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 50})], [turn('a', {minutes: 45}), {...turn('b', {minutes: 50}), _type: 'break'}], {also: ['Also changed: Acts · _type act → break']}],
+  ['a row and the type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '2001'}, {also: ['Also changed: Host · Type host → band']}],
+  ['a row and a hidden key two levels down', 'acts', [turn('a', {stage: ref('harbour'), minutes: 40})], [turn('a', {stage: {...ref('harbour'), _weak: true}, minutes: 50})], {also: ['Also changed: Acts · Stage · Weak reference (not set) → On']}],
+  ['one item edited, and another item’s hidden key', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 50})], [turn('a', {minutes: 45}), {...turn('b', {minutes: 50}), _type: 'break'}], {also: ['Also changed: Acts · Type act → break']}],
   ['one item edited, and two alike change places', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 40}), turn('c', {minutes: 1})], [turn('b', {minutes: 40}), turn('a', {minutes: 40}), turn('c', {minutes: 2})]],
   ['which of two that read the same leaves a list', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 40})], [turn('b', {minutes: 40})]],
   ['which of two choices with one title leaves a list', 'pair', ['1', 1], [1]],
-  ['a reference replaced in a list, and weak', 'partners', [ref('harbour'), ref('library')], [ref('harbour'), {...ref('harbour-2'), _weak: true}], {also: ['Also changed: Partners · _weak (not set) → true']}],
-  ['a word and an invisible character', 'note', 'Ja\u200bzz', 'Blues', {also: ['Also changed: note "Ja\\u200bzz" → "Blues"']}],
+  ['a reference replaced in a list, and weak', 'partners', [ref('harbour'), ref('library')], [ref('harbour'), {...ref('harbour-2'), _weak: true}], {also: ['Also changed: Partners · Weak reference (not set) → On']}],
+  ['a word and an invisible character', 'note', 'Ja\u200bzz', 'Blues', {also: ['Also changed: note Ja[an invisible character]zz → Blues']}],
   ['the day and the year, which the format leaves out', 'day', '2026-03-01', '2027-03-02', {both: ['1 March · 2026-03-01', '2 March · 2027-03-02'], also: []}],
   ['the day and the year, in a zone of its own', 'doors', '2026-03-01T18:00:00Z', '2027-03-02T18:00:00Z', {both: [expect.stringContaining('· 2026-03-01T18:00:00Z') as unknown as string, expect.stringContaining('· 2027-03-02T18:00:00Z') as unknown as string], also: []}],
-  ['a new item in a list, and weak', 'partners', [{...ref('harbour'), _key: 'a'}], [{...ref('harbour'), _key: 'a'}, {...ref('library'), _key: 'b', _weak: true}], {also: ['Also changed: Partners · _weak (not set) → true']}],
-  ['a new row, and weak', 'host', {since: '1999'}, {since: '1999', place: {...ref('harbour'), _weak: true}}, {also: ['Also changed: Host · Host place · _weak (not set) → true']}],
+  ['a new item in a list, and weak', 'partners', [{...ref('harbour'), _key: 'a'}], [{...ref('harbour'), _key: 'a'}, {...ref('library'), _key: 'b', _weak: true}], {also: ['Also changed: Partners · Weak reference (not set) → On']}],
+  ['a new row, and weak', 'host', {since: '1999'}, {since: '1999', place: {...ref('harbour'), _weak: true}}, {also: ['Also changed: Host · Host place · Weak reference (not set) → On']}],
   ['another document, in an item whose key is the old one’s id', 'partners', [{...ref('harbour'), _key: 'harbour'}], [{...ref('library'), _key: 'harbour'}], {also: []}],
   ['another document, in an item whose key is the new one’s id', 'partners', [{...ref('harbour'), _key: 'library'}], [{...ref('library'), _key: 'library'}], {also: []}],
   ['another picture, whose key is the old one’s id', 'other', [{_key: '1', _type: 'image', assetId: '1', url: 'https://old.example/a'}], [{_key: '1', _type: 'image', assetId: '3', url: 'https://old.example/a'}], {also: []}],
-  ['a word and a non-breaking space', 'note', 'Jazz\u00a0night', 'Blues night', {also: ['Also changed: note "Jazz\\u00a0night" → "Blues night"']}],
-  ['a whole list of ids to references', 'partners', ['harbour', 'library'], [ref('harbour'), ref('library')], {also: ['Also changed: Partners harbour | library → _type: reference, _ref: harbour | _type: reference, _ref: library']}],
+  ['a word and a non-breaking space', 'note', 'Jazz\u00a0night', 'Blues night', {also: ['Also changed: note Jazz [a non-breaking space] night → Blues night']}],
+  ['a whole list of ids to references', 'partners', ['harbour', 'library'], [ref('harbour'), ref('library')], {also: ['Also changed: Partners stored as the id alone → stored as a reference (×2)']}],
   ['a section’s type and its text', 'page', [{_key: 'a', _type: 'hero', text: 'Hi'}], [{_key: 'a', _type: 'quoteBlock', text: 'Ho'}], {both: ['Hero TextHi', 'Quote TextHo'], also: []}],
-  ['another number, and now a text', 'seats', 5, '6', {also: ['Also changed: Seats 5 → "6"']}],
+  ['a section’s type under two names of one member, and its text', 'page', [{_key: 'a', _type: 'quote', text: 'Hi'}], [{_key: 'a', _type: 'quoteBlock', text: 'Ho'}], {also: ['Also changed: Page · Type quote → quoteBlock']}],
+  ['a value moved between two fields with one title, and another field', 'twins', {left: 'Hi', since: '1999'}, {right: 'Hi', since: '2001'}, {both: ['Side (left)HiSince1999', 'Side (right)HiSince2001'], also: []}],
+  ['a word and a control character', 'note', 'Jazz night', 'Jazz\u0007 day', {also: ['Also changed: note Jazz night → Jazz[an invisible character] day']}],
+  ['another number, and now a text', 'seats', 5, '6', {also: ['Also changed: Seats 5 (number) → 6 (text)']}],
 ]
 const looks = (s: string | null) => s!.normalize('NFC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()
 describe.each([['one thing changes', cases], ['more than one thing changes', together]])('%s, and all of it is said', (kind, all) => {
@@ -324,6 +333,48 @@ describe.each([['one thing changes', cases], ['more than one thing changes', tog
     if (said?.both) expect([b, a]).toEqual(said.both)
     if (said?.also) expect(lines(path)).toEqual(said.also)
     expect(publish().disabled).toBe(false)
+  })
+})
+
+const waits = (id: string, more = {}) => ({...ref(id), _weak: true, _strengthenOnPublish: {type: 'place'}, ...more})
+it('an ordinary pick, a duplicate and an emoji get no extra line', async () => {
+  await show(
+    {venue: 'harbour', weakly: ref('harbour'), partners: [ref('harbour')], page: [{_key: 'a', _type: 'hero', text: 'Hi'}], note: 'Jazz', body: text('https://a.example'), host: {place: 'harbour', since: '1999'}},
+    {venue: waits('attic'), weakly: {...ref('library'), _weak: true}, partners: [waits('attic', {_key: 'n'})], page: [{_key: 'a', _type: 'hero', text: 'Hi'}, {_key: 'b', _type: 'hero', text: 'Hi'}], note: 'Jazz \u2764\ufe0f \u{1f468}\u200d\u{1f469}\u200d\u{1f467}', body: [{...text('https://a.example')[0], markDefs: [], children: [{_type: 'span', _key: 'b', text: 'Tickets ', marks: []}]}], host: {place: ref('library'), since: '1999'}},
+  )
+  expect([...node.querySelectorAll('.publish-review-also')].map((x) => x.textContent)).toEqual([])
+  expect(node.querySelectorAll('.publish-review-changes li[data-path]')).toHaveLength(7)
+})
+
+it('a weak pick that the field does not ask for is told, and one that waits for no draft', async () => {
+  await show({venue: 'harbour', guest: 'harbour'}, {venue: {...ref('library'), _weak: true}, guest: waits('library')})
+  expect(lines('venue')).toEqual(['Also changed: Venue · Weak reference (not set) → On'])
+  expect(lines('guest')).toEqual(['Also changed: Guest · Weak reference (not set) → On', 'Also changed: Guest · Becomes strong when published (not set) → On'])
+})
+
+describe('what does not show is said in words, with the words around it', () => {
+  const long = 'An evening with three bands by the sea.'
+  it.each([
+    ['an extra space', long, long.replace('with ', 'with  '), 'note …with three… → …with [an extra space] three…'],
+    ['three of them', long, long.replace('with ', 'with    '), 'note …with three… → …with [3 extra spaces] three…'],
+    ['one at the end', 'Jazz', 'Jazz ', 'note Jazz → Jazz [an extra space]'],
+    ['one taken away', ' Jazz', 'Jazz', 'note [an extra space] Jazz → Jazz'],
+    ['a line break at the end', 'Jazz', 'Jazz\n', 'note Jazz → Jazz[a line break]'],
+    ['a tab', 'Jazz night', 'Jazz\tnight', 'note Jazz night → Jazz [a tab] night'],
+    ['an accent in two parts', 'Caf\u00e9', 'Cafe\u0301', 'note Caf\u00e9 → Caf\u00e9[a letter stored in two parts]'],
+    ['far into a long change', 'x', `${'word '.repeat(60)}soft\u00adhyphen${' word'.repeat(60)}`, 'note x → …soft[an invisible character]hyphen…'],
+  ])('%s', async (_, before, after, line) => {
+    await show({note: before}, {note: after})
+    expect(lines('note')).toEqual([`Also changed: ${line}`])
+  })
+  it('in rich text only the piece that changed, not the whole of it', async () => {
+    const rich = (words: string) => [{_type: 'block', _key: 'a', children: [{_type: 'span', _key: 'b', text: 'Tickets at the door.', marks: []}]}, {_type: 'block', _key: 'c', children: [{_type: 'span', _key: 'd', text: words, marks: []}]}]
+    await show({body: rich(long)}, {body: rich(long.replace('with ', 'with  '))})
+    expect(lines('body')).toEqual(['Also changed: body …with three… → …with [an extra space] three…'])
+  })
+  it('in Norwegian', async () => {
+    await show({note: long}, {note: long.replace('with ', 'with  ').replace('sea', 'se\u200ba')}, 'nb-NO')
+    expect(lines('note')).toEqual(['Også endret: note …with three bands by the sea. → …with [et ekstra mellomrom] three bands by the se[et usynlig tegn]a.'])
   })
 })
 
@@ -347,12 +398,12 @@ it('what is new says what its words leave out', async () => {
     page: [{_key: 'a', _type: 'hero', text: 'Hi'}, {_key: 'b', _type: 'quoteBlock', text: 'Ho'}, {_key: 'c', _type: 'bare', text: 'He'}, {_key: 'd', _type: 'gallery', text: 'Ha'}],
   })
   expect(result('venue')).toBe('Harbour Café · harbournoteBy the sea')
-  expect(lines('venue')).toEqual(['Also changed: Venue · _weak (not set) → true'])
+  expect(lines('venue')).toEqual(['Also changed: Venue · Weak reference (not set) → On'])
   expect(result('day')).toBe('1 March · 2027-03-01')
   expect(lines('day')).toEqual([])
   expect(result('starts')).toBe(at('2027-03-01T18:00:05Z'))
-  expect(lines('note')).toEqual(['Also changed: note (not set) → "Ja\\u200bzz"'])
-  expect(lines('partners')).toEqual(['Also changed: Partners · _weak (not set) → true'])
+  expect(lines('note')).toEqual(['Also changed: note (not set) → Ja[an invisible character]zz'])
+  expect(lines('partners')).toEqual(['Also changed: Partners · Weak reference (not set) → On'])
   expect([...node.querySelectorAll('.publish-review-result [data-path="page"] li > strong')].map((x) => x.textContent!.trim())).toEqual(['Hero', 'Quote', 'bare', 'gallery'])
   expect(lines('page')).toEqual([])
 })
@@ -372,7 +423,7 @@ it('a slug and a crop in words, in both languages', async () => {
 it('Publish selected’s review says it too, in Norwegian', async () => {
   await draw(createElement(BulkPublishReviewDialog, {reviews: [{name: 'Concert', review: review({venue: ref('harbour')}, {venue: {...ref('harbour-2'), _weak: true}})}], canPublish: true, onAnswer: () => {}}), 'nb-NO')
   expect(node.querySelector('li[data-path="venue"] ins')!.textContent).toBe('Harbour Café · harbour-2')
-  expect(node.querySelector('li[data-path="venue"] .publish-review-also')!.textContent).toBe('Også endret: Venue · _weak (ikke satt) → true')
+  expect(node.querySelector('li[data-path="venue"] .publish-review-also')!.textContent).toBe('Også endret: Venue · Svak referanse (ikke satt) → På')
 })
 
 describe('a title is shown only when Barkpark has allowed it for this review', () => {
