@@ -13,3 +13,9 @@
 .publish-review-result dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .publish-review-stale { margin-bottom: 8px; }
 @media (max-width: 599px) { .publish-review footer .btn, .publish-review footer .publish { min-height: 44px; } }
+/* A list or an object inside a value (components/ReviewValue.tsx): set in, without the change list's lines. */
+.publish-review .publish-review-value { margin: 0; padding-left: 12px; }
+.publish-review .publish-review-value li { padding: 0; border-top: 0; }
+.publish-review-value dd { margin: 0; }
+.publish-review-also { margin-top: 2px; font-size: 0.85em; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.publish-review-also ins { text-decoration: none; }

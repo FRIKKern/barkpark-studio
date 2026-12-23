@@ -720,7 +720,7 @@ textarea.input { resize: vertical; }
 @container document-pane (max-width: 480px) { .doc-footer-status { gap: 8px; } }
 /* Sanity's footer (measured at 1440): Publish 79x25 with a 21 px icon at 2 and the label at 25,
    12 px before the actions menu, whose icon is the header grey. */
-.doc-footer .publish { min-height: 25px; padding: 2px 8px 2px 2px; gap: 2px; }
+.doc-footer > .publish, .doc-footer > .publish-tip > .publish, .doc-footer > .menu-wrap > .publish { min-height: 25px; padding: 2px 8px 2px 2px; gap: 2px; } /* its own buttons only: the publish review opens inside the footer */
 .doc-footer .publish > svg { width: 21px; height: 21px; margin: 0; }
 .doc-footer .publish-tip + *, .doc-footer .publish + * { margin-left: 4px; }
 .doc-footer .save-state-btn { color: var(--footer-meta); margin: 0; padding: 3px 8px 3px 3px; border: 0; border-radius: 3px; background: none; font: inherit; cursor: pointer; min-width: 0; text-align: left; } /* Sanity's: 25 px, its avatar 3 px in, the words 29 px in */

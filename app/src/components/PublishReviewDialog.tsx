@@ -1,9 +1,12 @@
 import {useEffect, useRef, useState} from 'react'
-import {approvalRefusal, reviewChanges, reviewRows, showSlot, TITLE_PATH, type PublishReview, type ReviewChange, type ReviewRow} from '../lib/publish-review'
+import {useQuery} from '@tanstack/react-query'
+import {approvalRefusal, reviewChanges, reviewRows, TITLE_PATH, type PublishReview, type ReviewChange, type ReviewRow} from '../lib/publish-review'
+import {schemaOf, schemasQuery, type Field} from '../lib/data'
 import {reasonOf} from '../lib/edits'
 import {useT} from '../lib/i18n'
 import {DialogBox} from './FocusScopes'
 import {Close} from './icons'
+import {AlsoChanged, ReviewValue, useReviewWords, type ReviewWords} from './ReviewValue'
 import '../publish-review.css'
 
 /**
@@ -39,8 +42,15 @@ export type ReviewDialogProps = {
 
 type Banner = 'stale' | 'required' | null
 
+/** A reviewed type's field at a path; the title column is no field. */
+function useFieldAt() {
+  const {data: schemas = []} = useQuery(schemasQuery)
+  return (type: string | undefined, path: string): Field | undefined => (type ? schemaOf(schemas, type)?.fields.find((f) => f.name === path) : undefined)
+}
+
 export function PublishReviewDialog({title, heading, action, busyAction, prepare, refresh, confirm, canPublish, labelOf, onClose}: ReviewDialogProps) {
   const t = useT()
+  const fieldAt = useFieldAt()
   const label = labelOf ?? ((p: string) => (p === TITLE_PATH ? t('Document title') : p))
   const [review, setReview] = useState<PublishReview | null>(null)
   const [loading, setLoading] = useState(true)
@@ -109,6 +119,7 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
       if (live.current) setBusy(false)
     }
   }
+  const words = useReviewWords(review ? [review] : [], fieldAt, (_type, path) => label(path))
   const changes = review ? reviewChanges(review) : []
   const rows = review ? reviewRows(review) : []
   const first = !!review && review.before === null
@@ -145,7 +156,7 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
                   {changes.length === 0 && <p className="muted">{t('No changes against the published version.')}</p>}
                   <ul>
                     {changes.map((c) => (
-                      <ChangeItem key={c.path} change={c} label={label(c.path)} />
+                      <ChangeItem key={c.path} change={c} label={label(c.path)} words={words.of(review, c.path)} />
                     ))}
                   </ul>
                 </section>
@@ -154,7 +165,7 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
                 <h3>{t('Public result')}</h3>
                 <dl>
                   {rows.map((r) => (
-                    <ResultItem key={r.path} row={r} label={label(r.path)} />
+                    <ResultItem key={r.path} row={r} label={label(r.path)} words={words.of(review, r.path)} />
                   ))}
                 </dl>
               </section>
@@ -171,7 +182,7 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
           <button type="button" className="btn" ref={cancel} onClick={close}>
             {t('Cancel')}
           </button>
-          <button type="button" className="publish" data-testid="publish-review-confirm" disabled={!review || loading || busy || !canPublish} onClick={() => void go()}>
+          <button type="button" className="publish" data-testid="publish-review-confirm" disabled={!review || loading || busy || words.waiting || !canPublish} onClick={() => void go()}>
             {busy ? (busyAction ?? t('Publishing…')) : (action ?? t('Publish this version'))}
           </button>
         </footer>
@@ -180,27 +191,28 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
   )
 }
 
-function ChangeItem({change, label}: {change: ReviewChange; label: string}) {
+function ChangeItem({change, label, words}: {change: ReviewChange; label: string; words: ReviewWords}) {
   const t = useT()
   const kind = change.kind === 'added' ? t('Added') : change.kind === 'removed' ? t('Removed') : t('Changed')
   return (
     <li data-change={change.kind} data-path={change.path}>
       <strong>{label}</strong> <span className="publish-review-kind">{kind}</span>
       <div className="publish-review-pair">
-        <del aria-label={t('Published')}>{showSlot(change.before, t)}</del>
+        <del aria-label={t('Published')}><ReviewValue words={words.before} /></del>
         <span aria-hidden="true"> → </span>
-        <ins aria-label={t('Will be published')}>{showSlot(change.after, t)}</ins>
+        <ins aria-label={t('Will be published')}><ReviewValue words={words.after} /></ins>
       </div>
+      <AlsoChanged also={words.also} />
     </li>
   )
 }
 
-function ResultItem({row, label}: {row: ReviewRow; label: string}) {
+function ResultItem({row, label, words}: {row: ReviewRow; label: string; words: ReviewWords}) {
   const t = useT()
   return (
     <div data-path={row.path} data-change={row.change?.kind}>
       <dt>{label}</dt>
-      <dd>{row.after.present ? showSlot(row.after, t) : <s>{t('Removed')}</s>}</dd>
+      <dd>{row.after.present ? <ReviewValue words={words.after} /> : <s>{t('Removed')}</s>}</dd>
     </div>
   )
 }
@@ -212,6 +224,9 @@ function ResultItem({row, label}: {row: ReviewRow; label: string}) {
  */
 export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {reviews: {name: string; review: PublishReview}[]; canPublish: boolean; onAnswer: (confirmed: boolean) => void}) {
   const t = useT()
+  const fieldAt = useFieldAt()
+  const label = (type: string, path: string) => (path === TITLE_PATH ? t('Document title') : (fieldAt(type, path)?.title ?? path))
+  const words = useReviewWords(reviews.map((r) => r.review), fieldAt, label)
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -245,7 +260,7 @@ export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {review
                 {!first && (
                   <ul>
                     {changes.map((c) => (
-                      <ChangeItem key={c.path} change={c} label={c.path === TITLE_PATH ? t('Document title') : c.path} />
+                      <ChangeItem key={c.path} change={c} label={label(review.type, c.path)} words={words.of(review, c.path)} />
                     ))}
                   </ul>
                 )}
@@ -253,7 +268,7 @@ export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {review
                   <summary>{t('Public result')}</summary>
                   <dl>
                     {reviewRows(review).map((r) => (
-                      <ResultItem key={r.path} row={r} label={r.path === TITLE_PATH ? t('Document title') : r.path} />
+                      <ResultItem key={r.path} row={r} label={label(review.type, r.path)} words={words.of(review, r.path)} />
                     ))}
                   </dl>
                 </details>
@@ -266,7 +281,7 @@ export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {review
           <button type="button" className="btn" ref={cancel} onClick={() => onAnswer(false)}>
             {t('Cancel')}
           </button>
-          <button type="button" className="publish" data-testid="bulk-publish-review-confirm" disabled={!canPublish || !reviews.length} onClick={() => onAnswer(true)}>
+          <button type="button" className="publish" data-testid="bulk-publish-review-confirm" disabled={!canPublish || !reviews.length || words.waiting} onClick={() => onAnswer(true)}>
             {t('Publish these {n} versions', {n: reviews.length})}
           </button>
         </footer>

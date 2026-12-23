@@ -1,6 +1,6 @@
 import type {Field} from './data'
 import {formatDate, parseDate} from './date-format.ts'
-import {fieldZoneName, formatIn, zoneOptions, type ZoneOptions} from './field-zone.ts'
+import {fieldZoneName, formatIn, parseIn, zoneOptions, type ZoneOptions} from './field-zone.ts'
 import {listOptions} from './list-options.ts'
 import {localZone, zoneShort} from './timezone.ts'
 
@@ -34,4 +34,27 @@ export function reviewText(field: Pick<Field, 'type' | 'options'>, v: unknown, p
     return d ? formatDate(d, o.dateFormat ?? 'YYYY-MM-DD') : v
   }
   return undefined
+}
+
+/**
+ * Whether `words` (reviewText's) say all of `v`: read back as the form reads them, they give the same
+ * stored value. A format without the year, a time's seconds or its written zone, and one of two options
+ * with the same title do not.
+ */
+export function reviewReadsBack(field: Pick<Field, 'type' | 'options'>, v: unknown, words: string): boolean {
+  const options = typeof v === 'string' || typeof v === 'number' ? listOptions(field) : []
+  if (options.length) return options.some((o) => o.value === v) ? options.filter((o) => o.title === words).length === 1 : !options.some((o) => o.title === words)
+  const o = (field.options ?? {}) as {dateFormat?: string; timeFormat?: string}
+  if (typeof v !== 'string') return true
+  if (field.type === 'date') {
+    const back = parseDate(words, o.dateFormat ?? 'YYYY-MM-DD')
+    return words === v || (!!back && formatDate(back, 'YYYY-MM-DD') === v)
+  }
+  if (field.type !== 'datetime') return true
+  const format = `${o.dateFormat ?? 'YYYY-MM-DD'} ${o.timeFormat ?? 'HH:mm'}`
+  const z = zoneOptions(field.options as ZoneOptions | undefined)
+  const zone = z.button ? fieldZoneName(undefined, z.display) : undefined
+  const back = zone ? parseIn(words.replace(/ \([^()]*\)$/, ''), format, zone) : parseDate(words, format)
+  // As the form stores it: UTC, with or without the seconds it leaves at zero.
+  return !!back && [back.toISOString(), back.toISOString().replace('.000Z', 'Z'), back.toISOString().replace(':00.000Z', 'Z')].includes(v)
 }

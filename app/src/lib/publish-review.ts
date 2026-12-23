@@ -39,7 +39,7 @@ const absent: Slot = {present: false}
 const slotOf = (obj: Record<string, unknown> | null | undefined, key: string): Slot => (obj && Object.prototype.hasOwnProperty.call(obj, key) ? {present: true, value: obj[key]} : absent)
 
 /** Stable JSON: key order never reads as a change. */
-function stable(v: unknown): string {
+export function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
   if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`
   return JSON.stringify(v) ?? 'undefined'
@@ -82,7 +82,7 @@ export function reviewRows(review: Pick<PublishReview, 'before' | 'result'>): Re
 export function showSlot(s: Slot, t: (s: string) => string = (x) => x): string {
   if (!s.present) return t('(not set)')
   const v = s.value
-  if (v === null) return t('(null)')
+  if (v === null) return t('(no value)')
   if (v === '') return t('(empty text)')
   if (typeof v === 'string') return v
   if (Array.isArray(v) && !v.length) return t('(empty list)')

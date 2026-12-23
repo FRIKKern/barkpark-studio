@@ -16,7 +16,7 @@ describe('publish review: changes', () => {
     const room = changes.find((c) => c.path === 'room')!
     expect([showSlot(room.before), showSlot(room.after)]).toEqual(['Sal C', 'Sal D'])
     const blank = changes.find((c) => c.path === 'blank')!
-    expect([showSlot(blank.before), showSlot(blank.after)]).toEqual(['(empty text)', '(null)'])
+    expect([showSlot(blank.before), showSlot(blank.after)]).toEqual(['(empty text)', '(no value)'])
     expect(showSlot(changes.find((c) => c.path === 'gone')!.after)).toBe('(not set)')
     expect(showSlot(changes.find((c) => c.path === 'added')!.after)).toBe('(empty list)')
   })
