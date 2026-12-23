@@ -8,6 +8,7 @@ import {useT} from '../lib/i18n'
 import {assetUrl} from '../lib/image'
 import {loadRefs, textRefs} from '../lib/preview'
 import {reviewRows, type PublishReview} from '../lib/publish-review'
+import {listDifference, shortOf, type Difference as Diff, type Entry} from '../lib/review-lists'
 import {alsoChanged, slotWords, waiting, type Also, type Codes, type FileName, type Target, type Words, type WordsContext} from '../lib/review-words'
 
 // The values of Publish's review (PublishReviewDialog) as an editor reads them. The words, and what
@@ -36,7 +37,8 @@ async function readTarget(types: string[], id: string, schemas: Schema[]): Promi
   return {state: 'found', doc, draft: [doc, ...through.values()].some((d) => !!(d as Doc | null)?._draft), deref}
 }
 
-export type ReviewWords = {before: Words; after: Words; also: Also[]}
+/** `diff`: a changed list item by item, in place of the two versions side by side. */
+export type ReviewWords = {before: Words; after: Words; also: Also[]; diff?: Diff}
 
 /**
  * Every field of `reviews` in words, both versions, and what changed that the words do not show. Titles
@@ -84,7 +86,7 @@ export function useReviewWords(reviews: PublishReview[], fieldAt: (type: string,
     for (const row of reviewRows(review)) {
       const field = fieldAt(review.type, row.path)
       const [before, after] = [slotWords(row.change?.before ?? row.after, field, c), slotWords(row.after, field, c)]
-      words.set(row.path, {before, after, also: row.change ? alsoChanged(before, after, label(review.type, row.path), t) : []})
+      words.set(row.path, {before, after, also: row.change ? alsoChanged(before, after, label(review.type, row.path), t) : [], diff: row.change ? listDifference(before, after) : undefined})
     }
   }
   useEffect(() => {
@@ -184,4 +186,78 @@ function AssetValue({asset}: {asset: Extract<Words, {kind: 'asset'}>}) {
       {asset.rest && <ReviewValue words={asset.rest} />}
     </>
   )
+}
+
+/** An item that is gone or new: enough to know it by, and all of it on request. */
+function Item({words}: {words: Words}) {
+  const t = useT()
+  const short = shortOf(words)
+  if (short === undefined) return <ReviewItem words={words} />
+  if (short.all) return <>{short.text}</>
+  return (
+    <>
+      {short.text}{' '}
+      <details>
+        <summary>{t('Show everything')}</summary>
+        <ReviewItem words={words} />
+      </details>
+    </>
+  )
+}
+const ReviewItem = ({words}: {words: Words}) => (
+  <>
+    {words.head && <strong>{words.head} </strong>}
+    <ReviewValue words={words} />
+  </>
+)
+
+const Pair = ({before, after}: {before: ReactNode; after: ReactNode}) => {
+  const t = useT()
+  return (
+    <>
+      <del aria-label={t('Published')}>{before}</del>
+      <span aria-hidden="true"> → </span>
+      <ins aria-label={t('Will be published')}>{after}</ins>
+    </>
+  )
+}
+
+/** What changed between two versions, a list item by item: what is gone, new, changed or moved, and how many are the same. */
+export function Difference({diff}: {diff: Diff}): ReactNode {
+  const t = useT()
+  if (diff.kind === 'pair') return <Pair before={<ReviewItem words={diff.before} />} after={<ReviewItem words={diff.after} />} />
+  if (diff.kind === 'fields')
+    return (
+      <dl className="publish-review-fields">
+        {diff.fields.map((f) => (
+          <div key={f.key}>
+            <dt>{f.name}</dt>
+            <dd>
+              {f.diff ? <Difference diff={f.diff} /> : f.before ? <>{t('Removed')}: <del><Item words={f.before} /></del></> : <>{t('Added')}: <ins><Item words={f.after!} /></ins></>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    )
+  return (
+    <>
+      <ul className="publish-review-list">
+        {diff.entries.map((e, i) => (
+          <li key={i} data-item={e.kind}>
+            <ListEntry entry={e} />
+          </li>
+        ))}
+        {diff.reordered && <li data-item="order">{t('The order has changed')}</li>}
+      </ul>
+      {diff.same > 0 && <p className="muted publish-review-same">{diff.same === 1 ? t('1 is the same') : t('{n} are the same', {n: diff.same})}</p>}
+    </>
+  )
+}
+
+function ListEntry({entry: e}: {entry: Entry}): ReactNode {
+  const t = useT()
+  if (e.kind === 'removed') return <><b>{e.place ? t('Removed from place {n}', {n: e.place}) : t('Removed')}:</b> <del><Item words={e.words} /></del></>
+  if (e.kind === 'added') return <><b>{e.place ? t('Added at place {n}', {n: e.place}) : t('Added')}:</b> <ins><Item words={e.words} /></ins></>
+  if (e.kind === 'moved') return <><b>{t('Moved')}:</b> {e.name}, {t('from place {from} to {to}', {from: e.from, to: e.to})}</>
+  return <><b>{t('Changed')}:</b> {e.name}{e.diff && <> <Difference diff={e.diff} /></>}</>
 }

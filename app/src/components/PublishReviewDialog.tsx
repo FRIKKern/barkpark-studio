@@ -6,7 +6,7 @@ import {reasonOf} from '../lib/edits'
 import {useT} from '../lib/i18n'
 import {DialogBox} from './FocusScopes'
 import {Close} from './icons'
-import {AlsoChanged, ReviewValue, useReviewWords, type ReviewWords} from './ReviewValue'
+import {AlsoChanged, Difference, ReviewValue, useReviewWords, type ReviewWords} from './ReviewValue'
 import '../publish-review.css'
 
 /**
@@ -198,9 +198,15 @@ function ChangeItem({change, label, words}: {change: ReviewChange; label: string
     <li data-change={change.kind} data-path={change.path}>
       <strong>{label}</strong> <span className="publish-review-kind">{kind}</span>
       <div className="publish-review-pair">
-        <del aria-label={t('Published')}><ReviewValue words={words.before} /></del>
-        <span aria-hidden="true"> → </span>
-        <ins aria-label={t('Will be published')}><ReviewValue words={words.after} /></ins>
+        {words.diff ? (
+          <Difference diff={words.diff} />
+        ) : (
+          <>
+            <del aria-label={t('Published')}><ReviewValue words={words.before} /></del>
+            <span aria-hidden="true"> → </span>
+            <ins aria-label={t('Will be published')}><ReviewValue words={words.after} /></ins>
+          </>
+        )}
       </div>
       <AlsoChanged also={words.also} />
     </li>
