@@ -17,3 +17,5 @@
 .publish-review .publish-review-value { margin: 0; padding-left: 12px; }
 .publish-review .publish-review-value li { padding: 0; border-top: 0; }
 .publish-review-value dd { margin: 0; }
+.publish-review-also { margin-top: 2px; font-size: 0.85em; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.publish-review-also ins { text-decoration: none; }

@@ -6,7 +6,7 @@ import {reasonOf} from '../lib/edits'
 import {useT} from '../lib/i18n'
 import {DialogBox} from './FocusScopes'
 import {Close} from './icons'
-import {ReviewValue, useReviewWords, type ReviewWords} from './ReviewValue'
+import {AlsoChanged, ReviewValue, useReviewWords, type ReviewWords} from './ReviewValue'
 import '../publish-review.css'
 
 /**
@@ -119,7 +119,7 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
       if (live.current) setBusy(false)
     }
   }
-  const words = useReviewWords(review ? [review] : [], fieldAt)
+  const words = useReviewWords(review ? [review] : [], fieldAt, (_type, path) => label(path))
   const changes = review ? reviewChanges(review) : []
   const rows = review ? reviewRows(review) : []
   const first = !!review && review.before === null
@@ -202,6 +202,7 @@ function ChangeItem({change, label, words}: {change: ReviewChange; label: string
         <span aria-hidden="true"> → </span>
         <ins aria-label={t('Will be published')}><ReviewValue words={words.after} /></ins>
       </div>
+      <AlsoChanged also={words.also} />
     </li>
   )
 }
@@ -225,7 +226,7 @@ export function BulkPublishReviewDialog({reviews, canPublish, onAnswer}: {review
   const t = useT()
   const fieldAt = useFieldAt()
   const label = (type: string, path: string) => (path === TITLE_PATH ? t('Document title') : (fieldAt(type, path)?.title ?? path))
-  const words = useReviewWords(reviews.map((r) => r.review), fieldAt)
+  const words = useReviewWords(reviews.map((r) => r.review), fieldAt, label)
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null

@@ -9,7 +9,9 @@ import {LocaleProvider} from '../src/lib/i18n'
 import type {PublishReview} from '../src/lib/publish-review'
 
 // Publish's review in an editor's words. Only Barkpark is a stand-in here (`bpFetch` and the file
-// info route): every read goes through the studio's own functions, with their real staleTime.
+// info route): every read goes through the studio's own functions, with their real staleTime. It
+// answers as Barkpark does: 404 for a document this editor may not see, and a read that is not `fresh`
+// from what was read a moment ago (`shared`).
 const field = (name: string, title: string, type: string, more = {}) => ({name, title, type, ...more})
 const venue = field('venue', 'Venue', 'reference', {refType: 'place'})
 const schemas = [
@@ -24,6 +26,9 @@ const schemas = [
     field('host', 'Host', 'composite', {fields: [field('place', 'Host place', 'reference', {refType: 'place'}), field('since', 'Since', 'string')]}),
     field('acts', 'Acts', 'arrayOf', {of: {name: 'act', type: 'composite', fields: [field('stage', 'Stage', 'reference', {refType: 'place'}), field('minutes', 'Minutes', 'number')]}}),
     field('mood', 'Mood', 'select', {options: [{value: 'calm-01', title: 'Calm evening'}, {value: 'calm-02', title: 'Calm evening'}]}),
+    field('moods', 'Moods', 'arrayOf', {of: {name: '', type: 'string'}, options: {list: [{value: 'calm-01', title: 'Calm evening'}, {value: 'loud-01', title: 'Loud night'}]}}),
+    field('subject', 'Subject', 'codelist', {codelistId: 'onix:thema'}),
+    field('spot', 'Spot', 'geopoint'),
     field('open', 'Open to all', 'boolean'),
     field('starts', 'Starts', 'datetime'),
     field('seats', 'Seats', 'number'),
@@ -37,14 +42,17 @@ const DOCS = [
   place('harbour', 'Harbour Café'), place('harbour-2', 'Harbour Café'), place('library', 'Old Library'),
   place('nameless'), place('nameless-2'), place('attic', 'New Attic', {_id: 'drafts.attic', _draft: true}),
   place('secret', 'Secret Bunker'), place('secret-2', 'Secret Cellar'), place('broken', 'Broken Barn'), place('broken-2', 'Broken Boat'),
+  place('refused', 'Refused Room'),
   {_id: 'stay-1', _publishedId: 'stay-1', _type: 'stay', place: {_type: 'reference', _ref: 'harbour'}},
   {_id: 'stay-2', _publishedId: 'stay-2', _type: 'stay', place: {_type: 'reference', _ref: 'harbour-2'}},
   {_id: 'stay-3', _publishedId: 'stay-3', _type: 'stay', place: {_type: 'reference', _ref: 'secret'}},
+  {_id: 'stay-4', _publishedId: 'stay-4', _type: 'stay', place: {_type: 'reference', _ref: 'attic'}},
 ]
-const STATUS: Record<string, number> = {secret: 403, 'secret-2': 403, broken: 500, 'broken-2': 500}
+const STATUS: Record<string, number> = {secret: 404, 'secret-2': 404, refused: 403, broken: 500, 'broken-2': 500}
+const THEMA = {codelistId: 'onix:thema', name: 'thema', values: [{value: 'A', label: 'The Arts', children: [{value: 'AV', label: 'Music', children: []}]}]}
 
 /** Barkpark: its documents, what it refuses, what it was asked, and answers it is holding back. */
-const core = vi.hoisted(() => ({docs: new Map<string, Record<string, unknown>>(), status: {} as Record<string, number>, asked: [] as string[], hold: null as Promise<void> | null}))
+const core = vi.hoisted(() => ({docs: new Map<string, Record<string, unknown>>(), status: {} as Record<string, number>, asked: [] as string[], shared: new Map<string, unknown>(), model: true, hold: null as Promise<void> | null}))
 vi.mock('@tanstack/react-start', () => ({
   createServerFn: () => ({validator() { return this }, handler: (fn: unknown) => fn}),
   createMiddleware: () => ({server() { return this }, client() { return this }}),
@@ -52,18 +60,20 @@ vi.mock('@tanstack/react-start', () => ({
 vi.mock('@tanstack/react-start/server-only', () => ({}))
 vi.mock('@tanstack/react-start/server', () => ({getCookie: () => undefined, getRequestHeader: () => undefined, getRequestUrl: () => new URL('https://studio.example/')}))
 vi.mock('../src/server/listen', () => ({resumeMark: () => undefined}))
-vi.mock('../src/server/schemas', () => ({readSchemas: async () => schemas, readDesk: async () => [], readRest: async () => [], fieldIcons: (fields: unknown) => fields, schemaIcon: () => undefined, STUDIO_TYPES: []}))
+vi.mock('../src/server/schemas', () => ({readSchemas: async () => { if (core.model) return schemas; throw new Error('Barkpark /v1/schemas → 500') }, readDesk: async () => [], readRest: async () => [], fieldIcons: (fields: unknown) => fields, schemaIcon: () => undefined, STUDIO_TYPES: []}))
 vi.mock('../src/server/barkpark', () => ({
   workspaceLocale: vi.fn(), scope: () => ({}), requestToken: () => 'synthetic-token', dataset: () => 'stage',
-  bpFetch: async (path: string) => {
+  bpFetch: async (path: string, _init?: unknown, _token?: unknown, {fresh = false}: {fresh?: boolean} = {}) => {
     core.asked.push(path)
+    if (!fresh && core.shared.has(path)) return Response.json({result: core.shared.get(path)})
     if (core.hold) await core.hold
     const url = new URL(path, 'https://core.example')
     const answer = (result: unknown) => Response.json({result})
     if (url.pathname.startsWith('/v2025-02-19/data/query/')) {
       const ids = JSON.parse(url.searchParams.get('$ids')!) as string[]
-      return answer([...core.docs.values()].filter((d) => ids.includes(d._id as string)).map(({_id, _type}) => ({_id, _type})))
+      return answer([...core.docs.values()].filter((d) => ids.includes(d._id as string) && core.status[d._publishedId as string] !== 404).map(({_id, _type}) => ({_id, _type})))
     }
+    if (url.pathname.startsWith('/v1/codelists/')) return Response.json(THEMA)
     if (url.pathname.startsWith('/v1/data/query/')) return answer({documents: []})
     const [type, id] = url.pathname.split('/').slice(-2) as [string, string]
     const doc = core.docs.get(id)
@@ -73,6 +83,7 @@ vi.mock('../src/server/barkpark', () => ({
 }))
 vi.mock('../src/lib/edits', () => ({reasonOf: () => undefined}))
 vi.mock('../src/components/FileInput', async () => ({useFileInfo: (await import('../src/lib/file-info')).useFileInfo}))
+const {schemasQuery} = await import('../src/lib/data')
 const {PublishReviewDialog, BulkPublishReviewDialog} = await import('../src/components/PublishReviewDialog')
 
 const ref = (id: string) => ({_type: 'reference', _ref: id})
@@ -90,8 +101,10 @@ beforeEach(() => {
   core.status = {...STATUS}
   core.asked = []
   core.hold = null
+  core.model = true
+  core.shared = new Map()
   confirmed.mockClear()
-  for (const id of ['1', '2']) files[id] = 'poster.jpg'
+  for (const [id, name] of [['1', 'poster.jpg'], ['2', 'poster.jpg'], ['3', 'cover.jpg']] as const) files[id] = name
   vi.stubGlobal('fetch', async (url: string) => {
     const name = files[/media\/(.*)\/info/.exec(url)![1]!]
     return name ? Response.json({name}) : new Response('', {status: 404})
@@ -108,15 +121,28 @@ afterEach(() => {
   node.remove()
   vi.unstubAllGlobals()
 })
+let redraw: () => void
 async function draw(el: ReturnType<typeof createElement>, locale: 'en' | 'nb-NO' = 'en') {
-  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale, strings: locale === 'en' ? undefined : nb}, children: el})})))
-  await settle()
+  redraw = () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale, strings: locale === 'en' ? undefined : nb}, children: createElement(el.type, {...(el.props as object)})})}))
+  await act(async () => redraw())
+  if (!vi.isFakeTimers()) await settle()
 }
 const settle = async () => {
   for (let i = 0; i < 6; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 5))))
 }
+/** As the document's pane gives it: a field's title. */
+const labelOf = (path: string) => schemas[2]!.fields.find((f) => f.name === path)?.title ?? path
 const show = (before: Record<string, unknown>, after: Record<string, unknown>, locale?: 'en' | 'nb-NO') =>
-  draw(createElement(PublishReviewDialog, {title: 'Concert', prepare: async () => review(before, after), refresh: async () => null, confirm: confirmed, canPublish: true, onClose: () => {}}), locale)
+  draw(createElement(PublishReviewDialog, {title: 'Concert', prepare: async () => review(before, after), refresh: async () => null, confirm: confirmed, canPublish: true, labelOf, onClose: () => {}}), locale)
+/** Taken down, for another in the same test. */
+const again = () => {
+  act(() => root.unmount())
+  root = createRoot(node)
+}
+const act_ = async (press: () => void) => {
+  await act(async () => press())
+  await settle()
+}
 const change = (path: string) => node.querySelector(`.publish-review-changes li[data-path="${path}"]`)!
 const result = (path: string) => node.querySelector(`.publish-review-result [data-path="${path}"] dd`)!.textContent
 const both = (path: string) => (['del', 'ins'] as const).map((side) => change(path).querySelector(side)!.textContent)
@@ -131,33 +157,36 @@ const holdAnswers = () => {
     await settle()
   }
 }
-const noCode = () => expect(node.textContent).not.toMatch(/_ref|_type|[{}]/)
+const lines = (path: string) => [...change(path).querySelectorAll('.publish-review-also')].map((x) => x.textContent)
+const noCode = () => expect(node.textContent).not.toMatch(/_ref|_type|_key|[{}]/)
 
 it('a reference reads as its document’s title, in the old value, the new one and the result', async () => {
   await show({venue: ref('harbour')}, {venue: ref('library')})
-  expect(change('venue').querySelector('del')!.textContent).toBe('Harbour Café')
-  expect(change('venue').querySelector('ins')!.textContent).toBe('Old Library')
-  expect(result('venue')).toBe('Old Library')
+  expect(change('venue').querySelector('del')!.textContent).toBe('Harbour Café · harbour')
+  expect(change('venue').querySelector('ins')!.textContent).toBe('Old Library · library')
+  expect(result('venue')).toBe('Old Library · library')
+  expect(lines('venue')).toEqual([])
   noCode()
 })
 
 it('a reference stored as a bare id, and one in a field the schema does not have', async () => {
   await show({}, {venue: 'harbour', gone: ref('library')})
-  expect(result('venue')).toBe('Harbour Café')
-  expect(result('gone')).toBe('Old Library')
+  expect(result('venue')).toBe('Harbour Café · harbour')
+  expect(result('gone')).toBe('Old Library · library')
 })
 
 it('references in a list, in an object and in a list’s rows', async () => {
   await show({partners: [ref('harbour')]}, {partners: [ref('harbour'), ref('library')], host: {place: ref('harbour'), since: '1999'}, acts: [{_key: 'a', _type: 'act', stage: ref('library'), minutes: 40}]})
-  expect([...change('partners').querySelectorAll('ins li')].map((x) => x.textContent)).toEqual(['Harbour Café', 'Old Library'])
-  expect(result('host')).toBe('Host placeHarbour CaféSince1999')
-  expect(result('acts')).toBe('StageOld LibraryMinutes40')
+  expect([...change('partners').querySelectorAll('ins li')].map((x) => x.textContent)).toEqual(['Harbour Café · harbour', 'Old Library · library'])
+  expect(result('host')).toBe('Host placeHarbour Café · harbourSince1999')
+  expect(result('acts')).toBe('StageOld Library · libraryMinutes40')
+  for (const path of ['partners', 'host', 'acts']) expect(lines(path)).toEqual([])
   noCode()
 })
 
 it('a document without a title, a deleted one, a refused one and a failed read say so in Norwegian', async () => {
-  await show({}, {partners: [ref('nameless'), ref('deleted'), ref('secret'), ref('broken')]}, 'nb-NO')
-  expect([...node.querySelectorAll('.publish-review-result [data-path="partners"] li')].map((x) => x.textContent)).toEqual(['Uten tittel', 'Dokumentet finnes ikke', 'Du har ikke tilgang', 'broken (Kunne ikke laste dokumentet)'])
+  await show({}, {partners: [ref('nameless'), ref('deleted'), ref('secret'), ref('refused'), ref('broken')]}, 'nb-NO')
+  expect([...node.querySelectorAll('.publish-review-result [data-path="partners"] li')].map((x) => x.textContent)).toEqual(['Uten tittel · nameless', 'Ikke funnet, eller du har ikke tilgang · deleted', 'Ikke funnet, eller du har ikke tilgang · secret', 'Du har ikke tilgang · refused', 'Kunne ikke laste dokumentet · broken'])
 })
 
 it('a picked option by its title, a yes/no as On or Off, a picture as itself, null in words', async () => {
@@ -166,7 +195,7 @@ it('a picked option by its title, a yes/no as On or Off, a picture as itself, nu
   expect(result('open')).toBe('Off')
   expect(result('mood')).toBe('Calm evening')
   expect(node.querySelector('.publish-review-result img')!.getAttribute('alt')).toBe('The stage')
-  expect(result('photo')).toContain('poster.jpg')
+  expect(result('photo')).toContain('poster.jpg · asset-1')
   expect(result('note')).toBe('(no value)')
   noCode()
 })
@@ -175,107 +204,165 @@ it('Publish selected’s review reads the same, its fields by their titles', asy
   await draw(createElement(BulkPublishReviewDialog, {reviews: [{name: 'Concert', review: review({venue: ref('harbour')}, {venue: ref('library')})}], canPublish: true, onAnswer: () => {}}))
   const li = node.querySelector('li[data-path="venue"]')!
   expect(li.querySelector('strong')!.textContent).toBe('Venue')
-  expect(li.querySelector('ins')!.textContent).toBe('Old Library')
+  expect(li.querySelector('ins')!.textContent).toBe('Old Library · library')
   noCode()
 })
 
-// THE RULE: two values that differ in storage never read the same. `more`: also what they must say.
+it('a map point, a list of choices and a code list as the form shows them, in both languages', async () => {
+  const value = {spot: {_type: 'geopoint', lat: 59.9, lng: 10.7}, moods: ['calm-01', 'loud-01'], subject: 'AV'}
+  await show({}, value)
+  expect(result('spot')).toBe('Latitude59.9Longitude10.7')
+  expect([...node.querySelectorAll('.publish-review-result [data-path="moods"] li')].map((x) => x.textContent)).toEqual(['Calm evening', 'Loud night'])
+  expect(result('subject')).toBe('AV — The Arts › Music')
+  again()
+  await show({}, {...value, subject: 'XX'}, 'nb-NO')
+  expect(result('spot')).toBe('Breddegrad59.9Lengdegrad10.7')
+  expect(result('subject')).toBe('XX (ikke i listen)')
+})
+
+it('an item with only a type or a key is not blank', async () => {
+  await show({}, {other: [{_type: 'divider', _key: 'a'}, {_key: 'b'}]})
+  expect([...node.querySelectorAll('.publish-review-result [data-path="other"] li')].map((x) => x.textContent)).toEqual(['(empty object) · divider', '(empty object)'])
+  noCode()
+})
+
+it('a file whose name was refused shows its id and no picture', async () => {
+  await show({}, {photo: image('8')})
+  expect(result('photo')).toBe('asset-8')
+  expect(node.querySelector('.publish-review-result img')).toBeNull()
+})
+
+// What is stored and no word shows is said on a line of its own. `both`: the two values as read;
+// `also`: the lines. Without them, only that something tells the two apart.
 const image = (id: string, more = {}) => ({_type: 'image', asset: {_type: 'reference', _ref: `asset-${id}`}, ...more})
 const text = (href: string) => [{_type: 'block', _key: 'a', children: [{_type: 'span', _key: 'b', text: 'Tickets', marks: ['l']}], markDefs: [{_key: 'l', _type: 'link', href}]}]
-const cases: [name: string, path: string, before: unknown, after: unknown, more?: [string, string]][] = [
-  ['two documents with one title', 'venue', ref('harbour'), ref('harbour-2'), ['Harbour Café (harbour)', 'Harbour Café (harbour-2)']],
-  ['two such, swapped in a list', 'partners', [ref('harbour'), ref('harbour-2')], [ref('harbour-2'), ref('harbour')]],
-  ['two such, in an object', 'host', {place: ref('harbour')}, {place: ref('harbour-2')}],
-  ['two such, in a list’s rows', 'acts', [{_key: 'a', _type: 'act', stage: ref('harbour'), minutes: 40}], [{_key: 'a', _type: 'act', stage: ref('harbour-2'), minutes: 40}]],
-  ['a field added to a reference', 'venue', ref('harbour'), {...ref('harbour'), _weak: true}],
-  ['two refused documents', 'venue', ref('secret'), ref('secret-2'), ['You do not have access (secret)', 'You do not have access (secret-2)']],
-  ['two deleted documents', 'venue', ref('gone-1'), ref('gone-2')],
+const turn = (key: string, more = {}) => ({_key: key, _type: 'act', ...more})
+type Case = [name: string, path: string, before: unknown, after: unknown, said?: {both?: [string, string]; also?: string[]}]
+const cases: Case[] = [
+  ['two documents with one title', 'venue', ref('harbour'), ref('harbour-2'), {both: ['Harbour Café · harbour', 'Harbour Café · harbour-2'], also: []}],
+  ['two such, swapped in a list', 'partners', [ref('harbour'), ref('harbour-2')], [ref('harbour-2'), ref('harbour')], {also: []}],
+  ['which of two such leaves a list', 'partners', [ref('harbour'), ref('harbour-2')], [ref('harbour-2')], {also: []}],
+  ['two such, in an object', 'host', {place: ref('harbour')}, {place: ref('harbour-2')}, {also: []}],
+  ['two such, in a list’s rows', 'acts', [turn('a', {stage: ref('harbour'), minutes: 40})], [turn('a', {stage: ref('harbour-2'), minutes: 40})], {also: []}],
+  ['a field added to a reference', 'venue', ref('harbour'), {...ref('harbour'), _weak: true}, {also: ['Also changed: Venue · _weak (not set) → true']}],
+  ['two hidden documents', 'venue', ref('secret'), ref('secret-2'), {both: ['Not found, or you do not have access · secret', 'Not found, or you do not have access · secret-2']}],
   ['two documents that could not be read', 'venue', ref('broken'), ref('broken-2')],
   ['two documents without a title', 'venue', ref('nameless'), ref('nameless-2')],
-  ['two titles that come through another reference', 'stay', ref('stay-1'), ref('stay-2'), ['Harbour Café (stay-1)', 'Harbour Café (stay-2)']],
-  ['a time’s seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T18:00:45Z'],
-  ['two options with one title', 'mood', 'calm-01', 'calm-02', ['Calm evening (calm-01)', 'Calm evening (calm-02)']],
+  ['two titles that come through another reference', 'stay', ref('stay-1'), ref('stay-2'), {both: ['Harbour Café · stay-1', 'Harbour Café · stay-2']}],
+  ['a time’s seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T18:00:45Z', {also: ['Also changed: Starts 2027-03-01T18:00:05Z → 2027-03-01T18:00:45Z']}],
+  ['two options with one title', 'mood', 'calm-01', 'calm-02', {both: ['Calm evening', 'Calm evening'], also: ['Also changed: Mood calm-01 → calm-02']}],
   ['an option’s title against the text itself', 'mood', 'calm-01', 'Calm evening'],
-  ['only _type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '1999'}],
-  ['only a hidden key, in an unknown object', 'other', {_kind: 'a'}, {_kind: 'b'}],
-  ['an older image’s url', 'photo', image('1', {url: 'https://old.example/a.jpg'}), image('1', {url: 'https://old.example/b.jpg'})],
-  ['another file with the same name', 'programme', {...image('1'), _type: 'file'}, {...image('2'), _type: 'file'}],
-  ['another image with the same name', 'photo', image('1'), image('2')],
-  ['two images without a readable name', 'photo', image('8'), image('9')],
+  ['only _type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '1999'}, {also: ['Also changed: Host · _type host → band']}],
+  ['only a hidden key, in an unknown object', 'other', {_kind: 'a'}, {_kind: 'b'}, {also: ['Also changed: other · _kind a → b']}],
+  ['an older image’s url', 'photo', image('1', {url: 'https://old.example/a.jpg'}), image('1', {url: 'https://old.example/b.jpg'}), {also: ['Also changed: Photo · url https://old.example/a.jpg → https://old.example/b.jpg']}],
+  ['another file with the same name', 'programme', {...image('1'), _type: 'file'}, {...image('2'), _type: 'file'}, {both: ['poster.jpg · asset-1', 'poster.jpg · asset-2'], also: []}],
+  ['another image with the same name', 'photo', image('1'), image('2'), {also: []}],
+  ['an image in the older shape and the same in the new', 'photo', {assetId: '1'}, image('1')],
   ['true against "On"', 'open', true, 'On'],
   ['a bare id against a reference object', 'venue', 'harbour', ref('harbour')],
-  ['an item’s key', 'acts', [{_key: 'a', _type: 'act', minutes: 40}], [{_key: 'b', _type: 'act', minutes: 40}]],
+  ['an item’s key', 'acts', [turn('a', {minutes: 40})], [turn('b', {minutes: 40})], {also: ['Also changed: Acts _key: a, _type: act → _key: b, _type: act']}],
   ['"(no value)" against null', 'note', '(no value)', null],
   ['"(not set)" against no field', 'note', undefined, '(not set)'],
   ['an empty list against its words', 'note', [], '(empty list)'],
-  ['5 against "5"', 'seats', 5, '5'],
+  ['5 against "5"', 'seats', 5, '5', {also: ['Also changed: Seats 5 → "5"']}],
   ['5 against "5" in a list', 'note', [5], ['5']],
   ['a text against a list of that text', 'note', 'Jazz', ['Jazz']],
   ['a list against a list in a list', 'note', ['Jazz'], [['Jazz']]],
   ['a blank at the end', 'note', 'Jazz', 'Jazz '],
   ['a blank more inside', 'note', 'Jazz night', 'Jazz  night'],
-  ['an invisible character', 'note', 'Jazz', 'Ja\u200bzz'],
+  ['an invisible character', 'note', 'Jazz', 'Ja\u200bzz', {also: ['Also changed: note "Jazz" → "Ja\\u200bzz"']}],
   ['an accent stored in two characters', 'note', 'Caf\u00e9', 'Cafe\u0301'],
   ['a link inside rich text', 'note', text('https://a.example'), text('https://b.example')],
 ]
-describe('two values that differ in storage never read the same', () => {
-  const looks = (s: string | null) => s!.normalize('NFC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()
-  it.each(cases)('%s', async (_, path, before, after, more) => {
+// More than one thing changes, and the words show only some of it.
+const together: Case[] = [
+  ['another document, and weak', 'venue', ref('harbour'), {...ref('library'), _weak: true}, {both: ['Harbour Café · harbour', 'Old Library · library'], also: ['Also changed: Venue · _weak (not set) → true']}],
+  ['another file with another name, and its url', 'photo', image('1', {url: 'https://old.example/a.jpg'}), image('3'), {both: ['poster.jpg · asset-1', 'cover.jpg · asset-3'], also: ['Also changed: Photo · url https://old.example/a.jpg → (not set)']}],
+  ['the hour and the seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T19:00:45Z', {also: ['Also changed: Starts 2027-03-01T18:00:05Z → 2027-03-01T19:00:45Z']}],
+  ['a row and the type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '2001'}, {also: ['Also changed: Host · _type host → band']}],
+  ['a row and a hidden key two levels down', 'acts', [turn('a', {stage: ref('harbour'), minutes: 40})], [turn('a', {stage: {...ref('harbour'), _weak: true}, minutes: 50})], {also: ['Also changed: Acts · Stage · _weak (not set) → true']}],
+  ['one item edited, and another item’s hidden key', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 50})], [turn('a', {minutes: 45}), {...turn('b', {minutes: 50}), _type: 'break'}], {also: ['Also changed: Acts · _type act → break']}],
+  ['one item edited, and two alike change places', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 40}), turn('c', {minutes: 1})], [turn('b', {minutes: 40}), turn('a', {minutes: 40}), turn('c', {minutes: 2})]],
+  ['which of two that read the same leaves a list', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 40})], [turn('b', {minutes: 40})]],
+  ['which of two choices with one title leaves a list', 'pair', ['1', 1], [1]],
+  ['a reference replaced in a list, and weak', 'partners', [ref('harbour'), ref('library')], [ref('harbour'), {...ref('harbour-2'), _weak: true}], {also: ['Also changed: Partners · _weak (not set) → true']}],
+  ['a word and an invisible character', 'note', 'Ja\u200bzz', 'Blues', {also: ['Also changed: note "Ja\\u200bzz" → "Blues"']}],
+  ['another number, and now a text', 'seats', 5, '6', {also: ['Also changed: Seats 5 → "6"']}],
+]
+const looks = (s: string | null) => s!.normalize('NFC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()
+describe.each([['one thing changes', cases], ['more than one thing changes', together]])('%s, and all of it is said', (kind, all) => {
+  it.each(all)('%s', async (_, path, before, after, said) => {
     await show(before === undefined ? {} : {[path]: before}, {[path]: after})
-    const pair = both(path)
-    if (path === 'note' && Array.isArray(after) !== Array.isArray(before)) {
-      // A bullet is a difference too.
-      expect([!!change(path).querySelector('del ul'), looks(pair[0]!)]).not.toEqual([!!change(path).querySelector('ins ul'), looks(pair[1]!)])
-    } else if (path === 'note' && Array.isArray(after) && Array.isArray(after[0])) {
-      expect(change(path).querySelectorAll('ins ul').length).not.toBe(change(path).querySelectorAll('del ul').length)
-    } else expect(looks(pair[0]!)).not.toBe(looks(pair[1]!))
-    if (more) expect(pair).toEqual(more)
+    const [b, a] = both(path)
+    if (kind === 'more than one thing changes' && !said) expect(lines(path)).toHaveLength(1)
+    if (looks(b!) === looks(a!)) expect(lines(path).length).toBeGreaterThan(0)
+    for (const line of change(path).querySelectorAll('.publish-review-also')) expect(looks(line.querySelector('del')!.textContent)).not.toBe(looks(line.querySelector('ins')!.textContent))
+    if (said?.both) expect([b, a]).toEqual(said.both)
+    if (said?.also) expect(lines(path)).toEqual(said.also)
     expect(publish().disabled).toBe(false)
-  })
-
-  it('says nothing more where the words already differ', async () => {
-    await show({partners: [ref('harbour')], starts: '2027-03-01T18:00:00Z'}, {partners: [ref('harbour'), ref('harbour-2')], starts: '2027-03-02T18:00:00Z'})
-    expect([...change('partners').querySelectorAll('ins li')].map((x) => x.textContent)).toEqual(['Harbour Café', 'Harbour Café'])
-    expect(both('starts').join()).not.toContain('(')
-  })
-
-  it('Publish selected’s review follows it too', async () => {
-    await draw(createElement(BulkPublishReviewDialog, {reviews: [{name: 'Concert', review: review({venue: ref('harbour')}, {venue: ref('harbour-2')})}], canPublish: true, onAnswer: () => {}}))
-    expect(node.querySelector('li[data-path="venue"] ins')!.textContent).toBe('Harbour Café (harbour-2)')
   })
 })
 
+it('ordinary edits get no extra line', async () => {
+  await show(
+    {title2: 'Jazz', venue: ref('harbour'), acts: [turn('a', {minutes: 40}), turn('b', {minutes: 50})], partners: [{...ref('harbour'), _key: 'x'}], photo: image('1'), starts: '2027-03-01T18:00:00Z', open: true, mood: 'calm-01', body: text('https://a.example')},
+    {title2: 'Blues', venue: ref('library'), acts: [turn('c', {minutes: 10}), turn('b', {minutes: 55}), turn('a', {minutes: 40})], partners: [{...ref('library'), _key: 'y'}, {...ref('harbour'), _key: 'x'}], photo: image('2'), starts: '2027-03-02T18:00:00.000Z', open: false, mood: 'other', body: text('https://b.example'), seats: 5},
+  )
+  expect([...node.querySelectorAll('.publish-review-also')].map((x) => x.textContent)).toEqual([])
+  expect(node.querySelectorAll('.publish-review-changes li[data-path]')).toHaveLength(10)
+})
+
+it('Publish selected’s review says it too, in Norwegian', async () => {
+  await draw(createElement(BulkPublishReviewDialog, {reviews: [{name: 'Concert', review: review({venue: ref('harbour')}, {venue: {...ref('harbour-2'), _weak: true}})}], canPublish: true, onAnswer: () => {}}), 'nb-NO')
+  expect(node.querySelector('li[data-path="venue"] ins')!.textContent).toBe('Harbour Café · harbour-2')
+  expect(node.querySelector('li[data-path="venue"] .publish-review-also')!.textContent).toBe('Også endret: Venue · _weak (ikke satt) → true')
+})
+
 describe('a title is shown only when Barkpark has allowed it for this review', () => {
-  const cached = () => {
-    for (const key of ['doc', 'doc-any']) qc.setQueryData([key, 'secret'], DOCS.find((d) => d._publishedId === 'secret'))
+  /** The editor saw it a moment ago: the browser has it, and so has the studio's server. */
+  const seen = (id: string, title?: string) => {
+    const doc = {...DOCS.find((d) => d._publishedId === id)!, ...(title && {title})}
+    for (const key of ['doc', 'doc-any']) qc.setQueryData([key, id], doc)
+    core.shared.set(`/v1/data/doc/stage/place/${id}?perspective=drafts`, doc)
   }
-  it.each([['venue', 'one type'], ['guest', 'several types'], ['gone', 'a field the schema lacks']])('%s: never the one the browser read a moment ago (%s)', async (path) => {
-    cached()
+  it.each([['venue', 'one type'], ['guest', 'several types'], ['gone', 'a field the schema lacks']])('%s: never the one read a moment ago (%s)', async (path) => {
+    seen('secret')
     const answer = holdAnswers()
     await show({[path]: ref('secret')}, {[path]: ref('library')})
-    expect(both(path)).toEqual(['Loading…', 'Loading…'])
-    expect(node.textContent).not.toContain('Secret Bunker')
+    expect(both(path)).toEqual(['Loading… · secret', 'Loading… · library'])
     await answer()
-    expect(both(path)).toEqual(['You do not have access', 'Old Library'])
+    expect(both(path)).toEqual(['Not found, or you do not have access · secret', 'Old Library · library'])
     expect(node.textContent).not.toContain('Secret Bunker')
   })
 
   it('nor through another reference', async () => {
-    cached()
+    seen('secret')
     await show({}, {stay: ref('stay-3')})
     expect(node.textContent).not.toContain('Secret Bunker')
   })
 
-  it('a document read a moment ago is asked for again', async () => {
-    qc.setQueryData(['doc', 'harbour'], place('harbour', 'Its old name'))
-    await show({}, {venue: ref('harbour')})
-    expect(result('venue')).toBe('Harbour Café')
+  it.each(['venue', 'guest', 'gone'])('%s: a document read a moment ago is asked for again, once', async (path) => {
+    seen('harbour', 'Its old name')
+    await show({}, {[path]: ref('harbour')})
+    expect(result(path)).toBe('Harbour Café · harbour')
     expect(core.asked.filter((p) => p.includes('/place/harbour?'))).toHaveLength(1)
+  })
+
+  it('a refused publish starts over: the next review asks again', async () => {
+    const stale = vi.fn(async () => { throw new Error('publish 412: {"code":"publish_review_stale"}') })
+    const next = {...review({}, {venue: ref('library'), guest: ref('harbour')}), review: 'signed again'}
+    await draw(createElement(PublishReviewDialog, {title: 'Concert', prepare: async () => review({}, {venue: ref('library'), guest: ref('harbour')}), refresh: async () => next, confirm: stale, canPublish: true, onClose: () => {}}))
+    expect(result('venue')).toBe('Old Library · library')
+    core.status.library = 404
+    await act_(() => publish().click())
+    expect(stale).toHaveBeenCalledTimes(1)
+    expect(result('venue')).toBe('Not found, or you do not have access · library')
+    expect(node.textContent).not.toContain('Old Library')
   })
 })
 
-describe.each([['venue', 'one type'], ['guest', 'several types'], ['gone', 'a field the schema lacks']])('%s (%s): “The document does not exist” is said of a 404 alone', (path) => {
-  it.each([[403, 'secret', 'You do not have access'], [500, 'broken', 'broken (Could not load the document)'], [404, 'deleted', 'The document does not exist']])('%i', async (_, id, words) => {
+describe.each([['venue', 'one type'], ['guest', 'several types'], ['gone', 'a field the schema lacks']])('%s (%s): what a refused or failed read is told as', (path) => {
+  it.each([[404, 'deleted', 'Not found, or you do not have access · deleted'], [403, 'refused', 'You do not have access · refused'], [500, 'broken', 'Could not load the document · broken']])('%i', async (_, id, words) => {
     await show({}, {[path]: ref(id)})
     expect(result(path)).toBe(words)
   })
@@ -286,12 +373,12 @@ it('Publish waits while a value still says Loading…, and a failed read does no
   await show({}, {partners: [ref('harbour'), ref('broken')]})
   expect(result('partners')).toContain('Loading…')
   expect(publish().disabled).toBe(true)
-  await act(async () => publish().click())
+  await act_(() => publish().click())
   expect(confirmed).not.toHaveBeenCalled()
   await answer()
-  expect(result('partners')).toBe('Harbour Cafébroken (Could not load the document)')
+  expect(result('partners')).toBe('Harbour Café · harbourCould not load the document · broken')
   expect(publish().disabled).toBe(false)
-  await act(async () => publish().click())
+  await act_(() => publish().click())
   expect(confirmed).toHaveBeenCalledTimes(1)
 })
 
@@ -304,24 +391,62 @@ it('Publish selected waits too', async () => {
   expect(button.disabled).toBe(false)
 })
 
-it('a read that never answers counts as failed after ten seconds', async () => {
-  vi.useFakeTimers()
-  core.hold = new Promise(() => {})
-  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale: 'en', strings: undefined}, children: createElement(PublishReviewDialog, {title: 'Concert', prepare: async () => review({}, {venue: ref('harbour')}), refresh: async () => null, confirm: confirmed, canPublish: true, onClose: () => {}})})})))
-  for (let i = 0; i < 4; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(5)))
-  expect(result('venue')).toBe('Loading…')
-  await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)))
-  expect(result('venue')).toBe('harbour (Could not load the document)')
+describe('ten seconds, for the whole window', () => {
+  const open = async (after: Record<string, unknown>) => {
+    vi.useFakeTimers()
+    await show({}, after)
+    await pass(100)
+  }
+  const pass = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 50) await act(async () => void (await vi.advanceTimersByTimeAsync(Math.min(50, left))))
+  }
+
+  it('many reads that never answer: after ten seconds their ids are shown and Publish is active', async () => {
+    core.hold = new Promise(() => {})
+    await open({partners: Array.from({length: 30}, (_, i) => ref(`p${i}`)), photo: image('1')})
+    await pass(9_000)
+    expect(publish().disabled).toBe(true)
+    await pass(1_000)
+    expect(publish().disabled).toBe(false)
+    expect(node.textContent).not.toContain('Loading…')
+    expect(result('partners')).toContain('Could not load the document · p29')
+    expect(result('photo')).toBe('asset-1')
+  })
+
+  it('an answer after that changes nothing', async () => {
+    let go!: () => void
+    core.hold = new Promise((r) => (go = r))
+    await open({venue: ref('harbour')})
+    await pass(10_000)
+    go()
+    await pass(200)
+    act(() => redraw())
+    expect(result('venue')).toBe('Could not load the document · harbour')
+  })
+})
+
+it('a content model that fails to load does not stop the publish: values as they are stored', async () => {
+  core.model = false
+  await show({}, {mood: 'calm-01', gone: ref('harbour')})
+  expect(result('mood')).toBe('calm-01')
+  expect(result('gone')).toBe('Harbour Café · harbour')
   expect(publish().disabled).toBe(false)
 })
 
-it('a title from a draft says so', async () => {
-  await show({}, {venue: ref('attic')})
-  expect(result('venue')).toBe('New Attic (draft)')
-  act(() => root.unmount())
-  root = createRoot(node)
+it('until the content model has come, Publish waits', async () => {
+  const model = vi.spyOn(schemasQuery as unknown as {queryFn: () => Promise<unknown>}, 'queryFn').mockReturnValue(new Promise(() => {}))
+  await show({}, {mood: 'calm-01'})
+  expect(publish().disabled).toBe(true)
+  model.mockRestore()
+})
+
+it('a title from a draft says so, also through another document', async () => {
+  await show({}, {venue: ref('attic'), stay: ref('stay-4')})
+  expect(result('venue')).toBe('New Attic (draft) · attic')
+  expect(result('stay')).toBe('New Attic (draft) · stay-4')
+  again()
   await show({}, {venue: ref('attic')}, 'nb-NO')
-  expect(result('venue')).toBe('New Attic (utkast)')
+  expect(result('venue')).toBe('New Attic (utkast) · attic')
 })
 
 it('the footer’s tight Publish button does not reach the review’s button, which opens inside that footer', () => {
