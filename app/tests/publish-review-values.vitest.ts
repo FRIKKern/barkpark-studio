@@ -349,7 +349,19 @@ it('an ordinary pick, a duplicate and an emoji get no extra line', async () => {
 it('a weak pick that the field does not ask for is told, and one that waits for no draft', async () => {
   await show({venue: 'harbour', guest: 'harbour'}, {venue: {...ref('library'), _weak: true}, guest: waits('library')})
   expect(lines('venue')).toEqual(['Also changed: Venue · Weak reference (not set) → On'])
-  expect(lines('guest')).toEqual(['Also changed: Guest · Weak reference (not set) → On', 'Also changed: Guest · Becomes strong when published (not set) → On'])
+  expect(lines('guest')).toEqual(['Also changed: Guest · Weak reference (not set) → On', 'Also changed: Guest · Becomes strong when that document is published (not set) → On'])
+})
+
+it('a strength no ordinary pick gives is told when another document is picked too', async () => {
+  await show({weakly: {...ref('harbour'), _weak: true}, venue: waits('attic'), guest: {...ref('harbour'), _weak: true}}, {weakly: 'library', venue: {...ref('library'), _weak: true}, guest: 'library'})
+  expect(lines('weakly')).toEqual(['Also changed: Weakly · Weak reference On → (not set)'])
+  expect(lines('venue')).toEqual(['Also changed: Venue · Becomes strong when that document is published On → (not set)'])
+  expect(lines('guest')).toEqual(['Also changed: Guest · Weak reference On → (not set)'])
+})
+
+it('from a draft to a published document is an ordinary pick', async () => {
+  await show({venue: waits('attic'), partners: [waits('attic', {_key: 'a'})], guest: waits('attic')}, {venue: ref('library'), guest: 'library', partners: [{...ref('library'), _key: 'a'}]})
+  expect([...lines('venue'), ...lines('partners'), ...lines('guest')]).toEqual([])
 })
 
 describe('what does not show is said in words, with the words around it', () => {
@@ -366,6 +378,40 @@ describe('what does not show is said in words, with the words around it', () => 
   ])('%s', async (_, before, after, line) => {
     await show({note: before}, {note: after})
     expect(lines('note')).toEqual([`Also changed: ${line}`])
+  })
+  // No line says the same on both sides: how many, else the characters' own numbers.
+  it.each([
+    ['one line break more', 'Jazz\n', 'Jazz\n\n', 'Jazz[a line break] → Jazz[2 line breaks]'],
+    ['one invisible character more', 'Ja\u200bzz', 'Ja\u200b\u200bzz', 'Ja[an invisible character]zz → Ja[2 invisible characters]zz'],
+    ['one invisible character for another', 'Ja\u200bzz', 'Ja\u200czz', 'Ja[an invisible character, U+200B]zz → Ja[an invisible character, U+200C]zz'],
+    ['one hard blank for another', 'a\u00a0b', 'a\u202fb', 'a [a non-breaking space, U+00A0] b → a [a non-breaking space, U+202F] b'],
+    ['two accents in another order', 'q\u0307\u0323', 'q\u0323\u0307', undefined],
+    ['hidden letters after an emoji, and a word', 'Hi', 'Hey \u{1f600}\u{e0041}\u{e0042}', 'Hi → Hey \u{1f600}[2 invisible characters]'],
+    ['a cleared text', 'Ja\u200bzz', '', 'Ja[an invisible character]zz → (empty text)'],
+    ['a cleared list', ['Ja\u200bzz'], [], 'Ja[an invisible character]zz → (empty list)'],
+    ['a text of blanks in a list', [' '], [], '[an extra space] → (empty list)'],
+    ['a text that was empty', '', 'Ja\u200bzz', '(empty text) → Ja[an invisible character]zz'],
+  ])('%s', async (_, before, after, line) => {
+    await show({note: before}, {note: after})
+    const [only] = change('note').querySelectorAll('.publish-review-also')
+    expect(only!.querySelector('del')!.textContent!.normalize('NFC')).not.toBe(only!.querySelector('ins')!.textContent!.normalize('NFC'))
+    if (line) expect(lines('note')).toEqual([`Also changed: note ${line}`])
+  })
+  it('a cleared list in Norwegian', async () => {
+    await show({note: ['Ja\u200bzz']}, {note: []}, 'nb-NO')
+    expect(lines('note')).toEqual(['Også endret: note Ja[et usynlig tegn]zz → (tom liste)'])
+  })
+  it('a hidden key that holds only a blank', async () => {
+    await show({other: {_note: ' '}}, {other: {_note: 'a'}})
+    expect(lines('other')).toEqual(['Also changed: other · _note [an extra space] → a'])
+  })
+  it('a flag of a region is one emoji, its letters its own', async () => {
+    await show({note: 'Hi'}, {note: 'Hey \u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}'})
+    expect(lines('note')).toEqual([])
+  })
+  it('what a pick waits for, when that is what changed', async () => {
+    await show({guest: waits('attic')}, {guest: waits('attic', {_strengthenOnPublish: {type: 'stay'}})})
+    expect(lines('guest')).toEqual(['Also changed: Guest · Becomes strong when that document is published type: place → type: stay'])
   })
   it('in rich text only the piece that changed, not the whole of it', async () => {
     const rich = (words: string) => [{_type: 'block', _key: 'a', children: [{_type: 'span', _key: 'b', text: 'Tickets at the door.', marks: []}]}, {_type: 'block', _key: 'c', children: [{_type: 'span', _key: 'd', text: words, marks: []}]}]

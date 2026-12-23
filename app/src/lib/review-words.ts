@@ -58,14 +58,15 @@ const givenTypes = (field: Field | undefined): unknown[] => (field ? [undefined,
 
 function wordsOf(value: unknown, field: Field | undefined, c: WordsContext): Words {
   const words = valueWords(value, field, c)
-  if (isRecord(value)) words.given = [...(givenTypes(field).includes(value._type) ? ['_type'] : []), ...(words.ref ? givenByPick(value, field, !!words.draft) : [])]
+  if (isRecord(value) || words.ref) words.given = [...(isRecord(value) && givenTypes(field).includes(value._type) ? ['_type'] : []), ...(words.ref ? givenByPick(isRecord(value) ? value : {}, field, !!words.draft) : [])]
   return words
 }
 
-/** What picking a document stores beside its id (lib/refs.ts pickedRef): weak where the field says so, or until a draft is published. */
+/** The strength a reference has after an ordinary pick (lib/refs.ts pickedRef): weak where the field says so, or until a draft is published. Also when that is no key at all. */
 function givenByPick(value: Rec, field: Field | undefined, draft: boolean): string[] {
   const waits = draft && isRecord(value._strengthenOnPublish)
-  return [...(value._weak === !!field?.weak || (waits && value._weak === true) ? ['_weak'] : []), ...(waits ? ['_strengthenOnPublish'] : [])]
+  const asField = (value._weak ?? false) === !!field?.weak
+  return [...(asField || (waits && value._weak === true) ? ['_weak'] : []), ...(waits || (asField && !('_strengthenOnPublish' in value)) ? ['_strengthenOnPublish'] : [])]
 }
 
 /** An item's type as the form names it: its title, else its name; also one the list does not know. */
@@ -229,26 +230,27 @@ const looks = (s: string) => s.normalize('NFC').replace(/[\p{Cf}\p{DI}\u2800]|(?
 type Piece = {raw: string; said: string; unseen: boolean}
 // An emoji with the parts that shape it; then what does not show: a letter in two parts, line breaks at the
 // ends, blanks at the ends or doubled, other blanks, invisible characters.
-const PIECES = /((?:\p{Extended_Pictographic}|[0-9#*])(?:\p{Emoji_Modifier}|[\uFE0E\uFE0F\u20E3]|\u200D\p{Extended_Pictographic}|[\u{E0020}-\u{E007F}])+)|(\P{M}\p{M}+)|(^\n+|\n+$)|(^ +| +$| {2,})|([^\S \n])|((?:[\p{Cf}\p{DI}\u2800]|(?!\s)\p{Cc})+)|[^]/gu
+const PIECES = /((?:\p{Extended_Pictographic}|[0-9#*])(?:\p{Emoji_Modifier}|[\uFE0E\uFE0F\u20E3]|\u200D\p{Extended_Pictographic})+|\u{1F3F4}[\u{E0020}-\u{E007F}]+)|(\P{M}\p{M}+)|(^\n+|\n+$)|(^ +| +$| {2,})|([^\S \n])|((?:[\p{Cf}\p{DI}\u2800]|(?!\s)\p{Cc})+)|[^]/gu
 
-/** `ends`: blanks at the ends count. `emoji`: an emoji's own invisible parts count too. */
-function pieces(s: string, t: T, {ends = true, emoji = false} = {}): Piece[] {
+/** `ends`: blanks at the ends count. `emoji`: an emoji's own invisible parts count too. `codes`: with each character's number, where the words alone are the same. */
+function pieces(s: string, t: T, {ends = true, emoji = false, codes = false} = {}): Piece[] {
   const extra = (n: number) => `[${n === 1 ? t('an extra space') : t('{n} extra spaces', {n})}]`
   return [...s.matchAll(PIECES)].map((m) => {
     const raw = m[0]
     const seen = {raw, said: raw, unseen: false}
-    const at = (said: string) => ({raw, said, unseen: true})
+    const numbers = () => [...raw].map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`).join(' ')
+    const at = (said: string) => ({raw, said: codes ? said.replace(']', `, ${numbers()}]`) : said, unseen: true})
     const first = m.index === 0
     const last = m.index + raw.length === s.length
     if (m[1] !== undefined) return emoji && looks(raw) !== raw ? at(`${looks(raw)}[${t('an invisible character')}]`) : seen
     if (m[2] !== undefined) return raw === raw.normalize('NFC') ? seen : at(`${raw.normalize('NFC')}[${t('a letter stored in two parts')}]`)
-    if (m[3] !== undefined) return ends ? at(`[${t('a line break')}]`) : seen
+    if (m[3] !== undefined) return ends ? at(`[${raw.length === 1 ? t('a line break') : t('{n} line breaks', {n: raw.length})}]`) : seen
     if (m[4] !== undefined) {
       if (first || last) return ends ? at(first ? `${extra(raw.length)} ` : ` ${extra(raw.length)}`) : raw.length > 1 ? at(` ${extra(raw.length - 1)} `) : seen
       return at(` ${extra(raw.length - 1)} `)
     }
     if (m[5] !== undefined) return at(raw === '\r' ? `[${t('a line break')}]` : raw === '\t' ? ` [${t('a tab')}] ` : /[\u00a0\u202f]/.test(raw) ? ` [${t('a non-breaking space')}] ` : ` [${t('an unusual space')}] `)
-    if (m[6] !== undefined) return at(`[${t('an invisible character')}]`)
+    if (m[6] !== undefined) return at(`[${[...raw].length === 1 ? t('an invisible character') : t('{n} invisible characters', {n: [...raw].length})}]`)
     return seen
   })
 }
@@ -284,19 +286,34 @@ function changedPiece(before: Piece[], after: Piece[]): [string, string] {
   }
   return [cut(before), cut(after)]
 }
+/** Two texts that differ, by the piece that changed: in words, else with the characters' numbers. */
+function twoTexts(before: string, after: string, t: T, o: {ends?: boolean; emoji?: boolean} = {}): [string, string] | undefined {
+  for (const codes of [false, true]) {
+    const said = changedPiece(pieces(before, t, {...o, codes}), pieces(after, t, {...o, codes}))
+    if (looks(said[0]) !== looks(said[1])) return said
+  }
+  return undefined
+}
 const unseen = (all: Piece[]) => all.filter((p) => p.unseen).map((p) => p.raw).join('|')
 
 /** A key no form shows, in words where it has some. */
-const keyName = (k: string, t: T) => (({_type: t('Type'), _ref: 'ID', _key: t('Key'), _weak: t('Weak reference'), _strengthenOnPublish: t('Becomes strong when published')}) as Record<string, string>)[k] ?? k
+const keyName = (k: string, t: T) => (({_type: t('Type'), _ref: 'ID', _key: t('Key'), _weak: t('Weak reference'), _strengthenOnPublish: t('Becomes strong when that document is published')}) as Record<string, string>)[k] ?? k
 /** A stored value to read. */
 function say(v: unknown, t: T): string {
   if (v === ABSENT) return t('(not set)')
   if (typeof v === 'boolean') return v ? t('On') : t('Off')
   if (v === null || v === '' || (typeof v === 'object' && !Object.keys(v as object).length)) return showSlot({present: true, value: v}, t)
   if (Array.isArray(v)) return v.map((x) => say(x, t)).join(', ')
+  // Nothing to see in it: what it holds, in words.
+  if (typeof v === 'string' && !looks(v)) return pieces(v, t).map((p) => p.said).join('').trim()
   if (isRecord(v)) return Object.entries(v).map(([k, x]) => `${keyName(k, t)}: ${say(x, t)}`).join(', ')
   return String(v)
 }
+/** As it is stored, every character that does not show by its number: the last resort, never the same for two values. */
+const inFull = (v: unknown, t: T) =>
+  v === ABSENT
+    ? t('(not set)')
+    : stable(v).replace(/[^\S ]|[\p{Cc}\p{Cf}\p{DI}\p{M}\u2800]| (?= |"$)/gu, (ch) => [...Array(ch.length).keys()].map((i) => `\\u${ch.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''))
 const sortOf = (v: unknown) => (Array.isArray(v) ? 'list' : v === null || v === ABSENT ? 'none' : typeof v)
 /** With what kind of value it is: 5 against "5". */
 const ofKind = (v: unknown, t: T) => {
@@ -310,8 +327,8 @@ function also(name: string, before: unknown, after: unknown, t: T): Also {
   if (looks(b) !== looks(a)) return {name, before: b, after: a}
   if (sortOf(before) !== sortOf(after)) return {name, before: ofKind(before, t), after: ofKind(after, t)}
   if (typeof before === 'string' && typeof after === 'string') {
-    const [x, y] = changedPiece(pieces(before, t, {emoji: true}), pieces(after, t, {emoji: true}))
-    if (x !== y) return {name, before: x, after: y}
+    const said = twoTexts(before, after, t, {emoji: true})
+    if (said) return {name, before: said[0], after: said[1]}
   }
   if (Array.isArray(before) && Array.isArray(after)) {
     const i = before.findIndex((x, n) => signature(x) !== signature(after[n]))
@@ -321,12 +338,12 @@ function also(name: string, before: unknown, after: unknown, t: T): Also {
     const k = Object.keys(before).find((x) => Object.hasOwn(after, x) && signature(before[x]) !== signature(after[x]))
     if (k) return also(`${name} · ${keyName(k, t)}`, before[k], after[k], t)
   }
-  return {name, before: stable(before), after: stable(after)}
+  return {name, before: inFull(before, t), after: inFull(after, t)}
 }
 
-/** A key no row shows. What a pick waits for says only that it waits. */
+/** A key no row shows. What a pick waits for says only that it waits, unless that is what changed. */
 function keyLine(name: string, k: string, before: unknown, after: unknown, t: T): Also {
-  const value = (v: unknown) => (k === '_strengthenOnPublish' && isRecord(v) ? true : v)
+  const value = (v: unknown) => (k === '_strengthenOnPublish' && isRecord(v) && [before, after].includes(ABSENT) ? true : v)
   return also(`${name} · ${keyName(k, t)}`, value(before), value(after), t)
 }
 
@@ -339,7 +356,7 @@ export function alsoChanged(b: Words, a: Words, name: string, t: T): Also[] {
   const objects = [b, a].every((w) => w.ref || (isRecord(w.stored) && !isRaw(w)))
   const out =
     a.stored === ABSENT ? []
-    : b.stored === ABSENT || isEmpty(b.stored) ? added(a, name, t)
+    : b.stored === ABSENT || isEmpty(b.stored) ? added(a, name, t, b.stored)
     : b.kind === 'list' && a.kind === 'list' ? inList(b.items, a.items, name, t)
     : objects ? inKeys(b, a, name, t)
     : inText(b, a, name, t)
@@ -360,7 +377,7 @@ const keysOf = (w: Words) => (isRecord(w.stored) ? Object.keys(w.stored) : ['_re
 const changedKeys = (b: Words, a: Words) => [...new Set([...keysOf(b), ...keysOf(a)])].filter((k) => signature(at(b, k)) !== signature(at(a, k)))
 
 /** Something new: what it holds that its words do not show. Not its `_key`, nor what the content model or a pick gives it. */
-function added(w: Words, name: string, t: T): Also[] {
+function added(w: Words, name: string, t: T, was: unknown = ABSENT): Also[] {
   if (waiting(w)) return []
   if (w.kind === 'list') return merged(w.items.flatMap((i) => added(i, name, t)))
   if (isRecord(w.stored) && !isRaw(w)) {
@@ -372,17 +389,19 @@ function added(w: Words, name: string, t: T): Also[] {
     ]
   }
   const all = pieces(textIn(w.stored), t, {ends: !isRaw(w)})
-  return unseen(all) ? [{name, before: say(ABSENT, t), after: changedPiece([], all)[1]}] : []
+  return unseen(all) ? [{name, before: say(was, t), after: changedPiece([], all)[1]}] : []
 }
 
 function inText(b: Words, a: Words, name: string, t: T): Also[] {
   const [before, after] = [b.stored, a.stored]
   if (after === null) return []
   if (sortOf(before) !== sortOf(after)) return [{name, before: ofKind(before, t), after: ofKind(after, t)}]
-  const [x, y] = [b, a].map((w) => pieces(textIn(w.stored), t, {ends: !isRaw(w)})) as [Piece[], Piece[]]
-  if (unseen(x) === unseen(y)) return []
-  const [was, is] = changedPiece(x, y)
-  return [{name, before: was, after: is}]
+  // Rich text ends its runs with blanks of its own.
+  const ends = ![b, a].some((w) => isRaw(w) && !isEmpty(w.stored))
+  const [x, y] = [textIn(before), textIn(after)]
+  if (unseen(pieces(x, t, {ends})) === unseen(pieces(y, t, {ends}))) return []
+  const said = twoTexts(x, y, t, {ends}) ?? [inFull(before, t), inFull(after, t)]
+  return [{name, before: said[0], after: isEmpty(after) ? say(after, t) : said[1]}]
 }
 
 /** The keys of an asset that only hold the id its words show. */
@@ -397,7 +416,7 @@ function inKeys(b: Words, a: Words, name: string, t: T): Also[] {
   // A row is told as gone or new; a type only where both sides say it, and not the same.
   const shown = (k: string) => (k === '_type' ? b.shown.includes(k) && a.shown.includes(k) && b.head !== a.head : b.shown.includes(k) || a.shown.includes(k))
   // What an ordinary edit stores of its own: an item's key, and what the content model or a pick gives.
-  const given = (k: string) => k === '_key' || ((k !== '_type' || at(b, k) === ABSENT || at(a, k) === ABSENT) && [b, a].every((w) => at(w, k) === ABSENT || w.given?.includes(k)))
+  const given = (k: string) => k === '_key' || ((k !== '_type' || at(b, k) === ABSENT || at(a, k) === ABSENT) && [b, a].every((w) => (at(w, k) === ABSENT && !(w === a && a.ref && k !== '_type')) || w.given?.includes(k)))
   return [
     ...changedKeys(b, a).filter((k) => !shown(k) && !told(k) && !given(k)).map((k) => keyLine(name, k, at(b, k), at(a, k), t)),
     ...rowsOf(b).flatMap((row) => {
@@ -449,8 +468,8 @@ function inList(b: Words[], a: Words[], name: string, t: T): Also[] {
     const apart = both.every((w) => isRecord(w.stored) && !isRaw(w)) ? [...new Set(both.flatMap(keysOf))].filter((k) => new Set(both.map((w) => signature(at(w, k)))).size > 1 && both.every((w) => !w.shown.includes(k))) : []
     const tell = (w: Words) => (apart.length ? apart.map((k) => `${keyName(k, t)}: ${say(at(w, k), t)}`).join(', ') : typeof w.stored === 'string' ? changedPiece([], pieces(w.stored, t, {emoji: true}))[1] : ofKind(w.stored, t))
     const line = {name, before: alike(b).map(tell).join(' | '), after: alike(a).map(tell).join(' | ')}
-    const inFull = (side: Words[]) => alike(side).map((w) => stable(w.stored)).join(' | ')
-    out.push(looks(line.before) === looks(line.after) ? {name, before: inFull(b), after: inFull(a)} : line)
+    const full = (side: Words[]) => alike(side).map((w) => inFull(w.stored, t)).join(' | ')
+    out.push(looks(line.before) === looks(line.after) ? {name, before: full(b), after: full(a)} : line)
   }
   return out
 }
