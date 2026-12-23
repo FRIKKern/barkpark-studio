@@ -18,6 +18,7 @@ const schemas = [
   {name: 'place', title: 'Place', fields: [field('title', 'Name', 'string')]},
   // A stay has no title of its own: its list title is its place's.
   {name: 'stay', title: 'Stay', fields: [field('place', 'Place', 'reference', {refType: 'place'})], listPreview: {title: 'place.title'}},
+  {name: 'quoteBlock', title: 'Quote', fields: []},
   {name: 'event', title: 'Event', fields: [
     venue,
     field('guest', 'Guest', 'reference', {to: [{type: 'place'}, {type: 'stay'}]}),
@@ -29,6 +30,13 @@ const schemas = [
     field('moods', 'Moods', 'arrayOf', {of: {name: '', type: 'string'}, options: {list: [{value: 'calm-01', title: 'Calm evening'}, {value: 'loud-01', title: 'Loud night'}]}}),
     field('subject', 'Subject', 'codelist', {codelistId: 'onix:thema'}),
     field('spot', 'Spot', 'geopoint'),
+    field('banner', 'Banner', 'image', {fields: [field('place', 'Place', 'reference', {refType: 'place'})]}),
+    field('guests', 'Guests', 'arrayOf', {of: [{name: '', type: 'reference', refType: 'place'}, {name: '', type: 'reference', refType: 'stay'}]}),
+    field('day', 'Day', 'date', {options: {dateFormat: 'D MMMM'}}),
+    field('doors', 'Doors', 'datetime', {options: {dateFormat: 'D MMMM', displayTimeZone: 'America/New_York', allowTimeZoneSwitch: false}}),
+    field('closes', 'Closes', 'datetime', {options: {displayTimeZone: 'America/New_York', allowTimeZoneSwitch: false}}),
+    field('address', 'Address', 'slug'),
+    field('page', 'Page', 'arrayOf', {of: [{name: 'hero', type: 'composite', title: 'Hero', fields: [field('text', 'Text', 'string')]}, {name: 'quote', type: 'composite', namedType: 'quoteBlock', fields: [field('text', 'Text', 'string')]}, {name: 'bare', type: 'composite', fields: [field('text', 'Text', 'string')]}]}),
     field('open', 'Open to all', 'boolean'),
     field('starts', 'Starts', 'datetime'),
     field('seats', 'Seats', 'number'),
@@ -131,7 +139,7 @@ const settle = async () => {
   for (let i = 0; i < 6; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 5))))
 }
 /** As the document's pane gives it: a field's title. */
-const labelOf = (path: string) => schemas[2]!.fields.find((f) => f.name === path)?.title ?? path
+const labelOf = (path: string) => schemas.find((s) => s.name === 'event')!.fields.find((f) => f.name === path)?.title ?? path
 const show = (before: Record<string, unknown>, after: Record<string, unknown>, locale?: 'en' | 'nb-NO') =>
   draw(createElement(PublishReviewDialog, {title: 'Concert', prepare: async () => review(before, after), refresh: async () => null, confirm: confirmed, canPublish: true, labelOf, onClose: () => {}}), locale)
 /** Taken down, for another in the same test. */
@@ -193,7 +201,7 @@ it('a picked option by its title, a yes/no as On or Off, a picture as itself, nu
   await show({open: true}, {open: false, mood: 'calm-01', photo: {_type: 'image', asset: {_type: 'reference', _ref: 'asset-1'}, alt: 'The stage'}, note: null})
   expect(change('open').querySelector('del')!.textContent).toBe('On')
   expect(result('open')).toBe('Off')
-  expect(result('mood')).toBe('Calm evening')
+  expect(result('mood')).toBe('Calm evening · calm-01')
   expect(node.querySelector('.publish-review-result img')!.getAttribute('alt')).toBe('The stage')
   expect(result('photo')).toContain('poster.jpg · asset-1')
   expect(result('note')).toBe('(no value)')
@@ -222,7 +230,7 @@ it('a map point, a list of choices and a code list as the form shows them, in bo
 
 it('an item with only a type or a key is not blank', async () => {
   await show({}, {other: [{_type: 'divider', _key: 'a'}, {_key: 'b'}]})
-  expect([...node.querySelectorAll('.publish-review-result [data-path="other"] li')].map((x) => x.textContent)).toEqual(['(empty object) · divider', '(empty object)'])
+  expect([...node.querySelectorAll('.publish-review-result [data-path="other"] li')].map((x) => x.textContent)).toEqual(['divider (empty object)', '(empty object)'])
   noCode()
 })
 
@@ -236,6 +244,12 @@ it('a file whose name was refused shows its id and no picture', async () => {
 // `also`: the lines. Without them, only that something tells the two apart.
 const image = (id: string, more = {}) => ({_type: 'image', asset: {_type: 'reference', _ref: `asset-${id}`}, ...more})
 const text = (href: string) => [{_type: 'block', _key: 'a', children: [{_type: 'span', _key: 'b', text: 'Tickets', marks: ['l']}], markDefs: [{_key: 'l', _type: 'link', href}]}]
+/** A time as the form shows it here, and as it is stored. */
+const at = (iso: string) => {
+  const d = new Date(iso)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())} · ${iso}`
+}
 const turn = (key: string, more = {}) => ({_key: key, _type: 'act', ...more})
 type Case = [name: string, path: string, before: unknown, after: unknown, said?: {both?: [string, string]; also?: string[]}]
 const cases: Case[] = [
@@ -249,8 +263,8 @@ const cases: Case[] = [
   ['two documents that could not be read', 'venue', ref('broken'), ref('broken-2')],
   ['two documents without a title', 'venue', ref('nameless'), ref('nameless-2')],
   ['two titles that come through another reference', 'stay', ref('stay-1'), ref('stay-2'), {both: ['Harbour Café · stay-1', 'Harbour Café · stay-2']}],
-  ['a time’s seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T18:00:45Z', {also: ['Also changed: Starts 2027-03-01T18:00:05Z → 2027-03-01T18:00:45Z']}],
-  ['two options with one title', 'mood', 'calm-01', 'calm-02', {both: ['Calm evening', 'Calm evening'], also: ['Also changed: Mood calm-01 → calm-02']}],
+  ['a time’s seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T18:00:45Z', {both: [at('2027-03-01T18:00:05Z'), at('2027-03-01T18:00:45Z')], also: []}],
+  ['two options with one title', 'mood', 'calm-01', 'calm-02', {both: ['Calm evening · calm-01', 'Calm evening · calm-02'], also: []}],
   ['an option’s title against the text itself', 'mood', 'calm-01', 'Calm evening'],
   ['only _type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '1999'}, {also: ['Also changed: Host · _type host → band']}],
   ['only a hidden key, in an unknown object', 'other', {_kind: 'a'}, {_kind: 'b'}, {also: ['Also changed: other · _kind a → b']}],
@@ -278,7 +292,7 @@ const cases: Case[] = [
 const together: Case[] = [
   ['another document, and weak', 'venue', ref('harbour'), {...ref('library'), _weak: true}, {both: ['Harbour Café · harbour', 'Old Library · library'], also: ['Also changed: Venue · _weak (not set) → true']}],
   ['another file with another name, and its url', 'photo', image('1', {url: 'https://old.example/a.jpg'}), image('3'), {both: ['poster.jpg · asset-1', 'cover.jpg · asset-3'], also: ['Also changed: Photo · url https://old.example/a.jpg → (not set)']}],
-  ['the hour and the seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T19:00:45Z', {also: ['Also changed: Starts 2027-03-01T18:00:05Z → 2027-03-01T19:00:45Z']}],
+  ['the hour and the seconds', 'starts', '2027-03-01T18:00:05Z', '2027-03-01T19:00:45Z', {both: [at('2027-03-01T18:00:05Z'), at('2027-03-01T19:00:45Z')], also: []}],
   ['a row and the type', 'host', {_type: 'host', since: '1999'}, {_type: 'band', since: '2001'}, {also: ['Also changed: Host · _type host → band']}],
   ['a row and a hidden key two levels down', 'acts', [turn('a', {stage: ref('harbour'), minutes: 40})], [turn('a', {stage: {...ref('harbour'), _weak: true}, minutes: 50})], {also: ['Also changed: Acts · Stage · _weak (not set) → true']}],
   ['one item edited, and another item’s hidden key', 'acts', [turn('a', {minutes: 40}), turn('b', {minutes: 50})], [turn('a', {minutes: 45}), {...turn('b', {minutes: 50}), _type: 'break'}], {also: ['Also changed: Acts · _type act → break']}],
@@ -287,6 +301,16 @@ const together: Case[] = [
   ['which of two choices with one title leaves a list', 'pair', ['1', 1], [1]],
   ['a reference replaced in a list, and weak', 'partners', [ref('harbour'), ref('library')], [ref('harbour'), {...ref('harbour-2'), _weak: true}], {also: ['Also changed: Partners · _weak (not set) → true']}],
   ['a word and an invisible character', 'note', 'Ja\u200bzz', 'Blues', {also: ['Also changed: note "Ja\\u200bzz" → "Blues"']}],
+  ['the day and the year, which the format leaves out', 'day', '2026-03-01', '2027-03-02', {both: ['1 March · 2026-03-01', '2 March · 2027-03-02'], also: []}],
+  ['the day and the year, in a zone of its own', 'doors', '2026-03-01T18:00:00Z', '2027-03-02T18:00:00Z', {both: [expect.stringContaining('· 2026-03-01T18:00:00Z') as unknown as string, expect.stringContaining('· 2027-03-02T18:00:00Z') as unknown as string], also: []}],
+  ['a new item in a list, and weak', 'partners', [{...ref('harbour'), _key: 'a'}], [{...ref('harbour'), _key: 'a'}, {...ref('library'), _key: 'b', _weak: true}], {also: ['Also changed: Partners · _weak (not set) → true']}],
+  ['a new row, and weak', 'host', {since: '1999'}, {since: '1999', place: {...ref('harbour'), _weak: true}}, {also: ['Also changed: Host · Host place · _weak (not set) → true']}],
+  ['another document, in an item whose key is the old one’s id', 'partners', [{...ref('harbour'), _key: 'harbour'}], [{...ref('library'), _key: 'harbour'}], {also: []}],
+  ['another document, in an item whose key is the new one’s id', 'partners', [{...ref('harbour'), _key: 'library'}], [{...ref('library'), _key: 'library'}], {also: []}],
+  ['another picture, whose key is the old one’s id', 'other', [{_key: '1', _type: 'image', assetId: '1', url: 'https://old.example/a'}], [{_key: '1', _type: 'image', assetId: '3', url: 'https://old.example/a'}], {also: []}],
+  ['a word and a non-breaking space', 'note', 'Jazz\u00a0night', 'Blues night', {also: ['Also changed: note "Jazz\\u00a0night" → "Blues night"']}],
+  ['a whole list of ids to references', 'partners', ['harbour', 'library'], [ref('harbour'), ref('library')], {also: ['Also changed: Partners harbour | library → _type: reference, _ref: harbour | _type: reference, _ref: library']}],
+  ['a section’s type and its text', 'page', [{_key: 'a', _type: 'hero', text: 'Hi'}], [{_key: 'a', _type: 'quoteBlock', text: 'Ho'}], {both: ['Hero TextHi', 'Quote TextHo'], also: []}],
   ['another number, and now a text', 'seats', 5, '6', {also: ['Also changed: Seats 5 → "6"']}],
 ]
 const looks = (s: string | null) => s!.normalize('NFC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()
@@ -303,6 +327,11 @@ describe.each([['one thing changes', cases], ['more than one thing changes', tog
   })
 })
 
+it('a time in the field’s own zone that says all of it stands alone', async () => {
+  await show({}, {closes: '2027-03-01T18:00:00Z'})
+  expect(result('closes')).toMatch(/^2027-03-01 13:00 \([^·]*\)$/)
+})
+
 it('ordinary edits get no extra line', async () => {
   await show(
     {title2: 'Jazz', venue: ref('harbour'), acts: [turn('a', {minutes: 40}), turn('b', {minutes: 50})], partners: [{...ref('harbour'), _key: 'x'}], photo: image('1'), starts: '2027-03-01T18:00:00Z', open: true, mood: 'calm-01', body: text('https://a.example')},
@@ -310,6 +339,34 @@ it('ordinary edits get no extra line', async () => {
   )
   expect([...node.querySelectorAll('.publish-review-also')].map((x) => x.textContent)).toEqual([])
   expect(node.querySelectorAll('.publish-review-changes li[data-path]')).toHaveLength(10)
+})
+
+it('what is new says what its words leave out', async () => {
+  await show({}, {
+    venue: {...ref('harbour'), _weak: true, note: 'By the sea'}, day: '2027-03-01', starts: '2027-03-01T18:00:05Z', note: 'Ja\u200bzz', partners: [{...ref('library'), _key: 'a', _weak: true}],
+    page: [{_key: 'a', _type: 'hero', text: 'Hi'}, {_key: 'b', _type: 'quoteBlock', text: 'Ho'}, {_key: 'c', _type: 'bare', text: 'He'}, {_key: 'd', _type: 'gallery', text: 'Ha'}],
+  })
+  expect(result('venue')).toBe('Harbour Café · harbournoteBy the sea')
+  expect(lines('venue')).toEqual(['Also changed: Venue · _weak (not set) → true'])
+  expect(result('day')).toBe('1 March · 2027-03-01')
+  expect(lines('day')).toEqual([])
+  expect(result('starts')).toBe(at('2027-03-01T18:00:05Z'))
+  expect(lines('note')).toEqual(['Also changed: note (not set) → "Ja\\u200bzz"'])
+  expect(lines('partners')).toEqual(['Also changed: Partners · _weak (not set) → true'])
+  expect([...node.querySelectorAll('.publish-review-result [data-path="page"] li > strong')].map((x) => x.textContent!.trim())).toEqual(['Hero', 'Quote', 'bare', 'gallery'])
+  expect(lines('page')).toEqual([])
+})
+
+it('a slug and a crop in words, in both languages', async () => {
+  const photo = {...image('1'), crop: {_type: 'sanity.imageCrop', top: 0.1, bottom: 0, left: 0.07, right: 0.123456}, hotspot: {_type: 'sanity.imageHotspot', x: 0.5, y: 0.5, width: 1, height: 1}}
+  await show({}, {address: {_type: 'slug', current: 'jazz-night'}, photo})
+  expect(result('address')).toBe('jazz-night')
+  expect(result('photo')).toContain('CropTop10 %Bottom0 %Left7 %Right12.35 % · 0.123456')
+  expect(result('photo')).toContain('HotspotFrom the left50 %From the top50 %Width100 %Height100 %')
+  expect([...lines('address'), ...lines('photo')]).toEqual([])
+  again()
+  await show({}, {photo}, 'nb-NO')
+  expect(result('photo')).toContain('BeskjæringØverst10 %Nederst0 %Venstre7 %')
 })
 
 it('Publish selected’s review says it too, in Norwegian', async () => {
@@ -382,6 +439,37 @@ it('Publish waits while a value still says Loading…, and a failed read does no
   expect(confirmed).toHaveBeenCalledTimes(1)
 })
 
+it('no picture while its name is still being read', async () => {
+  let go!: () => void
+  const held = new Promise<void>((r) => (go = r))
+  vi.stubGlobal('fetch', async () => (await held, Response.json({name: 'poster.jpg'})))
+  await show({}, {photo: image('1')})
+  expect(result('photo')).toBe('Loading… · asset-1')
+  expect(node.querySelector('.publish-review img')).toBeNull()
+  expect(publish().disabled).toBe(true)
+  go()
+  await settle()
+  expect(node.querySelectorAll('.publish-review img')).not.toHaveLength(0)
+  expect(publish().disabled).toBe(false)
+})
+
+it('Publish waits for a document in a picture’s other fields', async () => {
+  const answer = holdAnswers()
+  await show({}, {banner: image('1', {place: ref('harbour')})})
+  expect(result('banner')).toContain('poster.jpg')
+  expect(result('banner')).toContain('Loading…')
+  expect(publish().disabled).toBe(true)
+  await answer()
+  expect(result('banner')).toBe('poster.jpg · asset-1PlaceHarbour Café · harbour')
+  expect(publish().disabled).toBe(false)
+})
+
+it('a list of references to several types reads each by its title, without a type before it', async () => {
+  await show({}, {guests: [ref('harbour'), ref('stay-1'), 'library']})
+  expect([...node.querySelectorAll('.publish-review-result [data-path="guests"] li')].map((x) => x.textContent)).toEqual(['Harbour Café · harbour', 'Harbour Café · stay-1', 'Old Library · library'])
+  expect(lines('guests')).toEqual([])
+})
+
 it('Publish selected waits too', async () => {
   const answer = holdAnswers()
   await draw(createElement(BulkPublishReviewDialog, {reviews: [{name: 'Concert', review: review({}, {venue: ref('harbour')})}], canPublish: true, onAnswer: () => {}}))
@@ -411,6 +499,25 @@ describe('ten seconds, for the whole window', () => {
     expect(node.textContent).not.toContain('Loading…')
     expect(result('partners')).toContain('Could not load the document · p29')
     expect(result('photo')).toBe('asset-1')
+  })
+
+  it('answers that trickle in do not move the limit', async () => {
+    const wait: (() => void)[] = []
+    Object.defineProperty(core, 'hold', {configurable: true, get: () => new Promise<void>((r) => wait.push(r)), set: () => {}})
+    try {
+      await open({partners: DOCS.slice(0, 5).map((d) => ref(d._publishedId as string)).concat(Array.from({length: 30}, (_, i) => ref(`p${i}`)))})
+      for (let s = 1; s <= 9; s++) {
+        wait.shift()?.()
+        await pass(1_000)
+        expect(publish().disabled).toBe(true)
+      }
+      wait.shift()?.()
+      await pass(1_000)
+      expect(publish().disabled).toBe(false)
+      expect(node.textContent).not.toContain('Loading…')
+    } finally {
+      Object.defineProperty(core, 'hold', {configurable: true, writable: true, value: null})
+    }
   })
 
   it('an answer after that changes nothing', async () => {

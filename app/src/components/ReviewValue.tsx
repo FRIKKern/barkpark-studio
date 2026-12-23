@@ -138,6 +138,7 @@ export function ReviewValue({words: w}: {words: Words}): ReactNode {
       <>
         {w.muted ? <span className="muted">{w.text}</span> : w.text}
         <Id id={w.id} />
+        {w.rest && <ReviewValue words={w.rest} />}
       </>
     )
   if (w.kind === 'list')
@@ -145,8 +146,8 @@ export function ReviewValue({words: w}: {words: Words}): ReactNode {
       <ul className="publish-review-value">
         {w.items.map((item, i) => (
           <li key={i}>
-            {item.head && <strong>{item.head}</strong>}
-            <ReviewValue words={item.words} />
+            {item.head && <strong>{item.head} </strong>}
+            <ReviewValue words={item} />
           </li>
         ))}
       </ul>

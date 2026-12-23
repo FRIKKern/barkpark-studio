@@ -102,7 +102,7 @@ export function PublishReviewDialog({title, heading, action, busyAction, prepare
     }
   }
   const go = async () => {
-    if (!review || !canPublish || words.waiting) return
+    if (!review || !canPublish) return
     const shown = review
     cancel.current?.focus()
     setBusy(true)

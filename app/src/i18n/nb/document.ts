@@ -516,6 +516,7 @@ export default {
   '(no value)': '(ingen verdi)',
   '{title} (draft)': '{title} (utkast)',
   'Not found, or you do not have access': 'Ikke funnet, eller du har ikke tilgang',
+  'Top': 'Øverst', 'Bottom': 'Nederst', 'Left': 'Venstre', 'Right': 'Høyre', 'From the left': 'Fra venstre', 'From the top': 'Fra toppen', 'Width': 'Bredde', 'Height': 'Høyde',
   'Also changed: {field}': 'Også endret: {field}',
   'You do not have access': 'Du har ikke tilgang',
   '(empty text)': '(tom tekst)',
