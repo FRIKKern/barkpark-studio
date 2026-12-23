@@ -258,6 +258,6 @@ function ListEntry({entry: e}: {entry: Entry}): ReactNode {
   const t = useT()
   if (e.kind === 'removed') return <><b>{e.place ? t('Removed from place {n}', {n: e.place}) : t('Removed')}:</b> <Item words={e.words} as="del" /></>
   if (e.kind === 'added') return <><b>{e.place ? t('Added at place {n}', {n: e.place}) : t('Added')}:</b> <Item words={e.words} as="ins" /></>
-  if (e.kind === 'moved') return <><b>{t('Moved')}:</b> <strong>{e.name}</strong>, <span className="publish-review-places">{t('from place {from} to {to}', {from: e.from, to: e.to})}</span></>
+  if (e.kind === 'moved') return <><b>{t('Moved')}:</b> {e.name && <><strong>{e.name}</strong>, </>}<span className="publish-review-places">{t('from place {from} to {to}', {from: e.from, to: e.to})}</span></>
   return <><b>{t('Changed')}:</b> {e.name && `${e.name}, `}<span className="publish-review-places">{t('place {n}', {n: e.place})}</span>{e.diff && <div><Difference diff={e.diff} /></div>}</>
 }

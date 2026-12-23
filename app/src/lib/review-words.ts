@@ -452,18 +452,24 @@ export function pairsOf(b: Words[], a: Words[]): [number, number][] {
     const at = new Map(a.map((w, j) => [keyOf(w), j]))
     return b.flatMap((w, i) => (at.has(keyOf(w)) ? [[i, at.get(keyOf(w))!] as [number, number]] : []))
   }
+  const pairs = samePairs(b, a)
+  const [usedB, usedA] = [new Set(pairs.map((p) => p[0])), new Set(pairs.map((p) => p[1]))]
+  const left = a.map((_, j) => j).filter((j) => !usedA.has(j))
+  b.map((_, i) => i).filter((i) => !usedB.has(i)).slice(0, left.length).forEach((i, n) => void pairs.push([i, left[n]!]))
+  return pairs
+}
+
+/** The items stored the same in both, as index pairs: in order first, then anywhere. */
+export function samePairs(b: Words[], a: Words[]): [number, number][] {
   const [was, is] = [b, a].map((side) => side.map((w) => signature(w.stored))) as [string[], string[]]
   const pairs = sameInOrder(was, is)
   const [usedB, usedA] = [new Set(pairs.map((p) => p[0])), new Set(pairs.map((p) => p[1]))]
   const free = new Map<string, number[]>()
   is.forEach((x, j) => void (usedA.has(j) || free.set(x, [...(free.get(x) ?? []), j])))
-  const take = (i: number, j: number) => (pairs.push([i, j]), usedB.add(i), usedA.add(j))
   was.forEach((x, i) => {
     const j = usedB.has(i) ? undefined : free.get(x)?.shift()
-    if (j !== undefined) take(i, j)
+    if (j !== undefined) pairs.push([i, j])
   })
-  const left = a.map((_, j) => j).filter((j) => !usedA.has(j))
-  b.map((_, i) => i).filter((i) => !usedB.has(i)).slice(0, left.length).forEach((i, n) => take(i, left[n]!))
   return pairs
 }
 
