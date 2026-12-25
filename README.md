@@ -57,15 +57,13 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Thursday 24 December.** A quiet Thursday with one merge: Wednesday’s recap reached the README. Nothing in the editor changed. [The full day](docs/news/2026-12-24.md)
+- **News:** Open the recap for 23 December from the project front page. ([#1834](https://github.com/FRIKKern/barkpark-studio/pull/1834))
+
 **Wednesday 23 December.** The window you see before you publish is now much easier to read. Values stand as words instead of stored codes, a change you can’t see, such as an extra space, is said in words, and a list where one item is gone shows that one item instead of the whole list twice. The confirm button has its full size, and Tuesday’s recap reached the README. [The full day](docs/news/2026-12-23.md)
 - **The publish window: words:** Options, dates, references and pictures read by their titles, and “Also changed” tells in plain words what they don’t show. ([#1828](https://github.com/FRIKKern/barkpark-studio/pull/1828), [#1831](https://github.com/FRIKKern/barkpark-studio/pull/1831))
 - **The publish window: lists:** A changed list shows only what was removed, added, changed or moved, and says how many items are unchanged. ([#1833](https://github.com/FRIKKern/barkpark-studio/pull/1833))
 - **News:** Open the recap for 22 December from the project front page. ([#1832](https://github.com/FRIKKern/barkpark-studio/pull/1832))
-
-**Tuesday 22 December.** Three merges on Tuesday. After a refused save, the editor keeps saying “Not saved” and keeps your words on your computer, also when the only thing you changed was a label. The script tests now always end by themselves, and Monday’s recap reached the README. [The full day](docs/news/2026-12-22.md)
-- **Refused saves:** A changed label on a button, a note, a tab or a bound field block counts like any other text, so the “Not saved” card stays until the page and what is stored are the same. ([#1830](https://github.com/FRIKKern/barkpark-studio/pull/1830))
-- **Script tests:** A stand-in for a command never starts itself, and a stopped test run leaves nothing running. ([#1829](https://github.com/FRIKKern/barkpark-studio/pull/1829))
-- **News:** Open the recap for 21 December from the project front page. ([#1827](https://github.com/FRIKKern/barkpark-studio/pull/1827))
 <!-- news:end -->
 
 ## Barkpark family
