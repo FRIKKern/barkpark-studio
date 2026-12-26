@@ -57,13 +57,11 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Friday 25 December.** A quiet Friday with one merge: Thursday’s recap reached the README. Nothing in the editor changed. [The full day](docs/news/2026-12-25.md)
+- **News:** Open the recap for 24 December from the project front page. ([#1835](https://github.com/FRIKKern/barkpark-studio/pull/1835))
+
 **Thursday 24 December.** A quiet Thursday with one merge: Wednesday’s recap reached the README. Nothing in the editor changed. [The full day](docs/news/2026-12-24.md)
 - **News:** Open the recap for 23 December from the project front page. ([#1834](https://github.com/FRIKKern/barkpark-studio/pull/1834))
-
-**Wednesday 23 December.** The window you see before you publish is now much easier to read. Values stand as words instead of stored codes, a change you can’t see, such as an extra space, is said in words, and a list where one item is gone shows that one item instead of the whole list twice. The confirm button has its full size, and Tuesday’s recap reached the README. [The full day](docs/news/2026-12-23.md)
-- **The publish window: words:** Options, dates, references and pictures read by their titles, and “Also changed” tells in plain words what they don’t show. ([#1828](https://github.com/FRIKKern/barkpark-studio/pull/1828), [#1831](https://github.com/FRIKKern/barkpark-studio/pull/1831))
-- **The publish window: lists:** A changed list shows only what was removed, added, changed or moved, and says how many items are unchanged. ([#1833](https://github.com/FRIKKern/barkpark-studio/pull/1833))
-- **News:** Open the recap for 22 December from the project front page. ([#1832](https://github.com/FRIKKern/barkpark-studio/pull/1832))
 <!-- news:end -->
 
 ## Barkpark family
