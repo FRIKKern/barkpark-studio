@@ -1,0 +1,274 @@
+// @vitest-environment happy-dom
+import {act, createElement} from 'react'
+import {createRoot} from 'react-dom/client'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {LocaleProvider} from '../src/lib/i18n'
+
+// An asset's title and alt text wait for Save. Picking another asset, Close or Escape emptied
+// them, unasked. They are kept per asset now. The real Media tool, no browser: Barkpark is the
+// `server` below, and every asset in it is made up.
+type Row = {id: string; name: string; title?: string; altText?: string; checkoutLabel: string | null; canEdit: boolean}
+type Sent = {id: string; set: {title?: string; altText?: string}}
+const server = vi.hoisted(() => ({assets: {} as Record<string, Row>, sent: [] as Sent[], answer: async () => {}}))
+
+vi.mock('../src/server/barkpark', () => ({workspaceLocale: vi.fn()}))
+vi.mock('../src/lib/edits', () => ({reasonOf: () => undefined, unsavedElsewhere: new Set<() => boolean>()}))
+vi.mock('../src/lib/session', () => ({useCanWrite: () => ({canWrite: true})}))
+vi.mock('../src/lib/upload', () => ({uploadFile: vi.fn()}))
+vi.mock('../src/lib/prime', () => ({usePrimed: () => () => true}))
+vi.mock('../src/components/Preview', () => ({RefPreview: () => null}))
+vi.mock('../src/components/AssetDelete', () => ({fetchUsage: async () => [], AssetDeleteDialog: ({onDeleted}: {onDeleted: () => void}) => createElement('button', {'data-testid': 'delete-it', onClick: onDeleted})}))
+vi.mock('../src/lib/media-library', () => {
+  const file = (a: Row) => ({...a, mimeType: 'image/png', size: 1000, createdAt: '2026-12-01T12:00:00Z', kind: 'image', docId: `asset-${a.id}`})
+  return {
+    KINDS: ['image', 'video', 'audio', 'document', 'other'],
+    SORTS: ['created-desc', 'created-asc', 'updated-desc', 'relevance'],
+    REFINE: [],
+    collectionsQuery: {queryKey: ['media', 'collections'], queryFn: async () => []},
+    kindCountsQuery: () => ({queryKey: ['media', 'assets', 'kinds'], queryFn: async () => ({total: 2, kinds: {}, refine: {}})}),
+    assetsQuery: () => ({
+      queryKey: ['media', 'assets', 'list'],
+      initialPageParam: 0,
+      queryFn: async () => ({assets: Object.values(server.assets).map(file), total: 2, more: false, next: null}),
+      getNextPageParam: () => undefined,
+    }),
+    assetQuery: (id: string) => ({
+      queryKey: ['media', 'asset', id],
+      queryFn: async () => {
+        if (!server.assets[id]) throw new Error('404')
+        return file(server.assets[id])
+      },
+    }),
+    saveAssetMeta: async ({data}: {data: Sent}) => {
+      server.sent.push(data)
+      await server.answer()
+      Object.assign(server.assets[data.id]!, data.set)
+    },
+    createFolder: vi.fn(),
+    setCheckout: vi.fn(),
+    setMember: vi.fn(),
+  }
+})
+const {MediaLibrary} = await import('../src/components/MediaLibrary')
+const {unsavedElsewhere} = await import('../src/lib/edits')
+
+let node: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+let qc: QueryClient
+beforeEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('CSS', {escape: (s: string) => s})
+  const free = {checkoutLabel: null, canEdit: true}
+  server.assets = {a: {id: 'a', name: 'fjord.png', title: 'Fjord', altText: 'A fjord', ...free}, b: {id: 'b', name: 'harbour.png', title: 'Harbour', ...free}}
+  server.sent = []
+  server.answer = async () => {}
+  qc = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  await open()
+})
+afterEach(() => {
+  leave()
+  qc.clear()
+  vi.unstubAllGlobals()
+})
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+async function open() {
+  node = document.createElement('div')
+  document.body.append(node)
+  root = createRoot(node)
+  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale: 'en'}, children: createElement(MediaLibrary, {search: {}, onSearch: () => {}})})})))
+  await settle()
+}
+function leave() {
+  act(() => root.unmount())
+  node.remove()
+}
+const panel = () => node.querySelector<HTMLElement>('.media-inspector')
+const field = (id: 'media-title' | 'media-alt') => node.querySelector<HTMLInputElement>(`[id="${id}"]`)!
+const alt = () => field('media-alt')
+const button = (name: string) => [...panel()!.querySelectorAll('button')].find((b) => b.textContent === name || b.getAttribute('aria-label') === name)
+/** The unsaved assets the tool names on its left. */
+const waiting = () => [...node.querySelectorAll<HTMLButtonElement>('.media-folders [data-asset]')]
+const asksBeforeLeaving = () => [...unsavedElsewhere].some((unsaved) => unsaved())
+async function click(el: Element | null | undefined) {
+  expect(el).toBeTruthy()
+  await act(async () => (el as HTMLElement).click())
+  await settle()
+}
+const pick = (id: string) => click(node.querySelector(`.media-tile[data-asset="${id}"]`))
+async function type(el: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('input', {bubbles: true}))
+  })
+  await settle()
+}
+async function escape(from: Element) {
+  await act(async () => void from.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true})))
+  await settle()
+}
+
+describe("Media: an asset's details, typed and not saved", () => {
+  it('are there when the asset is picked again, marked unsaved, and never on another asset', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await pick('b')
+    expect(alt().value).toBe('')
+    expect(field('media-title').value).toBe('Harbour')
+    expect(panel()!.textContent).not.toContain('Not saved')
+    await pick('a')
+    expect(alt().value).toBe('Snow over the fjord')
+    expect(field('media-title').value).toBe('Fjord')
+    expect(panel()!.textContent).toContain('Not saved')
+    expect(server.sent).toEqual([])
+  })
+
+  it('are kept by Close', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Close asset'))
+    expect(panel()).toBeNull()
+    await pick('a')
+    expect(alt().value).toBe('Snow over the fjord')
+  })
+
+  it('are kept by Escape: in the text it leaves the field, from there it closes the panel', async () => {
+    await pick('a')
+    alt().focus()
+    await type(alt(), 'Snow over the fjord')
+    await escape(alt())
+    expect(alt().value).toBe('Snow over the fjord')
+    expect(document.activeElement).toBe(panel()!.querySelector('h2'))
+    await escape(document.activeElement!)
+    expect(panel()).toBeNull()
+    await pick('a')
+    expect(alt().value).toBe('Snow over the fjord')
+  })
+
+  it('Save sends the shown asset only, and only the fields typed', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await pick('b')
+    await type(alt(), 'Boats at rest')
+    await click(button('Save'))
+    expect(server.sent).toEqual([{id: 'b', set: {altText: 'Boats at rest'}}])
+    expect(alt().value).toBe('Boats at rest')
+    expect(panel()!.textContent).not.toContain('Not saved')
+    expect(waiting().map((w) => w.dataset.asset)).toEqual(['a'])
+    await pick('a')
+    expect(alt().value).toBe('Snow over the fjord')
+  })
+
+  it('stay, unsaved, when the save fails', async () => {
+    server.answer = async () => Promise.reject(new Error('500'))
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Save'))
+    expect(server.sent).toHaveLength(1)
+    expect(alt().value).toBe('Snow over the fjord')
+    expect(panel()!.textContent).toContain('Not saved')
+    expect(asksBeforeLeaving()).toBe(true)
+  })
+
+  it('words typed while a save is on its way stay with their own asset', async () => {
+    let answer = () => {}
+    server.answer = () => new Promise<void>((r) => (answer = r))
+    await pick('a')
+    await type(alt(), 'Snow')
+    await click(button('Save'))
+    await type(alt(), 'Snow over the fjord')
+    await pick('b')
+    await act(async () => answer())
+    await settle()
+    expect(alt().value).toBe('')
+    await pick('a')
+    expect(alt().value).toBe('Snow over the fjord')
+    expect(panel()!.textContent).toContain('Not saved')
+    expect(panel()!.textContent).not.toContain('Changed elsewhere')
+  })
+
+  it('of an asset not shown still ask before the page is left, and the tool names the asset', async () => {
+    expect(asksBeforeLeaving()).toBe(false)
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Close asset'))
+    expect(asksBeforeLeaving()).toBe(true)
+    expect(waiting().map((w) => w.textContent)).toEqual(['fjord.pngNot saved'])
+    await click(waiting()[0])
+    expect(alt().value).toBe('Snow over the fjord')
+    await click(button('Save'))
+    expect(asksBeforeLeaving()).toBe(false)
+    expect(waiting()).toEqual([])
+  })
+
+  it('typed back to what is saved, or discarded, are no longer unsaved', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await type(alt(), 'A fjord')
+    expect(asksBeforeLeaving()).toBe(false)
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Discard'))
+    expect(alt().value).toBe('A fjord')
+    expect(asksBeforeLeaving()).toBe(false)
+  })
+
+  it("stay beside a colleague's change to the same field, which is told, and leave their other field alone", async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    Object.assign(server.assets.a!, {title: 'Geiranger', altText: 'A fjord in June'})
+    await act(async () => void (await qc.invalidateQueries({queryKey: ['media']})))
+    await settle()
+    expect(alt().value).toBe('Snow over the fjord')
+    expect(field('media-title').value).toBe('Geiranger')
+    expect(panel()!.textContent).toContain('A fjord in June')
+    await click(button('Save'))
+    expect(server.sent).toEqual([{id: 'a', set: {altText: 'Snow over the fjord'}}])
+    expect(server.assets.a).toMatchObject({title: 'Geiranger', altText: 'Snow over the fjord'})
+  })
+
+  it('stay, read-only, when a colleague checks the asset out', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    server.assets.a!.checkoutLabel = 'Ada'
+    await act(async () => void (await qc.invalidateQueries({queryKey: ['media']})))
+    await settle()
+    expect(alt().readOnly).toBe(true)
+    expect(alt().value).toBe('Snow over the fjord')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('of a deleted asset are gone with it', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Delete'))
+    await click(node.querySelector('[data-testid="delete-it"]'))
+    expect(asksBeforeLeaving()).toBe(false)
+    expect(waiting()).toEqual([])
+  })
+
+  it('can be read and discarded when the asset no longer loads', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    delete server.assets.a
+    await act(async () => void (await qc.invalidateQueries({queryKey: ['media', 'asset']})))
+    await settle()
+    expect(panel()!.textContent).toContain('Snow over the fjord')
+    await click(button('Discard'))
+    expect(asksBeforeLeaving()).toBe(false)
+  })
+
+  it('outlast a visit to another tool, and go when the editor signs out', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    leave()
+    expect(asksBeforeLeaving()).toBe(true)
+    await open()
+    await click(waiting()[0])
+    expect(alt().value).toBe('Snow over the fjord')
+    leave()
+    qc.clear() // lib/sign-out.ts
+    expect(asksBeforeLeaving()).toBe(false)
+    await open()
+    expect(waiting()).toEqual([])
+  })
+})
