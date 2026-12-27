@@ -307,3 +307,17 @@ for (const how of ['ends', 'fails'] as const)
       await p.done()
     }
   })
+
+test("a failed upload takes its empty row away, never another row of the same key that something is written in", LIMIT, async () => {
+  const p = await pane()
+  try {
+    const end = await dropOn(p.box, 'gallery', true)
+    const empty = (p.saved().gallery as {_key: string}[]).at(-1)!
+    const written = {...empty, alt: 'Written'}
+    await p.setGallery([a, b, written, empty])
+    await end()
+    assert.deepEqual(p.saved().gallery, [a, b, written])
+  } finally {
+    await p.done()
+  }
+})
