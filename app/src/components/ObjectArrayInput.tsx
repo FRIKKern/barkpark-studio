@@ -13,6 +13,7 @@ import {copyItem, signature} from '../lib/clipboard'
 import '../array-tools.css'
 import {EditPathContext, Fieldset, FieldView, FormDisabledContext, OpenedByHandContext, ProblemMark, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
 import {SortableRows} from './SortableRows'
+import {useLateChange} from './late-change'
 import {Close as CloseIcon, PanelLeftIcon, Upload} from './icons'
 import {translate, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {usePrimed} from '../lib/prime'
@@ -140,6 +141,7 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
   const editPath = useContext(EditPathContext)
   const latest = useRef(items)
   latest.current = items
+  const late = useLateChange(id, value, onChange)
   const [uploads, setUploads] = useState<ReadonlyMap<string, Uploading>>(() => new Map())
   const [over, setOver] = useState(false)
   const track = (key: string, change: ((u: Uploading) => Uploading) | null) =>
@@ -160,9 +162,9 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
         const ref = await uploadFile(file, (progress) => track(key, (u) => ({...u, progress})), stop.signal, uploadMeta(of.options))
         // Into its own item, by path: uploads finishing together never undo one another.
         if (editPath) editPath(`${id}[_key=="${key}"].asset`, {_ref: ref})
-        else onChange(latest.current.map((it) => (it._key === key ? {...pickedImage(it, ref), _key: key} : it)))
+        else late((now) => (Array.isArray(now) ? (now as Item[]).map((it) => (it._key === key ? {...pickedImage(it, ref), _key: key} : it)) : now))
       } catch (err) {
-        onChange(latest.current.filter((it) => it._key !== key))
+        late((now) => (Array.isArray(now) ? (now as Item[]).filter((it) => it._key !== key) : now))
         if ((err as Error).name !== 'AbortError')
           toast({tone: 'critical', title: t('Could not upload {name}', {name: file.name}), description: err instanceof UploadError && err.network ? t('The network is unreachable.') : (err as Error).message})
       } finally {

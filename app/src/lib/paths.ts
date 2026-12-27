@@ -52,6 +52,18 @@ export function setPath<T extends Record<string, unknown>>(obj: T, path: string,
 }
 
 /**
+ * A copy of `obj` with the value at `path` as `change` makes it from the one there now. `obj` itself when there is
+ * nothing to change: the list item `path` goes through is gone, or `change` gives back what it was given.
+ */
+export function changeAt<T extends Record<string, unknown>>(obj: T, path: string, change: (now: unknown) => unknown): T {
+  const item = path.slice(0, path.lastIndexOf(']') + 1)
+  if (item && getPath(obj, item) === undefined) return obj
+  const now = getPath(obj, path)
+  const next = change(now)
+  return next === now ? obj : setPath(obj, path, next)
+}
+
+/**
  * `value`, the value at `outer`, with `path` (inside `outer`) set to `inner`. `outer` may end
  * in an item (`body[_key=="b"]`, a block pending whole when a key is typed in it): setPath on
  * `{[outer]: value}` found no such field then and left the block as it was, the key not in it.

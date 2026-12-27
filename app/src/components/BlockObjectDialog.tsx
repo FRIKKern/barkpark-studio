@@ -5,7 +5,8 @@ import {Close as CloseIcon} from './icons'
 import {useT} from '../lib/i18n'
 import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import type {Field} from '../lib/data'
-import {within} from '../lib/paths'
+import {changeAt, within} from '../lib/paths'
+import {HeldValueContext, type Change} from './late-change'
 import {foldsOnTheWay} from '../lib/item-fields'
 
 /** What the canvas asks (editBlockObject, Barkpark EMBED-CONTRACT 1.5). */
@@ -38,6 +39,7 @@ export function BlockObjectDialog({request, path, dialogId, configPath = path, r
 }) {
   const t = useT()
   const [value, setValue] = useState(request.value)
+  const change = useCallback((field: string, make: Change) => setValue((s) => changeAt(s, field.slice(path.length + 1), make)), [path])
   const parentConfigPath = useContext(FieldConfigPathContext)
   const configPathOf = useCallback((field: string) => parentConfigPath(within(field, path) ? configPath + field.slice(path.length) : field), [parentConfigPath, path, configPath])
   const urlPath = useContext(UrlPathContext)
@@ -92,6 +94,7 @@ export function BlockObjectDialog({request, path, dialogId, configPath = path, r
             <fieldset className="form-fields" disabled={readOnly}>
               {/* The dialog's value goes back as one change when it closes: no subfield writes its own path to the document. */}
               <EditPathContext.Provider value={null}>
+              <HeldValueContext.Provider value={change}>
                 <FieldConfigPathContext.Provider value={configPathOf}>
                   <OpenedByHandContext.Provider value={openedByHand && !fromLink}>
                     <ParentContext.Provider value={value}>
@@ -101,6 +104,7 @@ export function BlockObjectDialog({request, path, dialogId, configPath = path, r
                     </ParentContext.Provider>
                   </OpenedByHandContext.Provider>
                 </FieldConfigPathContext.Provider>
+              </HeldValueContext.Provider>
               </EditPathContext.Provider>
             </fieldset>
             {!request.fields.length && <p className="muted">{t('This type has no fields to edit.')}</p>}

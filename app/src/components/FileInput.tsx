@@ -14,6 +14,7 @@ import {uploadFile, uploadReason, UploadError} from '../lib/upload'
 import type {ImageMeta} from '../lib/image-meta'
 import {UploadProgress} from './UploadProgress'
 import {FileBox, carriesFiles} from './FileBox'
+import {useLateChange} from './late-change'
 import {useFileInfo} from '../lib/file-info'
 import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
 
@@ -53,7 +54,9 @@ export function FileInput({id, field, value, onChange, readOnly, openRef}: Props
   const own = useRef<HTMLInputElement | null>(null)
   const chooserRef = useCallback((el: HTMLInputElement | null) => ((own.current = el), setChooser(el)), [])
   const title = field.title ?? field.name
-  const use = (next: string) => onChange({...file, _type: 'file', asset: {_type: 'reference', _ref: next}})
+  const write = useLateChange(id, value, onChange)
+  // The file's own fields (description) stay as they are when the new one is up.
+  const use = (next: string) => write((now) => ({...(now && typeof now === 'object' ? now : {}), _type: 'file', asset: {_type: 'reference', _ref: next}}))
 
   // Progress as it goes; Cancel aborts it and the field keeps its value.
   const upload = async (f: File) => {
