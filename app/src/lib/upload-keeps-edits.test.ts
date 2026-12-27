@@ -44,6 +44,7 @@ const {docQuery, schemasQuery} = await import('./data.ts')
 const {fileInfoQuery} = await import('./file-info.ts')
 const {meQuery} = await import('./session.ts')
 const {edit, forgetEdits} = await import('./edits.ts')
+const {undo} = await import('./edits.ts')
 const {createRoot} = await import('react-dom/client')
 await loadDocEditors()
 
@@ -117,6 +118,16 @@ async function upload(box: Box, id: string) {
   Object.defineProperty(chooser, 'files', {configurable: true, value: [newFile()]})
   return underWay(() => void chooser.dispatchEvent(new win.Event('change', {bubbles: true})))
 }
+/** Drops a new file on the list at `id`, whose last item is then its row. `fails`: the library does not have the file, and it can't be sent (offline). */
+async function dropOn(box: Box, id: string, fails: boolean) {
+  const list = await until(() => byId(box, id)?.closest('.array-drop') ?? undefined, `${id} takes a drop`)
+  const drop = Object.assign(new win.Event('drop', {bubbles: true, cancelable: true}), {dataTransfer: {types: ['Files'], files: [newFile()]}})
+  const library = globalThis.fetch
+  if (fails) globalThis.fetch = ((...args: Parameters<typeof fetch>) => library(...args).then(() => ({ok: false}))) as unknown as typeof fetch
+  const end = await underWay(() => void list.dispatchEvent(drop))
+  globalThis.fetch = library
+  return end
+}
 
 async function render(node: ReactNode) {
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
@@ -136,6 +147,9 @@ async function render(node: ReactNode) {
     box, saved,
     /** Another change to the list meanwhile, as a drag or Remove makes it: the whole list. */
     setGallery: (next: unknown[]) => act(async () => assert.notEqual(edit(qc, saved(), 'gallery', next), false)),
+    /** A text written at a path, as its input does. */
+    change: (path: string, text: string) => act(async () => assert.notEqual(edit(qc, saved(), path, text), false)),
+    undo: (back = true) => act(async () => void undo(qc, 'p1', back)),
     done: async () => { await act(async () => root.unmount()); box.remove(); forgetEdits(); qc.clear() },
   }
 }
@@ -256,3 +270,40 @@ test("a rich-text object's dialog, whose value is its own until it closes: the s
     await p.done()
   }
 })
+
+// A dropped file's row shows only its progress, but its dialog opens from a link or a problem in the
+// Validation panel, and another pane or person can write in it.
+for (const how of ['cancelled', 'failed'] as const)
+  test(`a ${how} upload of a dropped file leaves its row when something was written in it`, LIMIT, async () => {
+    const p = await pane()
+    try {
+      const end = await dropOn(p.box, 'gallery', how === 'failed')
+      const {_key} = (p.saved().gallery as {_key: string}[]).at(-1)!
+      await p.change(`gallery[_key=="${_key}"].alt`, 'Typed meanwhile')
+      if (how === 'failed') await end()
+      else await click(p.box, '.array-item-uploading .upload-cancel')
+      await act(async () => { await pause(20) })
+      assert.deepEqual(p.saved().gallery, [a, b, {_key, _type: 'image', alt: 'Typed meanwhile'}])
+    } finally {
+      await p.done()
+    }
+  })
+
+for (const how of ['ends', 'fails'] as const)
+  test(`a drop undone before its upload ${how}: nothing is written, and Redo still brings the row back`, LIMIT, async () => {
+    const p = await pane()
+    try {
+      const end = await dropOn(p.box, 'gallery', how === 'fails')
+      const dropped = p.saved().gallery
+      await p.undo()
+      assert.deepEqual(p.saved().gallery, [a, b], 'the drop is undone')
+      const before = p.saved()
+      await end()
+      const unwritten = p.saved() === before
+      await p.undo(false)
+      assert.deepEqual(p.saved().gallery, dropped, 'Redo brings the row back')
+      assert.ok(unwritten, 'nothing is written')
+    } finally {
+      await p.done()
+    }
+  })
