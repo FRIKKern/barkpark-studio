@@ -166,7 +166,7 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
         if (editPath) late(() => ({_ref: ref}), `[_key=="${key}"].asset`)
         else late((now) => (Array.isArray(now) ? (now as Item[]).map((it) => (it._key === key ? {...pickedImage(it, ref), _key: key} : it)) : now))
       } catch (err) {
-        late((now) => (Array.isArray(now) && now.some((it) => it._key === key && untouched(it)) ? now.filter((it) => it._key !== key) : now))
+        late((now) => (Array.isArray(now) && now.some((it) => it._key === key && untouched(it)) ? now.filter((it) => it._key !== key || !untouched(it)) : now))
         if ((err as Error).name !== 'AbortError')
           toast({tone: 'critical', title: t('Could not upload {name}', {name: file.name}), description: err instanceof UploadError && err.network ? t('The network is unreachable.') : (err as Error).message})
       } finally {
