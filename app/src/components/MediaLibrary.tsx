@@ -1,5 +1,5 @@
-import {useEffect, useId, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent} from 'react'
-import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
+import {useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent} from 'react'
+import {useInfiniteQuery, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {assetQuery, assetsQuery, collectionsQuery, createFolder, KINDS, kindCountsQuery, REFINE, type Refine, saveAssetMeta, SORTS, type Sort, setCheckout, setMember, type Kind, type LibraryAsset, type Visibility} from '../lib/media-library'
 import {reasonOf, unsavedElsewhere} from '../lib/edits'
 import {Close, DocumentIcon, Search, Upload} from './icons'
@@ -26,6 +26,40 @@ const REFINE_TITLES: Record<(typeof REFINE)[number], string> = {mimeType: 'Forma
 /** One asset's kind, as LiveView's list and inspector name it. */
 const KIND_NAMES: Record<Kind, string> = {image: 'image', video: 'video', audio: 'audio', document: 'document', other: 'other'}
 const fail = (title: string) => (e: unknown) => toast({tone: 'critical', title, description: reasonOf((e as Error).message) ?? (e as Error).message})
+
+// Title and alt text typed and not saved yet, per asset (they wait for Save). They were the panel's
+// own, so another pick, Close and Escape emptied them, unasked. The query cache holds them: they
+// outlast a visit to another tool, and signing out drops them with everything else read or typed.
+const FIELDS = ['title', 'altText'] as const
+type Meta = Partial<Record<(typeof FIELDS)[number], string>>
+/** `now`: the fields typed; `was`: what the asset read in each when its typing began. */
+type Typed = {name: string; now: Meta; was: Meta}
+const TYPED = ['media-typed']
+const NONE: Record<string, Typed> = {}
+const typedOf = (qc: QueryClient) => qc.getQueryData<Record<string, Typed>>(TYPED) ?? NONE
+/** What of `held` is still unsaved once the asset reads `saved`. */
+const unsavedOf = (held: Typed, saved: Meta): Typed => {
+  const left = FIELDS.filter((f) => held.now[f] !== undefined && held.now[f] !== saved[f])
+  return {name: held.name, now: Object.fromEntries(left.map((f) => [f, held.now[f]])), was: Object.fromEntries(left.map((f) => [f, held.was[f]]))}
+}
+// Any asset's unsaved details, shown or not, make leaving the page ask first (B11's prompt).
+let typedIn: QueryClient | undefined
+const unsavedDetails = () => !!typedIn && Object.keys(typedOf(typedIn)).length > 0
+function setTyped(qc: QueryClient, id: string, next: Typed | undefined) {
+  const all = {...typedOf(qc)}
+  if (next && Object.keys(next.now).length) all[id] = next
+  else delete all[id]
+  qc.setQueryDefaults(TYPED, {gcTime: Infinity})
+  qc.setQueryData(TYPED, all)
+  typedIn = qc
+  unsavedElsewhere.add(unsavedDetails)
+}
+/** Read from the cache itself, not through useQuery: that renders a moment later, and the caret jumps to the end. */
+function useTyped() {
+  const qc = useQueryClient()
+  const watch = useCallback((changed: () => void) => qc.getQueryCache().subscribe(changed), [qc])
+  return useSyncExternalStore(watch, () => typedOf(qc), () => NONE)
+}
 
 /** What the URL keeps of the tool (routes/media.tsx): defaults are left out. */
 export type MediaSearch = {kind?: Kind; folder?: string; q?: string; visibility?: Visibility; sort?: Sort; view?: 'list'}
@@ -64,6 +98,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
   // LiveView's Size slider: how wide a grid tile is.
   const [tile, setTile] = useState(150)
   const [picked, setPicked] = useState<string>()
+  const typed = useTyped()
   useEffect(() => {
     const timer = setTimeout(() => setQuery(q.trim()), 200)
     return () => clearTimeout(timer)
@@ -146,14 +181,15 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
   const shown = list?.length ?? 0
   // Keyboard (QUALITY F5, F13): the grid is one Tab stop (the tile last focused), arrows move
   // between tiles; a picked asset's panel takes focus, and Close or Escape hand it back to the
-  // tile, or after a delete to the tile that took its place.
+  // tile (the search, when the tile is not listed), or after a delete to the tile that took its place.
   const [at, setAt] = useState(0)
   const browse = useRef<HTMLElement>(null)
-  const focusAsset = (id: string | undefined) => id && browse.current?.querySelector<HTMLElement>(`[data-asset="${CSS.escape(id)}"]`)?.focus()
+  const focusAsset = (id: string | undefined) => id && (browse.current?.querySelector<HTMLElement>(`[data-asset="${CSS.escape(id)}"]`) ?? search.current)?.focus()
   const close = () => (setPicked(undefined), focusAsset(picked))
   const deleted = () => {
     const i = list?.findIndex((a) => a.id === picked) ?? -1
     const next = i < 0 ? undefined : (list![i + 1] ?? list![i - 1])
+    if (picked) setTyped(qc, picked, undefined)
     setPicked(undefined)
     if (next) focusAsset(next.id)
     else search.current?.focus()
@@ -209,6 +245,17 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
             <button type="submit" className="btn">{t('Create')}</button>
           </form>
         )}
+        {/* Every asset with unsaved details, whatever the search or collection lists; in view however long the nav is. */}
+        {Object.keys(typed).length > 0 && (
+          <div role="group" aria-label={t('Not saved')} style={{position: 'sticky', bottom: 0, maxHeight: '40vh', overflow: 'auto', flex: 'none', background: 'var(--bg)'}}>
+            {Object.entries(typed).map(([id, {name}]) => (
+              <button key={id} type="button" className="type-row" data-asset={id} aria-pressed={picked === id} title={name} onClick={() => setPicked(id)}>
+                <span className="media-name">{name}</span>
+                <span className="media-kind-count" style={{flex: 'none'}}>{t('Not saved')}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </nav>
       <section ref={browse} className="media-browse" aria-label={folderTitle ?? (kind ? t(KIND_TITLES[kind]) : t('All media'))} {...dropTarget}>
         {over !== null && takes && (
@@ -263,7 +310,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
           <ul className="media-grid" style={{gridTemplateColumns: `repeat(auto-fill, minmax(${tile}px, 1fr))`}} onKeyDown={(e) => onGridKey(e)}>
             {list?.map((a, i) => (
               <li key={a.id}>
-                <Tile asset={a} picked={picked === a.id} tabIndex={gridStop(i, at, shown)} onFocus={() => setAt(i)} onPick={() => setPicked(a.id)} />
+                <Tile asset={a} picked={picked === a.id} unsaved={!!typed[a.id]} tabIndex={gridStop(i, at, shown)} onFocus={() => setAt(i)} onPick={() => setPicked(a.id)} />
               </li>
             ))}
           </ul>
@@ -305,7 +352,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
           </p>
         )}
       </section>
-      {picked && <Inspector id={picked} folder={folder} folders={folders.data ?? []} onClose={close} onDeleted={deleted} />}
+      {picked && <Inspector id={picked} typed={typed[picked]} folder={folder} folders={folders.data ?? []} onClose={close} onDeleted={deleted} />}
     </main>
   )
 }
@@ -325,7 +372,7 @@ function Thumb({asset}: {asset: LibraryAsset}) {
   )
 }
 
-function Tile({asset, picked, tabIndex, onFocus, onPick}: {asset: LibraryAsset; picked: boolean; tabIndex: number; onFocus: () => void; onPick: () => void}) {
+function Tile({asset, picked, unsaved, tabIndex, onFocus, onPick}: {asset: LibraryAsset; picked: boolean; unsaved: boolean; tabIndex: number; onFocus: () => void; onPick: () => void}) {
   const t = useT()
   const locale = useLocale()
   return (
@@ -336,17 +383,17 @@ function Tile({asset, picked, tabIndex, onFocus, onPick}: {asset: LibraryAsset; 
       <span className="media-badges">
         {asset.checkedOutBy && <span className="badge" title={checkedOutBy(t, asset.checkedOutBy)}>{t('Locked')}</span>}
         {asset.visibility === 'private' && <span className="badge">{t('Private')}</span>}
+        {unsaved && <span className="badge">{t('Not saved')}</span>}
       </span>
     </button>
   )
 }
 
-function Inspector({id, folder, folders, onClose, onDeleted}: {id: string; folder?: string; folders: {id: string; title: string}[]; onClose: () => void; onDeleted: () => void}) {
+function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string; typed?: Typed; folder?: string; folders: {id: string; title: string}[]; onClose: () => void; onDeleted: () => void}) {
   const t = useT()
   const locale = useLocale()
   const qc = useQueryClient()
   const {data: a, isError, refetch} = useQuery(assetQuery(id))
-  const [meta, setMeta] = useState({title: '', altText: ''})
   const [busy, setBusy] = useState(false)
   // Where it is used, as the image field's "Show usage" (Sanity's "Documents using file").
   const {data: uses, isError: usesFailed} = useQuery({queryKey: ['media-usage', id], queryFn: () => fetchUsage(id)})
@@ -363,22 +410,38 @@ function Inspector({id, folder, folders, onClose, onDeleted}: {id: string; folde
     const active = document.activeElement
     if (!active || active === document.body || active.closest('[data-asset], .media-inspector')) heading.current?.focus()
   }, [a])
-  // Escape closes the panel (a native select's own Escape, and the delete dialog's, stay theirs).
+  // Escape closes the panel (a native select's own Escape, the delete dialog's and an input
+  // method's stay theirs); in a text field it only leaves the field, for the panel's heading.
   const onEscape = (e: ReactKeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || deleting || (e.target as Element).closest('select')) return
+    if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing || deleting || (e.target as Element).closest('select')) return
     e.preventDefault()
-    onClose()
+    if ((e.target as Element).closest('input')) heading.current?.focus()
+    else onClose()
   }
-  useEffect(() => setMeta({title: a?.title ?? '', altText: a?.altText ?? ''}), [a?.id, a?.title, a?.altText])
-  // Details typed and not saved yet (they wait for Save): leaving the page asks first (B11's
-  // prompt); they were lost, unasked.
-  const unsavedMeta = !!a && (meta.title !== (a.title ?? '') || meta.altText !== (a.altText ?? ''))
+  const saved = {title: a?.title ?? '', altText: a?.altText ?? ''}
+  const meta = {...saved, ...typed?.now}
+  const type = (field: keyof Meta, value: string) => {
+    const held = typedOf(qc)[id]
+    setTyped(qc, id, {name: a?.name ?? id, now: {...held?.now, [field]: value}, was: {[field]: saved[field], ...held?.was}})
+  }
+  const discard = () => (setTyped(qc, id, undefined), heading.current?.focus())
+  // Typed back to what is saved (or a colleague saved the same words): nothing left to save. Not
+  // while a save is on its way: what is saved is about to change.
   useEffect(() => {
-    if (!unsavedMeta) return
-    const unsaved = () => true
-    unsavedElsewhere.add(unsaved)
-    return () => void unsavedElsewhere.delete(unsaved)
-  }, [unsavedMeta])
+    if (!a || !typed || busy) return
+    const left = unsavedOf(typed, {title: a.title ?? '', altText: a.altText ?? ''})
+    if (Object.keys(left.now).length < Object.keys(typed.now).length) setTyped(qc, id, left)
+  }, [qc, id, a, typed, busy])
+  // Only the fields typed are sent, so a colleague's change to the other one stands. Words typed
+  // while the save was on its way stay unsaved, on this asset, whichever is shown by then.
+  const save = async () => {
+    const sent = typedOf(qc)[id]?.now
+    if (!sent) return
+    await saveAssetMeta({data: {id, set: sent}})
+    qc.setQueryData(assetQuery(id).queryKey, (was) => was && {...was, ...sent})
+    const held = typedOf(qc)[id]
+    if (held) setTyped(qc, id, unsavedOf({...held, was: {...held.was, ...sent}}, sent))
+  }
   const refresh = () => Promise.all([qc.invalidateQueries({queryKey: ['media', 'asset', id]}), qc.invalidateQueries({queryKey: ['media', 'assets']})])
   /** Run a write, refresh, and say whether it worked (a refusal is shown, never a success). */
   const act = (title: string, run: () => Promise<unknown>) => async () => {
@@ -398,13 +461,20 @@ function Inspector({id, folder, folders, onClose, onDeleted}: {id: string; folde
     return (
       <aside className="inspector media-inspector" aria-label={t('Asset')} role="alert">
         {t('Could not load this asset.')} <button type="button" className="btn-text" onClick={() => void refetch()}>{t('Retry')}</button>
+        {typed && (
+          <p className="paper-fb" data-tone="warn">
+            {t('Not saved')}: {FIELDS.map((f) => typed.now[f]).filter(Boolean).join(' · ')} <button type="button" className="btn-text" onClick={discard}>{t('Discard')}</button>
+          </p>
+        )}
       </aside>
     )
   if (!a) return <aside className="inspector media-inspector" aria-label={t('Asset')} aria-busy="true" />
   // The lock (LiveView's checkout): held by someone else, the metadata waits for them.
   const heldByOther = !!a.checkoutLabel && a.checkoutLabel !== 'you'
   const editReason = !a.canEdit ? t('You may not edit this asset') : heldByOther ? checkedOutBy(t, a.checkoutLabel!) : undefined
-  const dirty = meta.title !== (a.title ?? '') || meta.altText !== (a.altText ?? '')
+  // Someone saved other words in a field typed in here: both are shown, and Save keeps the ones typed.
+  const clash = (field: keyof Meta) =>
+    !busy && typed?.now[field] !== undefined && typed.was[field] !== saved[field] && <p className="paper-fb" data-tone="warn">{t('Changed elsewhere since you began writing. It now reads “{value}”.', {value: saved[field]})}</p>
   return (
     <aside className="inspector media-inspector" aria-label={t('Asset')} onKeyDown={onEscape}>
       <header>
@@ -456,21 +526,27 @@ function Inspector({id, folder, folders, onClose, onDeleted}: {id: string; folde
           <button type="button" className="btn" disabled={busy || heldByOther || !a.canEdit} title={editReason} onClick={act(t('Could not check out the asset'), () => setCheckout({data: {id, out: true}}))}>{t('Check out')}</button>
         )}
       </section>
+      {/* Keyed: another asset gets fields of its own, so the browser's Undo never brings these words there. */}
       <form
+        key={id}
         className="media-section"
         aria-label={t('Details')}
         onSubmit={(e) => {
           e.preventDefault()
-          void act(t('Could not save the details'), () => saveAssetMeta({data: {id, set: meta}}))()
+          void act(t('Could not save the details'), save)()
         }}
       >
         <h3>{t('Details')}</h3>
         <label className="paper-label" htmlFor="media-title">{t('Title')}</label>
-        <input id="media-title" className="input" value={meta.title} readOnly={!!editReason} title={editReason} onChange={(e) => setMeta({...meta, title: e.target.value})} />
+        <input id="media-title" className="input" value={meta.title} readOnly={!!editReason} title={editReason} aria-describedby={typed?.now.title !== undefined ? 'media-unsaved' : undefined} onChange={(e) => type('title', e.target.value)} />
+        {clash('title')}
         <label className="paper-label" htmlFor="media-alt">{t('Alt text')}</label>
-        <input id="media-alt" className="input" value={meta.altText} readOnly={!!editReason} title={editReason} onChange={(e) => setMeta({...meta, altText: e.target.value})} />
+        <input id="media-alt" className="input" value={meta.altText} readOnly={!!editReason} title={editReason} aria-describedby={typed?.now.altText !== undefined ? 'media-unsaved' : undefined} onChange={(e) => type('altText', e.target.value)} />
+        {clash('altText')}
+        {typed && <p id="media-unsaved" className="paper-fb" data-tone="warn">{t('Not saved')}</p>}
         {editReason && <p className="paper-fb" data-tone="warn">{editReason}</p>}
-        <button type="submit" className="btn" disabled={busy || !!editReason || !dirty}>{t('Save')}</button>
+        <button type="submit" className="btn" disabled={busy || !!editReason || !typed}>{t('Save')}</button>
+        {typed && <button type="button" className="btn-text" disabled={busy} onClick={discard}>{t('Discard')}</button>}
       </form>
       <section className="media-section" aria-label={t('Collections')}>
         <h3>{t('Collections')}</h3>

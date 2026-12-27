@@ -127,6 +127,7 @@ export default {
   'Could not save the details': 'Kunne ikke lagre detaljene',
   'Title': 'Tittel',
   'Alt text': 'Alt-tekst',
+  'Changed elsewhere since you began writing. It now reads “{value}”.': 'Endret et annet sted etter at du begynte å skrive. Nå står det «{value}».',
   'Save': 'Lagre',
   'Could not remove it from the folder': 'Kunne ikke fjerne den fra mappen',
   'Remove from this folder': 'Fjern fra denne mappen',
