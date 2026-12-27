@@ -3,6 +3,7 @@ import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {EditPathContext, FieldView, type OpenRef} from './Fields'
 import {ImageBox} from './ImageBox'
+import {useLateChange} from './late-change'
 import {carriesFiles} from './FileBox'
 import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
 import {toast} from './Toasts'
@@ -56,14 +57,15 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   const title = field.title ?? field.name
   // One path per part, so an editor on the alt text and one on the crop both keep theirs.
   const setPart = (part: string, v: unknown) => (editPath ? editPath(`${id}.${part}`, v) : onChange({...image, [part]: v}))
-  // A new image: its own fields (alt) stay, the old hotspot and crop go.
+  const write = useLateChange(id, value, onChange)
+  // A new image: its own fields (alt) stay as they are when it is up, the old hotspot and crop go.
   const use = (next: string) => {
-    onChange(pickedImage(image, next))
+    write((now) => pickedImage(now && typeof now === 'object' ? (now as ImageValue) : {}, next))
     // Legacy-shaped content (the Agency twin) also gets the new file's url, which its site reads.
     if (typeof image.assetId === 'string' || typeof image.url === 'string')
       void fetch(`/api/media/${encodeURIComponent(next.replace(/^asset-/, ''))}/info`)
         .then((r) => (r.ok ? (r.json() as Promise<{url?: string}>) : null))
-        .then((info) => info?.url && onChange(pickedImage(image, next, info.url)))
+        .then((info) => info?.url && write((now) => (imageRef(now) === next ? {...(now as ImageValue), assetId: next.replace(/^asset-/, ''), url: info.url} : now)))
         .catch(() => {})
   }
 

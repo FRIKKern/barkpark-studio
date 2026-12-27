@@ -13,6 +13,7 @@ import {copyItem, signature} from '../lib/clipboard'
 import '../array-tools.css'
 import {EditPathContext, Fieldset, FieldView, FormDisabledContext, OpenedByHandContext, ProblemMark, UrlPathContext, WriteUrlPathContext, type OpenRef, ParentContext} from './Fields'
 import {SortableRows} from './SortableRows'
+import {useLateChange} from './late-change'
 import {Close as CloseIcon, PanelLeftIcon, Upload} from './icons'
 import {translate, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {usePrimed} from '../lib/prime'
@@ -47,7 +48,7 @@ const newKey = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)
 
 // An array of images takes several files dropped on it at once, as Sanity's: one item per
 // file, uploaded UPLOAD_LANES at a time, each row its picture (from the file, at once), its
-// progress and Cancel. A cancelled or failed upload takes its empty item away.
+// progress and Cancel. A cancelled or failed upload takes its item away while it is empty.
 type Uploading = {name: string; progress: number; preview: string; cancel: () => void}
 const UploadsContext = createContext<ReadonlyMap<string, Uploading>>(new Map())
 // Whether an item's referenced docs have been read with the rest of the array's
@@ -55,6 +56,8 @@ const UploadsContext = createContext<ReadonlyMap<string, Uploading>>(new Map())
 const PrimedContext = createContext<(id: string) => boolean>(() => true)
 const UPLOAD_LANES = 3
 const imageFiles = (list: FileList) => [...list].filter((f) => f.type.startsWith('image/'))
+/** A dropped file's row nobody has written anything in (a text cleared again is nothing). */
+const untouched = (it: Item) => Object.entries(it).every(([k, v]) => k === '_type' || k === '_key' || v === undefined || v === null || v === '')
 const carriesFiles = (e: DragEvent<HTMLElement>) => [...e.dataTransfer.types].includes('Files')
 
 export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}: {id: string; field: Field; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; openRef: OpenRef}) {
@@ -140,6 +143,7 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
   const editPath = useContext(EditPathContext)
   const latest = useRef(items)
   latest.current = items
+  const late = useLateChange(id, value, onChange)
   const [uploads, setUploads] = useState<ReadonlyMap<string, Uploading>>(() => new Map())
   const [over, setOver] = useState(false)
   const track = (key: string, change: ((u: Uploading) => Uploading) | null) =>
@@ -159,10 +163,10 @@ export function ObjectArrayInput({id, field, value, onChange, readOnly, openRef}
         if (stop.signal.aborted) throw new DOMException('Upload cancelled', 'AbortError')
         const ref = await uploadFile(file, (progress) => track(key, (u) => ({...u, progress})), stop.signal, uploadMeta(of.options))
         // Into its own item, by path: uploads finishing together never undo one another.
-        if (editPath) editPath(`${id}[_key=="${key}"].asset`, {_ref: ref})
-        else onChange(latest.current.map((it) => (it._key === key ? {...pickedImage(it, ref), _key: key} : it)))
+        if (editPath) late(() => ({_ref: ref}), `[_key=="${key}"].asset`)
+        else late((now) => (Array.isArray(now) ? (now as Item[]).map((it) => (it._key === key ? {...pickedImage(it, ref), _key: key} : it)) : now))
       } catch (err) {
-        onChange(latest.current.filter((it) => it._key !== key))
+        late((now) => (Array.isArray(now) && now.some((it) => it._key === key && untouched(it)) ? now.filter((it) => it._key !== key) : now))
         if ((err as Error).name !== 'AbortError')
           toast({tone: 'critical', title: t('Could not upload {name}', {name: file.name}), description: err instanceof UploadError && err.network ? t('The network is unreachable.') : (err as Error).message})
       } finally {
