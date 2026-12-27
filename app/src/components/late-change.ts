@@ -17,21 +17,22 @@ export const HeldValueContext = createContext<((path: string, change: Change) =>
 /**
  * Changes the field at `path` whenever the change comes, also once its input is gone from the screen.
  * Nothing is written when its list item is gone, or when `change` gives back what it was given.
+ * `at`: the rest of the path, for a change to a part of the field only.
  */
-export function useLateChange(path: string, value: unknown, onChange: (v: unknown) => void): (change: Change) => void {
+export function useLateChange(path: string, value: unknown, onChange: (v: unknown) => void): (change: Change, at?: string) => void {
   const editPath = useContext(EditPathContext)
   const held = useContext(HeldValueContext)
   const id = useContext(DocIdContext)
   const qc = useQueryClient()
   const latest = useRef({value, onChange})
   latest.current = {value, onChange}
-  return (change) => {
+  return (change, at = '') => {
     if (editPath) {
       const doc = qc.getQueryData<Doc>(['doc', id])
-      if (!doc || changeAt(doc, path, change) !== doc) editPath(path, change)
-    } else if (held) held(path, change)
+      if (!doc || changeAt(doc, path + at, change) !== doc) editPath(path + at, change)
+    } else if (held) held(path + at, change)
     else {
-      const next = change(latest.current.value)
+      const next = changeAt({v: latest.current.value}, `v${at}`, change).v
       if (next !== latest.current.value) latest.current.onChange((latest.current.value = next))
     }
   }
