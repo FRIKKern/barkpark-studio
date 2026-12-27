@@ -48,7 +48,9 @@ afterEach(() => {
 })
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))))
 async function render(el: ReturnType<typeof createElement>) {
-  await act(async () => root.render(createElement(LocaleProvider, {data: {locale: 'en'}, children: el})))
+  const qc = new QueryClient({defaultOptions: {queries: {retry: false, enabled: false}}})
+  qc.setQueryData(['schemas'], []) // the studio has its content model before a review opens
+  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale: 'en'}, children: el})})))
   await settle()
 }
 const confirmButton = () => node.querySelector<HTMLButtonElement>('[data-testid="publish-review-confirm"]')!
@@ -83,7 +85,7 @@ describe('Publish review dialog', () => {
     const result = node.querySelector('.publish-review-result')!
     expect(result.querySelector('[data-path="@title"]')?.textContent).toContain('Havlys')
     expect(result.querySelector('[data-path="note"]')?.textContent).toContain('Doors 19:00')
-    expect(text()).toContain('2 changes against the published version, including changes made by others.')
+    expect(text()).toContain('2 changes since the last publish. They may have been made by someone other than you.')
     expect(confirmButton().disabled).toBe(false)
   })
 
@@ -201,6 +203,7 @@ it('the comment menu shows the viewer’s change and only publishes the displaye
   const {ThreadCard} = await import('../src/components/Comments')
   const {reviewPublish, publishReviewed} = await import('../src/lib/edits')
   const qc = new QueryClient()
+  qc.setQueryData(['schemas'], [])
   const thread = threadsOf([{
     _id: 'c1', _draft: true, threadId: 'c1', documentId: 'post', documentType: 'post', fieldPath: 'body',
     authorEmail: 'viewer@example.org', message: 'Viewer edit', createdAt: '2026-12-18T12:00:00Z', state: 'resolved',

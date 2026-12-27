@@ -8,7 +8,7 @@ import {join} from 'node:path'
 import test, {after} from 'node:test'
 import {fileURLToPath} from 'node:url'
 
-import {BASH, keyShims} from './key-shims.mjs'
+import {BASH, keyShims, SHIM_DEPTH} from './key-shims.mjs'
 
 const HELPER = fileURLToPath(new URL('./deploy-push.sh', import.meta.url))
 const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], {encoding: 'utf8'}).trim()
@@ -93,3 +93,28 @@ test('deploy_push: never forced; a lease it is given holds; the trap removes the
   assert.match(none.out, /^::error::no deploy key$/m)
   assert.deepEqual([none.pushedWith, none.keyWhile, none.keyLeft], [[], [], []])
 })
+
+// A command in PATH may be a wrapper that looks for the next one of its name in PATH. The one here ends after
+// `most` starts, so a loop cannot run away.
+for (const [name, args, status, starts] of [['rm', ['-f', 'gone'], 0, 0], ['touch', ['made'], 126, SHIM_DEPTH]]) {
+  test(`a wrapper that finds the next ${name} in PATH ${starts ? 'is stopped' : 'is not used'}`, () => {
+    const most = 30
+    const dir = mkdtempSync(join(base, 'wrapper-'))
+    const count = join(dir, 'count')
+    for (const d of ['first', 'work']) execFileSync('mkdir', [join(dir, d)])
+    writeFileSync(count, '')
+    writeFileSync(join(dir, 'work/gone'), '')
+    writeFileSync(
+      join(dir, 'first', name),
+      `#!/bin/sh\necho start >> "${count}"\nn=0\nwhile read -r _; do n=$((n + 1)); done < "${count}"\n[ $n -lt ${most} ] || exit 99\nIFS=:\nfor d in $PATH; do [ "$d" = "${join(dir, 'first')}" ] || [ ! -x "$d/${name}" ] || exec "$d/${name}" "$@"; done\nexit 98\n`,
+      {mode: 0o755},
+    )
+    const make = `import {keyShims} from ${JSON.stringify(new URL('./key-shims.mjs', import.meta.url).href)}; keyShims(${JSON.stringify(join(dir, 'shims'))}, 'k')`
+    execFileSync(process.execPath, ['--input-type=module', '-e', make], {env: {...env, PATH: `${join(dir, 'first')}:${process.env.PATH}`}})
+    const r = spawnSync(BASH, ['-c', `${name} "$@"`, 'x', ...args], {cwd: join(dir, 'work'), env: {PATH: join(dir, 'shims')}, encoding: 'utf8'})
+    assert.equal(readFileSync(count, 'utf8').split('\n').length - 1, starts)
+    assert.equal(r.status, status, r.stderr)
+    if (starts) assert.match(r.stderr, new RegExp(`^${name}: this shim starts itself`))
+    assert.deepEqual(readdirSync(join(dir, 'work')), starts ? ['gone'] : [])
+  })
+}
