@@ -181,8 +181,13 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
   const today = view(new Date()).day
 
   useEffect(() => setYear(String(focused.getFullYear())), [focused])
-  // Focus lands on the selected (or today's) day, as in Sanity.
-  useEffect(() => grid.current?.querySelector<HTMLButtonElement>('[data-focused="true"]')?.focus(), [focused])
+  // Focus lands on the selected (or today's) day, as in Sanity, and follows the arrow keys. Any other
+  // change of day (month, year, "Set to current time") leaves it on the control in use: moved to a
+  // day, the next Enter there picked it.
+  const follow = useRef(focused)
+  useEffect(() => {
+    if (follow.current === focused) grid.current?.querySelector<HTMLButtonElement>('[data-focused="true"]')?.focus()
+  }, [focused])
   // A click outside closes it.
   useEffect(() => {
     const away = (e: MouseEvent) => root.current && !root.current.contains(e.target as Node) && onClose()
@@ -195,15 +200,21 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
     return at(d.getFullYear(), d.getMonth(), d.getDate(), Number.isFinite(h) ? h! : 0, Number.isFinite(m) ? m! : 0)
   }
   const pick = (d: Date) => (setFocused(d), onPick(withTime(d)))
-  const moveMonth = (delta: number) => setFocused(new Date(focused.getFullYear(), focused.getMonth() + delta, Math.min(focused.getDate(), 28)))
+  const earliest = min && new Date(min.getFullYear(), min.getMonth(), min.getDate())
+  // In the earliest day's own month, never a day before it: Tab could reach none.
+  const turnTo = (year: number, month: number) => {
+    const d = new Date(year, month, Math.min(focused.getDate(), 28))
+    setFocused(earliest && d < earliest && d.getFullYear() === earliest.getFullYear() && d.getMonth() === earliest.getMonth() ? earliest : d)
+  }
 
   // Whole weeks from the week's first day on or before the 1st, as many as the month needs.
   const days = monthGrid(focused.getFullYear(), focused.getMonth(), locale).map((d) => new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
 
   const onGridKey = (e: KeyboardEvent) => {
     const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[e.key]
-    if (step) (e.preventDefault(), setFocused(addDays(focused, step)))
-    else if (e.key === 'Enter' || e.key === ' ') (e.preventDefault(), !(min && focused < new Date(min.getFullYear(), min.getMonth(), min.getDate())) && pick(focused))
+    if (step) (e.preventDefault(), setFocused((follow.current = addDays(focused, step))))
+    // The day that has the focus, which Shift+Tab can put on another than `focused`; a disabled one takes no click.
+    else if (e.key === 'Enter' || e.key === ' ') (e.preventDefault(), (e.target as HTMLElement).click())
   }
 
   return (
@@ -216,6 +227,8 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
       className="popover datepicker"
       role="dialog"
       aria-label={t('Select date')}
+      // Safari gives a clicked button no focus: Escape and the arrow keys would go nowhere.
+      onClick={(e) => (e.target as Element).closest('button')?.focus()}
     >
       {notice && (
         <p className="dp-notice" role="alert">
@@ -224,7 +237,7 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
       )}
       <div className="dp-head">
         <span className="dp-month">
-          <select aria-label={t('Month')} value={focused.getMonth()} onChange={(e) => setFocused(new Date(focused.getFullYear(), Number(e.target.value), Math.min(focused.getDate(), 28)))}>
+          <select aria-label={t('Month')} value={focused.getMonth()} onChange={(e) => turnTo(focused.getFullYear(), Number(e.target.value))}>
             {monthNames(locale).map((m, i) => (
               <option key={i} value={i}>
                 {m}
@@ -233,7 +246,7 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
           </select>
           <ChevronDown />
         </span>
-        <button type="button" className="icon-btn" aria-label={t('Go to previous year')} onClick={() => moveMonth(-12)}>
+        <button type="button" className="icon-btn" aria-label={t('Go to previous year')} onClick={() => turnTo(focused.getFullYear() - 1, focused.getMonth())}>
           <ChevronLeft />
         </button>
         <input
@@ -243,11 +256,12 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
           value={year}
           onChange={(e) => {
             setYear(e.target.value)
-            const y = Number(e.target.value)
-            if (/^\d{4}$/.test(e.target.value)) setFocused(new Date(y, focused.getMonth(), Math.min(focused.getDate(), 28)))
+            if (/^\d{4}$/.test(e.target.value)) turnTo(Number(e.target.value), focused.getMonth())
           }}
+          // The new task's deadline sits in a form: Enter here must not send it.
+          onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
         />
-        <button type="button" className="icon-btn" aria-label={t('Go to next year')} onClick={() => moveMonth(12)}>
+        <button type="button" className="icon-btn" aria-label={t('Go to next year')} onClick={() => turnTo(focused.getFullYear() + 1, focused.getMonth())}>
           <ChevronRight />
         </button>
       </div>
@@ -260,7 +274,7 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
         {days.map((d) => {
           const selected = !!value && sameDay(d, value)
           const isFocused = sameDay(d, focused)
-          const before = !!min && d < new Date(min.getFullYear(), min.getMonth(), min.getDate())
+          const before = !!earliest && d < earliest
           return (
             <button
               key={d.toDateString()}
