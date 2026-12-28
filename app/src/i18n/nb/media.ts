@@ -3,6 +3,7 @@
 export default {
   'The server answered {status}.': 'Serveren svarte {status}.',
   'Upload failed': 'Opplasting mislyktes',
+  'Could not get the new image URL. The image has not changed.': 'Kunne ikke hente adressen til det nye bildet. Bildet er ikke byttet.',
   'The network is unreachable.': 'Nettverket er utilgjengelig.',
   'Drop to upload': 'Slipp for å laste opp',
   '{title}: drop, paste or upload an image': '{title}: slipp, lim inn eller last opp et bilde',

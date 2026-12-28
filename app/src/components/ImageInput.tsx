@@ -1,24 +1,26 @@
 import {useCallback, useContext, useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent} from 'react'
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
-import {EditPathContext, FieldView, FormDisabledContext, type OpenRef} from './Fields'
+import {DocIdContext, EditPathContext, FieldView, FormDisabledContext, type OpenRef} from './Fields'
 import {ImageBox} from './ImageBox'
 import {usePickerRetry} from './picker-retry'
-import {useLateChange} from './late-change'
+import {HeldValueContext, useLateChange} from './late-change'
 import {carriesFiles} from './FileBox'
 import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
 import {toast} from './Toasts'
 import {RefPreview} from './Preview'
 import {Close as CloseIcon, Copy as CopyIcon, Crop as CropIcon, Download, Ellipsis, ErrorOutline, ImageIcon, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
 import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
-import type {Field} from '../lib/data'
+import type {Doc, Field} from '../lib/data'
+import {getPath} from '../lib/paths'
 import {dropMediaTyped} from '../lib/held-for'
 import {useT} from '../lib/i18n'
 import {UnsupportedAssetCard} from './BrokenValues'
 import {assetUrl, cropView, sanityImageId, dragCrop, fitHotspot, imageSrc, TILE_PX, hotspotPreview, imageRef, moveCrop, pickedImage, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot, type Crop, type CropSide, type Hotspot, type ImageValue, imageAccept, mayTakeImage, takesImage} from '../lib/image'
 import {uploadFile, uploadReason, UploadError} from '../lib/upload'
 import {uploadMeta} from '../lib/image-meta'
-import {useFileInfo} from '../lib/file-info'
+import {readFileInfo, useFileInfo} from '../lib/file-info'
+import {equal} from '../lib/pt-value'
 import {UploadProgress} from './UploadProgress'
 import {usePrimed} from '../lib/prime'
 
@@ -33,6 +35,11 @@ import {usePrimed} from '../lib/prime'
 // shows which documents use it.
 
 type Props = {id: string; field: Field; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; openRef: OpenRef}
+
+const sameSource = (a: ImageValue, b: ImageValue) => imageRef(a) === imageRef(b) && a.assetId === b.assetId && a.url === b.url
+
+// A list item can close and reopen while its previous input still has a write pending.
+const choices = new WeakMap<object, Map<string, symbol>>()
 
 const filesOf = (list: FileList | DataTransferItemList | undefined | null): File[] =>
   Array.from((list ?? []) as ArrayLike<File | DataTransferItem>).flatMap((item) => {
@@ -61,29 +68,62 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   const write = useLateChange(id, value, onChange)
   // One path per part, so an editor on the alt text and one on the crop both keep theirs. A dialog that
   // holds its value itself has no paths: both parts in one change, on the image as it is then.
-  const place = (hotspot: Hotspot, crop: Crop) => {
-    if (editPath) (editPath(`${id}.hotspot`, hotspot), editPath(`${id}.crop`, crop))
-    else write((now) => (imageRef(now) ? {...(now as ImageValue), hotspot, crop} : now))
+  // A moved hotspot leaves the crop as the image has it then: a replacement may not be drawn yet.
+  const place = (hotspot: Hotspot, crop: Crop, moved: 'crop' | 'hotspot') => {
+    const framing = (now: unknown) => {
+      const frame = moved === 'crop' ? crop : ((now as ImageValue | undefined)?.crop ?? NO_CROP)
+      return {hotspot: equal(frame, crop) ? hotspot : fitHotspot(hotspot, frame), crop: frame}
+    }
+    if (editPath) {
+      editPath(`${id}.hotspot`, framing(getPath(qc.getQueryData<Doc>(['doc', docId]), id)).hotspot)
+      if (moved === 'crop') editPath(`${id}.crop`, crop)
+      else write((now) => now ?? NO_CROP, '.crop')
+    } else write((now) => (imageRef(now) ? {...(now as ImageValue), ...framing(now)} : now))
   }
-  // A new image: its own fields (alt) stay as they are when it is up, the old hotspot and crop go.
-  const use = (next: string) => {
-    write((now) => pickedImage(now && typeof now === 'object' ? (now as ImageValue) : {}, next))
-    // Legacy-shaped content (the Agency twin) also gets the new file's url, which its site reads.
-    if (typeof image.assetId === 'string' || typeof image.url === 'string')
-      void fetch(`/api/media/${encodeURIComponent(next.replace(/^asset-/, ''))}/info`)
-        .then((r) => (r.ok ? (r.json() as Promise<{url?: string}>) : null))
-        .then((info) => info?.url && write((now) => (imageRef(now) === next ? {...(now as ImageValue), assetId: next.replace(/^asset-/, ''), url: info.url} : now)))
-        .catch(() => {})
+  const qc = useQueryClient()
+  const owner = useContext(HeldValueContext) ?? (editPath ? qc : file)
+  const docId = useContext(DocIdContext)
+  const key = JSON.stringify([docId, id])
+  const [retry, setRetry] = useState<{next: string; previous: ImageValue} | null>(null)
+  const beginChoice = () => {
+    setRetry(null)
+    const pending = choices.get(owner) ?? new Map<string, symbol>()
+    const turn = Symbol()
+    choices.set(owner, pending.set(key, turn))
+    return {current: () => pending.get(key) === turn, finish: () => pending.get(key) === turn && pending.delete(key)}
+  }
+  // Sites reading the old shape need the URL in the very same change as the new ref.
+  const choose = async (next: string, turn = beginChoice()) => {
+    if (!turn.current()) return
+    if (typeof image.assetId !== 'string' && typeof image.url !== 'string') {
+      turn.finish()
+      return write((now) => pickedImage(now && typeof now === 'object' ? (now as ImageValue) : {}, next))
+    }
+    const info = await readFileInfo(next).catch(() => null)
+    if (!turn.finish()) return
+    const url = typeof info?.url === 'string' ? info.url.trim() : ''
+    if (!url) return setRetry({next, previous: image})
+    write((now) => {
+      const current = now as ImageValue | undefined
+      if (!current || !sameSource(image, current)) return now
+      const picked = pickedImage(current, next, url)
+      // Drop the old framing, but keep adjustments made while waiting.
+      for (const part of ['crop', 'hotspot'] as const) if (!equal(image[part], current[part])) picked[part] = current[part]
+      return picked
+    })
   }
 
   // Progress as it goes; Cancel aborts it and the field keeps its value.
   const upload = async (f: File) => {
+    const turn = beginChoice()
     const stop = new AbortController()
     setUploading({name: f.name, progress: 0, stop})
     setFailed(null)
     try {
-      use(await uploadFile(f, (progress) => setUploading((u) => (u && u.stop === stop ? {...u, progress} : u)), stop.signal, uploadMeta(field.options)))
+      const next = await uploadFile(f, (progress) => setUploading((u) => (u && u.stop === stop ? {...u, progress} : u)), stop.signal, uploadMeta(field.options))
+      void choose(next, turn)
     } catch (err) {
+      turn.finish()
       if ((err as Error).name === 'AbortError') return
       // Too large goes no better a second time: no Retry for it. The reason in the editor's words.
       if (!(err instanceof UploadError && err.tooLarge)) setFailed(f)
@@ -189,13 +229,19 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
                 <CopyIcon /> {t('Copy URL')}
               </button>
               <hr />
-              <button type="button" role="menuitem" className="menu-item danger" disabled={readOnly} onClick={() => (setMenu(false), onChange(undefined))}>
+              <button type="button" role="menuitem" className="menu-item danger" disabled={readOnly} onClick={() => (setMenu(false), beginChoice().finish(), onChange(undefined))}>
                 <Reset /> {t('Clear field')}
               </button>
             </MenuPopover>
           ),
         }}
       />
+      {retry && sameSource(retry.previous, image) && (
+        <div className="list-search-error" role="alert">
+          <p>{t('Could not get the new image URL. The image has not changed.')}</p>
+          <button type="button" className="btn" disabled={readOnly} onClick={() => void choose(retry.next)}>{t('Retry')}</button>
+        </div>
+      )}
       {editing && url && (
         <HotspotDialog
           title={title}
@@ -206,7 +252,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
           onClose={() => setEditing(false)}
         />
       )}
-      {browsing && <AssetPicker title={title} path={id} accept={accept} openRef={openRef} onPick={(next) => (setBrowsing(false), use(next))} onClose={() => setBrowsing(false)} />}
+      {browsing && <AssetPicker title={title} path={id} accept={accept} openRef={openRef} onPick={(next) => (setBrowsing(false), void choose(next))} onClose={() => setBrowsing(false)} />}
     </>
   )
 }
@@ -388,7 +434,7 @@ const PREVIEWS = [
   {name: 'Panorama', ratio: 4},
 ]
 
-function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: string; url: string; hotspot: Hotspot; crop: Crop; onChange: (h: Hotspot, c: Crop) => void; onClose: () => void}) {
+function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: string; url: string; hotspot: Hotspot; crop: Crop; onChange: (h: Hotspot, c: Crop, moved: 'crop' | 'hotspot') => void; onClose: () => void}) {
   const t = useT()
   // Local while dragging; written on release (and on every key press).
   const [h, setH] = useState(hotspot)
@@ -400,9 +446,9 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
     img.onload = () => setNatural({width: img.naturalWidth, height: img.naturalHeight})
     img.src = url
   }, [url])
-  const latest = useRef({h, c})
-  latest.current = {h, c}
-  const commit = (nh: Hotspot, nc: Crop) => (setH(nh), setC(nc), onChange(nh, nc))
+  const latest = useRef({h, c, url, hotspot})
+  latest.current = {h, c, url, hotspot}
+  const commit = (nh: Hotspot, nc: Crop, moved: 'crop' | 'hotspot') => (setH(nh), setC(nc), onChange(nh, nc, moved))
 
   const W = 560
   const maskId = useId()
@@ -411,6 +457,13 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
   const cropRef = useRef<SVGRectElement>(null)
   // What a pointer is dragging: the crop's size badge shows while it is the crop (Sanity's).
   const [dragging, setDragging] = useState<'crop' | 'hotspot' | null>(null)
+  const [source, setSource] = useState(url)
+  if (source !== url) {
+    setSource(url)
+    const frame = dragging === 'crop' ? c : crop
+    setC(frame)
+    setH(fitHotspot(dragging === 'hotspot' ? h : hotspot, frame))
+  }
   // SVG units per screen pixel: the handles (24 px to grab, as Sanity's), their grab circles
   // (44 px, phone width only, in CSS) and the size badge keep their screen size however small
   // the tool is drawn (at 390 they were 11 px).
@@ -436,6 +489,9 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
     const from = latest.current
     const move = (ev: PointerEvent) => {
       const next = apply(at(ev), start, from)
+      // Keep the drag origin, but take the untouched part from the replacement.
+      if (from.url !== latest.current.url && what === 'hotspot') next.c = latest.current.c
+      if (from.url !== latest.current.url && what === 'crop') next.h = latest.current.hotspot
       next.h = fitHotspot(next.h, next.c)
       setH(next.h)
       setC(next.c)
@@ -444,7 +500,7 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
       removeEventListener('pointermove', move)
       removeEventListener('pointerup', up)
       setDragging(null)
-      onChange(latest.current.h, latest.current.c)
+      onChange(latest.current.h, latest.current.c, what)
     }
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
@@ -454,10 +510,10 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
     const d = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key]
     if (!d) return
     e.preventDefault()
-    if (target === 'hotspot') commit(fitHotspot(moveHotspot(h, d[0]!, d[1]!), c), c)
+    if (target === 'hotspot') commit(fitHotspot(moveHotspot(h, d[0]!, d[1]!), c), c, target)
     else {
       const nc = moveCrop(c, d[0]!, d[1]!)
-      commit(fitHotspot(h, nc), nc)
+      commit(fitHotspot(h, nc), nc, target)
     }
   }
 
