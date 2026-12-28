@@ -1,0 +1,167 @@
+// An image pasted into a rich text shows its upload as the image field does: its name, how far it is, and
+// Cancel, which puts nothing in and leaves the text alone. Two on their way at once are told apart, and
+// land in the order they were pasted. The real field in happy-dom; the test answers for the server.
+import assert from 'node:assert/strict'
+import {register} from 'node:module'
+import {after, test, type TestContext} from 'node:test'
+import {Window} from 'happy-dom'
+import {act, createElement as h} from 'react'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import type {PtBlock} from './pt-value.ts'
+
+register('./tsx.hooks.mjs', import.meta.url)
+const win = new Window({url: 'http://localhost/'})
+const globals = globalThis as Record<string, unknown>
+for (const name of Object.getOwnPropertyNames(win)) {
+  if (!(name in globals)) globals[name] = (win as unknown as Record<string, unknown>)[name]
+}
+/** The uploads being sent, by file name. */
+const sent = new Map<string, Sending>()
+class Sending {
+  upload: {onprogress?: (e: unknown) => void; onload?: () => void} = {}
+  status = 0
+  responseText = ''
+  aborted = false
+  onload?: () => void
+  onabort?: () => void
+  open() {}
+  send(body: FormData) { sent.set((body.get('file') as File).name, this) }
+  abort() { this.aborted = true; this.onabort?.() }
+  reach(fraction: number) { this.upload.onprogress?.({lengthComputable: true, loaded: fraction * 100, total: 100}) }
+  fail() { this.status = 500; this.onload?.() }
+  land(ref: string) { this.status = 200; this.responseText = JSON.stringify({ref}); this.onload?.() }
+}
+for (const [name, value] of Object.entries({window: win, document: win.document, getSelection: win.getSelection, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame, fetch: async () => ({ok: false}), XMLHttpRequest: Sending, Worker: undefined, IS_REACT_ACT_ENVIRONMENT: true})) {
+  Object.defineProperty(globalThis, name, {configurable: true, writable: true, value})
+}
+Object.defineProperty(globalThis.navigator, 'onLine', {configurable: true, value: true})
+after(() => win.happyDOM.close())
+
+const {default: PortableTextInput} = await import('../components/PortableTextInput.tsx')
+const {ToastHost} = await import('../components/Toasts.tsx')
+const {schemasQuery} = await import('./data.ts')
+const {createRoot} = await import('react-dom/client')
+
+const field = {name: 'body', type: 'richText', format: 'portableText', blocks: {of: [{name: 'image'}]}} as never
+const block = (key: string, text: string) => ({_type: 'block', _key: key, style: 'normal', markDefs: [], children: [{_type: 'span', _key: `${key}s`, text, marks: []}]})
+const words = [block('p0', 'Kettle on.'), block('p1', 'Cups out.')]
+const pause = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
+async function until(check: () => void) {
+  for (let i = 0; i < 200; i++) {
+    try {
+      return check()
+    } catch {
+      await pause(10)
+    }
+  }
+  check()
+}
+
+async function setup(t: TestContext) {
+  sent.clear()
+  const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
+  qc.setQueryData(schemasQuery.queryKey, [])
+  const box = win.document.createElement('div')
+  win.document.body.append(box)
+  const root = createRoot(box as unknown as HTMLElement)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    qc.clear()
+    box.remove()
+  })
+  let body: PtBlock[] = words
+  let writes = 0
+  await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(PortableTextInput, {
+    id: 'body', field, value: body, onChange: (v: unknown) => (writes++, (body = v as PtBlock[])),
+    openRef: () => ({href: '', selected: false, active: false}),
+  }), h(ToastHost))))
+  await until(() => assert.ok(box.querySelector('.pt-input[data-ready]')))
+  const editable = box.querySelector<InstanceType<typeof win.HTMLElement>>('[contenteditable="true"]')!
+  // The caret in the first paragraph; the editor hears of a DOM selection at most once per 100 ms.
+  await act(async () => {
+    editable.focus()
+    const text = editable.querySelector('[data-pt-text]')!.firstChild!
+    win.getSelection()!.setBaseAndExtent(text, 3, text, 3)
+    win.document.dispatchEvent(new win.Event('selectionchange'))
+  })
+  await pause(150)
+  const cards = () => [...box.querySelectorAll('.upload-progress')]
+  return {
+    /** Pastes an image file; done when it is being sent. */
+    paste: async (name: string) => {
+      const paste = Object.assign(new win.Event('paste', {bubbles: true, cancelable: true}), {clipboardData: {files: [new File([name], name, {type: 'image/png'})]}})
+      await act(async () => void editable.dispatchEvent(paste))
+      await until(() => assert.ok(sent.get(name), `${name} is sent`))
+      return sent.get(name)!
+    },
+    /** Each upload shown: its file and how far it is. */
+    shown: () => cards().map((c) => `${c.querySelector('code')!.textContent} ${c.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')}`),
+    cancel: async (name: string) => {
+      const button = cards().find((c) => c.querySelector('code')!.textContent === name)?.querySelector('.upload-cancel')
+      assert.ok(button, `${name} has Cancel`)
+      await act(async () => void button.dispatchEvent(new win.MouseEvent('click', {bubbles: true})))
+      await pause(50)
+    },
+    /** The text's blocks: a paragraph by its key, an image by its asset. */
+    blocks: () => body.map((b) => (b._type === 'image' ? (b.asset as {_ref: string})._ref : b._key)),
+    body: () => body,
+    writes: () => writes,
+  }
+}
+const LIMIT = {timeout: 20_000}
+
+test('a pasted image shows its name and progress until it is in the text', LIMIT, async (t) => {
+  const p = await setup(t)
+  const sun = await p.paste('sun.png')
+  assert.deepEqual(p.shown(), ['sun.png 0'])
+  await act(async () => sun.reach(0.4))
+  assert.deepEqual(p.shown(), ['sun.png 40'])
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-sun', 'p1']))
+  assert.deepEqual(p.shown(), [])
+})
+
+test('Cancel stops the upload: no image, no word changed, nothing said to have failed', LIMIT, async (t) => {
+  const p = await setup(t)
+  const sun = await p.paste('sun.png')
+  await p.cancel('sun.png')
+  assert.ok(sun.aborted, 'the sending stops')
+  assert.deepEqual(p.shown(), [])
+  assert.deepEqual(p.body(), words)
+  assert.equal(p.writes(), 0, 'nothing is written')
+  assert.doesNotMatch(win.document.body.textContent, /Upload failed/)
+})
+
+test('an upload that fails says so, its progress goes and the text is as it was', LIMIT, async (t) => {
+  const p = await setup(t)
+  const sun = await p.paste('sun.png')
+  assert.deepEqual(p.shown(), ['sun.png 0'])
+  await act(async () => sun.fail())
+  await until(() => assert.match(win.document.body.textContent, /Upload failed/))
+  assert.deepEqual(p.shown(), [])
+  assert.deepEqual(p.body(), words)
+})
+
+test('of two on their way, each has its own progress, and Cancel stops only its own', LIMIT, async (t) => {
+  const p = await setup(t)
+  const sun = await p.paste('sun.png')
+  const moon = await p.paste('moon.png')
+  await act(async () => (sun.reach(0.2), moon.reach(0.7)))
+  assert.deepEqual(p.shown(), ['sun.png 20', 'moon.png 70'])
+  await p.cancel('sun.png')
+  assert.deepEqual([sun.aborted, moon.aborted], [true, false])
+  assert.deepEqual(p.shown(), ['moon.png 70'])
+  await act(async () => moon.land('asset-moon'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-moon', 'p1']))
+})
+
+for (const order of [['sun', 'moon', 'star'], ['star', 'sun', 'moon'], ['moon', 'star', 'sun']])
+  test(`images pasted one after the other stand in that order when they are up as ${order.join(', ')}`, LIMIT, async (t) => {
+    const p = await setup(t)
+    for (const name of ['sun', 'moon', 'star']) await p.paste(`${name}.png`)
+    for (const name of order) {
+      await act(async () => sent.get(`${name}.png`)!.land(`asset-${name}`))
+      await pause(20)
+    }
+    await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-sun', 'asset-moon', 'asset-star', 'p1']))
+  })
