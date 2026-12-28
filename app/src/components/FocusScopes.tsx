@@ -1,4 +1,4 @@
-import {useCallback, useLayoutEffect, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
+import {useCallback, useLayoutEffect, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {createPortal} from 'react-dom'
 import {useFocusScope} from '../lib/focus-scope'
 
@@ -69,18 +69,42 @@ export function DialogBox({onClose, children, ...rest}: DivProps) {
  * portal): between the title bar and the footer, which stay as they are. Not inside the
  * field (a field is `position: relative`, so an absolute backdrop would stop at its
  * edges). Outside a form, over the whole pane; in the Tasks sidebar (a task's comments),
- * over the sidebar. Children render once it is found.
+ * over the sidebar; in Compare versions, over the comparison. What is drawn on the page itself
+ * (a comment's composer: PageLayer) has none of these around it: over the page, never nowhere.
+ * Children render once it is found.
  */
 export function PaneOverlay({children, whole = false}: {children: ReactNode; whole?: boolean}) {
   const [pane, setPane] = useState<HTMLElement | null>(null)
   // `whole`: the whole pane, header and footer too (signing in again: nothing acts meanwhile).
-  const anchor = useCallback((el: HTMLSpanElement | null) => setPane((!whole && el?.closest<HTMLElement>('.doc-main')) || el?.closest<HTMLElement>('.pane.doc') || el?.closest<HTMLElement>('.tasks-panel') || null), [whole])
+  const anchor = useCallback((el: HTMLSpanElement | null) => setPane(el && ((!whole && el.closest<HTMLElement>('.doc-main')) || el.closest<HTMLElement>('.pane.doc, .tasks-panel, .compare-backdrop') || el.ownerDocument.body)), [whole])
   return (
     <>
       <span ref={anchor} hidden />
       {pane && createPortal(children, pane)}
     </>
   )
+}
+
+type LayerBox = {className: string; style: CSSProperties}
+/**
+ * What a comment draws on the page itself, outside the form: "Add comment" by a selection, and the
+ * composer in its `box`. Compare versions lies over the page, so from inside it they are drawn in
+ * its layer instead, and the composer's question with them (PaneOverlay looks from there).
+ */
+export function PageLayer({box, children}: {box?: LayerBox; children: ReactNode}) {
+  const [page, setPage] = useState<HTMLElement | null>(null)
+  const anchor = useCallback((el: HTMLSpanElement | null) => setPage(el && (el.closest<HTMLElement>('.compare-backdrop') ?? el.ownerDocument.body)), [])
+  const Box = page?.matches('.compare-backdrop') ? TabStays : 'div'
+  return (
+    <>
+      <span ref={anchor} hidden />
+      {page && createPortal(box ? <Box {...box}>{children}</Box> : children, page)}
+    </>
+  )
+}
+/** Over the comparison Tab stays in the composer: its next stop would be in the studio underneath, where nobody sees the focus. */
+function TabStays(props: LayerBox & {children: ReactNode}) {
+  return <div ref={useFocusScope<HTMLDivElement>({trap: true})} {...props} />
 }
 
 /**

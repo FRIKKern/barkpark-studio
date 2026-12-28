@@ -1,12 +1,11 @@
 import {useZone} from '../lib/now'
 import {createContext, forwardRef, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
-import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
 import {composerKeepsFocus, foldReplies, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
-import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
+import {DialogBox, MenuPopover, PageLayer, PaneOverlay} from './FocusScopes'
 import {ago} from './HistoryPanel'
 import {dateTitle, useLocale, useT} from '../lib/i18n'
 import {AddComment, Check, ChevronDown, Close, CommentIcon, Ellipsis, LinkRemoved, Mention, Send, Undo} from './icons'
@@ -132,11 +131,10 @@ function FollowLayer({anchor, className, children}: {anchor: React.RefObject<HTM
     return () => (window.removeEventListener('scroll', place, true), window.removeEventListener('resize', place))
   }, [anchor])
   if (!box) return null
-  return createPortal(
-    <div className={className} style={{position: 'fixed', top: box.bottom + 4, left: Math.max(8, box.right - 320)}}>
+  return (
+    <PageLayer box={{className, style: {position: 'fixed', top: box.bottom + 4, left: Math.max(8, box.right - 320)}}}>
       {children}
-    </div>,
-    document.body,
+    </PageLayer>
   )
 }
 
@@ -213,6 +211,15 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
     sent.current = false
     if (composerKeepsFocus(document.activeElement, box.current, document.body)) box.current?.focus()
   }, [sending])
+  /** Escape in the text and on its two buttons: the open list of users first, then the comment, asking when it has new words. */
+  const escape = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Escape' || !(men || onCancel)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (men) setMen(null)
+    else if (text.trim() && text !== initial) setDiscard(true)
+    else onCancel?.()
+  }
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (men) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -227,15 +234,9 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
         else setMen(null)
         return
       }
-      if (e.key === 'Escape') return void (e.preventDefault(), e.stopPropagation(), setMen(null))
     }
     if (e.key === 'Enter' && !e.shiftKey) (e.preventDefault(), void send())
-    if (e.key === 'Escape' && onCancel) {
-      e.preventDefault()
-      e.stopPropagation()
-      if (text.trim() && text !== initial) setDiscard(true)
-      else onCancel()
-    }
+    escape(e)
   }
   return (
     <div className={`composer${compact ? ' compact' : ''}`}>
@@ -259,10 +260,10 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
           onBlur={() => setMen(null)}
           onKeyDown={keys}
         />
-        <button type="button" className="icon-btn mention" aria-label={t('Mention user')} title={t('Mention user')} disabled={sending} onMouseDown={(e) => e.preventDefault()} onClick={openMention}>
+        <button type="button" className="icon-btn mention" aria-label={t('Mention user')} title={t('Mention user')} disabled={sending} onMouseDown={(e) => e.preventDefault()} onClick={openMention} onKeyDown={escape}>
           <Mention />
         </button>
-        <button type="button" className="icon-btn send" aria-label={t('Send comment')} title={t('Send comment')} disabled={!text.trim() || sending} onClick={() => void send()}>
+        <button type="button" className="icon-btn send" aria-label={t('Send comment')} title={t('Send comment')} disabled={!text.trim() || sending} onClick={() => void send()} onKeyDown={escape}>
           <Send />
         </button>
       </div>
