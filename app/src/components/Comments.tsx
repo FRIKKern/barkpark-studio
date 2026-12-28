@@ -221,6 +221,9 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
     else onCancel?.()
   }
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // The Enter that accepts an input method's word (Japanese, Chinese, Korean) is the input method's:
+    // it sent the half-written comment. Safari sends it after the composition, as 229 (as TagsInput).
+    if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) return
     if (men) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
