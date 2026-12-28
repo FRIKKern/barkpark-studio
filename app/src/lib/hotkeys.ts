@@ -46,6 +46,12 @@ export function matchesHotkey(hotkey: string, e: KeyEvent, platform = here()): b
   return e.code.toLowerCase() === key || e.key?.toLowerCase() === key
 }
 
+/**
+ * The Enter that accepts an input method's word (Japanese, Chinese, Korean): not the field's to act on.
+ * Safari sends it just after the composition ended, known only by its key code 229.
+ */
+export const acceptsWord = (e: {key: string; keyCode: number; nativeEvent: {isComposing: boolean}}) => e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)
+
 /** A shortcut's key caps as the menu draws them: `mod+alt+f` is Cmd, Option, F on a Mac. */
 export function shortcutCaps(hotkey: string, platform = here()): string[] {
   return keyCaps(hotkey).map((k) => {

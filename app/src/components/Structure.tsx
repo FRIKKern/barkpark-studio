@@ -9,6 +9,7 @@ import {historyQuery} from '../lib/history'
 import {defaultSortOf, defaultViewOf, deskIndex, emptyListText, listChoices, listFilter, newDocPreset, paneTitleOf, rootDesk, unsupportedOps, type DeskNode} from '../lib/desk'
 import {newDocHref, usePublishedPerspective} from '../lib/perspective'
 import {announce} from '../lib/announce'
+import {acceptsWord} from '../lib/hotkeys'
 import {ListPrefsContext, useListPrefs, type Sort, type View} from '../lib/list-prefs'
 import {collapsed, NARROW, NarrowContext, OpenedPanesContext} from '../lib/layout'
 import {useLive} from '../lib/live'
@@ -1112,6 +1113,8 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
               const next = Math.min(rows.length - 1, Math.max(0, lit + (e.key === 'ArrowDown' ? 1 : -1)))
               setLit(next)
               document.getElementById(`${listId}-item-${next}`)?.scrollIntoView({block: 'nearest'})
+            } else if (acceptsWord(e)) {
+              e.stopPropagation()
             } else if (e.key === 'Enter') {
               e.preventDefault()
               if (shownQuery !== query) enterWhenDrawn.current = true // the rows still show an older search

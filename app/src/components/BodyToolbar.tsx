@@ -6,7 +6,7 @@ import {insertItemProps, ptDeprecated} from '../lib/deprecated'
 import '../deprecated.css'
 import {loadCanvas} from '../lib/canvas-bundle'
 import {linkHref} from '../lib/link-href'
-import {tipKeys} from '../lib/hotkeys'
+import {acceptsWord, tipKeys} from '../lib/hotkeys'
 import {useQuery} from '@tanstack/react-query'
 import {DocPreview} from './Preview'
 import {schemaOf, schemasQuery, type Doc} from '../lib/data'
@@ -372,6 +372,7 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') (e.preventDefault(), setActive((i) => (hits.length ? (i + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length : 0)))
+          if (acceptsWord(e)) return e.stopPropagation()
           if (e.key === 'Enter') (e.preventDefault(), hits[active] && onDone(hits[active]))
           if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), onDone(null))
         }}

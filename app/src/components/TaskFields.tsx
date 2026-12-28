@@ -6,6 +6,7 @@ import {peopleNamesQuery, peopleQuery} from '../lib/people'
 import {insertMention, mentionAt} from '../lib/comment-threads'
 import {anyDocQuery, previewTitle, schemaOf, schemasQuery, searchAllDocs, type Doc} from '../lib/data'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {MenuPopover} from './FocusScopes'
 import {ActorAvatar, PersonName} from './Presence'
 import {Status} from './Preview'
@@ -170,6 +171,8 @@ export function DescriptionBox({value, onChange, onBlur, rows}: {value: string; 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       if (matches.length) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
+    } else if (acceptsWord(e)) {
+      e.stopPropagation()
     } else if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && matches.length)) {
       e.preventDefault()
       if (matches[active]) pick(matches[active]!)
