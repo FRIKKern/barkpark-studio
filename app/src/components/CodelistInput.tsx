@@ -1,13 +1,16 @@
-import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
+import {useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {codelistQuery, flatten, search, type Code, type Codelist} from '../lib/codelists'
 import {CodeInput} from './NativeInputs'
+import {FormDisabledContext} from './Fields'
 import {useT} from '../lib/i18n'
 
 // B05: a codelist field picks one code, as Barkpark's LiveView Studio does
 // (components/fields/codelist_field.ex, tree_codelist_field.ex): a select for a short
 // list (a tree's leaves with their breadcrumb), a search box over a long flat list,
-// and a searchable tree for a long tree (Thema). The value is the code itself.
+// and a searchable tree for a long tree (Thema). The value is the code itself: only a whole
+// code is stored, and the stored one always shows (Barkpark's posts every letter typed in the
+// long flat list, and calls a code with codes below it not in the list).
 
 const SHORT = 100
 
@@ -17,12 +20,14 @@ export function CodelistInput(props: Props) {
   const t = useT()
   const {id, codelistId} = props
   const q = useQuery({...codelistQuery(codelistId ?? ''), enabled: !!codelistId})
-  if (!codelistId || q.data === null)
+  if (!codelistId || q.data === null) {
+    const none = t('(no codelist registered: {id})', {id: codelistId ?? 'none'})
     return (
       <select id={id} className="input" disabled>
-        <option>{t('(no codelist registered: {id})', {id: codelistId ?? 'none'})}</option>
+        <option>{typeof props.value === 'string' && props.value ? `${props.value} ${none}` : none}</option>
       </select>
     )
+  }
   // Unreadable for now: the code as text, still editable.
   if (q.isError) return <CodeInput {...props} />
   if (!q.data)
@@ -42,13 +47,15 @@ function Picker({id, value, onChange, readOnly, list}: Props & {list: Codelist})
   const current = code ? all.find((c) => c.code.value === code) : undefined
   if (all.length <= SHORT) {
     const options = tree ? all.filter((c) => c.code.children.length === 0) : all
+    const name = ({code: c, path}: {code: Code; path: Code[]}) => `${c.value} — ${[...path.map((p) => p.label), c.label].join(' › ')}`
     return (
       <select id={id} className="input" value={code} disabled={readOnly} onChange={(e) => onChange(e.target.value || undefined)}>
         <option value="">{t('— Select —')}</option>
-        {code && !current && <option value={code}>{t('{code} (not in the list)', {code})}</option>}
-        {options.map(({code: c, path}) => (
-          <option key={c.value} value={c.value}>
-            {c.value} — {[...path.map((p) => p.label), c.label].join(' › ')}
+        {/* The stored code when it is none of the choices: one with codes below it, or no longer in the list. */}
+        {code && !options.some((c) => c.code.value === code) && <option value={code}>{current ? name(current) : t('{code} (not in the list)', {code})}</option>}
+        {options.map((c) => (
+          <option key={c.code.value} value={c.code.value}>
+            {name(c)}
           </option>
         ))}
       </select>
@@ -58,34 +65,79 @@ function Picker({id, value, onChange, readOnly, list}: Props & {list: Codelist})
   return <TreePicker id={id} code={code} current={current} all={all} list={list} onChange={onChange} readOnly={readOnly} />
 }
 
-/** A long flat list: type a code or a label, the browser offers matches (LiveView's datalist). */
+/**
+ * A long flat list: type a code or a label, the browser offers matches (LiveView's datalist).
+ * A whole code or an emptied box is stored at once. Anything else is a search: never stored, and
+ * the stored code shows again on leaving.
+ */
 function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; code: string; label?: string; list: Codelist; onChange: (v: unknown) => void; readOnly?: boolean}) {
   const t = useT()
-  const [text, setText] = useState(code)
+  const box = useRef<HTMLInputElement>(null)
+  const locked = useContext(FormDisabledContext) || !!readOnly
+  const [typed, setTyped] = useState<string | null>(null)
   const [seen, setSeen] = useState(code)
-  if (code !== seen) (setSeen(code), setText(code))
+  // The code as this box last stored it: it is drawn a tick later, and must not take what is typed since.
+  const [sent, setSent] = useState(code)
+  const drop = () => (setTyped(null), setSent(code))
+  if (code !== seen || (locked && typed !== null)) {
+    setSeen(code)
+    if (locked || code !== sent) drop()
+  }
+  const change = (text: string) => {
+    setTyped(text)
+    const next = text.trim()
+    // Spaces alone are a search, not an emptied box.
+    if (next === sent || (text !== '' && !list.values.some((c) => c.value === next))) return
+    setSent(next)
+    onChange(next || undefined)
+  }
+  // The document's undo knows nothing of a search: passed on, it would undo another change. Undo
+  // gives the search up first; redo waits until there is none.
+  const searching = typed !== null && typed !== sent
+  const onKeyDown = (e: KeyboardEvent) => {
+    const key = e.key.toLowerCase()
+    if (!searching || !(e.metaKey || e.ctrlKey) || e.altKey || (key !== 'z' && key !== 'y')) return
+    e.preventDefault() // the pane leaves a key taken here alone
+    if (key === 'z' && !e.shiftKey) drop()
+  }
+  useEffect(() => {
+    if (!searching) return
+    // The browser's own (its Edit menu): caught before the document pane's listener (DocumentPane, F7).
+    const menu = (e: InputEvent) => {
+      if (e.target !== box.current || (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo')) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.inputType === 'historyUndo') (setTyped(null), setSent(code))
+    }
+    document.addEventListener('beforeinput', menu, true)
+    return () => document.removeEventListener('beforeinput', menu, true)
+  }, [searching, code])
   return (
     <div className="codelist-flat">
       <input
+        ref={box}
         id={id}
         className="input mono"
         list={`${id}-codes`}
-        value={text}
+        value={typed ?? code}
         readOnly={readOnly}
         spellCheck={false}
         placeholder={t('Search {list}…', {list: list.codelistId})}
-        onChange={(e) => {
-          const v = e.target.value.replace(/\s/g, '')
-          setText(v)
-          onChange(v || undefined)
-        }}
+        onChange={(e) => change(e.target.value)}
+        onBlur={drop}
+        onKeyDown={onKeyDown}
       />
       <datalist id={`${id}-codes`}>
         {list.values.map((c) => (
           <option key={c.value} value={c.value} label={c.label} />
         ))}
       </datalist>
-      {code && <span className={label ? 'codelist-label' : 'codelist-label invalid'}>{label ?? t('Not in the list')}</span>}
+      {/* During a search the box holds the search, so the stored code is named here. */}
+      {code && (
+        <span className={label ? 'codelist-label' : 'codelist-label invalid'}>
+          {!searching ? (label ?? t('Not in the list')) : label ? `${code} — ${label}` : t('{code} (not in the list)', {code})}
+        </span>
+      )}
     </div>
   )
 }
