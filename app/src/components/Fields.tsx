@@ -339,7 +339,7 @@ function FieldBody(props: FieldProps) {
     )
   // J68: a text field at any depth (seo.metaTitle) shows its diff in place, while its top-level field is changed.
   const diff =
-    changes?.inline && inForm && INLINE_DIFF_TYPES.has(props.field.type) && changes.changed.has(props.path.split(/[.[]/)[0]!)
+    changes?.inline && inForm && PLAIN_TEXT_TYPES.has(props.field.type) && changes.changed.has(props.path.split(/[.[]/)[0]!)
       ? inlineDiffAt(changes.published, props.path, props.value)
       : null
   return (
@@ -407,7 +407,7 @@ function useFieldAria(box: RefObject<HTMLElement | null>, path: string, titleId:
 }
 
 /** J68: the plain-text inputs Sanity's "Inline changes" marks in place. */
-const INLINE_DIFF_TYPES = new Set(['string', 'url', 'email', 'text', 'markdown'])
+const PLAIN_TEXT_TYPES = new Set(['string', 'url', 'email', 'text', 'markdown'])
 
 /**
  * J68: a changed text field as Sanity's "Inline changes" draws it: the text with what
@@ -498,9 +498,13 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
     if (!item || isEmpty(item.value, item.sig)) return toast({title: tBrowser('Nothing to paste')})
     return latest.current.applyPaste(item, value, at)
   }
+  // A save unsets cleared text except for the document title (edits.ts, toPatch).
+  // A select can have an actual empty-string option, so only compare plain text this way.
+  const sameForPaste = (a: unknown, b: unknown) =>
+    equal(a, b) || (path !== 'title' && PLAIN_TEXT_TYPES.has(field.type) && (a == null || a === '') && (b == null || b === ''))
   // Use the current field for an insertion. A replacement must still match what the editor saw.
   const applyPaste = async (item: ClipField, original: unknown, at?: number): Promise<void> => {
-    if (!appends(item, signature(field), at) && !equal(original, value))
+    if (!appends(item, signature(field), at) && !sameForPaste(original, value))
       return toast({tone: 'caution', key: 'field-paste-changed', title: (t) => t('The field changed, so nothing was pasted.')})
     const pasted = transfer(item, field, value, at, (key, vars) => ({key, vars}))
     if ('why' in pasted) return toast({tone: 'critical', key: JSON.stringify(['invalid-field-paste', pasted.why]), title: (t) => t('Invalid clipboard item'), description: (t) => t(pasted.why.key, pasted.why.vars)})
@@ -511,7 +515,7 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
     const out = await pasteFieldWith(qc, field, path, pasted.value, value, user, doc && doc._type ? {type: doc._type, doc, after: setPath(doc, path, pasted.value), rules: studio.form?.conditions} : null)
     if (!active()) return
     // A schema read can take time too. Check the new list again without reading the clipboard twice.
-    if (!equal(value, latest.current.value)) return latest.current.applyPaste(item, original, at)
+    if (!sameForPaste(value, latest.current.value)) return latest.current.applyPaste(item, original, at)
     if ('refused' in out) return toast({tone: 'critical', key: 'field-paste-schemas', title: (t) => t(SCHEMAS_NOT_LOADED)})
     // A paste that would leave an array past its max and longer than it was is refused (lib/array-max.ts);
     // one under it that a kept locked item takes past it says so.
