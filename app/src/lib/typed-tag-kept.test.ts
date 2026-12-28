@@ -404,21 +404,29 @@ for (const [name, Input, start, text, stored] of [['tag', Tags, ['a'], 'nyhet', 
   })
 
 for (const [type, start, text, stored] of [['tags', ['a'], 'nyhet', ['a', 'nyhet']], ['color', '#000000', 'ff6347', '#ff6347']] as const)
-  test(`Escape in a rich-text object's dialog keeps a ${type} text typed there`, async () => {
-    const qc = client()
-    qc.setQueryData(schemasQuery.queryKey, [])
-    qc.setQueryData(meQuery.queryKey, {canWrite: true, canPublish: true, signIn: 'shared'} as never)
-    const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: ['/structure/post;p1']})})
-    const answers: unknown[] = []
-    const request = {type: 'card', title: 'Card', inline: false, error: null, fields: [{name: 'it', title: 'It', type}], value: {type: 'card', it: start}}
-    const dialog = h(BlockObjectDialog, {request, path: 'body[_key=="x"]', openRef: () => ({href: '#', selected: false, active: false}), onDone: (v: unknown) => void answers.push(v)} as never)
-    const f = await render(h(RouterContextProvider, {router} as never, h('div', {className: 'doc-main'}, dialog)), qc)
-    const box = boxIn(f.el)
-    await typeIn(box, text)
-    await press(box, 'Escape')
-    assert.deepEqual(answers, [{type: 'card', it: stored}])
-    await f.unmount()
-  })
+  for (const way of ['Escape in', 'a press outside', 'a press outside, as another window goes from in front,'])
+    test(`${way} a rich-text object's dialog keeps a ${type} text typed there`, async () => {
+      const qc = client()
+      qc.setQueryData(schemasQuery.queryKey, [])
+      qc.setQueryData(meQuery.queryKey, {canWrite: true, canPublish: true, signIn: 'shared'} as never)
+      const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: ['/structure/post;p1']})})
+      const answers: unknown[] = []
+      const request = {type: 'card', title: 'Card', inline: false, error: null, fields: [{name: 'it', title: 'It', type}], value: {type: 'card', it: start}}
+      const dialog = h(BlockObjectDialog, {request, path: 'body[_key=="x"]', openRef: () => ({href: '#', selected: false, active: false}), onDone: (v: unknown) => void answers.push(v)} as never)
+      const f = await render(h(RouterContextProvider, {router} as never, h('div', {className: 'doc-main'}, dialog)), qc)
+      // The dialog's own focus on its first field comes two frames on: past it, so that it does not leave the box.
+      for (let i = 0; i < 3; i++) await act(() => new Promise<void>((done) => void requestAnimationFrame(() => done())))
+      const box = boxIn(f.el)
+      await typeIn(box, text)
+      if (way.includes('window')) await loseFocus(box, {page: false})
+      assert.ok(document.activeElement === box, 'not left yet')
+      assert.deepEqual(answers, [])
+      if (way === 'Escape in') await press(box, 'Escape')
+      // The press comes before the browser moves focus.
+      else await act(async () => void f.el.querySelector('.dialog-backdrop')!.dispatchEvent(new win.MouseEvent('mousedown', {bubbles: true, cancelable: true}) as unknown as Event))
+      assert.deepEqual(answers, [{type: 'card', it: stored}])
+      await f.unmount()
+    })
 
 test('Escape outside a dialog leaves the typed text as it is', async () => {
   const f = await mount(Tags, ['a'])
