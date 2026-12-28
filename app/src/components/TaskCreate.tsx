@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState} from 'react'
+import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {createTask, deleteTask, saveTaskDraft, tasksQuery, type Task} from '../lib/tasks'
 import {showTasks, type TaskStart, type TaskTarget} from '../lib/tasks-ui'
@@ -33,6 +33,7 @@ type Writing = {
   dirty: boolean
   failed: boolean
   finishing?: boolean
+  finish?: (result: {more: boolean} | {error: string}) => void
   report?: (failed: boolean) => void
   chain: Promise<void>
 }
@@ -59,9 +60,27 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
   const [touched, setTouched] = useState(work.exists || !!from || pending.has(work))
   const [more, setMore] = useState(false)
   const [error, setError] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(!!work.finishing)
   const titleRef = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => titleRef.current?.focus(), [])
+  useEffect(() => titleRef.current?.focus(), [id])
+
+  // The same draft can be closed and reopened while create is waiting.
+  useLayoutEffect(() => {
+    work.finish = (result) => {
+      setBusy(false)
+      if ('error' in result) return setError(result.error)
+      if (!result.more) return showTasks({kind: 'task', id: work.id})
+      work.exists = false
+      work.id = `task-${crypto.randomUUID()}`
+      work.value = {...work.value, title: '', description: ''}
+      setValue(work.value)
+      setMore(true)
+      setFailed(false)
+      setTouched(false)
+      setError(undefined)
+    }
+    return () => { work.finish = undefined }
+  }, [work])
 
   // The draft's saves, one after the other: the first creates it, the rest patch it.
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -77,7 +96,7 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
         void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
         // An older response cannot clear a newer edit or queue it twice.
         if (work.value !== value) return
-        pending.delete(work)
+        if (!work.finishing) pending.delete(work)
         work.failed = false
       } catch {
         if (work.value === value) work.dirty = true
@@ -106,6 +125,7 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
     }
   }, [])
   const change = (next: Partial<Required<TaskStart>>) => {
+    if (work.finishing) return
     work.value = {...work.value, ...next}
     setValue(work.value)
     setTouched(true)
@@ -119,6 +139,7 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
     if (work.finishing) return
     if (!value.title.trim()) return setError(t('Title is required'))
     work.finishing = true
+    pending.add(work)
     setBusy(true)
     clearTimeout(timer.current)
     work.dirty = false // the create carries every field
@@ -128,31 +149,19 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
       void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
       pending.delete(work)
       work.dirty = work.failed = false
-      setFailed(false)
       toast({tone: 'positive', title: t('Task created')})
-      if (more) {
-        work.exists = false
-        work.id = `task-${crypto.randomUUID()}`
-        work.value = {...value, title: '', description: ''}
-        setValue(work.value)
-        setTouched(false)
-        setError(undefined)
-        titleRef.current?.focus()
-      } else {
-        showTasks({kind: 'task', id})
-      }
+      work.finish?.({more})
     } catch (e) {
-      pending.add(work)
       work.dirty = true
-      setError(taskErrorText(e, t))
+      work.finish?.({error: taskErrorText(e, t)})
     } finally {
       work.finishing = false
-      setBusy(false)
     }
   }
   const discard = async () => {
     if (work.finishing) return
     work.finishing = true
+    setBusy(true)
     pending.delete(work)
     clearTimeout(timer.current)
     await work.chain
@@ -178,7 +187,7 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
         </nav>
         <DraftsMenu drafts={tasks.filter((x) => x.state === 'draft' && x._id !== id)} current={id} />
       </Header>
-      <form className="tasks-body task-form" onSubmit={(e) => (e.preventDefault(), void create())}>
+      <form className="tasks-body task-form" inert={busy} onSubmit={(e) => (e.preventDefault(), void create())}>
         <textarea ref={titleRef} className="task-title-input" rows={1} placeholder={t('Task title')} aria-label={t('Task title')} value={value.title} onChange={(e) => (change({title: e.target.value}), setError(undefined))} />
         <DescriptionBox rows={9} value={value.description} onChange={(description) => change({description})} />
         <label className="task-label">{t('Target')}</label>
