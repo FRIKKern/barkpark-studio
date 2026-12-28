@@ -16,7 +16,6 @@ import {
   type PortableTextBlock,
   type RegistrableNode,
 } from '@portabletext/editor'
-import {defineBehavior, effect} from '@portabletext/editor/behaviors'
 import {EventListenerPlugin, NodePlugin} from '@portabletext/editor/plugins'
 import {MarkdownShortcutsPlugin} from '@portabletext/plugin-markdown-shortcuts'
 import {PasteLinkPlugin, type LinkMatcher} from '@portabletext/plugin-paste-link'
@@ -1382,15 +1381,12 @@ const endBlock = (selection: EditorSelection | undefined) => {
   return isKeyedSegment(end) ? end._key : undefined
 }
 
-const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'))
-
 /**
- * An image file pasted or dropped into the text, where the field takes image blocks, goes up and
- * comes back as an image block after the block with the caret (or under the pointer), as Sanity's
- * does. A table's cell takes text only: there it goes after the table, as Insert's (outerBlock).
- * Until then its progress is under the text, as an image field's, with Cancel. A failed upload says
- * so and puts nothing in, a cancelled one just puts nothing in. Other pastes and drops are the
- * editor's.
+ * An image file pasted into the text, where the field takes image blocks, goes up and comes
+ * back as an image block after the caret's block, as Sanity's does. A table's cell takes text
+ * only: there it goes after the table, as Insert's (outerBlock). Until then its progress is
+ * under the text, as an image field's, with Cancel. A failed upload says so and puts nothing in,
+ * a cancelled one just puts nothing in. Other pastes are the editor's.
  */
 function ImagePaste({field}: {field: Field}) {
   const t = useT()
@@ -1437,7 +1433,7 @@ function ImagePaste({field}: {field: Field}) {
         })
     }
     const paste = (e: ClipboardEvent) => {
-      const files = imagesIn(e.clipboardData)
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
       if (!files.length) return
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -1445,18 +1441,7 @@ function ImagePaste({field}: {field: Field}) {
       for (const file of files) take(file, at)
     }
     text.addEventListener('paste', paste, true)
-    // A block dragged here, from this text or another, may bring its image's file along: that one is the editor's.
-    const drop = defineBehavior({
-      on: 'drag.drop',
-      guard: ({event}) => {
-        const data = event.originEvent.dataTransfer
-        const files = data.types.includes('application/x-portable-text') ? [] : imagesIn(data)
-        return files.length > 0 && files
-      },
-      actions: [({event}, files) => [effect(() => files.forEach((file) => take(file, event.position.selection)))]],
-    })
-    const undrop = editor.registerBehavior({behavior: drop})
-    return () => (undrop(), text.removeEventListener('paste', paste, true))
+    return () => text.removeEventListener('paste', paste, true)
   }, [takes, editor, t])
   return (
     // A press on Cancel leaves the caret in the text.
