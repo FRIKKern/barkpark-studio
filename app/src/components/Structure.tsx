@@ -948,9 +948,10 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   const [selecting, setSelecting] = useState(false)
   const lastPick = useRef<string | null>(null)
   const stopSelecting = () => (setPicked(new Map()), setSelecting(false), (lastPick.current = null))
+  const warnLimit = () => toast({tone: 'caution', title: t('Selection limit reached ({max})', {max: MAX_SELECTED})})
   const pick = (d: Doc) => {
     lastPick.current = d._publishedId
-    if (!picked.has(d._publishedId) && picked.size >= MAX_SELECTED) return toast({tone: 'caution', title: t('Selection limit reached ({max})', {max: MAX_SELECTED})})
+    if (!picked.has(d._publishedId) && picked.size >= MAX_SELECTED) return warnLimit()
     setPicked((m) => {
       const next = new Map(m)
       if (!next.delete(d._publishedId)) next.set(d._publishedId, d)
@@ -1015,16 +1016,29 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
               if (!(e.metaKey || e.ctrlKey || e.shiftKey) || (e.target as HTMLElement).closest('.bulk-check')) return
               e.preventDefault()
               e.stopPropagation()
-              const from = e.shiftKey && lastPick.current ? rows.findIndex((x) => x._publishedId === lastPick.current) : -1
-              const to = rows.findIndex((x) => x._publishedId === d._publishedId)
-              if (from < 0 || to < 0) return pick(d)
-              const run = rows.slice(Math.min(from, to), Math.max(from, to) + 1)
+              if (!e.shiftKey) return pick(d)
+              const anchor = rows.findIndex((x) => x._publishedId === lastPick.current)
+              lastPick.current = d._publishedId
+              // A missing anchor makes a one-row range. Keep the rows nearest the anchor first.
+              const from = anchor < 0 ? i : anchor
+              const step = from > i ? -1 : 1
+              const add: Doc[] = []
+              for (let j = from; j !== i + step; j += step) {
+                const row = rows[j]!
+                if (picked.has(row._publishedId)) continue
+                if (picked.size + add.length >= MAX_SELECTED) {
+                  warnLimit()
+                  break
+                }
+                add.push(row)
+              }
+              if (!add.length) return
+              if (step < 0) add.reverse() // Keep bulk actions in list order within the range.
               setPicked((m) => {
                 const next = new Map(m)
-                for (const x of run) if (next.size < MAX_SELECTED) next.set(x._publishedId, x)
+                for (const x of add) if (next.size < MAX_SELECTED) next.set(x._publishedId, x)
                 return next
               })
-              lastPick.current = d._publishedId
             }}
           >
             {ord.handle(d, i)}
