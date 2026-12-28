@@ -257,7 +257,7 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
             }}
           />
           {q && (
-            <button type="button" className="icon-btn" aria-label={t('Clear')} tabIndex={-1} onClick={() => (setQ(''), input.current?.focus())}>
+            <button type="button" className="icon-btn" aria-label={t('Clear')} tabIndex={-1} onClick={() => (setPendingEnter(false), setQ(''), input.current?.focus())}>
               <Close />
             </button>
           )}
