@@ -1,6 +1,7 @@
 import {queryOptions, type QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {bpFetch, dataset} from '../server/barkpark'
+import {onlyGroupLink, refusedReferrers} from './bulk'
 import {docQuery, type Doc} from './data'
 import {withCopyNulls} from './create-nulls'
 import {deleteDoc, flush, mutate, whenSaved} from './edits'
@@ -118,8 +119,12 @@ export async function duplicateWithTranslations(qc: QueryClient, source: Doc, in
 
 /** Take `id` out of its translation group (its document stays). True when a link was removed. */
 export async function unlinkTranslation(qc: QueryClient, id: string): Promise<boolean> {
+  return unlink(qc, id, groupIo(id))
+}
+
+async function unlink(qc: QueryClient, id: string, io: GroupIo<unknown>) {
   try {
-    return await unlinkEverywhere(groupIo(id), id, TRIES)
+    return await unlinkEverywhere(io, id, TRIES)
   } finally {
     void qc.invalidateQueries({queryKey: ['translations']})
   }
@@ -129,15 +134,25 @@ export async function unlinkTranslation(qc: QueryClient, id: string): Promise<bo
  * Delete a document that may be a translation: the document, then its link. The link going
  * second loses nothing if it fails: an entry whose document is gone reads as "not translated
  * yet" and the next create replaces it. Where Barkpark does count the metadata's reference
- * (a dataset that declares the type), the delete is refused as referenced: the link goes
- * first then, as the plugin's own "Delete translation" does, and the delete is asked again.
+ * (a dataset that declares the type), unlink first only if the refusal names just the
+ * translation group. An ordinary reference would still block the second delete.
  */
 export async function deleteTranslated(qc: QueryClient, doc: Doc, translated: boolean) {
   if (!translated) return deleteDoc(qc, doc)
   try {
     await deleteDoc(qc, doc)
   } catch (err) {
-    if (!(err as Error).message.includes('document_referenced') || !(await unlinkTranslation(qc, doc._publishedId))) throw err
+    const refs = refusedReferrers((err as Error).message)
+    if (!refs?.every((r) => typeof r?.id === 'string' && r.id) || !onlyGroupLink(refs)) throw err
+    const blockers = new Set(refs.map((r) => r.id.replace(/^drafts\./, '')))
+    const id = doc._publishedId
+    // Check the very read used for the write, including retries after a revision conflict.
+    const read = async () => {
+      const group = await readGroup(id).catch(() => null)
+      if (!group || group.metas.length !== blockers.size || !group.metas.every((m) => blockers.has(m._id))) throw err
+      return group
+    }
+    if (!(await unlink(qc, id, {...groupIo(id), read}))) throw err
     return deleteDoc(qc, doc)
   }
   await unlinkTranslation(qc, doc._publishedId).catch(() => false)
