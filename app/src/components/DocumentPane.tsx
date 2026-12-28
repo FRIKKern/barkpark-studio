@@ -932,7 +932,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
           </button>
         )}
         {doc && schema && (
-          <DocHeaderMenu doc={doc} schema={schema} readOnly={locked} onEdit={onEdit} onInspect={() => setInspectOpen(true)} onHistory={() => void openInspector({inspect: 'history'})} onIncoming={() => void openInspector({inspect: INCOMING, rev: undefined})} onCompare={comparable ? compare.open : undefined} inline={inline} onInline={compare.toggleInline} />
+          <DocHeaderMenu doc={doc} copyValues={pane.rev ? revision?.content ?? null : doc} schema={schema} readOnly={locked} onEdit={onEdit} onInspect={() => setInspectOpen(true)} onHistory={() => void openInspector({inspect: 'history'})} onIncoming={() => void openInspector({inspect: INCOMING, rev: undefined})} onCompare={comparable ? compare.open : undefined} inline={inline} onInline={compare.toggleInline} />
         )}
         {/* Sanity's Presentation: no focus mode, and a close that goes back to the page's documents. */}
         {inPresentation && (

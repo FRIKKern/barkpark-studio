@@ -73,7 +73,7 @@ const onPhoneChange = (f: () => void) => {
 }
 const usePhone = () => useSyncExternalStore(onPhoneChange, () => matchMedia(PHONE).matches, () => false)
 
-export function DocHeaderMenu({doc, schema, readOnly, onEdit, onInspect, onHistory, onIncoming, onCompare, inline, onInline}: {doc: Doc; schema: Schema; readOnly: boolean; onEdit: (field: string, value: unknown) => unknown; onInspect: () => void; onHistory: () => void; onIncoming: () => void; onCompare?: () => void; inline: boolean; onInline: () => void}) {
+export function DocHeaderMenu({doc, copyValues = doc, schema, readOnly, onEdit, onInspect, onHistory, onIncoming, onCompare, inline, onInline}: {doc: Doc; copyValues?: Record<string, unknown> | null; schema: Schema; readOnly: boolean; onEdit: (field: string, value: unknown) => unknown; onInspect: () => void; onHistory: () => void; onIncoming: () => void; onCompare?: () => void; inline: boolean; onInline: () => void}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
@@ -168,8 +168,9 @@ export function DocHeaderMenu({doc, schema, readOnly, onEdit, onInspect, onHisto
             type="button"
             role="menuitem"
             className="menu-item"
+            disabled={!copyValues}
             onClick={() => {
-              void copy({kind: 'document', docType: schema.name, fields: schema.fields.map((f) => ({name: f.name, sig: signature(f), value: doc[f.name]}))}, {id: doc._publishedId, type: doc._type})
+              void copy({kind: 'document', docType: schema.name, fields: schema.fields.map((f) => ({name: f.name, sig: signature(f), value: copyValues?.[f.name]}))}, {id: doc._publishedId, type: doc._type})
               close()
             }}
           >
