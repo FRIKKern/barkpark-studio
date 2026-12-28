@@ -1,7 +1,7 @@
-import {useCallback, useRef, Fragment, useEffect, useState, type ClipboardEvent, type DragEvent} from 'react'
+import {useCallback, useContext, useRef, Fragment, useEffect, useState, type ClipboardEvent, type DragEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
-import type {OpenRef} from './Fields'
+import {FormDisabledContext, type OpenRef} from './Fields'
 import {toast} from './Toasts'
 import {PaneLink} from './PaneLink'
 import {BinaryDocumentIcon, Close as CloseIcon, Copy, DocumentIcon, Download, InfoOutline, Ellipsis, ErrorOutline, LaunchIcon, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
@@ -45,6 +45,7 @@ export function FileInput({id, field, value, onChange, readOnly, openRef}: Props
   const accept = (field.options as {accept?: string} | undefined)?.accept
   const info = useFileInfo(ref)
   const t = useT()
+  const formDisabled = useContext(FormDisabledContext)
   const [uploading, setUploading] = useState<{name: string; progress: number; stop: AbortController} | null>(null)
   const [failed, setFailed] = useState<File | null>(null)
   const [over, setOver] = useState<'ok' | 'rejected' | null>(null)
@@ -79,7 +80,8 @@ export function FileInput({id, field, value, onChange, readOnly, openRef}: Props
     else if (list.length) toast({tone: 'critical', title: t("Can't upload this file here")})
     return !!ok
   }
-  const target = readOnly
+  // Not in a form shown to read (the published side): its disabled fieldset stops the buttons, not a drop or a paste.
+  const target = readOnly || formDisabled
     ? {}
     : {
         onDragEnter: (e: DragEvent<HTMLElement>) =>

@@ -1,7 +1,7 @@
 import {useCallback, useContext, useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent} from 'react'
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
-import {EditPathContext, FieldView, type OpenRef} from './Fields'
+import {EditPathContext, FieldView, FormDisabledContext, type OpenRef} from './Fields'
 import {ImageBox} from './ImageBox'
 import {useLateChange} from './late-change'
 import {carriesFiles} from './FileBox'
@@ -45,6 +45,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   const image = (value && typeof value === 'object' ? value : {}) as ImageValue
   const ref = imageRef(image)
   const editPath = useContext(EditPathContext)
+  const formDisabled = useContext(FormDisabledContext)
   const t = useT()
   const file = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState<{name: string; progress: number; stop: AbortController} | null>(null)
@@ -99,8 +100,9 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   }
   const pick = () => file.current?.click()
   const url = ref ? assetUrl(ref) : undefined
-  // Drop and paste land on the image box (empty or filled), as in Sanity.
-  const target = readOnly
+  // Drop and paste land on the image box (empty or filled), as in Sanity. Not in a form shown to
+  // read (the published side): its disabled fieldset stops the buttons, not these.
+  const target = readOnly || formDisabled
     ? {}
     : {
         onDragEnter: (e: DragEvent<HTMLElement>) =>

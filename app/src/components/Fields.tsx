@@ -1,4 +1,4 @@
-import {createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactElement, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type RefObject} from 'react'
+import {createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type DragEvent, type ReactElement, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type RefObject} from 'react'
 import {MenuPopover} from './FocusScopes'
 import {descId, fieldAria, problemId} from '../lib/field-aria'
 import {booleanBox} from '../lib/boolean-box'
@@ -41,6 +41,7 @@ import {InvalidValueCard, KeysAlert, RichTextCard, UnknownFields, UnsupportedAss
 import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unknownObjectFields, unsupportedAsset} from '../lib/broken'
 import {isOneLine, isPortableTextField, type PtBlock} from '../lib/pt-value'
 import {FileInput, ImageInput, PortableDocEditor} from './DocEditors'
+import {carriesFiles} from './FileBox'
 import {BodyToolbar} from './BodyToolbar'
 import type {Block as PortableBlock} from '@portable-doc/react'
 import {PortableDocPreview} from './PortableDocPreview'
@@ -148,6 +149,11 @@ export const OpenedByHandContext = createContext(false)
 export const WriteUrlPathContext = createContext<((path: string | undefined) => void) | null>(null)
 /** The form is shut (the published version, a revision, a seat that may not write): its fieldset is disabled. */
 export const FormDisabledContext = createContext(false)
+/** A field of such a form takes no file, and the browser does not open the dropped one in place of the studio. */
+const NO_FILES = {
+  onDragOver: (e: DragEvent<HTMLElement>) => carriesFiles(e) && (e.preventDefault(), (e.dataTransfer.dropEffect = 'none')),
+  onDrop: (e: DragEvent<HTMLElement>) => carriesFiles(e) && e.preventDefault(),
+}
 /** D02, LiveView's Classic: a Freeform type's body regions are read here and edited in Freeform, which `open` switches to. */
 export const FreeformBodyContext = createContext<{regions: Set<string>; open: () => void; readOnly?: FreeformReadOnlyReason | null} | null>(null)
 
@@ -261,9 +267,10 @@ function ObjectField(props: FieldProps & {label: string; titleId: string; change
   const {label, titleId, changed, review, ...field} = props
   const {collapsible, collapsed} = objectLayout(field.field.options)
   const opened = useContext(OpenObjectsContext)
+  const formDisabled = useContext(FormDisabledContext)
   const open = !collapsible || (opened ? opened.isOpen(field.path, !collapsed) : !collapsed)
   return (
-    <fieldset className="field object-field" data-collapsible={collapsible || undefined} data-open={collapsible ? open : undefined}>
+    <fieldset className="field object-field" data-collapsible={collapsible || undefined} data-open={collapsible ? open : undefined} {...(formDisabled && NO_FILES)}>
       <FieldActions {...field} titleId={titleId} />
       <FieldComments path={field.path} title={label} titleId={titleId} />
       {changed && review && <ChangeBar onClick={review} />}
@@ -292,6 +299,7 @@ function ObjectField(props: FieldProps & {label: string; titleId: string; change
 function FieldBody(props: FieldProps) {
   if (alwaysReadOnly(props.field)) props = {...props, readOnly: true}
   const changes = useContext(ChangesContext)
+  const formDisabled = useContext(FormDisabledContext)
   // A block's dialog writes no paths of its own (null here): its paths are not the document's.
   const inForm = useContext(EditPathContext) !== null
   const label = props.field.title ?? props.field.name
@@ -335,7 +343,7 @@ function FieldBody(props: FieldProps) {
       ? inlineDiffAt(changes.published, props.path, props.value)
       : null
   return (
-    <div ref={box} className="field" data-invalid={invalid} data-readonly={props.readOnly || undefined}>
+    <div ref={box} className="field" data-invalid={invalid} data-readonly={props.readOnly || undefined} {...(formDisabled && NO_FILES)}>
       <FieldActions {...props} titleId={titleId} />
       <FieldComments path={props.path} title={label} titleId={titleId} />
       {changes?.changed.has(props.path) && <ChangeBar onClick={changes.review} />}
@@ -678,7 +686,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       // builder) are rows of items, each by its own member (task-3da190705a269df1); a list of
       // one is that member.
       const members = membersOf(field)
-      if (isObjectMembers(members)) return <ObjectArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} openRef={openRef} />
+      if (isObjectMembers(members)) return <ObjectArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly || formDisabled} openRef={openRef} />
       if (Array.isArray(field.of) && members.length === 1) field = {...field, of: members[0]}
       // Several reference members: one reference to all their types, drawn by RefArrayInput (task-3324220d080ea394).
       if (isReferenceMembers(members)) field = {...field, of: mergedReference(members)}
@@ -691,7 +699,7 @@ function FieldInput({field, path, value, openRef, onChange, readOnly}: FieldProp
       if (editor === 'tags') return <TagsInput id={path} value={value} onChange={onChange} readOnly={readOnly} />
       if (editor === 'text') return <StringArrayInput id={path} value={value} onChange={onChange} readOnly={readOnly} options={field.options} max={maxItems(field.validation)} />
       if (editor) return <PrimitiveArrayInput id={path} value={value} onChange={onChange} readOnly={readOnly} options={field.options} max={maxItems(field.validation)} input={editor} sig={signature(field)} />
-      if (field.of?.type === 'composite' || field.of?.type === 'image') return <ObjectArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly} openRef={openRef} />
+      if (field.of?.type === 'composite' || field.of?.type === 'image') return <ObjectArrayInput id={path} field={field} value={value} onChange={onChange} readOnly={readOnly || formDisabled} openRef={openRef} />
       return (
         <div className="tags" id={path}>
           {items.map((v, i) => (
