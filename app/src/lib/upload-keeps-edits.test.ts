@@ -241,6 +241,39 @@ test('starting another replacement retires the first lookup even before the seco
   assert.deepEqual(p.saved().cover, replaced)
 })
 
+test('the last image chosen in a reopened list item wins even when the first URL arrives first', LIMIT, async (t) => {
+  const path = 'gallery[_key=="a"]'
+  const item = {_key: 'a', _type: 'image', ...legacy}
+  const p = await pane({...post, gallery: [item, b]})
+  const library = globalThis.fetch
+  const refs = ['asset-first', 'asset-new']
+  const requests = new Map<string, (response: Response) => void>()
+  globalThis.fetch = (input, init) => {
+    const url = String(input)
+    if (url.startsWith('/api/media/by-sha1')) return library(input, init).then(() => Response.json({ref: refs.shift()}))
+    if (url === '/api/media/first/info' || url === '/api/media/new/info') return new Promise<Response>((resolve) => requests.set(url, resolve))
+    return library(input, init)
+  }
+  t.after(async () => {
+    globalThis.fetch = library
+    await p.done()
+  })
+  await open(p.box, path)
+  const first = await upload(p.box, path)
+  await first()
+  assert.ok(requests.has('/api/media/first/info'))
+  await close(p.box)
+  await open(p.box, path)
+  const second = await upload(p.box, path)
+  await second()
+  assert.ok(requests.has('/api/media/new/info'))
+  await act(async () => { requests.get('/api/media/first/info')!(Response.json({url: '/first.jpg'})); await pause(20) })
+  const afterFirst = p.saved().gallery
+  await act(async () => { requests.get('/api/media/new/info')!(Response.json({url: '/new.jpg'})); await pause(20) })
+  assert.deepEqual(afterFirst, [item, b])
+  assert.deepEqual(p.saved().gallery, [{_key: 'a', _type: 'image', ...replaced}, b])
+})
+
 test("a file's own field typed while it uploads stays", LIMIT, async () => {
   const p = await pane()
   try {
@@ -434,6 +467,24 @@ for (const [what, moves, wanted] of [
       await p.done()
     }
   })
+
+test('a hotspot drag across a replacement keeps the drag but drops the old crop on screen and on release', LIMIT, async (t) => {
+  const p = await replacingCover(t)
+  await openHotspot(p.box, 'cover')
+  const spot = p.box.querySelector('[data-handle="hotspot"]')!
+  spot.closest('svg')!.getBoundingClientRect = () => new win.DOMRect(0, 0, 100, 100)
+  const pointer = (type: string, clientX: number, clientY: number) => new win.PointerEvent(type, {button: 0, clientX, clientY, bubbles: true, cancelable: true})
+  await act(async () => void spot.dispatchEvent(pointer('pointerdown', 20, 20)))
+  await act(async () => void win.dispatchEvent(pointer('pointermove', 40, 50)))
+  await p.reply(Response.json({url: '/new.jpg'}))
+  const cropTop = () => p.box.querySelector('[data-handle="crop"]')!.getAttribute('y')
+  const topAtSwap = cropTop()
+  await act(async () => void win.dispatchEvent(pointer('pointermove', 50, 50)))
+  await act(async () => void win.dispatchEvent(pointer('pointerup', 50, 50)))
+  assert.equal(topAtSwap, '0')
+  assert.equal(cropTop(), '0')
+  assert.deepEqual(p.saved().cover, {...replaced, hotspot: framed.hotspot, crop: {...framed.crop, top: 0}})
+})
 
 // Older content also holds the file's url, which its site reads. After a new file it comes a moment later.
 test("a rich-text image whose new url comes in the middle of a hotspot drag keeps it", LIMIT, async () => {
