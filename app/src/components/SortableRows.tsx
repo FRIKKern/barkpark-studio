@@ -68,8 +68,11 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
   const pasteable = !!onCopy && actions(options).paste
   const stable = useStableKeys(items)
   const keyOf = keyOfProp ?? ((_: T, i: number) => stable[i]!)
-  // While a row is being moved: which row (original index), and where it is now.
-  const [moving, setMoving] = useState<{from: number; to: number; handle?: HTMLButtonElement} | null>(null)
+  // While a row is being moved: which row (original index), and where it is now. A keyboard
+  // move also holds its handle and the list those places are in.
+  const [moving, setMoving] = useState<{from: number; to: number; handle?: HTMLButtonElement; items?: T[]} | null>(null)
+  // The list changed during a keyboard move: go on in the new list, or end the move without a write.
+  if (moving?.items && moving.items !== items) setMoving(canStillMove(moving.items, items, moving.from, moving.to, keyOfProp) ? {...moving, items} : null)
   const rows = useRef<HTMLDivElement>(null)
   const order = moving && moving.from < items.length ? reorder([...items.keys()], moving.from, moving.to) : [...items.keys()]
   // Sanity's fold (inputs.array.action.show-all-items): past 4 items (8 in a grid) only the
@@ -138,7 +141,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
     if (!parts.handle) return
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault()
-      if (!moving || moving.handle !== e.currentTarget) return setMoving({from: i, to: i, handle: e.currentTarget})
+      if (!moving || moving.handle !== e.currentTarget) return setMoving({from: i, to: i, handle: e.currentTarget, items})
       onChange(reorder(items, moving.from, moving.to))
       setMoving(null)
       focusHandle(moving.to)
@@ -160,7 +163,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
   const cancelDrag = useRef<(() => void) | null>(null)
   const drawn = useRef({items, onChange, keyOfProp})
   useLayoutEffect(() => { drawn.current = {items, onChange, keyOfProp} })
-  useLayoutEffect(() => () => cancelDrag.current?.(), [docId, id, readOnly, parts.handle, items.length])
+  useLayoutEffect(() => () => { cancelDrag.current?.(); setMoving(null) }, [docId, id, readOnly, parts.handle, items.length])
   const onPointerDown = (from: number) => (e: PointerEvent<HTMLButtonElement>) => {
     if (readOnly || !parts.handle || e.button !== 0 || cancelDrag.current) return
     e.preventDefault()
@@ -187,16 +190,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
       setMoving(null)
       if (ev?.type !== 'pointerup' || to === from) return
       const {items: now, onChange: save, keyOfProp: keyNow} = drawn.current
-      // Generated keys can survive replacements. Check the values along the move when rows have no stored keys.
-      if (!items.every((item, i) => Object.is(item, now[i]))) {
-        if (keyOfProp && keyNow) {
-          const keys = items.map(keyOfProp)
-          if (new Set(keys).size !== keys.length || keys.some((k, i) => typeof k !== 'string' || !k || k !== keyNow(now[i]!, i))) return
-        } else {
-          if (new Set(items).size !== items.length || new Set(now).size !== now.length) return
-          for (let i = Math.min(from, to); i <= Math.max(from, to); i++) if (!Object.is(items[i], now[i])) return
-        }
-      }
+      if (!canStillMove(items, now, from, to, keyNow)) return
       save(reorder(now, from, to))
     }
     cancelDrag.current = end
@@ -453,6 +447,20 @@ function useArrayWindow(box: RefObject<HTMLDivElement | null>, n: number, on: bo
     if (on) placeRef.current()
   }, [on, win.start, win.end])
   return {...win, rowH: rowH.current}
+}
+
+/** Whether a move begun in the list `was` still moves the same row to the same place in `now`. */
+function canStillMove<T>(was: T[], now: T[], from: number, to: number, keyOf: Props<T>['keyOf']) {
+  if (was.length !== now.length) return false
+  if (was.every((item, i) => Object.is(item, now[i]))) return true
+  if (keyOf) {
+    const keys = was.map(keyOf)
+    return new Set(keys).size === keys.length && keys.every((k, i) => typeof k === 'string' && !!k && k === keyOf(now[i]!, i))
+  }
+  // Generated keys can survive replacements. Check the values along the move when rows have no stored keys.
+  if (new Set(was).size !== was.length || new Set(now).size !== now.length) return false
+  for (let i = Math.min(from, to); i <= Math.max(from, to); i++) if (!Object.is(was[i], now[i])) return false
+  return true
 }
 
 export const reorder = <T,>(xs: T[], from: number, to: number) => {
