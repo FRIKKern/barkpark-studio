@@ -7,6 +7,7 @@ import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvide
 import {Window} from 'happy-dom'
 import {act, createElement as h} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
+import type {Field} from './data.ts'
 
 register('./tsx.hooks.mjs', import.meta.url)
 globalThis.fetch = async () => {
@@ -66,10 +67,11 @@ const body = (version: string) => ({blocks: [
   ]},
 ]})
 
-async function mount(t: TestContext, {search = '', rev, presentation = false}: {search?: string; rev?: string; presentation?: boolean} = {}) {
+type Options = {search?: string; rev?: string; presentation?: boolean; path?: string; fields?: Field[]; values?: Record<string, unknown>}
+async function mount(t: TestContext, {search = '', rev, presentation = false, path: fieldPath, fields = [], values = {}}: Options = {}) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
-  const published = {_id: id, _publishedId: id, _type: 'post', _rev: 'published', _draft: false, _createdAt: stamp, _updatedAt: stamp, body: body('Published body')}
-  client.setQueryData(schemasQuery.queryKey, [schema])
+  const published = {_id: id, _publishedId: id, _type: 'post', _rev: 'published', _draft: false, _createdAt: stamp, _updatedAt: stamp, ...values, body: body('Published body')}
+  client.setQueryData(schemasQuery.queryKey, [{...schema, fields: [...fields, ...schema.fields]}])
   client.setQueryData(publishedQuery('post', id).queryKey, published)
   client.setQueryData(docQuery('post', id).queryKey, () => ({...published, _id: `drafts.${id}`, _rev: 'draft', _draft: true, _hasPublished: true, body: body('Draft body')}))
   client.setQueryData(revisionQuery('older').queryKey, () => ({id: 'older', timestamp: stamp, action: 'update', content: {body: body('Revision body')}}))
@@ -84,7 +86,7 @@ async function mount(t: TestContext, {search = '', rev, presentation = false}: {
   })
   await router.load()
   const pane = h(DocumentPane, {
-    panes: [{kind: 'doc', type: 'post', id, rev}],
+    panes: [{kind: 'doc', type: 'post', id, rev, path: fieldPath}],
     index: 0,
     split: false,
     closeHref: '/structure/post',
@@ -170,13 +172,14 @@ test('a read-only wikilink follows the referenced document on click and Enter', 
     assert.match(call.arguments[0]?.href ?? '', /;related,type=post\?perspective=published$/)
 })
 
+const comparing = `?${new URLSearchParams({
+  'structure[diffView]': 'version',
+  'structure[previousDocument]': `post,${id}`,
+  'structure[nextDocument]': `post,drafts.${id}`,
+})}`
+
 test('Compare versions renders the published and draft bodies side by side', async (t) => {
-  const query = new URLSearchParams({
-    'structure[diffView]': 'version',
-    'structure[previousDocument]': `post,${id}`,
-    'structure[nextDocument]': `post,drafts.${id}`,
-  })
-  await mount(t, {search: `?${query}`})
+  await mount(t, {search: comparing})
   const compare = document.querySelector('[data-testid="compare-versions"]')
   assert.ok(compare)
   for (const [side, version, readOnly] of [['published', 'Published body', true], ['draft', 'Draft body', false]] as const) {
@@ -184,4 +187,36 @@ test('Compare versions renders the published and draft bodies side by side', asy
     assert.ok(column)
     checkPreview(column, version, readOnly)
   }
+})
+
+for (const [name, field, value, press] of [
+  ["an image field's Select", {name: 'picture', type: 'image', title: 'Picture'}, undefined, 'select'],
+  ["a file field's Select", {name: 'attachment', type: 'file', title: 'Attachment'}, undefined, 'select'],
+  ["an image's hotspot and crop", {name: 'picture', type: 'image', title: 'Picture', options: {hotspot: true}}, {_type: 'image', asset: {_ref: 'asset-one'}}, 'edit'],
+] as const) {
+  test(`in Compare versions, ${name} opens over the comparison, and Escape goes back to it`, async (t) => {
+    await mount(t, {search: comparing, fields: [field], values: {[field.name]: value}})
+    const compare = document.querySelector('[data-testid="compare-versions"]')
+    const button = compare?.querySelector<HTMLButtonElement>(`[data-side="draft"] [id="${field.name}"] [data-act="${press}"]`)
+    assert.ok(button)
+    button.focus()
+    await act(async () => button.click())
+    const opened = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((el) => el !== compare)
+    assert.equal(opened().length, 1, 'the dialog opened')
+    // In the comparison's own layer, which lies over the rest of the studio.
+    assert.ok(opened()[0]!.closest('.compare-backdrop'), 'over the comparison, not behind it')
+    assert.ok(opened()[0]!.contains(document.activeElement), 'the focus is in it')
+    await act(async () => void document.activeElement!.dispatchEvent(new win.KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}) as unknown as Event))
+    assert.equal(opened().length, 0, 'Escape closed it')
+    assert.ok(document.querySelector('[data-testid="compare-versions"]'), 'the comparison is still open')
+    assert.ok(document.activeElement === button, 'the focus is back on its button')
+  })
+}
+
+test('an item already open in the form is not opened again on both sides of Compare versions', async (t) => {
+  const links = {name: 'links', type: 'arrayOf', title: 'Links', of: {name: 'link', type: 'composite', fields: [{name: 'label', type: 'string', title: 'Label'}]}}
+  await mount(t, {search: comparing, path: 'links[_key=="one"]', fields: [links], values: {links: [{_key: 'one', label: 'First'}]}})
+  assert.equal(document.querySelectorAll('.doc-main .item-dialog').length, 1, 'open in the form')
+  assert.ok(document.querySelector('[data-side="draft"] [id="links"] .array-row'), 'the comparison shows the list')
+  assert.equal(document.querySelectorAll('.compare-backdrop .item-dialog').length, 0)
 })
