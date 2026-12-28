@@ -1410,16 +1410,22 @@ function ImagePaste({field}: {field: Field}) {
       uploadFile(file, (progress) => setUploading((all) => all.map((u) => (u.key === key ? {...u, progress} : u))), stop.signal)
         .then(
           (assetRef) => {
-            // After the images pasted there before it that still stand there: they keep their order, and one moved away is not followed.
             const {value, selection} = editor.getSnapshot().context
-            // Pasted before the editor knew of the caret: where it is now.
-            const after = mine.after ?? endBlock(selection)
-            let last = value.findIndex((block) => block._key === after)
-            while (last >= 0 && before.some((other) => other.key === value[last + 1]?._key)) last++
-            // Its block gone (-1): last in the text.
-            const block = value.at(last)
+            const find = (key: string | undefined) => value.findIndex((block) => block._key === key)
+            // After the images pasted there before it that still stand there: they keep their order, and one moved away is not followed.
+            let to = find(mine.after)
+            while (to >= 0 && before.some((other) => other.key === value[to + 1]?._key)) to++
+            let placement: 'after' | 'before' = 'after'
+            if (to < 0) {
+              // Its block gone, or not known when pasted: beside the images pasted with it, in order. None in: where the caret is now if not known, else last.
+              const others = batch.current.filter((other) => other.after === mine.after && find(other.key) >= 0)
+              const prev = others.filter((other) => before.includes(other)).at(-1)
+              if (!prev && others.length) placement = 'before'
+              to = find((prev ?? others[0])?.key ?? mine.after ?? endBlock(selection))
+            }
+            const block = value.at(to)
             const point = block && {path: [{_key: block._key}], offset: 0}
-            editor.send({type: 'insert.block', block: {_type: 'image', _key: key, asset: {_type: 'reference', _ref: assetRef}}, placement: 'after', select: 'none', ...(point && {at: {anchor: point, focus: point}})})
+            editor.send({type: 'insert.block', block: {_type: 'image', _key: key, asset: {_type: 'reference', _ref: assetRef}}, placement, select: 'none', ...(point && {at: {anchor: point, focus: point}})})
           },
           (err) => {
             if ((err as Error).name !== 'AbortError') toast({tone: 'critical', title: t('Upload failed'), description: uploadReason(err, t)})
