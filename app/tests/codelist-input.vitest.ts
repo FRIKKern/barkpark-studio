@@ -10,8 +10,13 @@ import type {Code, Codelist} from '../src/lib/codelists'
 // one it has. The search in a long flat list is a search, never the value. No browser: the box's
 // input events are sent as Chrome and Firefox send them (a picked suggestion: insertReplacementText).
 vi.mock('../src/server/barkpark', () => ({bpFetch: vi.fn(), workspaceLocale: vi.fn()}))
-vi.mock('../src/lib/edits', () => ({unsavedElsewhere: new Set<() => boolean>()}))
+vi.mock('../src/lib/edits', () => ({unsavedElsewhere: new Set<() => boolean>(), edit: vi.fn()}))
 vi.mock('../src/components/NativeInputs', () => ({CodeInput: () => null}))
+// No document around the field here (that: src/lib/codelist-pane.test.ts): it stores through onChange.
+vi.mock('../src/components/Fields', async () => {
+  const {createContext} = await import('react')
+  return {EditPathContext: createContext(null), FormDisabledContext: createContext(false)}
+})
 const {unsavedElsewhere} = await import('../src/lib/edits')
 const {CodelistInput} = await import('../src/components/CodelistInput')
 
@@ -161,6 +166,29 @@ describe('a long flat codelist', () => {
     await enter()
     await leave()
     expect(stored).toEqual([])
+    expect(unsavedElsewhere.size).toBe(0)
+  })
+
+  it('a field taken off the page stores an emptied box or a whole code, never a half-typed search', async () => {
+    const gone = () => act(async () => root.render(null))
+    await (await renderer(long))('NO')
+    await type('swe')
+    await gone()
+    expect(stored).toEqual([])
+    await (await renderer(long))('NO')
+    await type('SE')
+    await gone()
+    expect(stored).toEqual(['SE'])
+    await (await renderer(long))('NO')
+    await empty()
+    await gone()
+    expect(stored).toEqual(['SE', undefined])
+    const render = await renderer(long)
+    await render('NO')
+    await type('SE')
+    await render('NO', true)
+    await gone()
+    expect(stored).toEqual(['SE', undefined])
     expect(unsavedElsewhere.size).toBe(0)
   })
 
