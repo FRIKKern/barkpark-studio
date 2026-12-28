@@ -2,7 +2,7 @@
 // a list's other items), and the new file goes where its field is by then: a moved list item, nowhere
 // for a removed one, whether the item's dialog is open or closed. The real document pane on the real
 // save (offline: nothing is sent), mounted in happy-dom; the library's answer to an upload's first
-// question (/api/media/by-sha1) is held until the test lets it go.
+// question (/api/media/by-sha1) is held until the test lets it go. Last, an image's hotspot and crop.
 import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {after, test} from 'node:test'
@@ -52,7 +52,7 @@ const alt: Field = {name: 'alt', title: 'Alternative text', type: 'string'}
 const picture: Field = {name: 'image', type: 'image', fields: [alt]}
 const gallery: Field = {name: 'gallery', title: 'Gallery', type: 'arrayOf', of: picture}
 const schema: Schema = {name: 'post', title: 'Post', fields: [
-  {name: 'cover', title: 'Cover', type: 'image', fields: [alt]},
+  {name: 'cover', title: 'Cover', type: 'image', fields: [alt], options: {hotspot: true}} as Field,
   {name: 'paper', title: 'Paper', type: 'file', fields: [{name: 'note', title: 'Note', type: 'string'}]},
   gallery,
   {name: 'cards', title: 'Cards', type: 'arrayOf', of: {name: 'card', type: 'composite', fields: [
@@ -317,6 +317,105 @@ test("a failed upload takes its empty row away, never another row of the same ke
     await p.setGallery([a, b, written, empty])
     await end()
     assert.deepEqual(p.saved().gallery, [a, b, written])
+  } finally {
+    await p.done()
+  }
+})
+
+// Hotspot and crop are two parts of one image, written at the same moment. A rich-text image's dialog holds
+// the image itself: the second part must go on top of the first, and neither may bring an older image back.
+const framed = {_type: 'image', asset: OLD, alt: 'Old', hotspot: {x: 0.5, y: 0.5, width: 0.4, height: 0.4}, crop: {top: 0.1, bottom: 0, left: 0, right: 0}}
+const movedSpot = {...framed.hotspot, x: 0.505}
+const movedCrop = {...framed.crop, top: 0.095, bottom: 0.005}
+/** An image block's dialog, as the Portable Text input opens it (lib/pt-value.ts dialogFields); `closed` closes it and gives what it answers. */
+async function imageBlock(image: Record<string, unknown> = framed) {
+  let answer: unknown = 'not closed'
+  const field: Field = {name: 'image', title: 'Image', type: 'image', fields: [alt], options: {hotspot: true}} as Field
+  const request = {type: 'image', title: 'Image', inline: false, error: null, fields: [field], value: {type: 'image', image}}
+  const p = await render(h('div', {className: 'doc-main'}, h(BlockObjectDialog, {request, path: 'body.image', openRef: () => ({href: '#', selected: false, active: false}), onDone: (v: unknown) => void (answer = v)})))
+  return {...p, closed: async () => { await click(p.box, '[data-block-object] button[aria-label="Close dialog"]'); return answer }}
+}
+async function openHotspot(box: Box, id: string) {
+  await until(() => byId(box, id)?.querySelector('input[type="file"]') ?? undefined, `${id} is live`)
+  await click(box, `[id="${id}"] [data-act="edit"]`)
+  await until(() => box.querySelector('.hotspot-dialog') ?? undefined, 'the hotspot dialog opens')
+}
+const arrow = (box: Box, handle: 'hotspot' | 'crop', key: string) =>
+  act(async () => void box.querySelector(`[data-handle="${handle}"]`)!.dispatchEvent(new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})))
+const closeHotspot = (box: Box) => click(box, '.hotspot-dialog button[aria-label="Close dialog"]')
+
+for (const [what, moves, wanted] of [
+  ['the hotspot moved alone', [['hotspot', 'ArrowRight']], {hotspot: movedSpot}],
+  ['the crop moved alone', [['crop', 'ArrowUp']], {crop: movedCrop}],
+  ['the hotspot moved, then at once the crop', [['hotspot', 'ArrowRight'], ['crop', 'ArrowUp']], {hotspot: movedSpot, crop: movedCrop}],
+  ['the crop moved, then at once the hotspot', [['crop', 'ArrowUp'], ['hotspot', 'ArrowRight']], {hotspot: movedSpot, crop: movedCrop}],
+] as const)
+  test(`a rich-text image keeps both its hotspot and its crop: ${what}`, LIMIT, async () => {
+    const p = await imageBlock()
+    try {
+      await openHotspot(p.box, 'body.image.image')
+      for (const [handle, key] of moves) await arrow(p.box, handle, key)
+      await closeHotspot(p.box)
+      assert.deepEqual(await p.closed(), {type: 'image', image: {...framed, ...wanted}})
+    } finally {
+      await p.done()
+    }
+  })
+
+// Older content also holds the file's url, which its site reads. After a new file it comes a moment later.
+test("a rich-text image whose new url comes in the middle of a hotspot drag keeps it", LIMIT, async () => {
+  const p = await imageBlock({_type: 'image', assetId: 'old', url: '/old.jpg', alt: 'Old'})
+  const library = globalThis.fetch
+  let known: (() => void) | undefined
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) =>
+    String(args[0]) === '/api/media/new/info' ? new Promise((resolve) => { known = () => resolve({ok: true, json: async () => ({url: '/new.jpg'})} as Response) }) : library(...args)) as typeof fetch
+  try {
+    const end = await upload(p.box, 'body.image.image')
+    await end()
+    await openHotspot(p.box, 'body.image.image')
+    const size = p.box.querySelector('[data-handle="hotspotHandle"]')!
+    size.closest('svg')!.getBoundingClientRect = () => new win.DOMRect(0, 0, 100, 100)
+    const pointer = (type: string, clientX: number) => new win.PointerEvent(type, {button: 0, clientX, clientY: 50, bubbles: true, cancelable: true})
+    await act(async () => void size.dispatchEvent(pointer('pointerdown', 50)))
+    await act(async () => { known!(); await pause(20) })
+    await act(async () => void win.dispatchEvent(pointer('pointermove', 40)))
+    await act(async () => void win.dispatchEvent(pointer('pointerup', 40)))
+    await closeHotspot(p.box)
+    assert.deepEqual(await p.closed(), {type: 'image', image: {
+      _type: 'image', alt: 'Old', asset: {_ref: 'asset-new'}, assetId: 'new', url: '/new.jpg',
+      hotspot: {x: 0.5, y: 0.5, width: 0.8, height: 1}, crop: {top: 0, bottom: 0, left: 0, right: 0},
+    }})
+  } finally {
+    globalThis.fetch = library
+    await p.done()
+  }
+})
+
+test('a rich-text image cleared after its hotspot was moved stays cleared', LIMIT, async () => {
+  const p = await imageBlock()
+  try {
+    await openHotspot(p.box, 'body.image.image')
+    await arrow(p.box, 'hotspot', 'ArrowRight')
+    await closeHotspot(p.box)
+    await click(p.box, '[id="body.image.image"] [data-act="menu"]')
+    const clear = await until(() => win.document.querySelector('.field-image-menu .danger') ?? undefined, 'the menu opens')
+    await act(async () => void clear.dispatchEvent(new win.MouseEvent('click', {bubbles: true})))
+    assert.deepEqual(await p.closed(), {type: 'image', image: undefined})
+  } finally {
+    await p.done()
+  }
+})
+
+test("an image field's hotspot and crop still go to their own paths", LIMIT, async () => {
+  const p = await pane()
+  try {
+    await p.change('cover', framed as never)
+    await openHotspot(p.box, 'cover')
+    await arrow(p.box, 'hotspot', 'ArrowRight')
+    await p.change('cover.alt', 'Typed meanwhile')
+    await arrow(p.box, 'crop', 'ArrowUp')
+    await closeHotspot(p.box)
+    assert.deepEqual(p.saved().cover, {...framed, alt: 'Typed meanwhile', hotspot: movedSpot, crop: movedCrop})
   } finally {
     await p.done()
   }
