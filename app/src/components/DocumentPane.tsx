@@ -424,7 +424,6 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   const paneLock = paneWriteLock({canWrite, editReason, scheduled: scheduleLocked}, t)
   const locked = formLocked(lockState)
   const lockedNow = useRef(locked)
-  lockedNow.current = locked
   const mode = editorMode(pane.type, schemaOf(schemas, pane.type))
   // Published and a revision are read in Classic: the canvas holds the draft. Locked, or a field
   // of it read-only for this person, it is read-only; a field of it hidden from them, not drawn.
@@ -564,7 +563,12 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // typing: one steady onEdit (it reads the latest doc), one onChange per field
   // name, and context values that change only when their content does.
   const latestDoc = useRef(doc)
-  latestDoc.current = doc
+  // As drawn, not as being drawn: a field this draw takes away hands over its last text while it goes
+  // (CodelistInput), and that belongs to the document it was in, by the lock it had.
+  useLayoutEffect(() => {
+    latestDoc.current = doc
+    lockedNow.current = locked
+  })
   const onEdit = useCallback(unlessLocked(() => lockedNow.current, (field: string, value: unknown): boolean => !!latestDoc.current && edit(qc, latestDoc.current, field, value) !== false), [qc])
   // F7's undo and redo write the draft too: refused while locked (a revision shows another version).
   const undoDoc = useCallback(unlessLocked(() => lockedNow.current, (back: boolean) => undo(qc, pane.id, back)), [qc, pane.id])

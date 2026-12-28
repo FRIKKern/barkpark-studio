@@ -1,9 +1,14 @@
-import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
-import {useQuery} from '@tanstack/react-query'
+import {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
+import {flushSync} from 'react-dom'
+import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {codelistQuery, flatten, search, type Code, type Codelist} from '../lib/codelists'
 import {CodeInput} from './NativeInputs'
+import {DocIdContext} from './doc-ids'
+import {EditPathContext, FormDisabledContext} from './Fields'
+import type {Doc} from '../lib/data'
 import {unsavedElsewhere} from '../lib/edits'
 import {useT} from '../lib/i18n'
+import {changeAt, getPath} from '../lib/paths'
 
 // B05: a codelist field picks one code, as Barkpark's LiveView Studio does
 // (components/fields/codelist_field.ex, tree_codelist_field.ex): a select for a short
@@ -41,6 +46,7 @@ export function CodelistInput(props: Props) {
 
 function Picker({id, value, onChange, readOnly, list}: Props & {list: Codelist}) {
   const t = useT()
+  const docId = useContext(DocIdContext)
   const all = useMemo(() => flatten(list.values), [list])
   const tree = list.values.some((v) => v.children.length > 0)
   const code = typeof value === 'string' ? value : ''
@@ -61,49 +67,98 @@ function Picker({id, value, onChange, readOnly, list}: Props & {list: Codelist})
       </select>
     )
   }
-  if (!tree) return <FlatSearch id={id} code={code} label={current?.code.label} list={list} onChange={onChange} readOnly={readOnly} />
+  // Keyed by its document and field: what is typed in one is never the next one's.
+  if (!tree) return <FlatSearch key={`${docId}|${id}`} docId={docId} id={id} code={code} label={current?.code.label} list={list} onChange={onChange} readOnly={readOnly} />
   return <TreePicker id={id} code={code} current={current} all={all} list={list} onChange={onChange} readOnly={readOnly} />
+}
+
+/** Who is signed in: null when nobody is, undefined while that is not known. */
+const signedIn = (qc: QueryClient) => {
+  const me = qc.getQueryData<{signIn?: string; email?: string | null}>(['me'])
+  return me && (me.signIn === 'shared' ? 'shared' : (me.email ?? null))
 }
 
 /**
  * A long flat list: type a code or a label, the browser offers matches (LiveView's datalist).
  * What is typed is a search: a picked match is stored at once, a code typed in full or an emptied
- * box on Enter or on leaving, and anything else gives way to the stored code on leaving. Undo gives
- * up what is typed and not stored; the document's own undo and redo wait until there is none.
+ * box on Enter or on leaving, and anything else gives way to the stored code on leaving. Taken off
+ * the page (Back in the browser), it is left too. Undo gives up what is typed and not stored; the
+ * document's own undo and redo wait until there is none.
  */
-function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; code: string; label?: string; list: Codelist; onChange: (v: unknown) => void; readOnly?: boolean}) {
+function FlatSearch({docId, id, code, label, list, onChange, readOnly}: {docId: string | null; id: string; code: string; label?: string; list: Codelist; onChange: (v: unknown) => void; readOnly?: boolean}) {
   const t = useT()
+  const box = useRef<HTMLInputElement>(null)
   const [typed, setTyped] = useState<string | null>(null)
   // As the date box: a new value from outside wins over what is typed.
   const [seen, setSeen] = useState(code)
   if (code !== seen) (setSeen(code), setTyped(null))
   const isCode = (text: string) => list.values.some((c) => c.value === text.trim())
-  const store = (text: string) => {
+  // The box as last drawn, for what comes from outside React; `typed` is null at once when the text
+  // is stored or given up, so nothing is stored twice.
+  const drawn = useRef({typed, leave: () => {}, removed: () => {}})
+  const drop = () => {
+    drawn.current.typed = null
     setTyped(null)
+  }
+  const store = (text: string, write = onChange) => {
+    drop()
     const next = text.trim()
-    if (!readOnly && next !== code) onChange(next || undefined)
+    if (!readOnly && next !== code) write(next || undefined)
   }
   // Spaces alone are a search, not an emptied box.
   const complete = typed !== null && (typed === '' || isCode(typed))
-  const enter = () => complete && store(typed)
+  const enter = (write = onChange) => {
+    if (complete && drawn.current.typed !== null) store(typed, write)
+  }
+  const qc = useQueryClient()
+  const editPath = useContext(EditPathContext)
+  const formDisabled = useContext(FormDisabledContext)
+  const typedBy = useRef<string | null | undefined>(undefined)
+  // Taken off the page: React sends no blur. Written by its own path (in a dialog that holds its
+  // value, which has no paths, to that): a list item's onChange writes the whole list as last drawn.
+  const removed = () => {
+    if (readOnly || formDisabled || typedBy.current === null || typedBy.current !== signedIn(qc)) return
+    enter((next) => {
+      if (!docId || !editPath) return onChange(next)
+      const doc = qc.getQueryData<Doc>(['doc', docId])
+      // Another's change not drawn yet wins, as in the box; a list item that is gone takes nothing.
+      if (doc && (getPath(doc, id) ?? '') === code && changeAt(doc, id, () => next) !== doc) editPath(id, next)
+    })
+  }
+  useLayoutEffect(() => {
+    drawn.current = {typed, leave: () => enter(), removed}
+  })
+  // A layout effect: its clean-up runs before every useEffect's, so before the pane sends its last changes.
+  useLayoutEffect(() => () => drawn.current.removed(), [])
   // Complete but not stored yet (no Enter, no blur): an unsaved edit, stored as the page is left (as the date box).
   const pending = !readOnly && complete && typed.trim() !== code
-  const latest = useRef(enter)
-  latest.current = enter
+  const holds = !editPath
   useEffect(() => {
     if (!pending) return
     const unsaved = () => true
-    const hidden = () => document.visibilityState === 'hidden' && latest.current()
-    const leaving = () => latest.current()
+    const hidden = () => document.visibilityState === 'hidden' && drawn.current.leave()
+    const leaving = () => drawn.current.leave()
+    // A dialog that holds its value (a rich-text object's) hands it over in the key or press that
+    // closes it, before this box is left: the code goes into it first.
+    const closing = (e: Event) => {
+      if (holds && (e.type === 'mousedown' ? e.target !== box.current : (e as globalThis.KeyboardEvent).key === 'Escape')) flushSync(leaving)
+    }
     unsavedElsewhere.add(unsaved)
     document.addEventListener('visibilitychange', hidden)
+    document.addEventListener('keydown', closing, true)
+    document.addEventListener('mousedown', closing, true)
     addEventListener('beforeunload', leaving)
-    return () => (unsavedElsewhere.delete(unsaved), document.removeEventListener('visibilitychange', hidden), removeEventListener('beforeunload', leaving))
-  }, [pending])
+    return () => {
+      unsavedElsewhere.delete(unsaved)
+      document.removeEventListener('visibilitychange', hidden)
+      document.removeEventListener('keydown', closing, true)
+      document.removeEventListener('mousedown', closing, true)
+      removeEventListener('beforeunload', leaving)
+    }
+  }, [pending, holds])
   // The document's undo knows nothing of this text: passed on, it undid another field and moved the
   // focus there, and leaving this one then removed its code.
   const unsaved = !readOnly && typed !== null && typed !== code
-  const box = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (!unsaved) return
     // The browser's own (its Edit menu): caught before the document pane's listener (DocumentPane, F7).
@@ -111,7 +166,7 @@ function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; co
       if (e.target !== box.current || (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo')) return
       e.preventDefault()
       e.stopPropagation()
-      if (e.inputType === 'historyUndo') setTyped(null)
+      if (e.inputType === 'historyUndo') drop()
     }
     document.addEventListener('beforeinput', menu, true)
     return () => document.removeEventListener('beforeinput', menu, true)
@@ -121,7 +176,7 @@ function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; co
     const key = e.key.toLowerCase()
     if (!unsaved || !(e.metaKey || e.ctrlKey) || e.altKey || (key !== 'z' && key !== 'y')) return
     e.preventDefault() // the pane leaves a key taken here alone
-    if (key === 'z' && !e.shiftKey) setTyped(null)
+    if (key === 'z' && !e.shiftKey) drop()
   }
   return (
     <div className="codelist-flat">
@@ -139,9 +194,12 @@ function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; co
           // A picked match comes as a replacement (some browsers: an event with no type), never as typing.
           const how = (e.nativeEvent as InputEvent).inputType
           if ((!how || how === 'insertReplacementText') && isCode(text)) store(text)
-          else setTyped(text)
+          else {
+            typedBy.current = signedIn(qc)
+            setTyped(text)
+          }
         }}
-        onBlur={() => (complete ? store(typed) : setTyped(null))}
+        onBlur={() => (complete ? enter() : drop())}
         onKeyDown={onKeyDown}
       />
       <datalist id={`${id}-codes`}>
