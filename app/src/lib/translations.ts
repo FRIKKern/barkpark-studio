@@ -146,13 +146,22 @@ export async function deleteTranslated(qc: QueryClient, doc: Doc, translated: bo
     if (!refs?.every((r) => typeof r?.id === 'string' && r.id) || !onlyGroupLink(refs)) throw err
     const blockers = new Set(refs.map((r) => r.id.replace(/^drafts\./, '')))
     const id = doc._publishedId
-    // Check the very read used for the write, including retries after a revision conflict.
+    const io = groupIo(id)
+    let wrote = false
+    // Check the very read used for the write: before the first one, exactly the groups the
+    // refusal names. After it, some or all of them may be gone (a stored unlink was published):
+    // the document is out of those. A group the refusal did not name always stops it.
     const read = async () => {
       const group = await readGroup(id).catch(() => null)
-      if (!group || group.metas.length !== blockers.size || !group.metas.every((m) => blockers.has(m._id))) throw err
+      if (!group || (!wrote && group.metas.length !== blockers.size) || !group.metas.every((m) => blockers.has(m._id))) throw err
       return group
     }
-    if (!(await unlink(qc, id, {...groupIo(id), read}))) throw err
+    const write: typeof io.write = (mutations) => {
+      wrote = true
+      return io.write(mutations)
+    }
+    // Nothing left to unlink after a write: another editor took it out. The delete is asked again.
+    if (!(await unlink(qc, id, {...io, read, write})) && !wrote) throw err
     return deleteDoc(qc, doc)
   }
   await unlinkTranslation(qc, doc._publishedId).catch(() => false)
