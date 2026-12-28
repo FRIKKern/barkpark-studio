@@ -1,0 +1,271 @@
+// The Enter that accepts an input method's word (Japanese, Chinese, Korean) is the input method's:
+// the fields below never search, replace, pick, save or close on it. The next Enter does, as before.
+// The real components, mounted in happy-dom (as pane-keys.test.ts).
+import assert from 'node:assert/strict'
+import {register} from 'node:module'
+import {after, test} from 'node:test'
+import {Window} from 'happy-dom'
+import {act, createElement as h, useState, type KeyboardEvent, type ReactNode} from 'react'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
+import type {FindCanvas} from '../components/FindBar.tsx'
+import type {Doc, Schema} from './data.ts'
+import {parsePanes} from './panes.ts'
+
+register('./tsx.hooks.mjs', import.meta.url)
+// Shared sign-in: Vision's saved queries stay in this browser (lib/prefs-scope.ts), so no server is asked.
+const PREFS = 'const no = async () => null; export {no as getPref, no as putPref, no as deletePref}; export const prefsOnServer = async () => false'
+register(`data:text/javascript,${encodeURIComponent(`export const resolve = (name, context, next) => name.endsWith('/lib/prefs') ? {url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(PREFS)}`)}, shortCircuit: true} : next(name, context)`)}`)
+const win = new Window({url: 'http://localhost/structure/post'})
+const globals = globalThis as Record<string, unknown>
+for (const name of Object.getOwnPropertyNames(win)) {
+  if (!(name in globals)) globals[name] = (win as unknown as Record<string, unknown>)[name]
+}
+class Quiet extends EventTarget { close() {} }
+const offline = async () => { throw new Error('no network in this test') }
+for (const [name, value] of Object.entries({window: win, document: win.document, location: win.location, localStorage: win.localStorage, CSS: win.CSS, getSelection: win.getSelection, requestAnimationFrame: (frame: FrameRequestCallback) => win.setTimeout(() => frame(win.performance.now()), 16), cancelAnimationFrame: win.clearTimeout, EventSource: Quiet, fetch: offline, BroadcastChannel: undefined, IS_REACT_ACT_ENVIRONMENT: true})) {
+  Object.defineProperty(globalThis, name, {configurable: true, writable: true, value})
+}
+Object.defineProperty(win.HTMLElement.prototype, 'clientWidth', {configurable: true, get: () => 1400})
+const interval = globalThis.setInterval
+// The studio's page-wide clock should not keep the test process alive.
+globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...args).unref()) as typeof interval
+after(() => win.happyDOM.close())
+
+const {FindBar} = await import('../components/FindBar.tsx')
+const {GlobalSearch} = await import('../components/Search.tsx')
+const {DescriptionBox} = await import('../components/TaskFields.tsx')
+const {Vision} = await import('../components/Vision.tsx')
+const {Structure} = await import('../components/Structure.tsx')
+const {BodyToolbar} = await import('../components/BodyToolbar.tsx')
+const {deskQuery, listQuery, schemasQuery, textSearchQuery} = await import('./data.ts')
+const {toRefFilter} = await import('./search-filters.ts')
+const {peopleQuery} = await import('./people.ts')
+const {meQuery} = await import('./session.ts')
+const {readLocalQueries, writeLocalQueries} = await import('./vision-queries.ts')
+const {createRoot} = await import('react-dom/client')
+
+type Box = HTMLInputElement | HTMLTextAreaElement
+type Press = {isComposing?: boolean; keyCode?: number; ctrlKey?: boolean}
+const WORD = '日本'
+const schema: Schema = {name: 'post', title: 'Post', fields: [{name: 'title', title: 'Title', type: 'string'}]}
+const doc: Doc = {_id: 'p1', _publishedId: 'p1', _type: 'post', _rev: 'r1', _draft: false, _hasPublished: true, _updatedAt: '', title: '日本語'}
+const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))))
+
+/** Mounts `ui` inside a parent that hears every Enter nobody took, as the document pane does for a plugin's shortcut. */
+async function mount(ui: ReactNode) {
+  const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
+  qc.setQueryData(schemasQuery.queryKey, [schema])
+  qc.setQueryData(deskQuery.queryKey, null)
+  qc.setQueryData(meQuery.queryKey, {email: 'me@example.test', canWrite: true, canPublish: true, signIn: 'shared'} as never)
+  qc.setQueryData(peopleQuery.queryKey, {people: ['kari@example.test'], names: {}} as never)
+  qc.setQueryData(listQuery('post').queryKey, {docs: [doc], hasMore: false} as never)
+  qc.setQueryData(textSearchQuery(WORD, [{type: 'post', filter: toRefFilter(schema, [], new Map())!}], '_score:desc', 50).queryKey, [doc])
+  const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: ['/start']})})
+  await router.load()
+  let at = ''
+  router.navigate = async (to) => void (at = String(to.href))
+  const el = document.createElement('div')
+  document.body.append(el)
+  const root = createRoot(el)
+  let unhandled = 0
+  const onKeyDown = (e: KeyboardEvent) => void (e.key === 'Enter' && !e.defaultPrevented && unhandled++)
+  await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never, h('div', {onKeyDown}, ui)))))
+  await wait(20)
+  return {
+    find: <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector) ?? assert.fail(`no ${selector} on the page`),
+    unhandled: () => unhandled,
+    /** Where the studio went; '' while it stays. */
+    at: () => at,
+    done: async () => { await act(async () => root.unmount()); el.remove(); qc.clear() },
+  }
+}
+type Page = Awaited<ReturnType<typeof mount>>
+
+const click = (el: HTMLElement) => act(async () => el.click())
+const type = async (box: Box, text: string) => {
+  await act(async () => {
+    box.focus()
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')!.set!.call(box, text)
+    box.setSelectionRange(text.length, text.length)
+    box.dispatchEvent(new win.Event('input', {bubbles: true}) as unknown as Event)
+  })
+  await wait(200) // the searches wait for a pause in the typing
+}
+/** Presses Enter; true when the field took the key from the browser. */
+const enter = async (box: Box, init: Press = {}) => {
+  const e = new win.KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true, ...init})
+  await act(async () => void box.dispatchEvent(e as unknown as Event))
+  await wait(20)
+  return e.defaultPrevented
+}
+
+const finder = async () => {
+  const calls: string[] = []
+  const state = {count: 2, index: 0}
+  const canvas = {
+    findSet: () => state,
+    findState: () => state,
+    findNext: () => (calls.push('next'), state),
+    findPrev: () => (calls.push('previous'), state),
+    replaceCurrent: (text: string) => (calls.push(`replace with ${text}`), state),
+    replaceAll: (text: string) => (calls.push(`replace all with ${text}`), {...state, replaced: 2}),
+  } as unknown as FindCanvas
+  const page = await mount(h(FindBar, {canvas: () => canvas, opened: {focus: 'find', at: 0}, onClose: () => {}, editable: true}))
+  return {page, calls}
+}
+const list = <T,>(calls: T[]) => () => [...calls]
+
+/** Each place: the field with a word typed into it, what it has done so far, and what Enter does. */
+const PLACES: {where: string; name: string; open: () => Promise<{page: Page; box: Box; did: () => unknown}>; before: unknown; then: unknown; press?: Press; /** Vision's title never took the key from the browser. */ leaves?: true}[] = [
+  {
+    where: 'Find', name: 'goes to no other match',
+    open: async () => {
+      const {page, calls} = await finder()
+      const box = page.find<Box>('[aria-label="Find"]')
+      await type(box, WORD)
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: ['next'],
+  },
+  {
+    where: 'Replace with', name: 'replaces nothing',
+    open: async () => {
+      const {page, calls} = await finder()
+      const box = page.find<Box>('[aria-label="Replace with"]')
+      await type(box, WORD)
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: [`replace with ${WORD}`],
+  },
+  {
+    where: 'Replace with, Ctrl held', name: 'replaces nothing anywhere',
+    open: async () => {
+      const {page, calls} = await finder()
+      const box = page.find<Box>('[aria-label="Replace with"]')
+      await type(box, WORD)
+      return {page, box, did: list(calls)}
+    },
+    press: {ctrlKey: true},
+    before: [],
+    then: [`replace all with ${WORD}`],
+  },
+  {
+    where: 'the global search', name: 'opens no document',
+    open: async () => {
+      const page = await mount(h(GlobalSearch))
+      await click(page.find('.nav-search'))
+      const box = page.find<Box>('.search-dialog input[role="combobox"]')
+      await type(box, WORD)
+      return {page, box, did: () => ({at: page.at(), open: !!document.querySelector('.search-dialog')})}
+    },
+    before: {at: '', open: true},
+    then: {at: '/structure/post;p1', open: false},
+  },
+  {
+    where: "a task's description", name: 'picks nobody from the list of users',
+    open: async () => {
+      let text = ''
+      const Task = () => {
+        const [value, setValue] = useState('')
+        text = value
+        return h(DescriptionBox, {value, onChange: setValue, rows: 3})
+      }
+      const page = await mount(h(Task))
+      const box = page.find<Box>('textarea')
+      await type(box, '@ka')
+      return {page, box, did: () => text}
+    },
+    before: '@ka',
+    then: '@kari@example.test ',
+  },
+  {
+    where: "a saved query's title in Vision", name: 'is not saved',
+    open: async () => {
+      writeLocalQueries([{key: 'q1', title: 'Posts', query: '*[]', params: '{}', perspective: 'drafts', savedAt: '2026-01-01T00:00:00Z'} as never])
+      const page = await mount(h(Vision, {dataset: 'production'}))
+      await click(page.find('.vision-saved-title'))
+      const box = page.find<Box>('.vision-saved-head input')
+      await type(box, WORD)
+      return {page, box, did: () => ({title: (readLocalQueries() as {queries: {title: string}[]}).queries[0]!.title, editing: !!document.querySelector('.vision-saved-head input')})}
+    },
+    leaves: true,
+    before: {title: 'Posts', editing: true},
+    then: {title: WORD, editing: false},
+  },
+  {
+    where: 'the search in a document list', name: 'opens no document',
+    open: async () => {
+      const page = await mount(h(Structure, {panes: parsePanes('post'), widthHint: 1400}))
+      const box = page.find<Box>('input[aria-label="Search list"]')
+      await type(box, WORD)
+      return {page, box, did: page.at}
+    },
+    before: '',
+    then: '/structure/post;p1',
+  },
+  {
+    where: 'the search for an internal link', name: 'links to nothing',
+    open: async () => {
+      const calls: unknown[] = []
+      const Canvas = class extends win.HTMLElement {
+        wikilinkSource = async () => [{title: '日本語', id: 'p1', type: 'post'}]
+        can() { return true }
+        state() { return {marks: [], blockStyle: null, list: null, link: null} }
+        run(_: string, args: {docId?: string}) { return calls.push(args.docId), true }
+      }
+      if (!win.customElements.get('bp-paper-canvas')) win.customElements.define('bp-paper-canvas', Canvas as never)
+      const host = {current: null as HTMLElement | null}
+      const page = await mount(h('div', {ref: host, className: 'body-canvas'}, h('bp-paper-canvas', {tabIndex: 0}), h(BodyToolbar, {host, vocabulary: {annotations: [{name: 'internalLink'}]}})))
+      // The canvas of this mount writes to this mount's list.
+      Object.assign(page.find('bp-paper-canvas'), {run: (_: string, args: {docId?: string}) => (calls.push(args.docId), true)})
+      await act(async () => page.find('bp-paper-canvas').focus())
+      await click(page.find('[aria-label="Internal link"]'))
+      const box = page.find<Box>('.body-doclink input')
+      await type(box, WORD)
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: ['p1'],
+  },
+]
+
+/** What browsers say of the Enter that accepts the word. */
+const ACCEPTS: [string, Press][] = [
+  ['while the word is composed', {isComposing: true, keyCode: 229}],
+  ['while the word is composed, with its own key code', {isComposing: true, keyCode: 13}],
+  ['as Safari sends it, right after the composition ended', {isComposing: false, keyCode: 229}],
+]
+const LIMIT = {timeout: 20_000}
+
+for (const place of PLACES) {
+  for (const [when, accept] of ACCEPTS)
+    test(`${place.where} ${place.name} on Enter ${when}; the next Enter works`, LIMIT, async () => {
+      const {page, box, did} = await place.open()
+      try {
+        const typed = box.value
+        const taken = await enter(box, {...place.press, ...accept})
+        assert.deepEqual(did(), place.before)
+        assert.equal(taken, false, "the key is the input method's")
+        assert.equal(box.value, typed)
+        if (!place.leaves) assert.equal(page.unhandled(), 0, 'nor does anything around the field act on it')
+        await enter(box, place.press)
+        assert.deepEqual(did(), place.then)
+      } finally {
+        await page.done()
+      }
+    })
+
+  test(`${place.where}: a plain Enter works as before`, LIMIT, async () => {
+    const {page, box, did} = await place.open()
+    try {
+      assert.deepEqual(did(), place.before)
+      assert.equal(await enter(box, place.press), !place.leaves)
+      assert.deepEqual(did(), place.then)
+    } finally {
+      await page.done()
+    }
+  })
+}
