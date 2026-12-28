@@ -4,6 +4,7 @@ import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query'
 import {mintPreviewTokens, mintShare, revokeShares, shareState} from '../lib/preview-links'
 import {toast} from './Toasts'
 import {intlTag, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {useNow, useZone} from '../lib/now'
 import {linkExpiry} from '../lib/share-expiry'
 import {deskQuery, docQuery, listQuery, previewTitle, schemaOf, schemasQuery} from '../lib/data'
@@ -413,7 +414,7 @@ export function Presentation({previewUrl, preview, panes, at, mainDocuments = []
               value={typed ?? url}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') go(e.currentTarget.value)
+                if (e.key === 'Enter' && !acceptsWord(e)) go(e.currentTarget.value)
                 if (e.key === 'Escape') setTyped(null)
               }}
               onBlur={() => setTyped(null)}

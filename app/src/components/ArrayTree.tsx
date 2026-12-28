@@ -3,6 +3,7 @@ import {filterTree, itemsAbove, treeOf, treeRows, type Titles, type TreeNode, ty
 import type {Field} from '../lib/data'
 import {ChevronDown, ChevronRight, Search as SearchIcon} from './icons'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import '../array-tools.css'
 
 // The nested item dialog's sidebar (Sanity's tree editing, tree-editing-dialog.sidebar.*):
@@ -128,6 +129,7 @@ export function ArrayTree({root, nodes, current, onPicked}: {root: TreeRoot; nod
           onKeyDownCapture={(e) => e.key === 'Escape' && query && (e.preventDefault(), e.stopPropagation(), setQuery(''))}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') (e.preventDefault(), focusRow(rows[0]?.node.path))
+            else if (acceptsWord(e)) e.stopPropagation()
             else if (e.key === 'Enter' && query.trim() && rows[0]) (e.preventDefault(), pick(firstMatch(rows, query)))
           }}
         />

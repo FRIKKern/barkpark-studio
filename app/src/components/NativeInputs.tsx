@@ -4,6 +4,7 @@ import {EditPathContext, FormDisabledContext} from './Fields'
 import {useLateChange} from './late-change'
 import {toast} from './Toasts'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {normaliseHex, readHex, swatchesOf} from '../lib/color'
 
 // Barkpark field types Sanity doesn't have (B04), after Barkpark's LiveView Studio
@@ -65,7 +66,7 @@ function ColorBox({id, value, onChange, readOnly, colorList}: ColorProps) {
         readOnly={locked}
         aria-invalid={bad || undefined}
         onChange={(e) => (setText(e.target.value), setBad(false))}
-        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), commit())}
+        onKeyDown={(e) => acceptsWord(e) ? e.stopPropagation() : e.key === 'Enter' && (e.preventDefault(), commit())}
       />
       {swatches.map((s) => (
         <button key={s} type="button" className="swatch" aria-label={s} title={s} aria-pressed={s === hex} style={{width: 24, height: 24, background: s, outline: s === hex ? '2px solid currentColor' : undefined}} onClick={() => (set(s), setText(null), setBad(false))} />

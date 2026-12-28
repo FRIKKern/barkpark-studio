@@ -8,6 +8,7 @@ import {createDoc} from '../lib/edits'
 import {choicesFor, type Choice} from '../lib/templates'
 import {focusFirstField} from '../lib/focus'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {Add, ChevronDown, Close, Ellipsis, HelpCircle, LaunchIcon, SyncIcon, Trash} from './icons'
 import {DocPreview} from './Preview'
 import {DocIdContext} from './doc-ids'
@@ -302,6 +303,7 @@ export function RefSearch({id, types, filter, current, autoFocus, invalid, onPic
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') (e.preventDefault(), setOpen(true), setActive((a) => Math.max(0, Math.min(a + 1, results.length - 1))))
             else if (e.key === 'ArrowUp') (e.preventDefault(), setActive((a) => Math.max(a - 1, 0)))
+            else if (acceptsWord(e)) e.stopPropagation()
             else if (e.key === 'Enter' && open) (e.preventDefault(), pick(results[active]))
             else if (e.key === 'Escape') (e.preventDefault(), open ? setOpen(false) : onCancel?.())
           }}
