@@ -28,6 +28,7 @@ const {meQuery} = await import('./session.ts')
 
 const lines: Field = {name: 'lines', type: 'arrayOf', of: {name: 'line', type: 'string'}}
 const title: Field = {name: 'title', type: 'string'}
+const subtitle: Field = {name: 'subtitle', type: 'string'}
 
 async function pending(t: TestContext, field: Field, initial: unknown, waitForSchemas = false) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}}})
@@ -37,7 +38,11 @@ async function pending(t: TestContext, field: Field, initial: unknown, waitForSc
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  t.after(async () => { await act(async () => root.unmount()) })
+  t.after(async () => {
+    // Toasts outlive the form. A later test must see its own warning.
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('.toast-close').forEach((button) => button.click()))
+    await act(async () => root.unmount())
+  })
   const writes: [string, unknown][] = []
   const draw = (value: unknown, id = 'a', path = field.name, readOnly = false) => act(async () => {
     root.render(h(QueryClientProvider, {client}, h(DocIdContext.Provider, {value: id},
@@ -83,16 +88,49 @@ test('an append keeps rows added, moved and removed during the read', async (t) 
   assert.deepEqual(p.writes, [['a', ['C', 'A', 'D', 'Next']]])
 })
 
-test('an append also keeps edits made while checking the pasted content', async (t) => {
-  const p = await pending(t, lines, ['First'], true)
+async function drawDuringSchemaRead(p: Awaited<ReturnType<typeof pending>>, value: unknown) {
   let release!: () => void
   const checking = p.client.fetchQuery({queryKey: schemasQuery.queryKey, queryFn: () => new Promise<[]>(resolve => {
     release = () => resolve([])
   })})
   await p.finish()
-  await p.draw(['Later'])
+  assert.deepEqual(p.writes, [])
+  await p.draw(value)
   await act(async () => { release(); await checking })
+}
+
+test('an append also keeps edits made while checking the pasted content', async (t) => {
+  const p = await pending(t, lines, ['First'], true)
+  await drawDuringSchemaRead(p, ['Later'])
   assert.deepEqual(p.writes, [['a', ['Later', 'Next']]])
+})
+
+test('saving a cleared text field during the clipboard read still lets the paste land once', async (t) => {
+  const p = await pending(t, subtitle, '')
+  await p.draw(undefined)
+  await p.finish()
+  assert.deepEqual(p.writes, [['a', 'Next']])
+})
+
+test('saving a cleared text field during the schema read still lets the paste land once', async (t) => {
+  const p = await pending(t, subtitle, '', true)
+  await drawDuringSchemaRead(p, undefined)
+  assert.deepEqual(p.writes, [['a', 'Next']])
+})
+
+test('even a space added during the schema read stops a replacement', async (t) => {
+  const p = await pending(t, subtitle, '', true)
+  await drawDuringSchemaRead(p, ' ')
+  assert.deepEqual(p.writes, [])
+  assert.match(p.host.querySelector('.toast')?.textContent ?? '', /field changed.*nothing was pasted/i)
+})
+
+test('clearing a selected empty-string option changes the selection', async (t) => {
+  const p = await pending(t, {name: 'choice', type: 'select', options: [{title: 'None', value: ''}, 'Next']}, '')
+  await p.draw(undefined)
+  await p.finish()
+  assert.deepEqual(p.writes, [])
+  assert.match(p.host.querySelector('.toast')?.textContent ?? '', /field changed.*nothing was pasted/i)
 })
 
 test('a replacement leaves the new sentence alone and says why', async (t) => {
