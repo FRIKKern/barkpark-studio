@@ -69,6 +69,23 @@ const press = (box: HTMLInputElement, key: string, mods: {ctrlKey?: boolean; met
   act(async () => void box.dispatchEvent(new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...mods}) as unknown as Event))
 
 /**
+ * The box loses focus and stays the document's active element, as the browser does it when the whole
+ * window loses focus (`page` false), or, in some, on a click in a frame in the page (`page` true).
+ */
+const loseFocus = async (box: HTMLInputElement, {page}: {page: boolean}) => {
+  assert.ok(document.activeElement === box, 'the caret is in the box')
+  Object.defineProperty(document, 'hasFocus', {configurable: true, value: () => page})
+  try {
+    await act(async () => {
+      box.dispatchEvent(new win.FocusEvent('focusout', {bubbles: true}) as unknown as Event)
+      await new Promise((done) => setTimeout(done, 0))
+    })
+  } finally {
+    Reflect.deleteProperty(document, 'hasFocus')
+  }
+}
+
+/**
  * One input in a stand-in for the pane: its form flushes on blur, its Publish reads the value, and
  * its Mod+Z undoes another field unless the key was taken (DocumentPane.tsx).
  */
@@ -103,6 +120,9 @@ async function mount(Input: Input, start: unknown, {lockedBy = 'field'}: {locked
     type: (text: string) => typeIn(boxIn(el), text),
     press: (key: string, mods?: Parameters<typeof press>[2]) => press(boxIn(el), key, mods),
     leave: () => act(async () => boxIn(el).blur()),
+    /** Another window comes in front, and this one again. */
+    windowAway: () => loseFocus(boxIn(el), {page: false}),
+    windowBack: () => act(async () => void boxIn(el).dispatchEvent(new win.FocusEvent('focusin', {bubbles: true}) as unknown as Event)),
     click: (selector: string) => act(async () => el.querySelector<HTMLButtonElement>(selector)!.click()),
     /** Someone else's change comes in. */
     outside: (v: unknown) => act(async () => setOutside(v)),
@@ -145,11 +165,13 @@ test('spaces alone add nothing and are not unsaved; a tag already there is added
   assert.deepEqual(f.values, [])
   await f.type('a')
   await f.press('Enter')
-  const byEnter = f.values.at(-1)
+  assert.deepEqual(f.values, [['a', 'a']])
   await f.outside(['a'])
+  assert.equal(f.el.querySelectorAll('.tag').length, 1)
   await f.type('a')
   await f.leave()
-  assert.deepEqual(f.values.at(-1), byEnter)
+  assert.deepEqual(f.values, [['a', 'a'], ['a', 'a']], 'left: added once more, as by Enter')
+  assert.equal(f.el.querySelectorAll('.tag').length, 2)
   await f.unmount()
 })
 
@@ -196,6 +218,55 @@ for (const [name, Input, start, text, stored] of [['tag', Tags, ['a'], 'nyhet', 
     } finally {
       Reflect.deleteProperty(document, 'visibilityState')
     }
+    assert.deepEqual(f.values, [stored])
+    assert.equal(hasUnsaved(), false)
+    await f.unmount()
+    assert.equal(f.values.length, 1)
+  })
+
+  test(`another window in front halfway through a ${name}: nothing is written, it is still unsaved, and the rest of it goes on from there`, async () => {
+    const f = await mount(Input, start)
+    await f.type(text.slice(0, 3))
+    await f.windowAway()
+    assert.deepEqual(f.values, [])
+    assert.equal(f.box().value, text.slice(0, 3))
+    assert.equal(hasUnsaved(), true, 'closing the tab still asks')
+    await f.windowBack()
+    await f.type(text)
+    await f.press('Enter')
+    assert.deepEqual(f.values, [stored])
+    assert.equal(hasUnsaved(), false)
+    await f.unmount()
+    assert.equal(f.values.length, 1)
+  })
+
+  test(`a ${name} typed before another window came in front is written once when the box is then left`, async () => {
+    const f = await mount(Input, start)
+    await f.type(text)
+    await f.windowAway()
+    await f.windowBack()
+    assert.deepEqual(f.values, [])
+    await f.leave()
+    assert.deepEqual(f.values, [stored])
+    assert.equal(hasUnsaved(), false)
+    await f.unmount()
+    assert.equal(f.values.length, 1)
+  })
+
+  test(`a ${name} typed in a box that goes while another window is in front is written once`, async () => {
+    const f = await mount(Input, start)
+    await f.type(text)
+    await f.windowAway()
+    assert.deepEqual(f.values, [])
+    await f.unmount()
+    assert.deepEqual(f.values, [stored])
+    assert.equal(hasUnsaved(), false)
+  })
+
+  test(`a click in a frame in the page (the preview) with a ${name} typed leaves the box: it is written`, async () => {
+    const f = await mount(Input, start)
+    await f.type(text)
+    await loseFocus(f.box(), {page: true})
     assert.deepEqual(f.values, [stored])
     assert.equal(hasUnsaved(), false)
     await f.unmount()
