@@ -1,5 +1,8 @@
 import {useContext, useRef, useState, type KeyboardEvent} from 'react'
-import {EditPathContext} from './Fields'
+import {useTypedText} from './ArrayInputs'
+import {EditPathContext, FormDisabledContext} from './Fields'
+import {useLateChange} from './late-change'
+import {toast} from './Toasts'
 import {useT} from '../lib/i18n'
 import {normaliseHex, readHex, swatchesOf} from '../lib/color'
 
@@ -8,33 +11,51 @@ import {normaliseHex, readHex, swatchesOf} from '../lib/color'
 // views for JSON and source, and sane fallbacks so no value ever prints as
 // "[object Object]". Codelists and localized text get their full editors in B05/B06.
 
+type ColorProps = {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; colorList?: unknown}
+
 /**
  * Colour: native picker + an editable hex box + Clear, and the schema's options.colorList as
  * swatches (as Sanity's color input). The box commits on Enter or blur ('FF6347', '#fff'
- * become '#rrggbb'); unreadable text stays, marked 'Not a hex colour'. Unset shows "No color"
- * and a dimmed swatch (never a phantom #000000). Sanity's {hex, alpha} object (an import) is
- * shown, read-only, rather than overwritten by a plain string.
+ * become '#rrggbb') and is unsaved until then (useTypedText); unreadable text stays, marked 'Not a
+ * hex colour'. Unset shows "No color" and a dimmed swatch (never a phantom #000000). Sanity's
+ * {hex, alpha} object (an import) is shown, read-only, rather than overwritten by a plain string.
+ * Keyed by its path, as TagsInput.
  */
-export function ColorInput({id, value, onChange, readOnly, colorList}: {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; colorList?: unknown}) {
+export const ColorInput = (props: ColorProps) => <ColorBox key={props.id} {...props} />
+
+function ColorBox({id, value, onChange, readOnly, colorList}: ColorProps) {
   const t = useT()
   const hex = readHex(value)
-  const locked = readOnly || (!!value && typeof value === 'object')
+  const shut = useContext(FormDisabledContext)
+  const locked = shut || readOnly || (!!value && typeof value === 'object')
   const [text, setText] = useState<string | null>(null)
   const [bad, setBad] = useState(false)
   const set = (v: string | undefined) => v !== value && onChange(v)
+  /** The typed text as it is stored: undefined unsets, null can't be read. */
+  const typed = text?.trim() ? normaliseHex(text) : undefined
   const commit = () => {
-    if (text === null) return
-    const next = text.trim() ? normaliseHex(text) : undefined
-    if (next === null) return setBad(true)
-    set(next)
+    if (text === null || locked) return
+    if (typed === null) return setBad(true)
+    set(typed)
     setText(null)
     setBad(false)
   }
+  const late = useLateChange(id, value, onChange)
+  const changed = !locked && text !== null && text !== (hex ?? '')
+  const held = useTypedText({
+    text: changed ? text : null,
+    unsaved: changed && text.trim() !== (hex ?? ''),
+    put: (v) => (setText(v), setBad(false)),
+    commit,
+    // Text that can't be stored goes with the box: said, with what was typed.
+    gone: () => (typed === null ? toast({tone: 'caution', title: (t) => t('Not saved: {reason}', {reason: t('Not a hex colour')}), description: text ?? ''}) : late(() => typed)),
+  })
   const swatches = locked ? [] : swatchesOf(colorList)
   return (
     <div className="color-field">
-      <input id={id} type="color" className="swatch" data-unset={!hex || undefined} value={hex ?? '#000000'} disabled={locked} onChange={(e) => set(e.target.value)} />
+      <input id={id} type="color" className="swatch" data-unset={!hex || undefined} value={hex ?? '#000000'} disabled={locked} onChange={(e) => (set(e.target.value), setText(null), setBad(false))} />
       <input
+        {...held}
         className="input mono"
         style={{width: '11ch'}}
         aria-label={t('Hex colour')}
@@ -44,7 +65,6 @@ export function ColorInput({id, value, onChange, readOnly, colorList}: {id: stri
         readOnly={locked}
         aria-invalid={bad || undefined}
         onChange={(e) => (setText(e.target.value), setBad(false))}
-        onBlur={commit}
         onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), commit())}
       />
       {swatches.map((s) => (
