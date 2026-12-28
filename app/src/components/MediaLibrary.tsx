@@ -38,6 +38,9 @@ type Meta = Partial<Record<(typeof FIELDS)[number], string>>
 type Typed = {name: string; now: Meta; was: Meta}
 const NONE: Record<string, Typed> = {}
 const typedOf = (qc: QueryClient) => qc.getQueryData<Record<string, Typed>>(MEDIA_TYPED) ?? NONE
+// A write outlives the inspector that started it. Keep its marker beside the edits until refresh ends.
+const writeKey = (id: string) => ['media-writing', id]
+const writing = (qc: QueryClient, id: string) => !!qc.getQueryData(writeKey(id))
 /** What of `held` is still unsaved once the asset reads `saved`. */
 const unsavedOf = (held: Typed, saved: Meta): Typed => {
   const left = FIELDS.filter((f) => held.now[f] !== undefined && held.now[f] !== saved[f])
@@ -396,7 +399,8 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
   const qc = useQueryClient()
   const {data: a, isError, refetch} = useQuery(assetQuery(id))
   const email = useQuery(meQuery).data?.email ?? null
-  const [busy, setBusy] = useState(false)
+  const watch = useCallback((changed: () => void) => qc.getQueryCache().subscribe(changed), [qc])
+  const busy = useSyncExternalStore(watch, () => writing(qc, id), () => false)
   // Where it is used, as the image field's "Show usage" (Sanity's "Documents using file").
   const {data: uses, isError: usesFailed} = useQuery({queryKey: ['media-usage', id], queryFn: () => fetchUsage(id)})
   // One read per using document was an N+1 (task-3cd385d88d90944e): read in batches.
@@ -430,7 +434,8 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
   // Typed back to what is saved (or a colleague saved the same words): nothing left to save. Not
   // while a save is on its way: what is saved is about to change.
   useEffect(() => {
-    if (!a || !typed || busy) return
+    // A write can start after render, or finish before useQuery delivers the new title.
+    if (!a || !typed || busy || writing(qc, id) || a !== qc.getQueryData(assetQuery(id).queryKey)) return
     const left = unsavedOf(typed, {title: a.title ?? '', altText: a.altText ?? ''})
     if (Object.keys(left.now).length < Object.keys(typed.now).length) setTyped(qc, id, left)
   }, [qc, id, a, typed, busy])
@@ -469,7 +474,10 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
   const refresh = () => Promise.all([qc.invalidateQueries({queryKey: ['media', 'asset', id]}), qc.invalidateQueries({queryKey: ['media', 'assets']})])
   /** Run a write, refresh, and say whether it worked (a refusal is shown, never a success). */
   const act = (title: string, run: () => Promise<unknown>) => async () => {
-    setBusy(true)
+    // A form can submit without a button click. Claim the asset before the first await.
+    if (writing(qc, id)) return false
+    qc.setQueryDefaults(['media-writing'], {gcTime: Infinity})
+    const marker = qc.setQueryData(writeKey(id), {})
     try {
       await run()
       // Written by now: a network gone while it is read again is no failure, and holds no button.
@@ -480,7 +488,8 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
       fail(title)(e)
       return false
     } finally {
-      setBusy(false)
+      // A session reset may have cleared the cache and another write taken its place.
+      if (qc.getQueryData(writeKey(id)) === marker) qc.removeQueries({queryKey: writeKey(id), exact: true})
     }
   }
   if (isError)
