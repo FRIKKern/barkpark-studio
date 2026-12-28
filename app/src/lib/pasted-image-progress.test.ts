@@ -66,7 +66,7 @@ async function until(check: () => void) {
   check()
 }
 
-async function setup(t: TestContext, start: PtBlock[] = words) {
+async function setup(t: TestContext, start: PtBlock[] = words, caret = true) {
   sent.clear()
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   qc.setQueryData(schemasQuery.queryKey, [])
@@ -97,7 +97,7 @@ async function setup(t: TestContext, start: PtBlock[] = words) {
     })
     await pause(150)
   }
-  await select('Kettle on.')
+  if (caret) await select('Kettle on.')
   const cards = () => [...box.querySelectorAll('.upload-progress')]
   return {
     select,
@@ -296,4 +296,49 @@ test('the paragraph an image was pasted at gone while it uploads, a table last i
   await p.remove('p0')
   await act(async () => sun.land('asset-sun'))
   await until(() => assert.deepEqual(p.blocks(), ['p1', 't', 'asset-sun']))
+})
+
+for (const [at, key, text, rest] of [['table', 't', 'Green', ['p0', 'p1']], ['paragraph', 'p0', 'Kettle on.', ['t', 'p1']]] as const) {
+  test(`images pasted together, their ${at} gone before they are up, the second up first: they go last, in order`, LIMIT, async (t) => {
+    const p = await setup(t, [words[0]!, table, words[1]!])
+    await p.select(text)
+    const sun = await p.paste('sun.png', 'moon.png')
+    await p.remove(key)
+    await act(async () => sent.get('moon.png')!.land('asset-moon'))
+    await until(() => assert.deepEqual(p.blocks(), [...rest, 'asset-moon']))
+    await act(async () => sun.land('asset-sun'))
+    await until(() => assert.deepEqual(p.blocks(), [...rest, 'asset-sun', 'asset-moon']))
+  })
+}
+
+test('images pasted together, the paragraph gone once the second is in: the others go beside it, in order', LIMIT, async (t) => {
+  const p = await setup(t)
+  const sun = await p.paste('sun.png', 'moon.png', 'star.png')
+  await act(async () => sent.get('moon.png')!.land('asset-moon'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-moon', 'p1']))
+  await p.remove('p0')
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['asset-sun', 'asset-moon', 'p1']))
+  await act(async () => sent.get('star.png')!.land('asset-star'))
+  await until(() => assert.deepEqual(p.blocks(), ['asset-sun', 'asset-moon', 'asset-star', 'p1']))
+})
+
+test('images pasted together before the text has a caret, the second up first: they go last, in order', LIMIT, async (t) => {
+  const p = await setup(t, words, false)
+  const sun = await p.paste('sun.png', 'moon.png')
+  await act(async () => sent.get('moon.png')!.land('asset-moon'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'p1', 'asset-moon']))
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'p1', 'asset-sun', 'asset-moon']))
+})
+
+test('images pasted together before the text has a caret stay together, wherever the caret is as each is up', LIMIT, async (t) => {
+  const p = await setup(t, words, false)
+  const sun = await p.paste('sun.png', 'moon.png')
+  await p.select('Kettle on.')
+  await act(async () => sent.get('moon.png')!.land('asset-moon'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-moon', 'p1']))
+  await p.select('Cups out.')
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-sun', 'asset-moon', 'p1']))
 })
