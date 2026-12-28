@@ -68,7 +68,8 @@ function Picker({id, value, onChange, readOnly, list}: Props & {list: Codelist})
 /**
  * A long flat list: type a code or a label, the browser offers matches (LiveView's datalist).
  * What is typed is a search: a picked match is stored at once, a code typed in full or an emptied
- * box on Enter or on leaving, and anything else gives way to the stored code on leaving.
+ * box on Enter or on leaving, and anything else gives way to the stored code on leaving. Undo gives
+ * up what is typed and not stored; the document's own undo and redo wait until there is none.
  */
 function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; code: string; label?: string; list: Codelist; onChange: (v: unknown) => void; readOnly?: boolean}) {
   const t = useT()
@@ -99,9 +100,33 @@ function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; co
     addEventListener('beforeunload', leaving)
     return () => (unsavedElsewhere.delete(unsaved), document.removeEventListener('visibilitychange', hidden), removeEventListener('beforeunload', leaving))
   }, [pending])
+  // The document's undo knows nothing of this text: passed on, it undid another field and moved the
+  // focus there, and leaving this one then removed its code.
+  const unsaved = !readOnly && typed !== null && typed !== code
+  const box = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!unsaved) return
+    // The browser's own (its Edit menu): caught before the document pane's listener (DocumentPane, F7).
+    const menu = (e: InputEvent) => {
+      if (e.target !== box.current || (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo')) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.inputType === 'historyUndo') setTyped(null)
+    }
+    document.addEventListener('beforeinput', menu, true)
+    return () => document.removeEventListener('beforeinput', menu, true)
+  }, [unsaved])
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') return void enter()
+    const key = e.key.toLowerCase()
+    if (!unsaved || !(e.metaKey || e.ctrlKey) || e.altKey || (key !== 'z' && key !== 'y')) return
+    e.preventDefault() // the pane leaves a key taken here alone
+    if (key === 'z' && !e.shiftKey) setTyped(null)
+  }
   return (
     <div className="codelist-flat">
       <input
+        ref={box}
         id={id}
         className="input mono"
         list={`${id}-codes`}
@@ -117,7 +142,7 @@ function FlatSearch({id, code, label, list, onChange, readOnly}: {id: string; co
           else setTyped(text)
         }}
         onBlur={() => (complete ? store(typed) : setTyped(null))}
-        onKeyDown={(e) => e.key === 'Enter' && enter()}
+        onKeyDown={onKeyDown}
       />
       <datalist id={`${id}-codes`}>
         {list.values.map((c) => (
