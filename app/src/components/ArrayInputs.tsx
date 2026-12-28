@@ -1,13 +1,16 @@
-import {useRef, useState} from 'react'
+import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {flushSync} from 'react-dom'
 import {copyItem} from '../lib/clipboard'
+import {unsavedElsewhere} from '../lib/edits'
 import {Close as CloseIcon} from './icons'
+import {useLateChange} from './late-change'
 import {SortableRows} from './SortableRows'
-import {NumberInput, ProblemMark, TextInput, useProblems} from './Fields'
+import {FormDisabledContext, NumberInput, ProblemMark, TextInput, useProblems} from './Fields'
 import {useT} from '../lib/i18n'
 import {sent, settle, shown, type Pending} from '../lib/pending-list'
 
 // Arrays of plain strings (J34), after Sanity's two layouts. `options.layout:
-// "tags"` is a box of chips with an input (Enter adds; × removes). Otherwise a list
+// "tags"` is a box of chips with an input (Enter or leaving it adds; × removes). Otherwise a list
 // of rows: a drag handle (mouse, or Space, arrows, Space from the keyboard), the
 // value, an item "…" menu, and "Add item" below. Strings carry no _key in either
 // studio, so every change writes the whole array.
@@ -15,8 +18,74 @@ import {sent, settle, shown, type Pending} from '../lib/pending-list'
 type Props = {id: string; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; options?: unknown; /** Rule.max(n) (lib/array-max.ts). */ max?: number}
 const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
 
-export function TagsInput({id, value, onChange, readOnly}: Props) {
+/**
+ * A box whose text is committed when it is left (a tag, a colour's hex). Typed but not committed
+ * yet, it is an unsaved edit, as DateTimeInput's is: leaving the page asks first (B11's prompt), and
+ * the leaving commits it (beforeunload, or the page hidden). Two ways out give the box no blur:
+ * Escape closing the dialog it sits in (committed before the dialog hands its value on), and the box
+ * taken off the page (Back, another document: `gone` writes it).
+ * Mod+Z, and the browser's own Undo, take the typed text back first: the pane's undo would change
+ * another field and move the caret there, and that would commit this text.
+ * `text`: what is typed, null when nothing is. Spread what it returns on the input.
+ */
+export function useTypedText({text, unsaved, put, commit, gone}: {text: string | null; unsaved: boolean; put: (text: string | null) => void; commit: () => void; gone: () => void}) {
+  const box = useRef<HTMLInputElement>(null)
+  // The text Undo took, for Redo: until something else is typed, the box is left, or the pane undoes on.
+  const undone = useRef<string | null>(null)
+  if (text !== null) undone.current = null
+  /** True when the key was this box's: there was text to take back, or to bring again. */
+  const undo = (back: boolean) => {
+    if (text !== null) {
+      if (back) ((undone.current = text), put(null))
+      return true
+    }
+    const again = back ? null : undone.current
+    undone.current = null
+    if (again !== null) put(again)
+    return again !== null
+  }
+  const latest = useRef({unsaved, commit, gone, undo})
+  latest.current = {unsaved, commit, gone, undo}
+  useEffect(() => {
+    if (!unsaved) return
+    const held = () => true
+    const hidden = () => document.visibilityState === 'hidden' && latest.current.commit()
+    const leaving = () => latest.current.commit()
+    unsavedElsewhere.add(held)
+    document.addEventListener('visibilitychange', hidden)
+    addEventListener('beforeunload', leaving)
+    return () => (unsavedElsewhere.delete(held), document.removeEventListener('visibilitychange', hidden), removeEventListener('beforeunload', leaving))
+  }, [unsaved])
+  useEffect(() => {
+    // The Edit menu's Undo comes as no key. On the document: the pane listens as it goes down (DocumentPane).
+    const menu = (e: InputEvent) => {
+      const back = e.inputType === 'historyUndo'
+      if (e.target === box.current && (back || e.inputType === 'historyRedo') && latest.current.undo(back)) (e.preventDefault(), e.stopPropagation())
+    }
+    document.addEventListener('beforeinput', menu, true)
+    return () => {
+      document.removeEventListener('beforeinput', menu, true)
+      if (latest.current.unsaved) latest.current.gone()
+    }
+  }, [])
+  return {
+    ref: box,
+    onBlur: () => ((undone.current = null), commit()),
+    onKeyDownCapture: (e: KeyboardEvent<HTMLInputElement>) => {
+      const key = e.key.toLowerCase()
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === 'z' || key === 'y')) {
+        if (undo(key === 'z' && !e.shiftKey)) e.preventDefault()
+      } else if (key === 'escape' && unsaved && !e.nativeEvent.isComposing && e.currentTarget.closest('[data-focus-scope]')) flushSync(commit)
+    },
+  }
+}
+
+/** Keyed by its path: a list item's dialog may show the next item, and the text typed for this one stays with it. */
+export const TagsInput = (props: Props) => <TagsBox key={props.id} {...props} />
+
+function TagsBox({id, value, onChange, readOnly}: Props) {
   const t = useT()
+  const shut = useContext(FormDisabledContext) || !!readOnly
   const props = list(value)
   const [text, setText] = useState('')
   // A fast second Enter (or ×) builds on what was sent, not on a lagging `value` (lib/pending-list.ts).
@@ -25,6 +94,30 @@ export function TagsInput({id, value, onChange, readOnly}: Props) {
   const tags = shown(pending.current, props)
   // The last tag removed unsets the field, as Sanity does (an empty [] read as set).
   const change = (next: string[]) => ((pending.current = sent(pending.current, props, next)), onChange(next.length ? next : undefined))
+  // Taken when it is added, so Enter and then the blur (or the box going) add it once.
+  const typed = useRef(text)
+  typed.current = text
+  const take = () => {
+    const tag = shut ? '' : typed.current.trim()
+    if (tag) ((typed.current = ''), setText(''))
+    return tag
+  }
+  const add = () => {
+    const tag = take()
+    if (tag) change([...tags, tag])
+  }
+  // The box is gone: onto the list as it is now, and nowhere when the item it sat in is gone too.
+  const late = useLateChange(id, value, onChange)
+  const held = useTypedText({
+    text: shut || !text ? null : text,
+    unsaved: !shut && !!text.trim(),
+    put: (v) => setText(v ?? ''),
+    commit: add,
+    gone: () => {
+      const tag = take()
+      if (tag) late((now) => (now === undefined || now === null || Array.isArray(now) ? [...list(now), tag] : now))
+    },
+  })
   return (
     <div className="tags-box" onClick={(e) => (e.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus()}>
       {tags.map((tag, i) => (
@@ -36,6 +129,7 @@ export function TagsInput({id, value, onChange, readOnly}: Props) {
         </span>
       ))}
       <input
+        {...held}
         id={id}
         className="tags-input"
         value={text}
@@ -47,8 +141,7 @@ export function TagsInput({id, value, onChange, readOnly}: Props) {
           // ours: it added the half-composed text as a tag (Sanity's does). Safari says 229.
           if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || !text.trim()) return
           e.preventDefault()
-          change([...tags, text.trim()])
-          setText('')
+          add()
         }}
       />
     </div>
