@@ -223,7 +223,8 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // The Enter that accepts an input method's word (Japanese, Chinese, Korean) is the input method's:
     // it sent the half-written comment. Safari sends it after the composition, as 229 (as TagsInput).
-    if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) return
+    // Nobody around the box gets it either: a plugin action's shortcut may be Enter (DocumentPane.tsx).
+    if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) return e.stopPropagation()
     if (men) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
