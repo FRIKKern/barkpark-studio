@@ -3,6 +3,7 @@ import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {EditPathContext, FieldView, FormDisabledContext, type OpenRef} from './Fields'
 import {ImageBox} from './ImageBox'
+import {usePickerRetry} from './picker-retry'
 import {useLateChange} from './late-change'
 import {carriesFiles} from './FileBox'
 import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
@@ -278,9 +279,10 @@ export function AssetPicker({title, path, accept = '', openRef, onPick, onClose}
   const [usageOf, setUsageOf] = useState<Asset | null>(null)
   const [deleting, setDeleting] = useState<Asset | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const {retry, guardRetry, loadMore} = usePickerRetry(refetch, fetchNextPage)
   return (
     <PaneOverlay>
-      <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog-backdrop" onClickCapture={guardRetry} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <DialogBox className="dialog asset-dialog" aria-modal="true" aria-labelledby={`${path}-assets-title`} onClose={onClose}>
           <header>
             <h2 id={`${path}-assets-title`}>{t('Select image for "{title}"', {title})}</h2>
@@ -293,7 +295,7 @@ export function AssetPicker({title, path, accept = '', openRef, onPick, onClose}
             {error && (
               <div className="list-search-error" role="alert">
                 <p>{t('Could not load the images: {message}', {message: (error as Error).message})}</p>
-                <button type="button" className="btn" onClick={() => void refetch()}>{t('Retry')}</button>
+                <button type="button" className="btn" onClick={retry}>{t('Retry')}</button>
               </div>
             )}
             {assets?.length === 0 && !hasNextPage && <p className="muted">{t('No images yet. Upload one first.')}</p>}
@@ -322,7 +324,7 @@ export function AssetPicker({title, path, accept = '', openRef, onPick, onClose}
               ))}
             </div>
             {hasNextPage && (
-              <button type="button" className="btn load-more" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+              <button type="button" className="btn load-more" disabled={isFetchingNextPage} onClick={loadMore}>
                 {isFetchingNextPage ? t('Loading images…') : t('Load more')}
               </button>
             )}
