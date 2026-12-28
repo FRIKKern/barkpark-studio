@@ -165,7 +165,7 @@ async function startEditor(t: TestContext) {
     await act(async () => { t.mock.timers.tick(0) })
   }
   const replaceCards = (next: unknown[]) => act(async () => {
-    qc.setQueryData(articleKey, {...article, _rev: 'r2', cards: next})
+    qc.setQueryData(articleKey, {...article, _rev: 'r2', cards: next} as never)
     t.mock.timers.tick(0)
   })
   return {cards, click, open, editor, id: request.id, finish, replaceCards}
