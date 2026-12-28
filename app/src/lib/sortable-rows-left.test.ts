@@ -159,3 +159,115 @@ for (const reason of ['closed', 'read-only', 'cancelled']) {
     assert.deepEqual(d.writes, [])
   })
 }
+
+// Lift a row with Space. draw() then shows the list another editor's change leaves.
+async function lift<T>(t: TestContext, initial: T[], at: number, keyOf?: (item: T, index: number) => string | number) {
+  const box = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(box)
+  t.after(async () => { await act(async () => root.unmount()); box.remove() })
+  const writes: T[][] = []
+  const draw = (items: T[], readOnly = false) => act(async () => {
+    root.render(h(SortableRows<T>, {
+      id: 'letters', items, keyOf, readOnly, blank: () => initial[0]!, renderItem: (item) => String(item),
+      onChange: (next) => { writes.push(next) },
+    }))
+  })
+  await draw(initial)
+  const handle = box.querySelectorAll<HTMLButtonElement>('.drag-handle')[at]!
+  handle.focus()
+  const press = async (key: string) => {
+    await act(async () => void handle.dispatchEvent(new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}) as unknown as Event))
+    await new Promise(requestAnimationFrame) // focus follows the moved row
+  }
+  const lifted = () => handle.getAttribute('aria-pressed') === 'true'
+  await press(' ')
+  assert.ok(lifted())
+  return {draw, writes, press, lifted, focused: () => document.activeElement === handle}
+}
+
+type Keyed = {_key: string; text: string}
+const keyed = (key: string, text = key): Keyed => ({_key: key, text})
+const byKey = (item: Keyed) => item._key
+
+test('a lifted object ends its move when a row above is removed, and Space lifts it again', async (t) => {
+  const [a, b, c] = [keyed('a'), keyed('b'), keyed('c')]
+  const l = await lift(t, [a, b, c], 2, byKey)
+  await l.press('ArrowUp')
+  await l.draw([b, c])
+  assert.ok(!l.lifted())
+  assert.ok(l.focused())
+  await l.press(' ')
+  assert.deepEqual(l.writes, [])
+  assert.ok(l.lifted())
+  await l.press('ArrowUp')
+  await l.press(' ')
+  assert.deepEqual(l.writes, [[c, b]])
+})
+
+test('a lifted object that has not moved writes nothing after a row above is removed', async (t) => {
+  const [a, b, c] = [keyed('a'), keyed('b'), keyed('c')]
+  const l = await lift(t, [a, b, c], 2, byKey)
+  await l.draw([b, c])
+  await l.press(' ')
+  assert.deepEqual(l.writes, [])
+  assert.ok(l.lifted())
+})
+
+for (const moved of [true, false]) {
+  test(`a lifted text row ${moved ? 'moved up' : 'not yet moved'} writes nothing after a row above is removed`, async (t) => {
+    const l = await lift(t, ['A', 'B', 'C'], 2)
+    if (moved) await l.press('ArrowUp')
+    await l.draw(['B', 'C'])
+    await l.press(' ')
+    assert.deepEqual(l.writes, [])
+    assert.ok(l.lifted())
+  })
+}
+
+test('a lifted row writes nothing after a row is added above it', async (t) => {
+  const l = await lift(t, ['A', 'B', 'C'], 2)
+  await l.press('ArrowUp')
+  await l.draw(['X', 'A', 'B', 'C'])
+  assert.ok(!l.lifted())
+  await l.press(' ')
+  assert.deepEqual(l.writes, [])
+})
+
+test('a lifted row writes nothing after another editor swaps it with its neighbour', async (t) => {
+  const [a, b, c] = [keyed('a'), keyed('b'), keyed('c')]
+  const l = await lift(t, [a, b, c], 0, byKey)
+  await l.press('ArrowDown')
+  await l.draw([b, a, c])
+  await l.press(' ')
+  assert.deepEqual(l.writes, [])
+})
+
+test('a lifted row writes nothing after the list was read-only for a while', async (t) => {
+  const initial = ['A', 'B', 'C']
+  const l = await lift(t, initial, 2)
+  await l.press('ArrowUp')
+  await l.draw(initial, true)
+  await l.draw(initial)
+  await l.press(' ')
+  assert.deepEqual(l.writes, [])
+})
+
+test('a keyboard drop keeps new words in an object the row already passed', async (t) => {
+  const [a, b, c] = [keyed('a'), keyed('b'), keyed('c')]
+  const l = await lift(t, [a, b, c], 2, byKey)
+  await l.press('ArrowUp')
+  const edited = keyed('b', 'b new')
+  await l.draw([a, edited, c])
+  assert.ok(l.lifted())
+  await l.press(' ')
+  assert.deepEqual(l.writes, [[a, c, edited]])
+})
+
+test('a lifted text row can move past a row whose words changed during the lift', async (t) => {
+  const l = await lift(t, ['A', 'B', 'C'], 2)
+  await l.draw(['A', 'B new', 'C'])
+  assert.ok(l.lifted())
+  await l.press('ArrowUp')
+  await l.press(' ')
+  assert.deepEqual(l.writes, [['A', 'C', 'B new']])
+})
