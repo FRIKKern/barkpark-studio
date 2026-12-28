@@ -1,10 +1,10 @@
 import {useCallback, useContext, useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent} from 'react'
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
-import {EditPathContext, FieldView, FormDisabledContext, type OpenRef} from './Fields'
+import {DocIdContext, EditPathContext, FieldView, FormDisabledContext, type OpenRef} from './Fields'
 import {ImageBox} from './ImageBox'
 import {usePickerRetry} from './picker-retry'
-import {useLateChange} from './late-change'
+import {HeldValueContext, useLateChange} from './late-change'
 import {carriesFiles} from './FileBox'
 import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
 import {toast} from './Toasts'
@@ -37,6 +37,9 @@ type Props = {id: string; field: Field; value: unknown; onChange: (v: unknown) =
 
 const sameSource = (a: ImageValue, b: ImageValue) => imageRef(a) === imageRef(b) && a.assetId === b.assetId && a.url === b.url
 
+// A list item can close and reopen while its previous input still has a write pending.
+const choices = new WeakMap<object, Map<string, symbol>>()
+
 const filesOf = (list: FileList | DataTransferItemList | undefined | null): File[] =>
   Array.from((list ?? []) as ArrayLike<File | DataTransferItem>).flatMap((item) => {
     const f = item instanceof File ? item : item.kind === 'file' ? item.getAsFile() : null
@@ -68,16 +71,26 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
     if (editPath) (editPath(`${id}.hotspot`, hotspot), editPath(`${id}.crop`, crop))
     else write((now) => (imageRef(now) ? {...(now as ImageValue), hotspot, crop} : now))
   }
-  const choice = useRef(0)
+  const qc = useQueryClient()
+  const owner = useContext(HeldValueContext) ?? (editPath ? qc : file)
+  const key = JSON.stringify([useContext(DocIdContext), id])
   const [retry, setRetry] = useState<{next: string; previous: ImageValue} | null>(null)
-  const beginChoice = () => (setRetry(null), ++choice.current)
+  const beginChoice = () => {
+    setRetry(null)
+    const pending = choices.get(owner) ?? new Map<string, symbol>()
+    const turn = Symbol()
+    choices.set(owner, pending.set(key, turn))
+    return {current: () => pending.get(key) === turn, finish: () => pending.get(key) === turn && pending.delete(key)}
+  }
   // Sites reading the old shape need the URL in the very same change as the new ref.
   const choose = async (next: string, turn = beginChoice()) => {
-    if (turn !== choice.current) return
-    if (typeof image.assetId !== 'string' && typeof image.url !== 'string')
+    if (!turn.current()) return
+    if (typeof image.assetId !== 'string' && typeof image.url !== 'string') {
+      turn.finish()
       return write((now) => pickedImage(now && typeof now === 'object' ? (now as ImageValue) : {}, next))
+    }
     const info = await readFileInfo(next).catch(() => null)
-    if (turn !== choice.current) return
+    if (!turn.finish()) return
     const url = typeof info?.url === 'string' ? info.url.trim() : ''
     if (!url) return setRetry({next, previous: image})
     write((now) => {
@@ -100,6 +113,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
       const next = await uploadFile(f, (progress) => setUploading((u) => (u && u.stop === stop ? {...u, progress} : u)), stop.signal, uploadMeta(field.options))
       void choose(next, turn)
     } catch (err) {
+      turn.finish()
       if ((err as Error).name === 'AbortError') return
       // Too large goes no better a second time: no Retry for it. The reason in the editor's words.
       if (!(err instanceof UploadError && err.tooLarge)) setFailed(f)
@@ -205,7 +219,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
                 <CopyIcon /> {t('Copy URL')}
               </button>
               <hr />
-              <button type="button" role="menuitem" className="menu-item danger" disabled={readOnly} onClick={() => (setMenu(false), beginChoice(), onChange(undefined))}>
+              <button type="button" role="menuitem" className="menu-item danger" disabled={readOnly} onClick={() => (setMenu(false), beginChoice().finish(), onChange(undefined))}>
                 <Reset /> {t('Clear field')}
               </button>
             </MenuPopover>
@@ -422,8 +436,8 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
     img.onload = () => setNatural({width: img.naturalWidth, height: img.naturalHeight})
     img.src = url
   }, [url])
-  const latest = useRef({h, c})
-  latest.current = {h, c}
+  const latest = useRef({h, c, url, hotspot})
+  latest.current = {h, c, url, hotspot}
   const commit = (nh: Hotspot, nc: Crop) => (setH(nh), setC(nc), onChange(nh, nc))
 
   const W = 560
@@ -433,6 +447,13 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
   const cropRef = useRef<SVGRectElement>(null)
   // What a pointer is dragging: the crop's size badge shows while it is the crop (Sanity's).
   const [dragging, setDragging] = useState<'crop' | 'hotspot' | null>(null)
+  const [source, setSource] = useState(url)
+  if (source !== url) {
+    setSource(url)
+    const frame = dragging === 'crop' ? c : crop
+    setC(frame)
+    setH(fitHotspot(dragging === 'hotspot' ? h : hotspot, frame))
+  }
   // SVG units per screen pixel: the handles (24 px to grab, as Sanity's), their grab circles
   // (44 px, phone width only, in CSS) and the size badge keep their screen size however small
   // the tool is drawn (at 390 they were 11 px).
@@ -458,6 +479,9 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
     const from = latest.current
     const move = (ev: PointerEvent) => {
       const next = apply(at(ev), start, from)
+      // Keep the drag origin, but take the untouched part from the replacement.
+      if (from.url !== latest.current.url && what === 'hotspot') next.c = latest.current.c
+      if (from.url !== latest.current.url && what === 'crop') next.h = latest.current.hotspot
       next.h = fitHotspot(next.h, next.c)
       setH(next.h)
       setC(next.c)
