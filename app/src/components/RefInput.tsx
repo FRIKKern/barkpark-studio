@@ -43,6 +43,12 @@ type Props = {
   disableNew?: boolean
   /** A read-only field (its condition, a role): the search, Show all and Create are shut. */
   readOnly?: boolean
+  /**
+   * An array row being replaced: the search opens over its stored reference, and Cancel or
+   * Escape hands the row back unwritten (`cancel`). `storedIn` reads the row in a document
+   * (an old row has no `_key` to be found by).
+   */
+  replace?: {cancel: () => void; storedIn: (doc: unknown) => unknown}
 }
 
 /**
@@ -50,7 +56,7 @@ type Props = {
  * "…" menu (Clear / Replace / Open in new tab); empty or replacing, a combobox
  * that searches the referenced type. Keyboard: arrows move, Enter picks, Esc cancels.
  */
-export function RefInput({id, referencePath = id, types, filter, value: outer, stored, weak, invalid, onChange, linkFor, autoFocus, disableNew, readOnly}: Props) {
+export function RefInput({id, referencePath = id, types, filter, value: outer, stored, weak, invalid, onChange, linkFor, autoFocus, disableNew, readOnly, replace}: Props) {
   const parentId = useContext(DocIdContext)
   const creationKey = JSON.stringify([parentId, referencePath])
   // Show a pick at once; the cache (and so `outer`) catches up a tick later.
@@ -60,11 +66,11 @@ export function RefInput({id, referencePath = id, types, filter, value: outer, s
     setSeen(outer)
     setValue(outer)
   }
-  const [searching, setSearching] = useState(!value)
+  const [searching, setSearching] = useState(!value || !!replace)
   const previewRef = useRef<HTMLDivElement>(null)
   const focusPreview = useRef(false)
   const focusSearch = useRef(false)
-  useEffect(() => setSearching(!outer), [outer])
+  useEffect(() => setSearching(!outer || !!replace), [outer, !!replace])
   // Land on the new preview so Enter opens it (Sanity drops focus to <body>). Layout
   // effect: focus moves before the next key event, not a frame later.
   useLayoutEffect(() => {
@@ -120,7 +126,8 @@ export function RefInput({id, referencePath = id, types, filter, value: outer, s
         focusPreview.current = true
         change(picked, pickedRef(stored, picked, {weak, published: hasPublished(doc), type: doc._type}))
       }}
-      onCancel={value ? () => { focusPreview.current = true; setSearching(false) } : undefined}
+      // A row handed back takes no document still being created for it.
+      onCancel={replace ? () => { creatingReferences.delete(creationKey); replace.cancel() } : value ? () => { focusPreview.current = true; setSearching(false) } : undefined}
       onCreate={async (q, start) => {
         const refType = start.type
         // J22: a new draft of the referenced type, opened in the next pane at once
@@ -147,7 +154,7 @@ export function RefInput({id, referencePath = id, types, filter, value: outer, s
           creatingReferences.delete(creationKey)
           // A remote edit or a remounted parent's newer choice must win too.
           const parent = qc.getQueryData<Doc>(['doc', parentId])
-          const current = valueAtRefPath(parent, referencePath)
+          const current = replace ? replace.storedIn(parent) : valueAtRefPath(parent, referencePath)
           const removedRow = referencePath.includes('[') && current === undefined
           // A new draft has no published version: weak until this document is published (Sanity's).
           if (parent && !removedRow && refId(current) === outer) onChange(pickedRef(current, newId, {weak, published: false, type: refType, template: start.id === refType ? undefined : start.id}))
