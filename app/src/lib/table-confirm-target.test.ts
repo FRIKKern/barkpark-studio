@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
+import {QueryClient} from '@tanstack/react-query'
+import type {Doc} from './data.ts'
 import {Window} from 'happy-dom'
 import {act, createElement as h} from 'react'
 import {getPath, setPath} from './paths.ts'
@@ -18,6 +20,9 @@ for (const [name, value] of Object.entries({window: win, document: win.document,
 }
 after(() => win.happyDOM.close())
 
+Object.defineProperty(navigator, 'onLine', {configurable: true, value: false})
+const {edit, forgetEdits, hasUnsaved, saveStateOf, undo} = await import('./edits.ts')
+const {ToastHost} = await import('../components/Toasts.tsx')
 const {EditPathContext} = await import('../components/Fields.tsx')
 const {TableInput} = await import('../components/TableInput.tsx')
 const {createRoot} = await import('react-dom/client')
@@ -27,16 +32,16 @@ const table = (...rows: unknown[]) => ({_type: 'table', rows})
 const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector) ?? assert.fail(`missing ${selector}`)
 const click = (el: HTMLButtonElement) => act(async () => { el.focus(); el.click() })
 
-async function mount(t: TestContext, initial: unknown, index = 0) {
+async function mount(t: TestContext, initial: unknown, index = 0, qc?: QueryClient) {
   const pane = document.createElement('div')
   pane.className = 'pane doc'
   document.body.append(pane)
   const root = createRoot(pane)
   t.after(async () => { await act(async () => root.unmount()); pane.remove() })
   const writes: [string, unknown][] = []
-  const edit = (path: string, value: unknown) => { writes.push([path, value]) }
   const draw = (value: unknown) => act(async () => {
-    root.render(h(EditPathContext.Provider, {value: edit}, h(TableInput, {id: 'table', field, value, onChange: (v) => edit('table', v)})))
+    const change = (path: string, next: unknown) => qc ? edit(qc, doc(value), path, next) : writes.push([path, next])
+    root.render(h(EditPathContext.Provider, {value: change}, h(TableInput, {id: 'table', field, value, onChange: (v) => change('table', v)}), qc && h(ToastHost)))
   })
   await draw(initial)
   await click(button(`[data-row-header="${index}"]`))
@@ -126,4 +131,94 @@ test('an unchanged import allows removal, but a newer rows array cannot lose its
   assert.deepEqual(result.rows.map((r) => r.cells), [['B']])
   const newer = table({cells: ['B']}, {cells: ['C']})
   assert.deepEqual(page.apply(newer), newer)
+})
+
+const doc = (table: unknown): Doc => ({_id: 'post', _publishedId: 'post', _type: 'post', _rev: 'one', _updatedAt: '', _draft: true, table})
+
+function queue(t: TestContext) {
+  const qc = new QueryClient({defaultOptions: {queries: {structuralSharing: false, gcTime: Infinity}}})
+  t.after(async () => {
+    for (const close of document.querySelectorAll<HTMLButtonElement>('.toast-close')) await click(close)
+    forgetEdits()
+    qc.clear()
+  })
+  const put = (value: unknown) => qc.setQueryData(['doc', 'post'], doc(value))
+  const held = () => qc.getQueryData<Doc>(['doc', 'post'])!
+  const cells = () => (getPath(held(), 'table.rows') as {cells: string[]}[]).map((r) => r.cells[0])
+  return {qc, put, held, cells}
+}
+
+for (const shared of [false, true]) {
+  test(`a second A in the queue: ${shared ? 'remove the original object' : 'refuse an ambiguous key'}`, async (t) => {
+    const q = queue(t)
+    const a = row('A')
+    const page = await mount(t, table(row('X'), row('B'), a), 2, q.qc)
+    await page.ask()
+    await page.draw(table(row('B'), a))
+    q.put(table(row('B'), row('A', 'copy'), shared ? a : row('A')))
+    await page.confirm()
+    assert.deepEqual(q.cells(), shared ? ['B', 'copy'] : ['B', 'copy', 'A'])
+    if (!shared) {
+      assert.equal(hasUnsaved(), false)
+      assert.equal(undo(q.qc, 'post'), undefined)
+      assert.match(document.querySelector('.toast strong')?.textContent ?? '', /row/i)
+    }
+  })
+}
+
+test('a repeated key in the original table still lets the editor remove the chosen object', async (t) => {
+  const q = queue(t)
+  const initial = table(row('A', 'keep'), row('A', 'remove'), row('B'))
+  q.put(initial)
+  const page = await mount(t, initial, 1, q.qc)
+  await page.ask()
+  await page.confirm()
+  assert.deepEqual(q.cells(), ['keep', 'B'])
+})
+
+test('mixed keys: find the same keyless object in a newer rows array', async (t) => {
+  const q = queue(t)
+  const target = {cells: ['remove']}
+  const page = await mount(t, table(target, row('B')), 0, q.qc)
+  await page.ask()
+  q.put(table(row('X'), target, row('B')))
+  await page.confirm()
+  assert.deepEqual(q.cells(), ['X', 'B'])
+})
+
+for (const [kind, initial] of Object.entries({
+  last: table(row('A')), keyed: table(row('A'), row('B')), mixed: table({cells: ['A']}, row('B')),
+})) {
+  test(`gone in the queue: no save or undo (${kind})`, async (t) => {
+    const q = queue(t)
+    const page = await mount(t, initial, 0, q.qc)
+    await page.ask()
+    q.put(table(row('B')))
+    const before = q.held()
+    await page.confirm()
+    assert.equal(saveStateOf('post'), 'saved')
+    assert.equal(q.held(), before)
+    assert.equal(undo(q.qc, 'post'), undefined)
+  })
+}
+
+test('a missing row leaves the previous redo step intact', async (t) => {
+  const q = queue(t)
+  const page = await mount(t, table(row('A')), 0, q.qc)
+  await page.ask()
+  q.put(table(row('B')))
+  edit(q.qc, q.held(), 'title', 'Gate')
+  assert.equal(undo(q.qc, 'post'), 'title')
+  await page.confirm()
+  assert.equal(undo(q.qc, 'post', false), 'title')
+  assert.equal(q.held().title, 'Gate')
+})
+
+test('emptying then refilling a table closes the old removal question', async (t) => {
+  const page = await mount(t, table(row('A')))
+  await page.ask()
+  await page.draw(table())
+  await page.draw(table(row('A', 'new')))
+  assert.equal(document.querySelector('.pane-confirm'), null)
+  assert.deepEqual(page.writes, [])
 })
