@@ -1,7 +1,9 @@
 import {useEffect, useId, useRef, useState} from 'react'
-import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {createTask, deleteTask, saveTaskDraft, tasksQuery, type Task} from '../lib/tasks'
 import {showTasks, type TaskStart, type TaskTarget} from '../lib/tasks-ui'
+import {unsavedElsewhere} from '../lib/edits'
+import {meQuery} from '../lib/session'
 import {taskErrorText} from '../lib/task-activity'
 import {useT} from '../lib/i18n'
 import {toast} from './Toasts'
@@ -22,19 +24,39 @@ import {AssigneeField, DATE_HINT, DescriptionBox, Header, TargetField} from './T
 const SAVE_MS = 1000
 const valuesOf = (task: Task): Required<TaskStart> => ({title: task.title, description: task.description ?? '', target: task.target ? {id: task.target._ref, type: task.targetType ?? ''} : null, assignee: task.assignee ?? null, dueAt: task.dueAt ?? ''})
 
+// Keep the fields and their save queue together across panel closes, including a
+// close while the first write is in flight. Signing out clears the query cache.
+type Writing = {
+  id: string
+  value: Required<TaskStart>
+  exists: boolean
+  dirty: boolean
+  failed: boolean
+  finishing?: boolean
+  report?: (failed: boolean) => void
+  chain: Promise<void>
+}
+const draftsKey = (qc: QueryClient) => ['writing-tasks', qc.getQueryData(meQuery.queryKey)?.email]
+let typedIn: QueryClient | undefined
+const unsavedTasks = () => !!typedIn && !!typedIn.getQueryData<Set<Writing>>(draftsKey(typedIn))?.size
+
 export function CreateTask({target: initial, draft, from}: {target: TaskTarget | null; draft?: string; from?: TaskStart}) {
   const t = useT()
   const qc = useQueryClient()
   const ids = useId()
   const {data: tasks = []} = useQuery(tasksQuery)
-  const [start] = useState<Required<TaskStart>>(() => {
+  const [pending] = useState(() => qc.getQueryData<Set<Writing>>(draftsKey(qc)) ?? new Set<Writing>())
+  const [work] = useState<Writing>(() => {
+    const previous = draft ? [...pending].find((x) => x.id === draft) : !from && [...pending].at(-1)
+    if (previous) return previous
     const kept = draft ? tasks.find((x) => x._id === draft) : undefined
-    return kept ? valuesOf(kept) : {title: from?.title ?? '', description: from?.description ?? '', target: from ? (from.target ?? null) : initial, assignee: from?.assignee ?? null, dueAt: from?.dueAt ?? ''}
+    const value = kept ? valuesOf(kept) : {title: from?.title ?? '', description: from?.description ?? '', target: from ? (from.target ?? null) : initial, assignee: from?.assignee ?? null, dueAt: from?.dueAt ?? ''}
+    return {id: draft ?? `task-${crypto.randomUUID()}`, value, exists: !!draft, dirty: !!from, failed: false, chain: Promise.resolve()}
   })
-  const [id, setId] = useState(() => draft ?? `task-${crypto.randomUUID()}`)
-  const [value, setValue] = useState(start)
-  // Something to keep or to throw away: a kept draft, a duplicate, or anything typed.
-  const [touched, setTouched] = useState(!!draft || !!from)
+  const {id} = work
+  const [value, setValue] = useState(work.value)
+  const [failed, setFailed] = useState(work.failed)
+  const [touched, setTouched] = useState(work.exists || !!from || pending.has(work))
   const [more, setMore] = useState(false)
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -42,75 +64,100 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
   useEffect(() => titleRef.current?.focus(), [])
 
   // The draft's saves, one after the other: the first creates it, the rest patch it.
-  const now = useRef({id, value})
-  now.current = {id, value}
-  const exists = useRef(!!draft)
-  const dirty = useRef(!!from)
-  const over = useRef(false) // created or discarded: nothing more to keep
-  const chain = useRef<Promise<void>>(Promise.resolve())
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const save = useRef(() => chain.current)
-  save.current = () => {
+  const save = () => {
     clearTimeout(timer.current)
-    if (!dirty.current || over.current) return chain.current
-    dirty.current = false
-    const {id, value} = now.current
-    chain.current = chain.current
-      .then(() => saveTaskDraft({data: {id, ...value, dueAt: value.dueAt || null, exists: exists.current}}))
-      .then(
-        () => void ((exists.current = true), qc.invalidateQueries({queryKey: tasksQuery.queryKey})),
-        () => void (dirty.current = true), // kept for the next try (the next key, or leaving)
-      )
-    return chain.current
+    if (!work.dirty || work.finishing) return
+    work.dirty = false
+    const {id, value} = work
+    work.chain = work.chain.then(async () => {
+      try {
+        await saveTaskDraft({data: {id, ...value, dueAt: value.dueAt || null, exists: work.exists}})
+        work.exists = true
+        void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
+        // An older response cannot clear a newer edit or queue it twice.
+        if (work.value !== value) return
+        pending.delete(work)
+        work.failed = false
+      } catch {
+        if (work.value === value) work.dirty = true
+        work.failed = true
+      }
+      work.report?.(work.failed)
+    })
   }
   useEffect(() => {
-    if (dirty.current) timer.current = setTimeout(() => void save.current(), SAVE_MS)
-    const leaving = () => void save.current()
-    addEventListener('beforeunload', leaving)
-    return () => (removeEventListener('beforeunload', leaving), void save.current())
+    const key = draftsKey(qc)
+    qc.setQueryDefaults(key, {gcTime: Infinity})
+    qc.setQueryData(key, pending)
+    typedIn = qc
+    unsavedElsewhere.add(unsavedTasks)
+    work.report = setFailed
+    setFailed(work.failed)
+    if (work.dirty) {
+      pending.add(work)
+      timer.current = setTimeout(save, SAVE_MS)
+    }
+    addEventListener('beforeunload', save)
+    return () => {
+      work.report = undefined
+      removeEventListener('beforeunload', save)
+      save()
+    }
   }, [])
   const change = (next: Partial<Required<TaskStart>>) => {
-    setValue((v) => ({...v, ...next}))
+    work.value = {...work.value, ...next}
+    setValue(work.value)
     setTouched(true)
-    dirty.current = true
+    pending.add(work)
+    work.dirty = true
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => void save.current(), SAVE_MS)
+    timer.current = setTimeout(save, SAVE_MS)
   }
 
   const create = async () => {
+    if (work.finishing) return
     if (!value.title.trim()) return setError(t('Title is required'))
+    work.finishing = true
     setBusy(true)
     clearTimeout(timer.current)
-    dirty.current = false // the create carries every field
+    work.dirty = false // the create carries every field
     try {
-      await chain.current
-      await createTask({data: {id, ...value, dueAt: value.dueAt || null, draft: exists.current}})
+      await work.chain
+      await createTask({data: {id, ...value, dueAt: value.dueAt || null, draft: work.exists}})
       void qc.invalidateQueries({queryKey: tasksQuery.queryKey})
+      pending.delete(work)
+      work.dirty = work.failed = false
+      setFailed(false)
       toast({tone: 'positive', title: t('Task created')})
       if (more) {
-        exists.current = false
-        setId(`task-${crypto.randomUUID()}`)
-        setValue((v) => ({...v, title: '', description: ''}))
+        work.exists = false
+        work.id = `task-${crypto.randomUUID()}`
+        work.value = {...value, title: '', description: ''}
+        setValue(work.value)
         setTouched(false)
         setError(undefined)
         titleRef.current?.focus()
       } else {
-        over.current = true
         showTasks({kind: 'task', id})
       }
     } catch (e) {
-      dirty.current = true
+      pending.add(work)
+      work.dirty = true
       setError(taskErrorText(e, t))
     } finally {
+      work.finishing = false
       setBusy(false)
     }
   }
   const discard = async () => {
-    over.current = true
+    if (work.finishing) return
+    work.finishing = true
+    pending.delete(work)
     clearTimeout(timer.current)
-    await chain.current
+    await work.chain
     try {
-      if (exists.current) await deleteTask({data: {id}})
+      if (work.exists) await deleteTask({data: {id}})
     } catch (e) {
       toast({tone: 'critical', title: t('Could not save the task'), description: taskErrorText(e, t)})
     }
@@ -144,6 +191,14 @@ export function CreateTask({target: initial, draft, from}: {target: TaskTarget |
           {t('Deadline')}
         </label>
         <DateTimeInput id={`${ids}-due`} dateOnly value={value.dueAt || undefined} onChange={(v) => change({dueAt: (v as string | undefined) ?? ''})} placeholder={DATE_HINT} calendarLabel={t('Open calendar')} />
+        {failed && (
+          <p className="field-error" role="alert">
+            {t('Your task draft is not saved yet.')}{' '}
+            <button type="button" className="btn-text" disabled={busy} onClick={save}>
+              {t('Retry')}
+            </button>
+          </p>
+        )}
         {error && (
           <p className="field-error" role="alert">
             {error}

@@ -28,6 +28,7 @@ export default {
   'Activity': 'Aktivitet',
   'created this task': 'opprettet denne oppgaven',
   'Close sidebar': 'Lukk sidefelt',
+  'Your task draft is not saved yet.': 'Oppgaveutkastet ditt er ikke lagret ennå.',
   'Could not save the task': 'Kunne ikke lagre oppgaven',
   'Assigned': 'Tildelt',
   'Subscribed': 'Abonnert',
