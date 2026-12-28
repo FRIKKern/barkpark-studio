@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {after, test} from 'node:test'
 import {Window} from 'happy-dom'
-import {act, createElement as h, type KeyboardEvent as Key, type ReactElement} from 'react'
+import {act, createElement as h, useState, type KeyboardEvent as Key, type ReactElement} from 'react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 
 register('./tsx.hooks.mjs', import.meta.url)
@@ -25,6 +25,7 @@ g.IS_REACT_ACT_ENVIRONMENT = true
 after(() => win.happyDOM.close())
 
 const {Composer} = await import('../components/Comments.tsx')
+const {DescriptionBox} = await import('../components/TaskFields.tsx')
 const {PageLayer} = await import('../components/FocusScopes.tsx')
 const {peopleQuery} = await import('./people.ts')
 const {meQuery} = await import('./session.ts')
@@ -132,3 +133,42 @@ test('Enter sends and Shift+Enter does not, as before', async () => {
   assert.equal(f.box.value, '')
   await f.unmount()
 })
+
+function Description() {
+  const [value, onChange] = useState('')
+  return h(DescriptionBox, {value, onChange, rows: 3})
+}
+
+for (const where of ['comment', 'task description']) {
+  for (const pick of ['Enter', 'Tab', 'mouse', 'ordinary Enter']) {
+    test(`${where}: choosing a mention with ${pick} keeps the following sentence`, async () => {
+      const f = await mount({}, (composer) => where === 'comment' ? composer : h(Description))
+      try {
+        await f.type('@ka Please keep this sentence')
+        const {box} = f
+        await act(async () => {
+          box.setSelectionRange(3, 3)
+          box.click()
+        })
+        const option = f.el.querySelector('[role="option"]')
+        assert.ok(option)
+        if (pick !== 'ordinary Enter') {
+          await act(async () => {
+            box.dispatchEvent(new win.KeyboardEvent('keydown', {key: 'End', bubbles: true}) as unknown as Event)
+            // happy-dom does not move the caret for End.
+            box.setSelectionRange(box.value.length, box.value.length)
+          })
+        }
+        if (pick === 'mouse') {
+          await act(async () => void option.dispatchEvent(new win.MouseEvent('mousedown', {bubbles: true, cancelable: true}) as unknown as Event))
+        } else if (pick === 'Tab') {
+          await act(async () => void box.dispatchEvent(new win.KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}) as unknown as Event))
+        } else await f.enter()
+        assert.match(box.value, /^@kari@example\.test +Please keep this sentence$/)
+        assert.deepEqual(f.sent, [])
+      } finally {
+        await f.unmount()
+      }
+    })
+  }
+}
