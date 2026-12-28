@@ -5,6 +5,7 @@ import {QueryClient} from '@tanstack/react-query'
 
 register('./save-flow.hooks.mjs', import.meta.url)
 const {deleteTranslated} = await import('./translations.ts')
+const {refusedReferrers} = await import('./bulk.ts')
 const doc = {_id: 'en', _publishedId: 'en', _type: 'post', _draft: false, _rev: 'r1', _updatedAt: ''}
 const group = {id: 'languages', type: 'translation.metadata'}
 const groupOnly = [group]
@@ -66,19 +67,24 @@ test('only the translation group blocks deletion — unlink and retry once', asy
 })
 
 const without = (m: typeof meta, id: string) => ({...m, translations: m.translations.filter((e) => e.value._ref !== id)})
+const languages = ['en', 'nb', 'de']
+const made = (id: string) => ({...meta, _id: id, translations: languages.map((x) => ({_key: x, value: {_ref: x}}))})
+
+type Groups = Map<string, typeof meta>
+type Hooks = {ids?: string[]; onRead?: (n: number, published: Groups, drafts: Groups) => void; onDelete?: (n: number, published: Groups, drafts: Groups) => {id: string; type: string}[]}
 
 // Barkpark with published groups of three languages. Taking one out is stored as a draft and
 // published in a second step, which answers with the next status in `answers` (0: it goes
 // through). `onRead` runs before each read of the groups, so another editor can act in between.
-function threeLanguages(answers: number[], {ids = [group.id], onRead}: {ids?: string[]; onRead?: (n: number, published: Map<string, typeof meta>, drafts: Map<string, typeof meta>) => void} = {}) {
-  const languages = ['en', 'nb', 'de']
-  const made = (id: string) => ({...meta, _id: id, translations: languages.map((x) => ({_key: x, value: {_ref: x}}))})
+// `onDelete` runs before each answer to a deletion and gives what else refers to the document.
+function threeLanguages(answers: number[], {ids = [group.id], onRead, onDelete}: Hooks = {}) {
   const published = new Map(ids.map((id) => [id, made(id)]))
   const drafts = new Map<string, typeof meta>()
   const calls: string[] = []
   const naming = () => [...published.values()].filter((m) => without(m, doc._id).translations.length < m.translations.length)
   const refused = (status: number, code: string, details?: unknown) => Response.json({error: {code, details}}, {status})
   let reads = 0
+  let deletes = 0
   const fetch = async (_page: string, url: string, init: {body: string}) => {
     if (url.includes('/data/query/')) {
       const params = new URL(url, 'http://localhost').searchParams
@@ -98,7 +104,8 @@ function threeLanguages(answers: number[], {ids = [group.id], onRead}: {ids?: st
     if (mutations[0]!.delete) {
       assert.equal(mutations[0]!.delete.id, doc._publishedId)
       calls.push('delete')
-      const referrers = naming().map((m) => ({id: m._id, type: m._type}))
+      const others = onDelete?.(++deletes, published, drafts) ?? []
+      const referrers = [...naming().map((m) => ({id: m._id, type: m._type})), ...others]
       return referrers.length ? refused(409, 'document_referenced', {referrers}) : Response.json({results: []})
     }
     if (mutations[0]!.patch) calls.push('unlink')
@@ -166,3 +173,98 @@ test('another group appears between two tries — it is left alone and the refus
   assert.deepEqual([...bp.drafts.keys()], [group.id])
   assert.deepEqual(bp.members(group.id), ['en', 'nb', 'de'])
 })
+
+// The refusal shown is the one that names exactly `ids`.
+const refusedBy = (...ids: string[]) => (err: unknown) => {
+  assert.deepEqual(refusedReferrers((err as Error).message)?.map((r) => r.id), ids)
+  return true
+}
+
+// The calls up to the second deletion when the first group's publish is refused once and then
+// goes through, and another editor puts the document in a new group just before the third read,
+// which finds only that one. The first refusal does not name it, so the deletion is asked again.
+const askedAgain = ['delete', 'unlink', 'publish 409', 'publish', 'delete']
+
+test('another group appears once the document is out of the first — the new refusal names it and the document is deleted', async () => {
+  const other = made('other')
+  const atSecondDelete: unknown[] = []
+  const bp = threeLanguages([409], {
+    onRead: (n, published) => void (n === 3 && published.set(other._id, other)),
+    onDelete: (n, published, drafts) => {
+      if (n === 2) atSecondDelete.push(published.get(other._id), drafts.size)
+      return []
+    },
+  })
+  await deleteTranslated(new QueryClient(), doc, true)
+  assert.deepEqual(bp.calls, [...askedAgain, 'unlink', 'publish', 'delete'])
+  assert.deepEqual(atSecondDelete, [other, 0])
+  assert.deepEqual([bp.members(group.id), bp.members(other._id)], [['nb', 'de'], ['nb', 'de']])
+  assert.equal(bp.drafts.size, 0)
+})
+
+test('another group appears just before the second deletion — the new refusal names it and the document is deleted', async () => {
+  const other = made('other')
+  const bp = threeLanguages([], {
+    onDelete: (n, published) => {
+      if (n === 2) published.set(other._id, other)
+      return []
+    },
+  })
+  await deleteTranslated(new QueryClient(), doc, true)
+  assert.deepEqual(bp.calls, ['delete', 'unlink', 'publish', 'delete', 'unlink', 'publish', 'delete'])
+  assert.deepEqual([bp.members(group.id), bp.members(other._id)], [['nb', 'de'], ['nb', 'de']])
+  assert.equal(bp.drafts.size, 0)
+})
+
+test('the new refusal names the other group and a page — the group is left alone and that refusal is shown', async () => {
+  const other = made('other')
+  const bp = threeLanguages([409], {
+    onRead: (n, published) => void (n === 3 && published.set(other._id, other)),
+    onDelete: (n) => (n === 2 ? [page] : []),
+  })
+  await assert.rejects(deleteTranslated(new QueryClient(), doc, true), refusedBy(other._id, page.id))
+  assert.deepEqual(bp.calls, askedAgain)
+  assert.deepEqual(bp.published.get(other._id), other)
+  assert.equal(bp.drafts.size, 0)
+})
+
+// The other group's publish is refused once too. A third group comes before the fifth read
+// (the other still holds the document) or the sixth (it does not any more).
+for (const [when, at, shown, more, left] of [
+  ['while the other holds the document', 5, 'other', ['unlink', 'publish 409'], ['en', 'nb', 'de']],
+  ['once the document is out of the other', 6, 'third', ['unlink', 'publish 409', 'publish', 'delete'], ['nb', 'de']],
+] as const) {
+  test(`a third group appears ${when} — it is left alone and the latest refusal is shown`, async () => {
+    const other = made('other')
+    const third = made('third')
+    const bp = threeLanguages([409, 0, 409], {
+      onRead: (n, published) => {
+        if (n === 3) published.set(other._id, other)
+        if (n === at) published.set(third._id, third)
+      },
+    })
+    await assert.rejects(deleteTranslated(new QueryClient(), doc, true), refusedBy(shown))
+    assert.deepEqual(bp.calls, [...askedAgain, ...more])
+    assert.deepEqual(bp.members(other._id), left)
+    assert.deepEqual(bp.published.get(third._id), third)
+    assert.ok(!bp.drafts.has(third._id))
+  })
+}
+
+for (const [when, at, first, again] of [
+  ['the group is stored', 2, ['delete', 'unlink', 'publish 409'], ['delete', 'unlink', 'publish', 'delete']],
+  ['the group is published', 3, ['delete', 'unlink', 'publish 409', 'publish'], ['delete']],
+] as const) {
+  test(`a read fails after ${when} — the refusal is shown and deleting again goes on`, async () => {
+    const bp = threeLanguages([409], {
+      onRead: (n) => {
+        if (n === at) throw new Error('offline')
+      },
+    })
+    await assert.rejects(deleteTranslated(new QueryClient(), doc, true), refusedBy(group.id))
+    assert.deepEqual(bp.calls, first)
+    await deleteTranslated(new QueryClient(), doc, true)
+    assert.deepEqual(bp.calls, [...first, ...again])
+    assert.deepEqual(bp.members(group.id), ['nb', 'de'])
+  })
+}
