@@ -20,7 +20,7 @@ import {FieldClashCard} from './FieldClash'
 import {markedAt, worst, type Level, type Problem} from '../lib/validation'
 import {RefInput} from './RefInput'
 import {ChevronDown, ResetCircle, ClipboardIcon, Copy, Ellipsis, ErrorOutline, Collapse, Expand, InfoOutline, ToggleArrowRight, WarningOutline} from './icons'
-import {copy, isEmpty, read, signature, transfer} from '../lib/clipboard'
+import {appends, copy, isEmpty, read, signature, transfer, type ClipField} from '../lib/clipboard'
 import {toast} from './Toasts'
 import {BlockPresence, FieldPresence} from './Presence'
 import {FieldZone} from './FieldZone'
@@ -39,7 +39,7 @@ import {FieldComments} from './Comments'
 import {useStaticCommentHighlights} from './InlineComments'
 import {InvalidValueCard, KeysAlert, RichTextCard, UnknownFields, UnsupportedAssetCard} from './BrokenValues'
 import {invalidValue, keyProblem, richTextProblem, sanityPortableText, unknownObjectFields, unsupportedAsset} from '../lib/broken'
-import {isOneLine, isPortableTextField, type PtBlock} from '../lib/pt-value'
+import {equal, isOneLine, isPortableTextField, type PtBlock} from '../lib/pt-value'
 import {FileInput, ImageInput, PortableDocEditor} from './DocEditors'
 import {carriesFiles} from './FileBox'
 import {BodyToolbar} from './BodyToolbar'
@@ -339,7 +339,7 @@ function FieldBody(props: FieldProps) {
     )
   // J68: a text field at any depth (seo.metaTitle) shows its diff in place, while its top-level field is changed.
   const diff =
-    changes?.inline && inForm && INLINE_DIFF_TYPES.has(props.field.type) && changes.changed.has(props.path.split(/[.[]/)[0]!)
+    changes?.inline && inForm && PLAIN_TEXT_TYPES.has(props.field.type) && changes.changed.has(props.path.split(/[.[]/)[0]!)
       ? inlineDiffAt(changes.published, props.path, props.value)
       : null
   return (
@@ -407,7 +407,7 @@ function useFieldAria(box: RefObject<HTMLElement | null>, path: string, titleId:
 }
 
 /** J68: the plain-text inputs Sanity's "Inline changes" marks in place. */
-const INLINE_DIFF_TYPES = new Set(['string', 'url', 'email', 'text', 'markdown'])
+const PLAIN_TEXT_TYPES = new Set(['string', 'url', 'email', 'text', 'markdown'])
 
 /**
  * J68: a changed text field as Sanity's "Inline changes" draws it: the text with what
@@ -486,13 +486,26 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   const doc = {id: useContext(DocIdContext) ?? undefined, type: useContext(DocTypeContext) ?? undefined}
+  const target = useMemo(() => ({}), [doc.id, doc.type, path, field.type])
+  const active = () => wrap.current && latest.current.target === target && latest.current.allow.paste && !latest.current.disabled
   const doCopy = () => void copy({kind: 'field', field: {name: field.name, sig: signature(field), value}}, doc)
   // What the system clipboard holds now: anything but a copied field is nothing to paste (Sanity's info toast).
   const doPaste = async (at?: number) => {
     const clip = await read()
+    if (!active()) return
     const item = clip?.kind === 'field' ? clip.field : undefined
     // Nothing copied, something else copied since, or an empty copy (kept by an older studio): nothing to paste.
     if (!item || isEmpty(item.value, item.sig)) return toast({title: tBrowser('Nothing to paste')})
+    return latest.current.applyPaste(item, value, at)
+  }
+  // A save unsets cleared text except for the document title (edits.ts, toPatch).
+  // A select can have an actual empty-string option, so only compare plain text this way.
+  const sameForPaste = (a: unknown, b: unknown) =>
+    equal(a, b) || (path !== 'title' && PLAIN_TEXT_TYPES.has(field.type) && (a == null || a === '') && (b == null || b === ''))
+  // Use the current field for an insertion. A replacement must still match what the editor saw.
+  const applyPaste = async (item: ClipField, original: unknown, at?: number): Promise<void> => {
+    if (!appends(item, signature(field), at) && !sameForPaste(original, value))
+      return toast({tone: 'caution', key: 'field-paste-changed', title: (t) => t('The field changed, so nothing was pasted.')})
     const pasted = transfer(item, field, value, at, (key, vars) => ({key, vars}))
     if ('why' in pasted) return toast({tone: 'critical', key: JSON.stringify(['invalid-field-paste', pasted.why]), title: (t) => t('Invalid clipboard item'), description: (t) => t(pasted.why.key, pasted.why.vars)})
     // Inside this object or its items, a field read-only, or hidden from this person but shown to another role, keeps its value (lib/paste-locked.ts).
@@ -500,23 +513,28 @@ function FieldActions({field, path, value, onChange, readOnly, titleId}: FieldPr
     const doc = docStore.doc
     // "Another role": each the workspace defines; today's five when Barkpark does not say (lib/workspace-roles.ts).
     const out = await pasteFieldWith(qc, field, path, pasted.value, value, user, doc && doc._type ? {type: doc._type, doc, after: setPath(doc, path, pasted.value), rules: studio.form?.conditions} : null)
+    if (!active()) return
+    // A schema read can take time too. Check the new list again without reading the clipboard twice.
+    if (!sameForPaste(value, latest.current.value)) return latest.current.applyPaste(item, original, at)
     if ('refused' in out) return toast({tone: 'critical', key: 'field-paste-schemas', title: (t) => t(SCHEMAS_NOT_LOADED)})
     // A paste that would leave an array past its max and longer than it was is refused (lib/array-max.ts);
     // one under it that a kept locked item takes past it says so.
     const refusal = maxRefusal(field, value, pasted.value, out.value)
     if (refusal) return toast({tone: 'caution', key: `field-paste-${refusal}`, title: (t) => t(refusal)})
-    onChange(out.value)
+    latest.current.onChange(out.value)
   }
   // An array's disableActions (Sanity's): 'copy' takes Copy field, 'add' Paste field, from the menu and the keys alike.
   const allow = actions(field.options)
-  const latest = useRef({doCopy, doPaste, readOnly, allow})
-  latest.current = {doCopy, doPaste, readOnly, allow}
+  const disabled = useContext(FormDisabledContext) || readOnly
+  const current = {doCopy, doPaste, applyPaste, target, value, onChange, disabled, allow}
+  const latest = useRef(current)
+  latest.current = current
   const wrap = useRef<HTMLDivElement | null>(null)
   const register = (el: HTMLDivElement | null) => {
     wrap.current = el
     const host = el?.parentElement
     // Registered even with both taken away: Cmd/Ctrl+C or V then stops here, not at the field around it.
-    if (host) fieldClipboard.set(host, {path, copy: () => latest.current.allow.copy && latest.current.doCopy(), paste: (at) => latest.current.allow.paste && !latest.current.readOnly && latest.current.doPaste(at)})
+    if (host) fieldClipboard.set(host, {path, copy: () => latest.current.allow.copy && latest.current.doCopy(), paste: (at) => latest.current.allow.paste && !latest.current.disabled && latest.current.doPaste(at)})
   }
   // Sanity's opens to the right of the button; with no room before the pane's edge (ours clips), above it.
   useLayoutEffect(() => {

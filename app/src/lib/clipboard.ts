@@ -44,6 +44,10 @@ export function signature(f: Field): string {
 }
 
 const NUMBERS = ['number', 'integer', 'float']
+// A copied row, a paste beside a row, or a single value going into a string list.
+export const appends = (item: ClipField, target: string, at?: number) =>
+  item.append || (at !== undefined && Array.isArray(item.value)) || (target === 'array:string' && (item.sig === 'string' || NUMBERS.includes(item.sig)))
+
 type TransferResult<Why> = {value: unknown} | {why: Why}
 type Explain<Why> = (key: string, vars?: Vars) => Why
 
@@ -57,14 +61,14 @@ export function transfer(item: ClipField, f: Field, current: unknown, at?: numbe
 export function transfer<Why>(item: ClipField, f: Field, current: unknown, at: number | undefined, explain: Explain<Why>): TransferResult<Why>
 export function transfer(item: ClipField, f: Field, current: unknown, at?: number, explain: Explain<unknown> = t): TransferResult<unknown> {
   const target = signature(f)
-  let {sig, value, append} = item
+  let {sig, value} = item
   if (NUMBERS.includes(sig) && (target === 'string' || target === 'array:string')) (sig = 'string'), (value = String(value))
   // Sanity has one number type: number, integer and float paste into each other; an integer takes only a whole one.
   if (NUMBERS.includes(sig) && NUMBERS.includes(target)) {
     if (target === 'integer' && !Number.isInteger(value)) return {why: explain('Must be an integer')}
     sig = target
   }
-  if (sig === 'string' && target === 'array:string') (sig = target), (value = [value]), (append = true)
+  if (sig === 'string' && target === 'array:string') (sig = target), (value = [value])
   if (fits(sig, target)) sig = target
   if (sig !== target) return {why: mismatch(sig, value, target, explain)}
   // A field with a list (a select, or a number's options.list) takes only its values, as they are.
@@ -77,9 +81,7 @@ export function transfer(item: ClipField, f: Field, current: unknown, at?: numbe
   // A bare id made an object in a list gets a key, as every list item has one.
   if (f.type === 'arrayOf' && f.of?.type === 'reference' && Array.isArray(value))
     value = value.map((v) => (typeof v === 'string' && f.of!.weak ? {_key: crypto.randomUUID().replace(/-/g, '').slice(0, 12), ...(pastedRef(v, true) as object)} : pastedRef(v, f.of!.weak)))
-  // Pasted at a row, a whole list copied goes in there too, its items beside the row's.
-  if (at !== undefined && Array.isArray(value)) append = true
-  return {value: append ? insertItems(current, rekeyed(value as unknown[]), at) : value}
+  return {value: appends(item, target, at) ? insertItems(current, rekeyed(value as unknown[]), at) : value}
 }
 
 /** A reference (or list of them) lands where the field accepts every type it was copied as: author into person-or-author. */
