@@ -47,6 +47,7 @@ const {ZoneDialog} = await import('../components/ZoneDialog.tsx')
 const {DateTimeInput} = await import('../components/DateTimeInput.tsx')
 const {ColorInput} = await import('../components/NativeInputs.tsx')
 const {Presentation} = await import('../components/Presentation.tsx')
+const {TableInput} = await import('../components/TableInput.tsx')
 const {deskQuery, listQuery, schemasQuery, textSearchQuery} = await import('./data.ts')
 const {toRefFilter} = await import('./search-filters.ts')
 const {peopleQuery} = await import('./people.ts')
@@ -96,7 +97,7 @@ const type = async (box: Box, text: string) => {
   await act(async () => {
     box.focus()
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')!.set!.call(box, text)
-    box.setSelectionRange(text.length, text.length)
+    if (box.type !== 'number') box.setSelectionRange(text.length, text.length)
     box.dispatchEvent(new win.Event('input', {bubbles: true}) as unknown as Event)
   })
   await wait(200) // the searches wait for a pause in the typing
@@ -144,6 +145,17 @@ const toolbar = async (annotation: string, tool: string) => {
   await act(async () => page.find('bp-paper-canvas').focus())
   await click(page.find(`[aria-label="${tool}"]`))
   return {page, calls}
+}
+
+/** A table of two rows and one column, in a document's pane (its dialogs are drawn there). */
+const table = async () => {
+  let rows: unknown[] = []
+  const Table = () => {
+    const [value, setValue] = useState<unknown>({_type: 'table', rows: ['a', 'b'].map((_key) => ({_type: 'tableRow', _key, cells: [_key]}))})
+    rows = (value as {rows: unknown[]}).rows
+    return h('div', {className: 'pane doc'}, h(TableInput, {id: 'table', field: {name: 'table', type: 'composite', namedType: 'table'}, value, onChange: setValue}))
+  }
+  return {page: await mount(h(Table)), rows: () => rows.length}
 }
 
 /** Each place: the field with a word typed into it, what it has done so far, and what Enter does. */
@@ -370,6 +382,31 @@ const PLACES: {where: string; name: string; open: () => Promise<{page: Page; box
     leaves: true,
     before: '/',
     then: `/${WORD}`,
+  },
+  {
+    where: 'a table cell', name: 'stays the one written in',
+    open: async () => {
+      const {page} = await table()
+      const box = page.find<Box>('input[data-row="0"]')
+      await type(box, WORD)
+      return {page, box, did: () => (document.activeElement as HTMLElement).dataset.row}
+    },
+    before: '0',
+    then: '1',
+  },
+  {
+    where: 'how many rows to add to a table', name: 'adds none',
+    open: async () => {
+      const {page, rows} = await table()
+      await click(page.find('[aria-label="Table options"]'))
+      await click([...document.querySelectorAll<HTMLElement>('.table-menu .menu-item')].find((item) => item.textContent?.trim() === 'Add Row(s)')!)
+      const box = page.find<Box>('.table-count input')
+      await type(box, '3')
+      return {page, box, did: () => ({rows: rows(), open: !!document.querySelector('.table-count')})}
+    },
+    leaves: true,
+    before: {rows: 2, open: true},
+    then: {rows: 5, open: false},
   },
 ]
 
