@@ -174,7 +174,9 @@ describe('Media: creating a collection', () => {
       create().click()
     })
     expect(server.createFolder.mock.calls).toEqual([[{data: {title: 'Fjord'}}]])
-    expect(create().disabled).toBe(true)
+    expect(create().disabled).toBe(false)
+    expect(create().getAttribute('aria-disabled')).toBe('true')
+    expect(create().textContent).toBe('Saving…')
     await act(async () => finish('first'))
     await settle()
     expect(name()).toBeNull()
@@ -186,6 +188,47 @@ describe('Media: creating a collection', () => {
     expect(onSearch).toHaveBeenLastCalledWith({folder: 'second', kind: undefined})
   })
 
+  it.each(['Space', 'Enter', 'click'])('keeps Create focused after %s and a late refusal so Enter retries', async (how) => {
+    const button = create()
+    button.focus()
+    // happy-dom does not turn keys into clicks or blur a button when it becomes disabled.
+    const press = (key: string) => act(async () => {
+      const target = document.activeElement as HTMLElement
+      const fire = (type: string) => target.dispatchEvent(new KeyboardEvent(type, {key, bubbles: true, cancelable: true}))
+      const down = fire('keydown')
+      if (down && key === 'Enter') target.click()
+      if (fire('keyup') && down && key === ' ') target.click()
+    })
+    if (how === 'click') await click(button)
+    else await press(how === 'Space' ? ' ' : 'Enter')
+    expect(document.activeElement).toBe(button)
+    expect(button.disabled).toBe(false)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await press('Enter')
+    expect(server.createFolder).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      refuse(new Error('Save refused'))
+    })
+    expect(document.activeElement).toBe(button)
+    expect(button.hasAttribute('aria-disabled')).toBe(false)
+    expect(button.textContent).toBe('Create')
+    expect(name().value).toBe('  Fjord  ')
+    await press('Enter')
+    expect(server.createFolder).toHaveBeenCalledTimes(2)
+    expect(server.createFolder).toHaveBeenLastCalledWith({data: {title: 'Fjord'}})
+    expect(name()).toBeNull()
+  })
+
+  it('does not pull focus back on refusal', async () => {
+    create().focus()
+    await click(create())
+    const elsewhere = node.querySelector<HTMLElement>('.media-kind')!
+    elsewhere.focus()
+    await act(async () => refuse(new Error('Save refused')))
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
   it('guards the form itself, keeps focus and the exact name on failure, and allows retry', async () => {
     name().focus()
     await act(async () => {
@@ -194,6 +237,7 @@ describe('Media: creating a collection', () => {
       submit()
     })
     await act(async () => void submit())
+    expect(document.activeElement).toBe(name())
     expect(server.createFolder).toHaveBeenCalledTimes(1)
     await act(async () => refuse(new Error('Save refused')))
     await settle()
@@ -211,8 +255,10 @@ describe('Media: creating a collection', () => {
   it('leaves a newer name in the field when the first request succeeds', async () => {
     await click(create())
     await type(name(), 'Harbour')
+    create().focus()
     await act(async () => finish('first'))
     await settle()
+    expect(document.activeElement).toBe(create())
     expect(name().value).toBe('Harbour')
     expect(create().disabled).toBe(false)
     expect(onSearch).not.toHaveBeenCalled()
@@ -223,8 +269,10 @@ describe('Media: creating a collection', () => {
     await escape(name())
     expect(name()).toBeNull()
     await start('  Fjord  ')
+    expect(document.activeElement).toBe(name())
     await act(async () => finish('first'))
     await settle()
+    expect(document.activeElement).toBe(name())
     expect(name().value).toBe('  Fjord  ')
     expect(create().disabled).toBe(false)
     expect(onSearch).not.toHaveBeenCalled()
