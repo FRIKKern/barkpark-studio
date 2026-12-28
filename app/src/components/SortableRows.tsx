@@ -69,7 +69,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
   const stable = useStableKeys(items)
   const keyOf = keyOfProp ?? ((_: T, i: number) => stable[i]!)
   // While a row is being moved: which row (original index), and where it is now.
-  const [moving, setMoving] = useState<{from: number; to: number} | null>(null)
+  const [moving, setMoving] = useState<{from: number; to: number; handle?: HTMLButtonElement} | null>(null)
   const rows = useRef<HTMLDivElement>(null)
   const order = moving ? reorder([...items.keys()], moving.from, moving.to) : [...items.keys()]
   // Sanity's fold (inputs.array.action.show-all-items): past 4 items (8 in a grid) only the
@@ -109,6 +109,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
   const focusHandle = (i: number) =>
     requestAnimationFrame(() => {
       const handle = rows.current?.querySelector<HTMLButtonElement>(`:scope > .array-row[data-at="${i}"] .drag-handle`)
+      if (document.activeElement !== document.body && document.activeElement !== handle) return
       handle?.focus({preventScroll: true})
       handle?.scrollIntoView({block: 'nearest'})
     })
@@ -137,7 +138,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
     if (!parts.handle) return
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault()
-      if (!moving) return setMoving({from: i, to: i})
+      if (!moving || moving.handle !== e.currentTarget) return setMoving({from: i, to: i, handle: e.currentTarget})
       onChange(reorder(items, moving.from, moving.to))
       setMoving(null)
       focusHandle(moving.to)
@@ -188,6 +189,13 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
   const may = (entry: ItemEntry) => latest.current.parts.menu.includes(entry)
   const [act] = useState<RowActions<T>>(() => ({
     key: (i) => (e) => latest.current.onHandleKey(i)(e),
+    // Focus can leave briefly as the row moves. Only cancel this handle's keyboard move.
+    blur: (e) => {
+      const handle = e.currentTarget
+      setTimeout(() => {
+        if (document.activeElement !== handle) setMoving((m) => m?.handle === handle ? null : m)
+      }, 150)
+    },
     pointer: (i) => (e) => latest.current.onPointerDown(i)(e),
     remove: (orig) => may('remove') && latest.current.onChange(latest.current.items.filter((_, j) => j !== orig)),
     copy: (orig) => latest.current.parts.copy && latest.current.onCopy?.(latest.current.items[orig]!, orig),
@@ -293,6 +301,7 @@ function useStableKeys<T>(items: T[]): number[] {
 
 type RowActions<T> = {
   key: (i: number) => (e: KeyboardEvent<HTMLButtonElement>) => void
+  blur: (e: FocusEvent<HTMLButtonElement>) => void
   pointer: (i: number) => (e: PointerEvent<HTMLButtonElement>) => void
   remove: (orig: number) => void
   copy: (orig: number) => void
@@ -334,7 +343,8 @@ const Row = memo(function Row<T>({rowKey, item, orig, at, moving, readOnly, path
           data-tip={t('Drag to re-order')}
           aria-pressed={moving}
           disabled={readOnly}
-          onKeyDown={act.key(at)}
+          onKeyDown={act.key(orig)}
+          onBlur={moving ? act.blur : undefined}
           onPointerDown={act.pointer(at)}
         >
           <DragHandle />
