@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import {act, createElement} from 'react'
+import {act, createElement, type ReactElement, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
@@ -10,11 +10,29 @@ import {LocaleProvider} from '../src/lib/i18n'
 // `server` below, and every asset in it is made up.
 type Row = {id: string; name: string; title?: string; altText?: string; checkoutLabel: string | null; canEdit: boolean}
 type Sent = {id: string; set: {title?: string; altText?: string}}
-const server = vi.hoisted(() => ({assets: {} as Record<string, Row>, sent: [] as Sent[], answer: async () => {}}))
+const server = vi.hoisted(() => ({assets: {} as Record<string, Row>, sent: [] as Sent[], answer: async () => {}, me: {signIn: 'dev', email: null as string | null}, otherTab: () => {}}))
+const ADA = 'ada@example.com'
+const BO = 'bo@example.com'
 
 vi.mock('../src/server/barkpark', () => ({workspaceLocale: vi.fn()}))
-vi.mock('../src/lib/edits', () => ({reasonOf: () => undefined, unsavedElsewhere: new Set<() => boolean>()}))
-vi.mock('../src/lib/session', () => ({useCanWrite: () => ({canWrite: true})}))
+vi.mock('../src/lib/edits', async () => {
+  const {heldFor} = await import('../src/lib/held-for')
+  return {reasonOf: () => undefined, unsavedElsewhere: new Set<() => boolean>(), editorIs: heldFor(), resumeSaving: vi.fn()}
+})
+vi.mock('../src/lib/session', () => ({useCanWrite: () => ({canWrite: true}), meQuery: {queryKey: ['me'], queryFn: async () => ({...server.me}), staleTime: 30_000}}))
+// Another tab's word that the session changed (BroadcastChannel in the studio).
+vi.mock('../src/lib/session-channel', () => ({announceSession: vi.fn(), onSessionChange: (f: () => void) => ((server.otherTab = f), () => {})}))
+vi.mock('@tanstack/react-router', async (original) => ({
+  ...(await original<object>()),
+  useRouterState: ({select}: {select: (s: unknown) => unknown}) => select({location: {pathname: '/media', href: '/media'}}),
+}))
+vi.mock('../src/components/RequestAccess', () => ({RequestAccess: () => null}))
+vi.mock('../src/components/LoginScreen', () => ({LoginHeading: () => null, LoginScreen: ({children}: {children: ReactNode}) => createElement('main', {'data-testid': 'signed-out'}, children)}))
+vi.mock('../src/components/SignInForm', () => ({SignInForm: ({onSignedIn}: {onSignedIn: () => unknown}) => createElement('button', {'data-testid': 'sign-in', onClick: () => void onSignedIn()})}))
+// The image field's picker, without the form around it.
+vi.mock('../src/components/Fields', async () => ({EditPathContext: (await import('react')).createContext(null), FieldView: () => null}))
+vi.mock('../src/components/ImageBox', () => ({ImageBox: () => null}))
+vi.mock('../src/components/FileBox', () => ({carriesFiles: () => false}))
 vi.mock('../src/lib/upload', () => ({uploadFile: vi.fn()}))
 vi.mock('../src/lib/prime', () => ({usePrimed: () => () => true}))
 vi.mock('../src/components/Preview', () => ({RefPreview: () => null}))
@@ -51,6 +69,9 @@ vi.mock('../src/lib/media-library', () => {
   }
 })
 const {MediaLibrary} = await import('../src/components/MediaLibrary')
+const {SessionGate} = await import('../src/components/SessionGate')
+const {SignInAgain} = await import('../src/components/SignInAgain')
+const {AssetPicker} = await import('../src/components/ImageInput')
 const {unsavedElsewhere} = await import('../src/lib/edits')
 
 let node: HTMLDivElement
@@ -63,6 +84,7 @@ beforeEach(async () => {
   server.assets = {a: {id: 'a', name: 'fjord.png', title: 'Fjord', altText: 'A fjord', ...free}, b: {id: 'b', name: 'harbour.png', title: 'Harbour', ...free}}
   server.sent = []
   server.answer = async () => {}
+  server.me = {signIn: 'dev', email: ADA}
   qc = new QueryClient({defaultOptions: {queries: {retry: false}}})
   await open()
 })
@@ -72,11 +94,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
-async function open() {
+const media = () => createElement(MediaLibrary, {search: {}, onSearch: () => {}})
+/** The studio with `tool` open in it, behind its session gate. */
+async function open(tool: ReactElement = media()) {
   node = document.createElement('div')
   document.body.append(node)
   root = createRoot(node)
-  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale: 'en'}, children: createElement(MediaLibrary, {search: {}, onSearch: () => {}})})})))
+  await act(async () => root.render(createElement(QueryClientProvider, {client: qc, children: createElement(LocaleProvider, {data: {locale: 'en'}, children: createElement(SessionGate, {children: tool})})})))
   await settle()
 }
 function leave() {
@@ -270,5 +294,121 @@ describe("Media: an asset's details, typed and not saved", () => {
     expect(asksBeforeLeaving()).toBe(false)
     await open()
     expect(waiting()).toEqual([])
+  })
+})
+
+describe("Media: an editor's unsaved details, when the session changes hands with no Sign out here", () => {
+  const typeAsAda = async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+  }
+  /** The session is `email`'s now (null: nobody's), and another tab says so. */
+  async function sessionIs(email: string | null) {
+    server.me = {...server.me, email}
+    await act(async () => server.otherTab())
+    await settle()
+  }
+  async function signInHere(email: string) {
+    server.me = {...server.me, email}
+    await click(node.querySelector('[data-testid="sign-in"]'))
+  }
+  /** A document whose session is gone: its banner's Sign in. */
+  async function signInAtTheBanner(email: string) {
+    leave()
+    await open(createElement('div', {className: 'pane doc'}, createElement(SignInAgain)))
+    await click([...node.querySelectorAll('button')].find((b) => b.textContent === 'Sign in'))
+    await signInHere(email)
+    leave()
+    await open()
+  }
+  async function nothingOfAdas() {
+    expect(asksBeforeLeaving()).toBe(false)
+    expect(waiting()).toEqual([])
+    if (!panel()) await pick('a')
+    expect(alt().value).toBe('A fjord')
+    expect(node.textContent).not.toContain('Not saved')
+    expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+  }
+
+  it("someone else signs in at a document's banner: they neither see, save nor are asked about them", async () => {
+    await typeAsAda()
+    await signInAtTheBanner(BO)
+    await nothingOfAdas()
+    expect(server.sent).toEqual([])
+  })
+
+  it("the same editor signs in at a document's banner: they are still there", async () => {
+    await typeAsAda()
+    await signInAtTheBanner(ADA)
+    expect(asksBeforeLeaving()).toBe(true)
+    await click(waiting()[0])
+    expect(alt().value).toBe('Snow over the fjord')
+  })
+
+  it('someone else signs in in another tab, with the panel open here: gone from it, and their own words are theirs', async () => {
+    await typeAsAda()
+    await sessionIs(BO)
+    await nothingOfAdas()
+    await type(alt(), 'Boats at rest')
+    await click(button('Save'))
+    expect(server.sent).toEqual([{id: 'a', set: {altText: 'Boats at rest'}}])
+  })
+
+  it('signed out from another tab: not shown, and there again for the same editor', async () => {
+    await typeAsAda()
+    await sessionIs(null)
+    expect(node.querySelector('[data-testid="signed-out"]')).toBeTruthy()
+    expect(node.textContent).not.toContain('fjord')
+    await signInHere(ADA)
+    expect(asksBeforeLeaving()).toBe(true)
+    await click(waiting()[0])
+    expect(alt().value).toBe('Snow over the fjord')
+  })
+
+  it('signed out from another tab, and someone else signs in here: gone', async () => {
+    await typeAsAda()
+    await sessionIs(null)
+    await signInHere(BO)
+    await nothingOfAdas()
+  })
+
+  it('Save, when the session is already someone else\'s and this page has not heard: nothing is sent', async () => {
+    await typeAsAda()
+    server.me = {...server.me, email: BO}
+    await click(button('Save'))
+    expect(server.sent).toEqual([])
+    await nothingOfAdas()
+  })
+
+  it('someone else signs in while a save is on its way, and it fails: they do not come back', async () => {
+    let refuse = () => {}
+    server.answer = () => new Promise<void>((_, no) => (refuse = () => no(new Error('401'))))
+    await typeAsAda()
+    await click(button('Save'))
+    expect(server.sent).toHaveLength(1)
+    await sessionIs(BO)
+    await act(async () => refuse())
+    await settle()
+    await nothingOfAdas()
+  })
+})
+
+describe("Media: an asset's unsaved details, when it is deleted from an image field", () => {
+  it('go with it, and those of another asset stay', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await pick('b')
+    await type(alt(), 'Boats at rest')
+    leave()
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({images: [{id: 'a', name: 'fjord.png'}], nextOffset: null})))
+    const openRef = () => ({href: '', selected: false, active: false})
+    await open(createElement('div', {className: 'pane doc'}, createElement(AssetPicker, {title: 'Poster', path: 'poster', openRef, onPick: () => {}, onClose: () => {}})))
+    await click(node.querySelector('[id="asset-a-menuButton"]'))
+    await click([...node.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent?.trim() === 'Delete'))
+    await click(node.querySelector('[data-testid="delete-it"]'))
+    leave()
+    await open()
+    expect(waiting().map((w) => w.dataset.asset)).toEqual(['b'])
+    expect(asksBeforeLeaving()).toBe(true)
   })
 })
