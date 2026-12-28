@@ -118,17 +118,19 @@ export function TaskActivity({task}: {task: Task}) {
     if (el?.closest('.task-activity')) (el.scrollIntoView({block: 'center'}), el.setAttribute('data-linked', ''))
   }, [linked, comments])
 
-  // One id for a comment until it is known sent: a send whose answer was lost and is tried
-  // again finds the comment already there, and does not post it twice.
-  const sending = useRef({id: newId(), tried: false})
+  // A new comment is created and published together. Its id confirms the original
+  // send even if another tab has since edited the draft. Keep each attempt until
+  // the box clears: a failed correction can be changed back to the first text.
+  const pending = useRef(new Map<string, string>())
   const send = async (message: string) => {
-    const {id, tried} = sending.current
-    const there = tried && (await qc.fetchQuery({...taskCommentsQuery(task._id), staleTime: 0})).some((c) => c._id === id)
-    if (!there) {
-      sending.current.tried = true
+    const text = message.trim()
+    const id = pending.current.get(text) ?? newId()
+    const arrived = pending.current.size && (await qc.fetchQuery({...taskCommentsQuery(task._id), staleTime: 0})).some((c) => c._id === id)
+    if (!arrived) {
+      pending.current.set(text, id)
       await postComment({data: {id, documentId: task._id, documentType: TASK_TYPE, fieldPath: '', message}})
     }
-    sending.current = {id: newId(), tried: false}
+    pending.current.clear()
     posted(message)
   }
   const mayComment = canWrite || !!readers
