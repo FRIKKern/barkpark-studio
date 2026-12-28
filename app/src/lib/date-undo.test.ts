@@ -157,7 +157,7 @@ test('an empty or invalid date keeps Redo out of the title until Undo clears the
 test('a new date from outside replaces the local edit and becomes the next Undo baseline', async (t) => {
   const p = await open(t)
   const incoming = '2027-06-12'
-  await act(async () => { p.qc.setQueryData(key, {...p.draft(), _rev: 'r2', day: incoming}) })
+  await act(async () => { p.qc.setQueryData(key, {...p.draft(), day: incoming}) })
   await frame()
   p.check('Summer', incoming)
   await p.paste('day', next)
