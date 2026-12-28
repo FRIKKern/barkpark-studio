@@ -213,6 +213,77 @@ for (const [name, field, value, press] of [
   })
 }
 
+/** A key as a browser takes it: unless something handled it, Tab goes on in page order and Enter presses the button. */
+async function press(key: string, shiftKey = false) {
+  const from = document.activeElement as HTMLElement
+  await act(async () => {
+    if (!from.dispatchEvent(new win.KeyboardEvent('keydown', {key, shiftKey, bubbles: true, cancelable: true}) as unknown as Event)) return
+    if (key === 'Enter') from.click()
+    if (key !== 'Tab') return
+    const stops = [...document.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]')].filter((el) => el.tabIndex >= 0 && !el.matches(':disabled'))
+    stops[(stops.indexOf(from) + (shiftKey ? -1 : 1) + stops.length) % stops.length]!.focus()
+  })
+}
+/** Compare versions with a comment begun on the draft's title. */
+async function commenting(t: TestContext) {
+  await mount(t, {search: comparing, fields: [{name: 'title', type: 'string', title: 'Title'}]})
+  const add = document.querySelector<HTMLElement>('[data-side="draft"] .field-comments .comment-add')
+  assert.ok(add)
+  add.focus()
+  await act(async () => add.click())
+  const box = () => document.querySelector<HTMLTextAreaElement>('.comment-popover textarea')
+  assert.ok(document.activeElement === box(), 'the focus is in the comment')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box()), 'value')!.set!.call(box(), 'Half a thought')
+    box()!.dispatchEvent(new win.Event('input', {bubbles: true}) as unknown as Event)
+  })
+  return {add, box}
+}
+// The comparison lies over the whole studio: what is not in its layer is out of sight.
+const inSight = (el: Element | null | undefined) => !!el?.closest('.compare-backdrop')
+
+test('in Compare versions, a comment and its "Discard comment?" are over the comparison, and no key throws words away unseen', async (t) => {
+  const {add, box} = await commenting(t)
+  const question = () => document.querySelector<HTMLElement>('[role="dialog"].confirm-dialog')
+  const focused = () => (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
+  await press('Escape')
+  assert.ok(question(), 'Escape asks')
+  assert.ok(inSight(question()), 'the question is over the comparison, not behind it')
+  assert.ok(inSight(box()), 'and so is the comment')
+  // Both are drawn in the same layer, so the later one is on top.
+  assert.ok(box()!.compareDocumentPosition(question()!) & 4, 'the question is over the comment')
+  assert.equal(focused(), 'Close dialog')
+  await press('Tab')
+  assert.equal(focused(), 'Cancel')
+  await press('Tab', true)
+  assert.equal(focused(), 'Close dialog')
+  await press('Enter')
+  assert.ok(!question(), 'the question is put away')
+  assert.equal(box()?.value, 'Half a thought', 'the words are kept')
+  assert.ok(document.activeElement === box(), 'the focus is back in the comment')
+
+  await press('Escape')
+  await press('Tab', true)
+  assert.equal(focused(), 'Discard')
+  assert.ok(inSight(document.activeElement), 'Discard is in sight before it can be pressed')
+  await press('Enter')
+  await act(async () => void (await new Promise((done) => setTimeout(done, 50))))
+  assert.ok(!question() && !box(), 'Discard closed both')
+  assert.ok(document.querySelector('[data-testid="compare-versions"]'), 'the comparison is still open')
+  assert.ok(document.activeElement === add, 'the focus is back on the comment button')
+})
+
+test('in Compare versions, Tab from a comment never reaches what the comparison covers', async (t) => {
+  const {box} = await commenting(t)
+  for (const back of [false, true]) {
+    box()!.focus()
+    for (let i = 0; i < 4; i++) {
+      await press('Tab', back)
+      assert.ok(inSight(document.activeElement), `${back ? 'Shift+Tab' : 'Tab'} ${i + 1} went to something out of sight`)
+    }
+  }
+})
+
 test('an item already open in the form is not opened again on both sides of Compare versions', async (t) => {
   const links = {name: 'links', type: 'arrayOf', title: 'Links', of: {name: 'link', type: 'composite', fields: [{name: 'label', type: 'string', title: 'Label'}]}}
   await mount(t, {search: comparing, path: 'links[_key=="one"]', fields: [links], values: {links: [{_key: 'one', label: 'First'}]}})

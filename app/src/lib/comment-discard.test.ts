@@ -30,6 +30,7 @@ const {CommentOffer} = await import('../components/InlineComments.tsx')
 const {meQuery} = await import('./session.ts')
 const {meOf} = await import('./me-of.ts')
 const {createRoot} = await import('react-dom/client')
+const {createPortal} = await import('react-dom')
 
 async function mount(t: TestContext, field: ReactNode) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
@@ -91,6 +92,21 @@ test('Escape in a half-written comment on selected text asks, and only Discard t
   await mount(t, h(CommentOffer, {field: 'body', title: 'Body', offer: null, draft, selection: () => null, onStart: () => {}, onDone: (sent: boolean) => done.push(sent)}))
   await asksFirst()
   assert.deepEqual(done, [false], 'closed once, by Discard')
+})
+
+test('in Compare versions, a comment on selected text is over the comparison, from its button to its question', async (t) => {
+  const at = new win.DOMRect(0, 0, 10, 10) as unknown as DOMRect
+  const offered = (o: {offer: {box: DOMRect; overlap: boolean} | null; draft: {text: string; box: DOMRect} | null}) =>
+    // Drawn on the page, as CompareVersions is, not in the pane.
+    createPortal(h('div', {className: 'compare-backdrop'}, h(CommentOffer, {field: 'body', title: 'Body', selection: () => null, onStart: () => {}, onDone: () => {}, ...o})), document.body)
+  await mount(t, offered({offer: {box: at, overlap: false}, draft: null}))
+  assert.ok(document.querySelector('.inline-comment-add')?.closest('.compare-backdrop'), '"Add comment" by the selection')
+  await mount(t, offered({offer: null, draft: {text: 'words', box: at}}))
+  box()!.focus()
+  await type('Half a thought')
+  await press('Escape')
+  assert.ok(box()?.closest('.compare-backdrop'), 'the comment')
+  assert.ok(question()?.closest('.compare-backdrop'), 'its question')
 })
 
 test('Escape in an empty comment closes it without asking', async (t) => {
