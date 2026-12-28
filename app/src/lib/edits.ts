@@ -207,6 +207,8 @@ type DocEdits = Spots & {
   dirty: Map<string, unknown>
   inflight: Map<string, unknown> | null
   snap: Snap
+  /** The unsaved words the last discard took, `gone` once it went through. Only the footer reads this (footerOwn), never the save queue. */
+  taken?: {gone?: boolean}
   lastSent: number
   timer?: ReturnType<typeof setTimeout>
   /** A new doc that exists only here: its first write creates it with these values. */
@@ -1332,11 +1334,20 @@ export function setCanvasStalled(docId: string, key: string, state: CanvasSlow |
 /** How the last write of `id` stands now, outside a component (lib/presentation-overlay.ts: a change made on the preview page). */
 export const saveStateOf = (id: string): SaveState => docs.get(id)?.snap.state ?? 'saved'
 
+const unsaved = (e: DocEdits) => !!(e.dirty.size || e.inflight || e.createRequested)
+/**
+ * The footer's word on a document's own saves: `snap`, but "Not saved" goes with the words a
+ * discard took, until new ones wait. `snap` itself stays: the save queue decides by it what to send.
+ */
+const footerOwn = (e: DocEdits | undefined): Snap => (!e || (e.taken?.gone && !unsaved(e)) ? SAVED : e.snap)
+/** Told when only the footer's word changed. Apart from `listeners`: those also wake writes that wait (whenSaved). */
+const footerListeners = new Set<() => void>()
+
 export function useSaveState(id: string): Snap {
   return useSyncExternalStore(
-    (l) => (listeners.add(l), () => listeners.delete(l)),
+    (l) => (listeners.add(l), footerListeners.add(l), () => (listeners.delete(l), footerListeners.delete(l))),
     () => {
-      const own = docs.get(id)?.snap ?? SAVED
+      const own = footerOwn(docs.get(id))
       const canvas = canvasSnap(canvasSnaps.get(id), !!canvasOffline.get(id)?.size, canvasSlow.get(id)?.values() ?? [])
       return footerSnap(own, canvas) as Snap
     },
@@ -1370,6 +1381,8 @@ export async function unpublish(qc: QueryClient, doc: Doc) {
 export async function discardDraft(qc: QueryClient, doc: Doc) {
   const id = doc._publishedId
   const e = docs.get(id)
+  if (e && unsaved(e)) e.taken = {} // still "Not saved" until this discard has gone through
+  const taken = e?.taken
   if (e) (clearTimeout(e.timer), (e.timer = undefined), e.dirty.clear(), (e.notes = undefined), keepUnsaved(id, e))
   await whenSaved(id)
   await mutate({data: {mutations: [{discardDraft: {id, type: doc._type}}]}})
@@ -1378,6 +1391,7 @@ export async function discardDraft(qc: QueryClient, doc: Doc) {
   if (published) writeCache(qc, id, doc._type, {...published, _hasPublished: true} as Doc)
   historyChanged(qc, id)
   await qc.invalidateQueries({queryKey: ['doc', id]})
+  if (taken) ((taken.gone = true), footerListeners.forEach((l) => l()))
 }
 
 /**
