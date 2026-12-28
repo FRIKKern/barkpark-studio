@@ -50,7 +50,7 @@ async function render(node: ReactNode) {
   qc.setQueryData(schemasQuery.queryKey, [schema])
   // The published version has the same code as the draft: only the box's own text could differ.
   qc.setQueryData(docQuery('post', 'p1').queryKey, post('p1'))
-  qc.setQueryData(publishedQuery('post', 'p1').queryKey, {...post('p1'), _id: 'p1', _draft: false})
+  qc.setQueryData(publishedQuery('post', 'p1').queryKey, {...post('p1'), _id: 'p1', _draft: false} as never)
   qc.setQueryData(meQuery.queryKey, {canWrite: true, canPublish: true, signIn: 'shared'} as never)
   qc.setQueryData(['codelist', 'demo:list'], list)
   const routerAt = async (url: string) => {
