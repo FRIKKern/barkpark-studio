@@ -18,7 +18,7 @@ import {useT} from '../lib/i18n'
  */
 const BACKLINKS_BATCH = 100
 
-export function UnpublishDialog({docs, run, onClose}: {docs: Doc[]; run: () => Promise<unknown>; onClose: () => void}) {
+export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[]; skipped?: number; run: () => Promise<unknown>; onClose: () => void}) {
   const t = useT()
   const {data: schemas = []} = useQuery(schemasQuery)
   // Every document's backlinks in batches of 100 first (barkpark#23825), not one read per
@@ -39,6 +39,11 @@ export function UnpublishDialog({docs, run, onClose}: {docs: Doc[]; run: () => P
   const [busy, setBusy] = useState(false)
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => cancel.current?.focus(), [])
+  // A live update can take the last published document out of the selection.
+  useEffect(() => {
+    if (!docs.length) onClose()
+  }, [docs.length, onClose])
+  if (!docs.length) return null
   // A background re-read (live frames) keeps what was found and the buttons as they are (J17).
   const checking = lookups.some((q) => q.isPending || (q.isFetching && !q.data) || q.fetchStatus === 'paused')
   const offline = lookups.some((q) => q.fetchStatus === 'paused')
@@ -46,6 +51,7 @@ export function UnpublishDialog({docs, run, onClose}: {docs: Doc[]; run: () => P
   // One row per referring document, as the delete dialog (lib/referrers.ts).
   const used = docs.map((d, i) => ({doc: d, refs: referrersOf(lookups[i]?.data ?? [], d._publishedId)})).filter((u) => u.refs.length > 0)
   const many = docs.length > 1
+  const n = docs.length + skipped
   const title = (d: Doc) => previewTitle(d, schemaOf(schemas, d._type), t)
   const go = async (disconnect: boolean) => {
     cancel.current?.focus() // a disabled focused button would drop focus onto the page
@@ -72,6 +78,15 @@ export function UnpublishDialog({docs, run, onClose}: {docs: Doc[]; run: () => P
           </button>
         </header>
         <div className="dialog-body">
+          {(many || (skipped > 0 && (checking || failed))) && (
+            <ul>{docs.map((d) => <li key={d._publishedId}>{title(d)}</li>)}</ul>
+          )}
+          {skipped > 0 && (
+            <p className="warning" role="status">
+              {skipped === 1 ? t('1 of the {n} selected will be left alone:', {n}) : t('{held} of the {n} selected will be left alone:', {held: skipped, n})}{' '}
+              {t('Not published.')}
+            </p>
+          )}
           {checking && <p className="muted" role="status">{offline ? t("You're offline. Reconnect to check which documents refer to them.") : t('Looking for documents that refer to them…')}</p>}
           {failed && (
             <div role="alert">

@@ -52,6 +52,8 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
   }
   const n = picked.length
   const reason = publishReason ?? (!canWrite ? t('You cannot change documents here') : undefined)
+  const published = picked.filter((d) => d._hasPublished !== false)
+  const unpublishReason = reason ?? (published.length ? undefined : t('None of the selected documents are published'))
   const busy = !!running || !!bulk
   // Discard needs a draft over a published version (the footer offers it only then).
   const discardable = picked.some((d) => d._draft && d._hasPublished !== false)
@@ -74,7 +76,7 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
         <button type="button" className="publish" disabled={busy || !!reason} title={reason} onClick={() => void run('publish')}>
           {t('Publish selected')}
         </button>
-        <button type="button" className="btn" disabled={busy || !!reason} title={reason} onClick={() => setConfirming(true)}>
+        <button type="button" className="btn" disabled={busy || !!unpublishReason} title={unpublishReason} onClick={() => setConfirming(true)}>
           {t('Unpublish selected')}
         </button>
         {/* A Viewer sees none of these (nor the ticks: Structure's `selectable`); a Contributor's Delete takes drafts only. */}
@@ -97,7 +99,7 @@ export function BulkBar({picked, onClear, onKeep}: {picked: Doc[]; onClear: () =
         )}
       </div>
       {confirming && (
-        <UnpublishDialog docs={picked.filter((d) => d._hasPublished !== false)} run={async () => void run('unpublish')} onClose={() => setConfirming(false)} />
+        <UnpublishDialog docs={published} skipped={n - published.length} run={async () => void run('unpublish')} onClose={() => setConfirming(false)} />
       )}
       {reviewing && <BulkPublishReviewDialog reviews={reviewing.reviews} canPublish={canPublish} onAnswer={reviewing.answer} />}
       {bulk && <BulkDialog action={bulk} docs={picked} onClose={ended} />}
