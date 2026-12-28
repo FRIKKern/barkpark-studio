@@ -28,6 +28,7 @@ import {getPath, keyedPath, segments, within} from '../lib/paths'
 import {tableEdits, tablesIn} from '../lib/pt-table'
 import {insertTable, outerBlock, PtTablePlugin} from './PtTable'
 import {uploadFile, uploadReason} from '../lib/upload'
+import {UploadProgress} from './UploadProgress'
 import {toast} from './Toasts'
 import {useFileInfo} from './FileInput'
 import {useT} from '../lib/i18n'
@@ -1370,15 +1371,22 @@ function InlineObjectPopover({field, schemas}: {field: Field; schemas: SchemaLik
   )
 }
 
+/** An image pasted into the text: its block's key, the block it goes after, and how its upload went. */
+type Pasted = {key: string; after: string | undefined; state: 'going' | 'in' | 'gone'}
+
 /**
  * An image file pasted into the text, where the field takes image blocks, goes up and comes
- * back as an image block after the caret's block, as Sanity's does. A failed upload says so
- * and puts nothing in. Other pastes are the editor's.
+ * back as an image block after the caret's block, as Sanity's does. Until then its progress is
+ * under the text, as an image field's, with Cancel. A failed upload says so and puts nothing in,
+ * a cancelled one just puts nothing in. Other pastes are the editor's.
  */
 function ImagePaste({field}: {field: Field}) {
   const t = useT()
   const editor = useEditor()
   const ref = useRef<HTMLSpanElement>(null)
+  const [uploading, setUploading] = useState<{key: string; name: string; progress: number; stop: AbortController}[]>([])
+  // The images pasted since none was last on its way, in the order they were pasted.
+  const batch = useRef<Pasted[]>([])
   const takes = useMemo(() => insertable(field).blocks.some((b) => b.name === 'image'), [field])
   useEffect(() => {
     const text = ref.current?.closest('.pt-input')?.querySelector<HTMLElement>('.pt-editable')
@@ -1390,15 +1398,43 @@ function ImagePaste({field}: {field: Field}) {
       e.stopImmediatePropagation()
       // Where the caret was when pasted, whatever it does while the file goes up.
       const at = editor.getSnapshot().context.selection ?? undefined
-      uploadFile(file, () => {}, new AbortController().signal).then(
-        (assetRef) => editor.send({type: 'insert.block', block: {_type: 'image', _key: newKey(), asset: {_type: 'reference', _ref: assetRef}}, placement: 'after', select: 'none', ...(at && {at})}),
-        (err) => toast({tone: 'critical', title: t('Upload failed'), description: uploadReason(err, t)}),
-      )
+      const key = newKey()
+      const stop = new AbortController()
+      const mine: Pasted = {key, after: JSON.stringify(at?.focus.path[0]), state: 'going'}
+      const before = batch.current.filter((other) => other.after === mine.after)
+      batch.current.push(mine)
+      setUploading((all) => [...all, {key, name: file.name, progress: 0, stop}])
+      uploadFile(file, (progress) => setUploading((all) => all.map((u) => (u.key === key ? {...u, progress} : u))), stop.signal)
+        .then(
+          (assetRef) => {
+            // After the image pasted there before it, if that is in the text by now: they keep their order.
+            const {value} = editor.getSnapshot().context
+            const last = before.filter((other) => other.state === 'in' && value.some((block) => block._key === other.key)).at(-1)
+            const point = last && {path: [{_key: last.key}], offset: 0}
+            const place = point ? {anchor: point, focus: point} : at
+            mine.state = 'in'
+            editor.send({type: 'insert.block', block: {_type: 'image', _key: key, asset: {_type: 'reference', _ref: assetRef}}, placement: 'after', select: 'none', ...(place && {at: place})})
+          },
+          (err) => {
+            mine.state = 'gone'
+            if ((err as Error).name !== 'AbortError') toast({tone: 'critical', title: t('Upload failed'), description: uploadReason(err, t)})
+          },
+        )
+        .finally(() => {
+          setUploading((all) => all.filter((u) => u.key !== key))
+          if (batch.current.every((other) => other.state !== 'going')) batch.current = []
+        })
     }
     text.addEventListener('paste', paste, true)
     return () => text.removeEventListener('paste', paste, true)
   }, [takes, editor, t])
-  return <span ref={ref} hidden />
+  return (
+    // A press on Cancel leaves the caret in the text.
+    <div onMouseDown={(e) => e.preventDefault()}>
+      <span ref={ref} hidden />
+      {uploading.map((u) => <UploadProgress key={u.key} name={u.name} progress={u.progress} onCancel={() => u.stop.abort()} />)}
+    </div>
+  )
 }
 
 function MarkButton({name, label, icon: Icon}: {name: string; label: string; icon?: () => ReactNode}) {
