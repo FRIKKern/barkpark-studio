@@ -19,14 +19,28 @@ const countedValidator = `data:text/javascript,${encodeURIComponent(`
     return original(doc, ...args)
   }
 `)}`
+// Hold only the new document's creation. The parent still uses the real edit queue.
+const heldCreation = `data:text/javascript,${encodeURIComponent(`
+  export const requests = []
+  export function createDoc(qc, type, id) {
+    qc.setQueryData(['doc', id], {_id: 'drafts.' + id, _publishedId: id, _type: type, _draft: true, _hasPublished: false, _rev: '', _updatedAt: ''})
+    return new Promise(finish => requests.push({id, finish}))
+  }
+`)}`
 registerHooks({
   resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('/components/RefInput.tsx')) {
+      if (specifier === '../lib/edits') return {url: heldCreation, shortCircuit: true}
+      // This mount has no second pane to focus.
+      if (specifier === '../lib/focus') return {url: 'data:text/javascript,export function focusFirstField() {}', shortCircuit: true}
+    }
     const resolved = next(specifier, context)
     if (resolved.url === validator && context.parentURL !== countedValidator) return {url: countedValidator, shortCircuit: true}
     return resolved
   },
 })
 const {walks} = await import(countedValidator) as {walks: Doc[]}
+const {requests} = await import(heldCreation) as {requests: {id: string; finish: () => void}[]}
 
 const href = '/structure/article;article-1'
 const win = new Window({url: `http://localhost${href}`})
@@ -63,17 +77,25 @@ const article: Doc = {
 const person: Doc = {_id: 'person-1', _publishedId: 'person-1', _type: 'person', _rev: 'r1', _draft: false, _hasPublished: true, _updatedAt: '', title: 'Editor'}
 const targetKey = docQuery(person._type, person._publishedId).queryKey
 
-async function mount(t: TestContext) {
+const card = {_key: 'c', _type: 'card'}
+const withCards: Schema = {...schema, fields: [...schema.fields,
+  {name: 'cards', title: 'Cards', type: 'arrayOf', of: {name: 'card', type: 'composite', fields: [
+    {name: 'editor', title: 'Editor', type: 'reference', to: [{type: 'person'}]},
+  ]}},
+]}
+
+async function mount(t: TestContext, withCard = false) {
   // Run cache notifications without waiting on the pane's unrelated timers or save retries.
   t.mock.timers.enable({apis: ['setTimeout']})
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   const articleKey = docQuery(schema.name, article._publishedId).queryKey
-  qc.setQueryData(articleKey, article)
+  qc.setQueryData(articleKey, withCard ? {...article, cards: [card]} : article)
   qc.setQueryData(targetKey, person)
-  qc.setQueryData(schemasQuery.queryKey, [schema])
+  qc.setQueryData(schemasQuery.queryKey, [withCard ? withCards : schema])
   qc.setQueryData(meQuery.queryKey, {canWrite: true, canPublish: true, signIn: 'shared'} as never)
   qc.setQueryData(['schedule', article._publishedId], {supported: false, schedule: null})
   const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: [href]})})
+  if (withCard) router.navigate = async () => {}
   await router.load()
   const box = win.document.createElement('div')
   win.document.body.append(box)
@@ -118,4 +140,68 @@ test('each input edit runs one validation walk', async (t) => {
     assert.equal(qc.getQueryData(articleKey)?.title, value, 'the keystroke reached the document')
     assert.equal(walks.length, 1, `validation walks for ${value}`)
   }
+})
+
+const editorPath = 'cards[_key=="c"].editor'
+async function startEditor(t: TestContext) {
+  const {box, qc, articleKey} = await mount(t, true)
+  const cards = () => qc.getQueryData(articleKey)?.cards
+  const click = async (selector: string) => {
+    const button = box.querySelector(selector)
+    assert.ok(button, selector)
+    await act(async () => { button.dispatchEvent(new win.MouseEvent('click', {bubbles: true})) })
+  }
+  const open = () => click('button.array-item-preview')
+  const editor = () => win.document.getElementById(editorPath)
+  await open()
+  assert.equal(editor()?.tagName, 'INPUT')
+  await click('.item-dialog .ref-search .btn-create')
+  const request = requests.shift()
+  assert.ok(request, 'Create started a document')
+  assert.ok(editor()?.querySelector('a')?.getAttribute('href')?.includes(request.id), 'the preview appears before creation finishes')
+  assert.deepEqual(cards(), [card], 'the field has never been set')
+  const finish = async () => {
+    await act(async () => { request.finish() })
+    await act(async () => { t.mock.timers.tick(0) })
+  }
+  const replaceCards = (next: unknown[]) => act(async () => {
+    qc.setQueryData(articleKey, {...article, _rev: 'r2', cards: next})
+    t.mock.timers.tick(0)
+  })
+  return {cards, click, open, editor, id: request.id, finish, replaceCards}
+}
+
+test('Create fills a missing editor field and the card still links to the new draft when reopened', async (t) => {
+  const p = await startEditor(t)
+  await p.finish()
+  assert.deepEqual(p.cards(), [{...card, editor: {_type: 'reference', _ref: p.id, _weak: true, _strengthenOnPublish: {type: 'person'}}}])
+  await p.click('.item-dialog button[aria-label="Close dialog"]')
+  assert.equal(p.editor(), null)
+  await p.open()
+  assert.ok(p.editor()?.querySelector('a')?.getAttribute('href')?.includes(p.id))
+})
+
+test('Create leaves a removed card gone even when another card takes its place', async (t) => {
+  const p = await startEditor(t)
+  const other = {...card, _key: 'other'}
+  await p.replaceCards([other])
+  await p.finish()
+  assert.deepEqual(p.cards(), [other])
+})
+
+test('Create keeps an editor chosen on the card while the new document was being created', async (t) => {
+  const p = await startEditor(t)
+  const changed = {...card, editor: {_type: 'reference', _ref: person._publishedId}}
+  await p.replaceCards([changed])
+  await p.finish()
+  assert.deepEqual(p.cards(), [changed])
+})
+
+test('Create follows the card by key after the dialog closes and another card is inserted', async (t) => {
+  const p = await startEditor(t)
+  await p.click('.item-dialog button[aria-label="Close dialog"]')
+  const other = {...card, _key: 'other'}
+  await p.replaceCards([other, card])
+  await p.finish()
+  assert.deepEqual(p.cards(), [other, {...card, editor: {_type: 'reference', _ref: p.id, _weak: true, _strengthenOnPublish: {type: 'person'}}}])
 })
