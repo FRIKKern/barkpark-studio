@@ -3,7 +3,7 @@ import {useQuery} from '@tanstack/react-query'
 import {useRouter} from '@tanstack/react-router'
 import {showTasks, type TaskTarget} from '../lib/tasks-ui'
 import {peopleNamesQuery, peopleQuery} from '../lib/people'
-import {insertMention, mentionAt} from '../lib/comment-threads'
+import {mentionAt, pickMention} from '../lib/comment-threads'
 import {anyDocQuery, previewTitle, schemaOf, schemasQuery, searchAllDocs, type Doc} from '../lib/data'
 import {useT} from '../lib/i18n'
 import {acceptsWord} from '../lib/hotkeys'
@@ -161,7 +161,8 @@ export function DescriptionBox({value, onChange, onBlur, rows}: {value: string; 
   const follow = (text: string, caret: number) => (setMen(mentionAt(text, caret)), setActive(0))
   const pick = (email: string) => {
     if (!men) return
-    const out = insertMention(value, men.start, box.current?.selectionStart ?? value.length, email)
+    const out = pickMention(value, men, email)
+    if (!out) return setMen(null)
     onChange(out.text)
     setMen(null)
     requestAnimationFrame(() => (box.current?.focus(), box.current?.setSelectionRange(out.caret, out.caret)))

@@ -3,7 +3,7 @@ import {createContext, forwardRef, memo, useContext, useEffect, useId, useLayout
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
-import {composerKeepsFocus, foldReplies, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
+import {composerKeepsFocus, foldReplies, mentionAt, pickMention, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
 import {DialogBox, MenuPopover, PageLayer, PaneOverlay} from './FocusScopes'
 import {ago} from './HistoryPanel'
@@ -171,7 +171,8 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
   const follow = (value: string, caret: number) => (setMen(mentionAt(value, caret)), setActive(0))
   const pick = (email: string) => {
     if (!men) return
-    const out = insertMention(text, men.start, box.current?.selectionStart ?? text.length, email)
+    const out = pickMention(text, men, email)
+    if (!out) return setMen(null)
     setText(out.text)
     setMen(null)
     requestAnimationFrame(() => (box.current?.focus(), box.current?.setSelectionRange(out.caret, out.caret)))

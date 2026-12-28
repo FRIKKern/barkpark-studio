@@ -167,6 +167,14 @@ export function mentionAt(text: string, caret: number): {start: number; query: s
   return m ? {start: caret - m[2]!.length - 1, query: m[2]!} : null
 }
 
+// A pick replaces the query that opened the menu, even if the caret has since moved.
+export function pickMention(text: string, {start, query}: {start: number; query: string}, email: string) {
+  const end = start + 1 + query.length
+  if (text.slice(start, end) !== `@${query}`) return null
+  // insertMention supplies the space after the name.
+  return insertMention(text, start, text[end] === ' ' ? end + 1 : end, email)
+}
+
 /** Put @<email> in place of the "@query" from `start` to `caret`; the caret goes after it. */
 export function insertMention(text: string, start: number, caret: number, email: string): {text: string; caret: number} {
   const chip = `@${email} `
