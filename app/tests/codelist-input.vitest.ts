@@ -6,18 +6,16 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {LocaleProvider} from '../src/lib/i18n'
 import type {Code, Codelist} from '../src/lib/codelists'
 
-// B05: a codelist field stores only a code that was picked or typed in full, and always shows the
-// one it has. The search in a long flat list is a search, never the value. No browser: the box's
+// B05: a codelist field stores a whole code or an emptied box at once, as it is typed or picked, and
+// nothing else: the rest is a search, and gives way to the stored code on leaving. No browser: the box's
 // input events are sent as Chrome and Firefox send them (a picked suggestion: insertReplacementText).
 vi.mock('../src/server/barkpark', () => ({bpFetch: vi.fn(), workspaceLocale: vi.fn()}))
-vi.mock('../src/lib/edits', () => ({unsavedElsewhere: new Set<() => boolean>(), edit: vi.fn()}))
 vi.mock('../src/components/NativeInputs', () => ({CodeInput: () => null}))
 // No document around the field here (that: src/lib/codelist-pane.test.ts): it stores through onChange.
 vi.mock('../src/components/Fields', async () => {
   const {createContext} = await import('react')
-  return {EditPathContext: createContext(null), FormDisabledContext: createContext(false)}
+  return {FormDisabledContext: createContext(false)}
 })
-const {unsavedElsewhere} = await import('../src/lib/edits')
 const {CodelistInput} = await import('../src/components/CodelistInput')
 
 const code = (value: string, label: string, children: Code[] = []): Code => ({value, label, children})
@@ -34,9 +32,12 @@ let node: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 let stored: unknown[]
 let outside: (v: unknown) => void
+/** The stored value comes back to the field later (outside), as a slow page has it. */
+let late: boolean
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   stored = []
+  late = false
   node = document.createElement('div')
   document.body.append(node)
   root = createRoot(node)
@@ -44,14 +45,13 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   node.remove()
-  unsavedElsewhere.clear()
   vi.unstubAllGlobals()
 })
 
 function Field({start, readOnly}: {start: unknown; readOnly?: boolean}) {
   const [value, setValue] = useState(start)
   outside = setValue
-  return createElement(CodelistInput, {id: 'country', codelistId: 'demo:list', value, readOnly, onChange: (v: unknown) => (stored.push(v), setValue(v))})
+  return createElement(CodelistInput, {id: 'country', codelistId: 'demo:list', value, readOnly, onChange: (v: unknown) => (stored.push(v), late || setValue(v))})
 }
 /** Draws the field; called again it only changes the props (the same field, now read-only). */
 async function renderer(list: Codelist | null) {
@@ -106,19 +106,38 @@ describe('a long flat codelist', () => {
     expect(stored).toEqual(['NZ'])
   })
 
-  it('a code typed in full is stored on Enter or on leaving, not on the way to a longer search', async () => {
+  it('a whole code is stored at once, as it is typed; what is typed after it is a search', async () => {
     await (await renderer(long))('NO')
     await type('FInl')
+    expect(stored).toEqual(['FI'])
+    expect(box().value).toBe('FInl')
+    expect(below()).toBe('FI — Finland')
     await leave()
-    expect(stored).toEqual([])
-    await type('SE')
-    expect(stored).toEqual([])
-    await enter()
-    expect(stored).toEqual(['SE'])
-    await type(' FI ')
-    await leave()
-    expect(stored).toEqual(['SE', 'FI'])
     expect(box().value).toBe('FI')
+    await type(' SE ')
+    expect(stored).toEqual(['FI', 'SE'])
+    await leave()
+    expect(stored).toEqual(['FI', 'SE'])
+    expect(box().value).toBe('SE')
+  })
+
+  it('a code that begins a longer one is stored, and then the longer one', async () => {
+    await (await renderer(listOf([code('N', 'North'), ...long.values])))('SE')
+    await type('NO')
+    expect(stored).toEqual(['N', 'NO'])
+    expect(box().value).toBe('NO')
+    expect(below()).toBe('Norway')
+  })
+
+  it('a code in other letters (no for NO) or spaces alone are a search', async () => {
+    await (await renderer(long))('SE')
+    for (const text of ['no', ' ']) {
+      await type(text)
+      expect(box().value).toBe(text)
+      await leave()
+      expect(stored).toEqual([])
+      expect(box().value).toBe('SE')
+    }
   })
 
   it('the stored code typed or picked again changes nothing', async () => {
@@ -132,74 +151,66 @@ describe('a long flat codelist', () => {
     expect(box().value).toBe('NO')
   })
 
-  it('an emptied box removes the code on leaving; emptied and then searched in, it does not', async () => {
+  it('an emptied box removes the code at once; a search in it afterwards stores nothing', async () => {
     await (await renderer(long))('NO')
     await empty()
-    await type('swe')
-    await leave()
-    expect(stored).toEqual([])
-    expect(box().value).toBe('NO')
-    await empty()
-    await leave()
     expect(stored).toEqual([undefined])
     expect(box().value).toBe('')
     expect(below()).toBeUndefined()
-  })
-
-  it('a code typed in full and not yet stored counts as unsaved, and is stored as the page is left', async () => {
-    await (await renderer(long))('NO')
-    await type('aut')
-    expect(unsavedElsewhere.size).toBe(0)
-    await type('SE')
-    expect([...unsavedElsewhere].some((unsaved) => unsaved())).toBe(true)
-    await act(async () => void window.dispatchEvent(new Event('beforeunload')))
-    expect(stored).toEqual(['SE'])
-    expect(unsavedElsewhere.size).toBe(0)
-  })
-
-  it('a field that turns read-only during a search shows its code and stores nothing', async () => {
-    const render = await renderer(long)
-    await render('NO')
-    await type('SE')
-    await render('NO', true)
-    expect(box().value).toBe('NO')
-    await enter()
+    await type('swe')
     await leave()
-    expect(stored).toEqual([])
-    expect(unsavedElsewhere.size).toBe(0)
+    expect(stored).toEqual([undefined])
+    expect(box().value).toBe('')
   })
 
-  it('a field taken off the page stores an emptied box or a whole code, never a half-typed search', async () => {
-    const gone = () => act(async () => root.render(null))
+  it('a half-typed search is not stored as the page is left or the field goes', async () => {
     await (await renderer(long))('NO')
     await type('swe')
-    await gone()
+    await act(async () => void window.dispatchEvent(new Event('beforeunload')))
+    await act(async () => root.render(null))
     expect(stored).toEqual([])
-    await (await renderer(long))('NO')
-    await type('SE')
-    await gone()
-    expect(stored).toEqual(['SE'])
-    await (await renderer(long))('NO')
-    await empty()
-    await gone()
-    expect(stored).toEqual(['SE', undefined])
+  })
+
+  it('a field that turns read-only during a search shows its code, and still does when it is editable again', async () => {
     const render = await renderer(long)
     await render('NO')
-    await type('SE')
+    await type('swe')
     await render('NO', true)
-    await gone()
-    expect(stored).toEqual(['SE', undefined])
-    expect(unsavedElsewhere.size).toBe(0)
+    expect(box().value).toBe('NO')
+    expect(below()).toBe('Norway')
+    await render('NO')
+    expect(box().value).toBe('NO')
+    await leave()
+    expect(stored).toEqual([])
+  })
+
+  it('a stored code that comes back late takes no letter typed after it, and the first code can be typed again', async () => {
+    late = true
+    await (await renderer(long))('NO')
+    await type('SEn')
+    expect(stored).toEqual(['SE'])
+    await act(async () => outside('SE'))
+    expect(box().value).toBe('SEn')
+    await leave()
+    expect(box().value).toBe('SE')
+    await type('FI')
+    await type('SE')
+    expect(stored).toEqual(['SE', 'FI', 'SE'])
   })
 
   it("another person's change during a search is shown, and leaving does not undo it", async () => {
     await (await renderer(long))('NO')
-    await empty()
+    await type('fin')
     await act(async () => outside('SE'))
     expect(box().value).toBe('SE')
     await leave()
     expect(stored).toEqual([])
     expect(below()).toBe('Sweden')
+    await type('FI')
+    await act(async () => outside('NO'))
+    expect(box().value).toBe('NO')
+    await leave()
+    expect(stored).toEqual(['FI'])
   })
 
   it('a stored code that left the list is shown, also during a search', async () => {

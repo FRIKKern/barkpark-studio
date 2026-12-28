@@ -1,11 +1,12 @@
 // B05: the codelist field's search box in the real document pane, on the real save (offline: nothing is
-// sent), in happy-dom. What is typed there is not in the document until it is stored, so the document's
-// undo knows nothing of it, and a box taken off the page (Back in the browser) must hand it over. The box alone: tests/codelist-input.vitest.ts.
+// sent), in happy-dom. A whole code or an emptied box is in the document at once, so Back in the browser
+// loses nothing; a half-typed search never is, and the document's undo knows nothing of it.
+// The box alone: tests/codelist-input.vitest.ts.
 import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {after, test} from 'node:test'
 import {Window} from 'happy-dom'
-import {act, createElement as h, useEffect, type ReactNode} from 'react'
+import {act, createElement as h, type ReactNode} from 'react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
 import type {Doc, Field, Schema} from './data.ts'
@@ -30,7 +31,7 @@ after(() => win.happyDOM.close())
 
 const {DocumentPane} = await import('../components/DocumentPane.tsx')
 const {BlockObjectDialog} = await import('../components/BlockObjectDialog.tsx')
-const {docQuery, schemasQuery} = await import('./data.ts')
+const {docQuery, publishedQuery, schemasQuery} = await import('./data.ts')
 const {meQuery} = await import('./session.ts')
 const {forgetEdits} = await import('./edits.ts')
 const {createRoot} = await import('react-dom/client')
@@ -39,7 +40,7 @@ const country: Field = {name: 'country', title: 'Country', type: 'codelist', cod
 const schema: Schema = {name: 'post', title: 'Post', fields: [{name: 'title', title: 'Title', type: 'string'}, country, {name: 'cards', title: 'Cards', type: 'arrayOf', of: {name: 'card', type: 'composite', fields: [country]}}]}
 // Over 100 codes, none with codes below: the search box.
 const list = {codelistId: 'demo:list', name: 'Demo', values: [['NO', 'Norway'], ['SE', 'Sweden'], ...Array.from({length: 110}, (_, i) => [`Q${i}`, `Made up ${i}`])].map(([value, label]) => ({value, label, children: []}))}
-const post = (id: string): Doc => ({_id: `drafts.${id}`, _publishedId: id, _type: 'post', _rev: 'r1', _draft: true, _hasPublished: false, _updatedAt: '', title: 'Title', country: 'NO', cards: [{_key: 'c', _type: 'card', country: 'NO'}]})
+const post = (id: string): Doc => ({_id: `drafts.${id}`, _publishedId: id, _type: 'post', _rev: 'r1', _draft: true, _hasPublished: true, _updatedAt: '', title: 'Title', country: 'NO', cards: [{_key: 'c', _type: 'card', country: 'NO'}]})
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const LIMIT = {timeout: 20_000}
@@ -47,17 +48,25 @@ const LIMIT = {timeout: 20_000}
 async function render(node: ReactNode) {
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   qc.setQueryData(schemasQuery.queryKey, [schema])
-  for (const id of ['p1', 'p2']) qc.setQueryData(docQuery('post', id).queryKey, post(id))
+  // The published version has the same code as the draft: only the box's own text could differ.
+  qc.setQueryData(docQuery('post', 'p1').queryKey, post('p1'))
+  qc.setQueryData(publishedQuery('post', 'p1').queryKey, {...post('p1'), _id: 'p1', _draft: false})
   qc.setQueryData(meQuery.queryKey, {canWrite: true, canPublish: true, signIn: 'shared'} as never)
   qc.setQueryData(['codelist', 'demo:list'], list)
-  const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: [href]})})
-  router.navigate = async () => {}
-  await router.load()
+  const routerAt = async (url: string) => {
+    const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: [url]})})
+    router.navigate = async () => {}
+    await router.load()
+    return router
+  }
+  let router = await routerAt(href)
   const holder = win.document.createElement('div')
   win.document.body.append(holder)
   const root = createRoot(holder as unknown as Element)
-  const draw = (next: ReactNode) => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never, next)))
-  const show = (next: ReactNode) => act(async () => draw(next))
+  const show = async (next: ReactNode) => {
+    await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never, next))))
+    await act(() => pause(20))
+  }
   await show(node)
   const box = (id = 'country') => {
     const el = [...holder.querySelectorAll('input')].find((input) => input.id === id)
@@ -70,69 +79,59 @@ async function render(node: ReactNode) {
     await act(async () => {
       Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(box(id), text)
       box(id).dispatchEvent(new win.InputEvent('input', {bubbles: true, inputType: text ? 'insertText' : 'deleteContentBackward'}))
+      await pause(20) // the stored value is drawn a tick later
     })
   }
   return {
-    qc, holder, draw, show, box, write,
-    saved: (id = 'p1') => qc.getQueryData<Doc>(docQuery('post', id).queryKey)!,
+    holder, show, box, write,
+    saved: () => qc.getQueryData<Doc>(docQuery('post', 'p1').queryKey)!,
+    /** The same pane at another URL, as Back and Forward between Draft and Published have it. */
+    at: async (url: string) => { router = await routerAt(url); await show(pane()) },
     /** A key in the box; the pause: the pane moves the focus to the field an undo changed a frame later. */
     press: (key: string, held: {metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean} = {}, id?: string) => act(async () => { box(id).dispatchEvent(new win.KeyboardEvent('keydown', {bubbles: true, cancelable: true, key, ...held})); await pause(40) }),
-    leave: () => act(async () => box().blur()),
-    /** Who is signed in, as whoAmI's answer says; they may write unless told. */
-    signIn: (me: Record<string, unknown>) => act(async () => { qc.setQueryData(meQuery.queryKey, {canWrite: true, canPublish: true, ...me} as never); await pause(20) }),
-    /** Counts the writes to a document from here on. */
-    writes: () => {
-      const seen = {count: 0}
-      qc.getQueryCache().subscribe((e) => void (e.type === 'updated' && e.action.type === 'success' && e.query.queryKey[0] === 'doc' && seen.count++))
-      return seen
-    },
     done: async () => { await act(async () => root.unmount()); holder.remove(); forgetEdits(); qc.clear() },
   }
 }
-const pane = (id = 'p1', more: {rev?: string} = {}) => h(DocumentPane, {panes: [{kind: 'doc' as const, type: 'post', id, ...more}], index: 0, closeHref: '/structure/post', header: 'Post', closeIcon: null})
+const pane = () => h(DocumentPane, {panes: [{kind: 'doc' as const, type: 'post', id: 'p1'}], index: 0, closeHref: '/structure/post', header: 'Post', closeIcon: null})
 
-for (const [text, what] of [['', 'an emptied box'], ['swe', 'a half-typed search'], ['SE', 'a whole code not stored yet']] as const)
-  for (const mod of ['metaKey', 'ctrlKey'] as const)
-    test(`undo (${mod}) in ${what} gives up the text and shows the stored code; the document's undo and redo come after`, LIMIT, async () => {
-      const p = await render(pane())
-      try {
-        await p.write('title', 'New title')
-        await p.write('country', text)
-        await p.press('z', {[mod]: true})
-        assert.equal(p.box().value, 'NO')
-        assert.equal(p.saved().title, 'New title', 'the title is not undone')
-        assert.equal(win.document.activeElement, p.box(), 'the caret stays in the box')
-        await p.leave()
-        assert.equal(p.saved().country, 'NO')
-        // Nothing unsaved in the box: the document's own, as before.
-        await act(async () => p.box().focus())
-        await p.press('z', {[mod]: true})
-        assert.equal(p.saved().title, 'Title')
-        await p.press('Z', {[mod]: true, shiftKey: true})
-        assert.equal(p.saved().title, 'New title')
-        assert.equal(p.saved().country, 'NO')
-      } finally {
-        await p.done()
-      }
-    })
+for (const mod of ['metaKey', 'ctrlKey'] as const)
+  test(`undo (${mod}) in a half-typed search gives up the text and shows the stored code; the document's undo and redo come after`, LIMIT, async () => {
+    const p = await render(pane())
+    try {
+      await p.write('title', 'New title')
+      await p.write('country', 'swe')
+      await p.press('z', {[mod]: true})
+      assert.equal(p.box().value, 'NO')
+      assert.equal(p.saved().title, 'New title', 'the title is not undone')
+      assert.equal(win.document.activeElement, p.box(), 'the caret stays in the box')
+      // No search in the box: the document's own, as before.
+      await p.press('z', {[mod]: true})
+      assert.equal(p.saved().title, 'Title')
+      await p.press('Z', {[mod]: true, shiftKey: true})
+      assert.equal(p.saved().title, 'New title')
+      assert.equal(p.saved().country, 'NO')
+    } finally {
+      await p.done()
+    }
+  })
 
-test("redo with text not stored in the box changes neither the document nor the text; undo then gives the text up", LIMIT, async () => {
+test('redo in a half-typed search changes neither the document nor the text; undo then gives the text up', LIMIT, async () => {
   const p = await render(pane())
   try {
     await p.write('title', 'New title')
     await p.press('z', {metaKey: true}, 'title')
     assert.equal(p.saved().title, 'Title')
-    await p.write('country', '')
+    await p.write('country', 'swe')
     for (const [key, held] of [['Z', {metaKey: true, shiftKey: true}], ['Z', {ctrlKey: true, shiftKey: true}], ['y', {ctrlKey: true}]] as const) {
       await p.press(key, held)
       assert.equal(p.saved().title, 'Title', 'the title is not redone')
       assert.equal(p.saved().country, 'NO')
-      assert.equal(p.box().value, '')
+      assert.equal(p.box().value, 'swe')
     }
     await p.press('z', {ctrlKey: true})
     assert.equal(p.box().value, 'NO')
     await p.press('y', {ctrlKey: true})
-    assert.equal(p.saved().title, 'New title', 'nothing unsaved in the box: the redo is the document’s')
+    assert.equal(p.saved().title, 'New title', 'no search in the box: the redo is the document’s')
     assert.equal(p.saved().country, 'NO')
   } finally {
     await p.done()
@@ -144,172 +143,77 @@ test("Undo from the browser's Edit menu does as the key does", LIMIT, async () =
   const menu = (inputType: string) => act(async () => { p.box().dispatchEvent(new win.InputEvent('beforeinput', {bubbles: true, cancelable: true, inputType})); await pause(40) })
   try {
     await p.write('title', 'New title')
-    await p.write('country', '')
+    await p.write('country', 'swe')
     await menu('historyUndo')
     assert.equal(p.box().value, 'NO')
     assert.equal(p.saved().title, 'New title')
-    await p.leave()
-    assert.equal(p.saved().country, 'NO')
     await menu('historyUndo')
-    assert.equal(p.saved().title, 'Title', 'nothing unsaved in the box: the undo is the document’s')
-  } finally {
-    await p.done()
-  }
-})
-
-test('a code stored from the box is undone by the document, as before', LIMIT, async () => {
-  const p = await render(pane())
-  try {
-    await p.write('country', '')
-    await p.leave()
-    assert.equal(p.saved().country, undefined)
-    await act(async () => p.box().focus())
-    await p.press('z', {metaKey: true})
+    assert.equal(p.saved().title, 'Title', 'no search in the box: the undo is the document’s')
     assert.equal(p.saved().country, 'NO')
-    assert.equal(p.box().value, 'NO')
   } finally {
     await p.done()
   }
 })
 
-for (const [text, code] of [['', undefined], ['SE', 'SE']] as const)
-  test(`a pane that goes (Back) with ${text ? 'a whole code' : 'an emptied box'} not stored stores it, once, before it sends its last changes`, LIMIT, async () => {
-    let p: Awaited<ReturnType<typeof render>>
-    let before: unknown = 'not read'
-    // Around the pane: its clean-up comes right before the pane's own, which sends what waits.
-    const Around = ({children}: {children?: ReactNode}) => {
-      useEffect(() => () => void (before = p.saved().country), [])
-      return children
-    }
-    p = await render(h(Around, null, pane()))
+for (const [text, code] of [['', undefined], ['SE', 'SE']] as const) {
+  const what = text ? 'a whole code' : 'an emptied box'
+  test(`${what} is stored without leaving the box, and undone by the document`, LIMIT, async () => {
+    const p = await render(pane())
     try {
       await p.write('country', text)
-      assert.equal(p.saved().country, 'NO')
-      const writes = p.writes()
-      await p.show(null)
       assert.equal(p.saved().country, code)
-      assert.equal(before, code, 'in the document before the pane sends')
-      assert.equal(writes.count, 1)
-      await p.show(pane())
-      assert.equal(p.box().value, code ?? '')
+      await p.press('z', {metaKey: true})
+      assert.equal(p.saved().country, 'NO')
+      assert.equal(p.box().value, 'NO')
     } finally {
       await p.done()
     }
   })
 
-test('a half-typed search goes with the pane, and so does text given up by undo', LIMIT, async () => {
+  test(`${what} is still in the draft after Back to Published and Forward, and after the pane goes, the box never left`, LIMIT, async () => {
+    const p = await render(pane())
+    try {
+      await p.write('country', text)
+      await p.at(`${href}?perspective=published`)
+      assert.equal(p.box().value, 'NO', 'Published shows its own')
+      assert.equal(p.saved().country, code)
+      await p.at(href)
+      assert.equal(p.box().value, code ?? '')
+      await p.show(null)
+      assert.equal(p.saved().country, code)
+    } finally {
+      await p.done()
+    }
+  })
+}
+
+test('a half-typed search is gone after Back to Published and Forward, and is not stored as the pane goes', LIMIT, async () => {
   const p = await render(pane())
   try {
     const before = p.saved()
     await p.write('country', 'swe')
-    await p.show(null)
-    assert.equal(p.saved(), before)
-    await p.show(pane())
-    await p.write('country', '')
-    await p.press('z', {metaKey: true})
-    await p.show(null)
-    assert.equal(p.saved(), before)
-  } finally {
-    await p.done()
-  }
-})
-
-test('a code stored with Enter as the pane goes is not stored again', LIMIT, async () => {
-  const p = await render(pane())
-  try {
-    await p.write('country', 'SE')
-    const writes = p.writes()
-    const enter = p.box()
-    await act(async () => {
-      enter.dispatchEvent(new win.KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Enter'}))
-      p.draw(null)
-    })
-    assert.equal(p.saved().country, 'SE')
-    assert.equal(writes.count, 1)
-  } finally {
-    await p.done()
-  }
-})
-
-test('the next document in the same pane never gets the text: it goes to the one it was typed in', LIMIT, async () => {
-  const p = await render(pane())
-  try {
-    const next = p.saved('p2')
-    await p.write('country', 'SE')
-    await p.show(pane('p2'))
-    assert.equal(p.saved('p1').country, 'SE')
+    await p.at(`${href}?perspective=published`)
     assert.equal(p.box().value, 'NO')
-    await act(async () => p.box().focus())
-    await p.leave()
-    assert.equal(p.saved('p2'), next, 'nothing is written there')
-  } finally {
-    await p.done()
-  }
-})
-
-test('Back to an old revision, which takes the form away and locks it, stores what the draft was given', LIMIT, async () => {
-  const p = await render(pane())
-  try {
-    await p.write('country', '')
-    await p.show(pane('p1', {rev: 'r0'}))
-    assert.equal(p.saved().country, undefined)
-  } finally {
-    await p.done()
-  }
-})
-
-test('nothing is stored from a form that turned read-only', LIMIT, async () => {
-  const p = await render(pane())
-  try {
-    const before = p.saved()
-    await p.write('country', 'SE')
-    await p.signIn({signIn: 'shared', canWrite: false})
+    await p.at(href)
+    assert.equal(p.box().value, 'NO')
+    await p.write('country', 'swe')
     await p.show(null)
     assert.equal(p.saved(), before)
   } finally {
     await p.done()
   }
 })
-
-for (const [who, email] of [['signed out', null], ['someone else', 'b@example.com']] as const)
-  test(`nothing is stored once the person who typed it is gone (${who})`, LIMIT, async () => {
-    const p = await render(pane())
-    try {
-      await p.signIn({signIn: 'dev', email: 'a@example.com'})
-      const before = p.saved()
-      await p.write('country', 'SE')
-      await p.signIn({signIn: 'dev', email})
-      await p.show(null)
-      assert.equal(p.saved(), before)
-      // The same person still there: stored.
-      await p.signIn({signIn: 'dev', email: 'a@example.com'})
-      await p.show(pane())
-      await p.write('country', 'SE')
-      await p.show(null)
-      assert.equal(p.saved().country, 'SE')
-    } finally {
-      await p.done()
-    }
-  })
 
 const ITEM = 'cards[_key=="c"]'
-test("a list item's dialog closed with Escape stores its box in that item; one whose item is removed stores nothing", LIMIT, async () => {
+test("a whole code in a list item's dialog is stored in that item at once", LIMIT, async () => {
   const p = await render(pane())
-  const open = async () => {
+  try {
     const row = p.holder.querySelector('button.array-item-preview')
     assert.ok(row, 'the item has a row')
     await act(async () => { row.dispatchEvent(new win.MouseEvent('click', {bubbles: true})) })
-  }
-  try {
-    await open()
     await p.write(`${ITEM}.country`, 'SE')
-    await p.press('Escape', {}, `${ITEM}.country`)
     assert.deepEqual(p.saved().cards, [{_key: 'c', _type: 'card', country: 'SE'}])
     assert.equal(p.saved().country, 'NO')
-    await open()
-    await p.write(`${ITEM}.country`, 'NO')
-    await act(async () => { p.qc.setQueryData(docQuery('post', 'p1').queryKey, {...p.saved(), cards: []}); await pause(20) })
-    assert.deepEqual(p.saved().cards, [])
   } finally {
     await p.done()
   }
