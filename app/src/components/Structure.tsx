@@ -18,7 +18,7 @@ import {studioDesk} from '../lib/structure-config'
 import {toast} from './Toasts'
 import {useCanWrite} from '../lib/session'
 import {focusFirstField} from '../lib/focus'
-import {closeFrom, closeSplit, isSplit, openAfter, paneKey, panesPath, type Pane} from '../lib/panes'
+import {closeFrom, closeSplit, isSplit, openAfter, paneKey, paneKeyAt, panesPath, type Pane} from '../lib/panes'
 import {DocumentPane, usePrefetchDocPane} from './DocPane'
 import {FocusModeContext, useFocusMode} from './FocusMode'
 import {DeskIcon} from './DeskIcon'
@@ -246,7 +246,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
   const chain = useRef({path: '', keys: [] as string[]})
   const opened = useRef(new Set<string>())
   if (chain.current.path !== path) {
-    const keys = panes.map((p, i) => paneKey(p) + i)
+    const keys = panes.map(paneKeyAt)
     opened.current = new Set(keys.filter((k) => !chain.current.keys.includes(k)))
     chain.current = {path, keys}
   }
@@ -302,7 +302,7 @@ export function Structure({panes, widthHint}: {panes: Pane[]; widthHint: number}
           )
           const open = focused === null && !narrow
           return (
-            <Fragment key={paneKey(pane) + i}>
+            <Fragment key={paneKeyAt(pane, i)}>
               {/* Sanity's divider: drag it to widen or narrow the pane on its left. */}
               {open && i > 0 && !isCollapsed[i - 1] && !isCollapsed[i] && <PaneResizer />}
               {open && isCollapsed[i] ? <Strip pane={pane} index={i} onOpen={() => unfold(i)} /> : shown && view}
@@ -471,7 +471,7 @@ function FocusCrumbs({panes, index}: {panes: Pane[]; index: number}) {
   return (
     <nav className="focus-crumbs" aria-label={t('Breadcrumb')}>
       {panes.slice(0, index).map((p, i) => (
-        <Fragment key={paneKey(p) + i}>
+        <Fragment key={paneKeyAt(p, i)}>
           <button type="button" className="crumb" onClick={() => navigate({href: panesPath(panes.slice(0, i + 1))})}>
             <PaneTitle pane={p} />
           </button>

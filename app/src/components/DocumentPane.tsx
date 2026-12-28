@@ -23,7 +23,7 @@ import {commentTrail} from '../lib/comment-trail'
 import {createDoc, discardDraft, discardPending, draftNew, edit, fieldTitle, flush, publishReviewed, reasonOf, recoverPending, restorePending, retrySave, setByAction, setKeepScope, undo, unpublish, useAdvisories, useSaveState, type Recovered} from '../lib/edits'
 import {fieldNames, keptText} from '../lib/kept-text'
 import '../kept-edits.css'
-import {openAfter, paneKey, panesPath, splitRight, withView, type Pane, withParams} from '../lib/panes'
+import {openAfter, paneKeyAt, panesPath, splitRight, withView, type Pane, withParams} from '../lib/panes'
 import {choiceById, startFixed} from '../lib/templates'
 import {reportFocus} from '../lib/presence'
 import {useRevealed} from '../lib/reveal'
@@ -327,7 +327,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
   // Opening a document (a row, a reference, a split, a link, a reload) moves focus into
   // its form once it is drawn, as Sanity's does; `path=` focuses its field instead.
   const openedPanes = useContext(OpenedPanesContext)
-  const opening = useRef(!openedPanes || openedPanes.current.has(paneKey(pane) + index))
+  const opening = useRef(!openedPanes || openedPanes.current.has(paneKeyAt(pane, index)))
   const hasDoc = !!doc
   useEffect(() => {
     if (!hasDoc || pane.path || !opening.current || !paneRoot.current) return

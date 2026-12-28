@@ -2,7 +2,7 @@ import {Fragment, Suspense, use, useContext, useEffect, useRef, type ComponentPr
 import {useT} from '../lib/i18n'
 import {holdMarkUntil} from '../lib/hydrated'
 import {OpenedPanesContext} from '../lib/layout'
-import {paneKey} from '../lib/panes'
+import {paneKeyAt} from '../lib/panes'
 import {untilLoaded} from './DocEditors'
 
 // Cold load (task-a8874d0ebb2baa5c): the document pane (its form, fields, history, comments)
@@ -48,7 +48,7 @@ export function DocumentPane(props: ComponentProps<Mod['DocumentPane']>) {
   // which Structure knows only until its commit's effects. The pane mounts when its chunk
   // lands, later: what was true at this first render is handed on (J01 J02's reload on #774).
   const openedPanes = useContext(OpenedPanesContext)
-  const key = paneKey(props.panes[props.index]!) + props.index
+  const key = paneKeyAt(props.panes[props.index]!, props.index)
   const opened = useRef<{current: Set<string>} | null>(null)
   opened.current ??= {current: new Set(!openedPanes || openedPanes.current.has(key) ? [key] : [])}
   const t = useT()
