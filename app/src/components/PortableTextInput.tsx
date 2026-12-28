@@ -10,11 +10,13 @@ import {
   useEditor,
   useEditorSelector,
   type EditorEmittedEvent,
+  type EditorSelection,
   type InvalidValueResolution,
   type MutationEvent,
   type PortableTextBlock,
   type RegistrableNode,
 } from '@portabletext/editor'
+import {defineBehavior, effect} from '@portabletext/editor/behaviors'
 import {EventListenerPlugin, NodePlugin} from '@portabletext/editor/plugins'
 import {MarkdownShortcutsPlugin} from '@portabletext/plugin-markdown-shortcuts'
 import {PasteLinkPlugin, type LinkMatcher} from '@portabletext/plugin-paste-link'
@@ -1374,11 +1376,21 @@ function InlineObjectPopover({field, schemas}: {field: Field; schemas: SchemaLik
 /** An image pasted into the text: its block's key, the key of the block it goes after, and whether it is on its way. */
 type Pasted = {key: string; after: string | undefined; going: boolean}
 
+/** The key of the text's own block a selection ends in, also when made backwards: with the caret in a table's cell, the table. */
+const endBlock = (selection: EditorSelection | undefined) => {
+  const end = selection && getSelectionEndPoint(selection).path[0]
+  return isKeyedSegment(end) ? end._key : undefined
+}
+
+const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'))
+
 /**
- * An image file pasted into the text, where the field takes image blocks, goes up and comes
- * back as an image block after the caret's block, as Sanity's does. Until then its progress is
- * under the text, as an image field's, with Cancel. A failed upload says so and puts nothing in,
- * a cancelled one just puts nothing in. Other pastes are the editor's.
+ * An image file pasted or dropped into the text, where the field takes image blocks, goes up and
+ * comes back as an image block after the block with the caret (or under the pointer), as Sanity's
+ * does. A table's cell takes text only: there it goes after the table, as Insert's (outerBlock).
+ * Until then its progress is under the text, as an image field's, with Cancel. A failed upload says
+ * so and puts nothing in, a cancelled one just puts nothing in. Other pastes and drops are the
+ * editor's.
  */
 function ImagePaste({field}: {field: Field}) {
   const t = useT()
@@ -1391,18 +1403,11 @@ function ImagePaste({field}: {field: Field}) {
   useEffect(() => {
     const text = ref.current?.closest('.pt-input')?.querySelector<HTMLElement>('.pt-editable')
     if (!takes || !text) return
-    const paste = (e: ClipboardEvent) => {
-      const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'))
-      if (!file) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      // Where the caret was when pasted, whatever it does while the file goes up.
-      const at = editor.getSnapshot().context.selection ?? undefined
+    // After the last block of `at`, where the caret was when pasted, whatever it does while the file goes up.
+    const take = (file: File, at: EditorSelection) => {
       const key = newKey()
       const stop = new AbortController()
-      // The editor puts it after the last block selected, also when selected backwards.
-      const end = at && getSelectionEndPoint(at).path[0]
-      const mine: Pasted = {key, after: isKeyedSegment(end) ? end._key : undefined, going: true}
+      const mine: Pasted = {key, after: endBlock(at), going: true}
       const before = batch.current.filter((other) => other.after === mine.after)
       batch.current.push(mine)
       setUploading((all) => [...all, {key, name: file.name, progress: 0, stop}])
@@ -1410,13 +1415,15 @@ function ImagePaste({field}: {field: Field}) {
         .then(
           (assetRef) => {
             // After the images pasted there before it that still stand there: they keep their order, and one moved away is not followed.
-            const {value} = editor.getSnapshot().context
-            const from = value.findIndex((block) => block._key === mine.after)
-            let last = from
-            while (from >= 0 && before.some((other) => other.key === value[last + 1]?._key)) last++
-            const point = last > from && {path: [{_key: value[last]._key}], offset: 0}
-            const place = point ? {anchor: point, focus: point} : at
-            editor.send({type: 'insert.block', block: {_type: 'image', _key: key, asset: {_type: 'reference', _ref: assetRef}}, placement: 'after', select: 'none', ...(place && {at: place})})
+            const {value, selection} = editor.getSnapshot().context
+            // Pasted before the editor knew of the caret: where it is now.
+            const after = mine.after ?? endBlock(selection)
+            let last = value.findIndex((block) => block._key === after)
+            while (last >= 0 && before.some((other) => other.key === value[last + 1]?._key)) last++
+            // Its block gone (-1): last in the text.
+            const block = value.at(last)
+            const point = block && {path: [{_key: block._key}], offset: 0}
+            editor.send({type: 'insert.block', block: {_type: 'image', _key: key, asset: {_type: 'reference', _ref: assetRef}}, placement: 'after', select: 'none', ...(point && {at: {anchor: point, focus: point}})})
           },
           (err) => {
             if ((err as Error).name !== 'AbortError') toast({tone: 'critical', title: t('Upload failed'), description: uploadReason(err, t)})
@@ -1429,8 +1436,27 @@ function ImagePaste({field}: {field: Field}) {
           if (!batch.current.some((other) => there(other) && other.going)) batch.current = batch.current.filter((other) => !there(other))
         })
     }
+    const paste = (e: ClipboardEvent) => {
+      const files = imagesIn(e.clipboardData)
+      if (!files.length) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const at = editor.getSnapshot().context.selection
+      for (const file of files) take(file, at)
+    }
     text.addEventListener('paste', paste, true)
-    return () => text.removeEventListener('paste', paste, true)
+    // A block dragged here, from this text or another, may bring its image's file along: that one is the editor's.
+    const drop = defineBehavior({
+      on: 'drag.drop',
+      guard: ({event}) => {
+        const data = event.originEvent.dataTransfer
+        const files = data.types.includes('application/x-portable-text') ? [] : imagesIn(data)
+        return files.length > 0 && files
+      },
+      actions: [({event}, files) => [effect(() => files.forEach((file) => take(file, event.position.selection)))]],
+    })
+    const undrop = editor.registerBehavior({behavior: drop})
+    return () => (undrop(), text.removeEventListener('paste', paste, true))
   }, [takes, editor, t])
   return (
     // A press on Cancel leaves the caret in the text.
