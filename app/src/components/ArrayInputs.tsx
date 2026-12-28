@@ -1,4 +1,4 @@
-import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {useContext, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent} from 'react'
 import {flushSync} from 'react-dom'
 import {copyItem} from '../lib/clipboard'
 import {unsavedElsewhere} from '../lib/edits'
@@ -21,9 +21,11 @@ const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
 /**
  * A box whose text is committed when it is left (a tag, a colour's hex). Typed but not committed
  * yet, it is an unsaved edit, as DateTimeInput's is: leaving the page asks first (B11's prompt), and
- * the leaving commits it (beforeunload, or the page hidden). Two ways out give the box no blur:
- * Escape closing the dialog it sits in (committed before the dialog hands its value on), and the box
- * taken off the page (Back, another document: `gone` writes it).
+ * the leaving commits it (beforeunload, or the page hidden). Another window in front is not leaving
+ * it: the caret comes back to the same place, and the word goes on. Three ways out give the box no blur:
+ * Escape closing the dialog it sits in (committed before the dialog hands its value on), the box
+ * taken off the page (Back, another document: `gone` writes it), and a press outside a rich-text
+ * object's dialog, which closes on the press (BlockObjectDialog): that text is not kept.
  * Mod+Z, and the browser's own Undo, take the typed text back first: the pane's undo would change
  * another field and move the caret there, and that would commit this text.
  * `text`: what is typed, null when nothing is. Spread what it returns on the input.
@@ -70,7 +72,14 @@ export function useTypedText({text, unsaved, put, commit, gone}: {text: string |
   }, [])
   return {
     ref: box,
-    onBlur: () => ((undone.current = null), commit()),
+    onBlur: (e: FocusEvent<HTMLInputElement>) => {
+      const el = e.currentTarget
+      const leave = () => ((undone.current = null), latest.current.commit())
+      if (document.activeElement !== el) return void leave()
+      // Still the active element: the whole window lost focus. Or a frame in the page (the preview) took
+      // it, which can look the same just now; a moment later the page has focus, and the box was left.
+      setTimeout(() => el.isConnected && (document.activeElement !== el || document.hasFocus()) && leave())
+    },
     onKeyDownCapture: (e: KeyboardEvent<HTMLInputElement>) => {
       const key = e.key.toLowerCase()
       if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === 'z' || key === 'y')) {
