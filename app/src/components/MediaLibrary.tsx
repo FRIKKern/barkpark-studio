@@ -139,7 +139,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
   const {canWrite, createReason} = useCanWrite()
   const newFolder = async (e: FormEvent) => {
     e.preventDefault()
-    // Enter and a click can both submit before React disables the button.
+    // Keep Create focusable while saving. Guard every submit, including Enter from the field.
     if (creating.current) return
     const title = naming?.trim()
     if (!title) return setNaming(null)
@@ -267,7 +267,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
         {naming !== null && (
           <form onSubmit={newFolder} className="media-new-folder">
             <input ref={folderName} className="input" aria-label={t('Collection name')} placeholder={t('Enter a collection name')} autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setNaming(null)} />
-            <button type="submit" className="btn" disabled={creatingFolder}>{t('Create')}</button>
+            <button type="submit" className="btn" aria-disabled={creatingFolder || undefined}>{creatingFolder ? t('Saving…') : t('Create')}</button>
           </form>
         )}
         {/* Every asset with unsaved details, whatever the search or collection lists; in view however long the nav is. */}
