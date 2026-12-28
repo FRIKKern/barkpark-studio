@@ -193,8 +193,18 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
     if (rerun) (setRerun(false), void fetchIt(undefined, true))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rerun])
+  // Ctrl+Enter runs again while a run is under way, and answers come in any order: only the
+  // newest run (a Fetch or a Listen) shows its result, ends busy and is said, and none does once
+  // Vision is left. As the canvas numbers its saves (PortableDocEditor's begin).
+  const sequence = useRef(0)
+  const begin = () => {
+    const run = ++sequence.current
+    return () => run === sequence.current
+  }
+  useEffect(() => () => void begin(), [])
   // `typed` (the editor's own text on Ctrl+Enter) wins over what the last render saw.
   const fetchIt = async (typed?: Partial<{query: string; params: string}>, quiet = false) => {
+    const current = begin()
     if (typed) Object.assign(edits.current, typed)
     listening?.stop.abort()
     setListening(undefined)
@@ -203,6 +213,7 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
     const t0 = performance.now()
     const {query, params} = edits.current
     const r = await runVisionQuery({data: {query, perspective, dataset, params, version}}).catch((e: Error) => ({ok: false, status: 0, url: '', ms: 0, body: '', error: e.message}))
+    if (!current()) return
     setResult({...r, query, total: Math.round(performance.now() - t0)})
     setBusy(false)
     if (!quiet) say(r, query)
@@ -223,6 +234,9 @@ export function Vision({dataset: pageDataset}: {dataset: string}) {
   // Sanity's Listen: the query's changes as they happen, until Stop.
   const listenIt = () => {
     if (listening && !listening.error) return (listening.stop.abort(), setListening(undefined))
+    // A run still under way is over: its answer must not come in under the events, or after Stop.
+    begin()
+    setBusy(false)
     remember(true)
     setResult(undefined)
     const stop = new AbortController()
