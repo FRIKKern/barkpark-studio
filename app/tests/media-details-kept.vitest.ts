@@ -12,6 +12,7 @@ type Row = {id: string; name: string; title?: string; altText?: string; checkout
 type Sent = {id: string; set: {title?: string; altText?: string}}
 // `asked`, `answer`, `read`: what who-am-I, a save and an asset's read wait for. `told`: the messages shown.
 const server = vi.hoisted(() => ({
+  createFolder: vi.fn<(request: {data: {title: string}}) => Promise<string>>(),
   assets: {} as Record<string, Row>,
   sent: [] as Sent[],
   asked: async () => {},
@@ -75,7 +76,7 @@ vi.mock('../src/lib/media-library', () => {
       await server.answer(signal)
       Object.assign(server.assets[data.id]!, data.set)
     },
-    createFolder: vi.fn(),
+    createFolder: server.createFolder,
     setCheckout: vi.fn(),
     setMember: vi.fn(),
   }
@@ -108,7 +109,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
-const media = () => createElement(MediaLibrary, {search: {}, onSearch: () => {}})
+const onSearch = vi.fn()
+const media = () => createElement(MediaLibrary, {search: {}, onSearch})
 /** The studio with `tool` open in it, behind its session gate. */
 async function open(tool: ReactElement = media()) {
   node = document.createElement('div')
@@ -145,6 +147,103 @@ async function escape(from: Element) {
   await act(async () => void from.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true})))
   await settle()
 }
+
+describe('Media: creating a collection', () => {
+  const name = () => node.querySelector<HTMLInputElement>('.media-new-folder input')!
+  const create = () => node.querySelector<HTMLButtonElement>('.media-new-folder button')!
+  const start = async (title: string) => {
+    await click(node.querySelector('[aria-label="New collection"]'))
+    await type(name(), title)
+  }
+  // The submit event the browser sends for Enter, also bypassing a disabled button.
+  const submit = () => name().form!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))
+  let finish: (id: string) => void
+  let refuse: (err: Error) => void
+  beforeEach(async () => {
+    onSearch.mockClear()
+    server.createFolder.mockReset().mockResolvedValue('second').mockImplementationOnce(() => new Promise<string>((resolve, reject) => {
+      finish = resolve
+      refuse = reject
+    }))
+    await start('  Fjord  ')
+  })
+
+  it('accepts two quick clicks once, then accepts another collection', async () => {
+    await act(async () => {
+      create().click()
+      create().click()
+    })
+    expect(server.createFolder.mock.calls).toEqual([[{data: {title: 'Fjord'}}]])
+    expect(create().disabled).toBe(true)
+    await act(async () => finish('first'))
+    await settle()
+    expect(name()).toBeNull()
+    expect(onSearch).toHaveBeenCalledExactlyOnceWith({folder: 'first', kind: undefined})
+    await start('Harbour')
+    await click(create())
+    expect(server.createFolder).toHaveBeenCalledTimes(2)
+    expect(server.createFolder).toHaveBeenLastCalledWith({data: {title: 'Harbour'}})
+    expect(onSearch).toHaveBeenLastCalledWith({folder: 'second', kind: undefined})
+  })
+
+  it('guards the form itself, keeps focus and the exact name on failure, and allows retry', async () => {
+    name().focus()
+    await act(async () => {
+      submit()
+      create().click()
+      submit()
+    })
+    await act(async () => void submit())
+    expect(server.createFolder).toHaveBeenCalledTimes(1)
+    await act(async () => refuse(new Error('Save refused')))
+    await settle()
+    expect(server.told).toContainEqual(expect.objectContaining({title: 'Could not create collection'}))
+    expect(onSearch).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(name())
+    expect(name().value).toBe('  Fjord  ')
+    expect(create().disabled).toBe(false)
+    await click(create())
+    expect(server.createFolder).toHaveBeenCalledTimes(2)
+    expect(server.createFolder).toHaveBeenLastCalledWith({data: {title: 'Fjord'}})
+    expect(name()).toBeNull()
+  })
+
+  it('leaves a newer name in the field when the first request succeeds', async () => {
+    await click(create())
+    await type(name(), 'Harbour')
+    await act(async () => finish('first'))
+    await settle()
+    expect(name().value).toBe('Harbour')
+    expect(create().disabled).toBe(false)
+    expect(onSearch).not.toHaveBeenCalled()
+  })
+
+  it('does not close a fresh form with the same text after Escape', async () => {
+    await click(create())
+    await escape(name())
+    expect(name()).toBeNull()
+    await start('  Fjord  ')
+    await act(async () => finish('first'))
+    await settle()
+    expect(name().value).toBe('  Fjord  ')
+    expect(create().disabled).toBe(false)
+    expect(onSearch).not.toHaveBeenCalled()
+  })
+
+  it('a slow list refresh does not override a later choice of media kind', async () => {
+    let refreshed!: () => void
+    const refresh = new Promise<void>((resolve) => { refreshed = resolve })
+    const invalidate = vi.spyOn(qc, 'invalidateQueries').mockReturnValueOnce(refresh)
+    await click(create())
+    await act(async () => finish('first'))
+    expect(invalidate).toHaveBeenCalledWith({queryKey: ['media', 'collections']})
+    expect(name()).toBeNull()
+    await click(node.querySelector('.media-kind'))
+    await act(async () => refreshed())
+    await settle()
+    expect(onSearch).toHaveBeenCalledExactlyOnceWith({kind: 'image', folder: undefined})
+  })
+})
 
 describe("Media: an asset's details, typed and not saved", () => {
   it('are there when the asset is picked again, marked unsaved, and never on another asset', async () => {
