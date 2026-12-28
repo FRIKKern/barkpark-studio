@@ -64,3 +64,105 @@ test('only the translation group blocks deletion — unlink and retry once', asy
   assert.deepEqual(state.calls, ['delete', 'unlink', 'delete'])
   assert.equal(state.group, null)
 })
+
+const without = (m: typeof meta, id: string) => ({...m, translations: m.translations.filter((e) => e.value._ref !== id)})
+
+// Barkpark with published groups of three languages. Taking one out is stored as a draft and
+// published in a second step, which answers with the next status in `answers` (0: it goes
+// through). `onRead` runs before each read of the groups, so another editor can act in between.
+function threeLanguages(answers: number[], {ids = [group.id], onRead}: {ids?: string[]; onRead?: (n: number, published: Map<string, typeof meta>, drafts: Map<string, typeof meta>) => void} = {}) {
+  const languages = ['en', 'nb', 'de']
+  const made = (id: string) => ({...meta, _id: id, translations: languages.map((x) => ({_key: x, value: {_ref: x}}))})
+  const published = new Map(ids.map((id) => [id, made(id)]))
+  const drafts = new Map<string, typeof meta>()
+  const calls: string[] = []
+  const naming = () => [...published.values()].filter((m) => without(m, doc._id).translations.length < m.translations.length)
+  const refused = (status: number, code: string, details?: unknown) => Response.json({error: {code, details}}, {status})
+  let reads = 0
+  const fetch = async (_page: string, url: string, init: {body: string}) => {
+    if (url.includes('/data/query/')) {
+      const params = new URL(url, 'http://localhost').searchParams
+      if (params.get('perspective') === 'raw') {
+        const asked: string[] = JSON.parse(params.get('$ids')!)
+        return Response.json({result: asked.filter((id) => languages.includes(id) || drafts.has(id.replace(/^drafts\./, ''))).map((_id) => ({_id}))})
+      }
+      onRead?.(++reads, published, drafts)
+      return Response.json({result: naming()})
+    }
+    if (url.includes('/publish-review/')) {
+      const status = answers.shift()
+      calls.push(status ? `publish ${status}` : 'publish')
+      return status ? refused(status, 'publish_failed') : Response.json({review: 'signed'})
+    }
+    const {mutations} = JSON.parse(init.body) as {mutations: {delete?: {id: string}; publish?: {id: string}; patch?: {id: string; ifRevisionID: string; set: Pick<typeof meta, 'translations'>}}[]}
+    if (mutations[0]!.delete) {
+      assert.equal(mutations[0]!.delete.id, doc._publishedId)
+      calls.push('delete')
+      const referrers = naming().map((m) => ({id: m._id, type: m._type}))
+      return referrers.length ? refused(409, 'document_referenced', {referrers}) : Response.json({results: []})
+    }
+    if (mutations[0]!.patch) calls.push('unlink')
+    const stored = (id: string) => drafts.get(id) ?? published.get(id)!
+    if (mutations.some((m) => m.patch && stored(m.patch.id)._rev !== m.patch.ifRevisionID)) return refused(412, 'revision_mismatch')
+    for (const m of mutations) {
+      if (m.patch) drafts.set(m.patch.id, {...stored(m.patch.id), ...m.patch.set, _rev: 'r3'})
+      if (m.publish) (published.set(m.publish.id, stored(m.publish.id)), drafts.delete(m.publish.id))
+    }
+    return Response.json({results: []})
+  }
+  Object.assign(globalThis, {saveFlowServer: {fetch}})
+  return {calls, published, drafts, members: (id: string) => published.get(id)?.translations.map((e) => e.value._ref)}
+}
+
+test('three languages: the group is published on the second try in the same run — the document is deleted', async () => {
+  const bp = threeLanguages([409])
+  await deleteTranslated(new QueryClient(), doc, true)
+  assert.deepEqual(bp.calls, ['delete', 'unlink', 'publish 409', 'publish', 'delete'])
+  assert.deepEqual(bp.members(group.id), ['nb', 'de'])
+  assert.equal(bp.drafts.size, 0)
+})
+
+test('three languages: publishing the group fails, the person deletes again — the document is deleted', async () => {
+  const bp = threeLanguages([502])
+  await assert.rejects(deleteTranslated(new QueryClient(), doc, true), /mutate 502/)
+  assert.deepEqual(bp.members(group.id), ['en', 'nb', 'de'])
+  await deleteTranslated(new QueryClient(), doc, true)
+  assert.deepEqual(bp.calls, ['delete', 'unlink', 'publish 502', 'delete', 'unlink', 'publish', 'delete'])
+  assert.deepEqual(bp.members(group.id), ['nb', 'de'])
+  assert.equal(bp.drafts.size, 0)
+})
+
+test('two named groups: one is published, the other on the second try — the document is deleted', async () => {
+  const bp = threeLanguages([0, 409], {ids: [group.id, 'more']})
+  await deleteTranslated(new QueryClient(), doc, true)
+  assert.deepEqual(bp.calls, ['delete', 'unlink', 'publish', 'publish 409', 'publish', 'delete'])
+  assert.deepEqual([bp.members(group.id), bp.members('more')], [['nb', 'de'], ['nb', 'de']])
+})
+
+test('another editor takes the document out of the group between two tries — the document is deleted', async () => {
+  const bp = threeLanguages([409], {
+    onRead: (n, published, drafts) => {
+      if (n === 2) (published.set(group.id, without(published.get(group.id)!, doc._id)), drafts.clear())
+    },
+  })
+  await deleteTranslated(new QueryClient(), doc, true)
+  assert.deepEqual(bp.calls, ['delete', 'unlink', 'publish 409', 'delete'])
+  assert.deepEqual(bp.members(group.id), ['nb', 'de'])
+})
+
+test('the first read finds no group — nothing is written and the refusal is shown', async () => {
+  const bp = threeLanguages([], {onRead: (_n, published) => published.clear()})
+  await assert.rejects(deleteTranslated(new QueryClient(), doc, true), /document_referenced/)
+  assert.deepEqual(bp.calls, ['delete'])
+  assert.equal(bp.drafts.size, 0)
+})
+
+test('another group appears between two tries — it is left alone and the refusal is shown', async () => {
+  const other = {...meta, _id: 'other'}
+  const bp = threeLanguages([409], {onRead: (n, published) => void (n === 2 && published.set(other._id, other))})
+  await assert.rejects(deleteTranslated(new QueryClient(), doc, true), /document_referenced/)
+  assert.deepEqual(bp.calls, ['delete', 'unlink', 'publish 409'])
+  assert.deepEqual(bp.published.get(other._id), other)
+  assert.deepEqual([...bp.drafts.keys()], [group.id])
+  assert.deepEqual(bp.members(group.id), ['en', 'nb', 'de'])
+})
