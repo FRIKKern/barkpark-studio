@@ -1,7 +1,7 @@
 import {useZone} from '../lib/now'
 import {createContext, forwardRef, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
+import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, taskCommentsQuery, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
 import {composerKeepsFocus, foldReplies, mentionAt, pickMention, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
@@ -80,11 +80,12 @@ export function FieldComments({path, title, titleId}: {path: string; title: stri
       {composing && (
         <FollowLayer anchor={opener} className="popover comment-popover">
           <Composer
+            key={JSON.stringify([api.docId, path])}
             label={t('Add comment to {field}', {field: title})}
             placeholder={<>{t('Add comment to')} <strong>{title}</strong></>}
             autoFocus
-            onSend={async (message) => {
-              await postComment({data: {id: newId(), documentId: api.docId, documentType: api.docType, fieldPath: path, message}})
+            onSend={async (message, publish) => {
+              await publish(commentsQuery(api.docId), (id) => postComment({data: {id, documentId: api.docId, documentType: api.docType, fieldPath: path, message}}))
               // Sanity's: the composer closes and focus goes back to the field's comment button
               // (now its count), while the panel shows the new thread.
               refocus.current = true
@@ -138,13 +139,15 @@ function FollowLayer({anchor, className, children}: {anchor: React.RefObject<HTM
   )
 }
 
+type Publish = (query: ReturnType<typeof commentsQuery>, create: (id: string) => Promise<unknown>) => Promise<void>
+
 /** Sanity's comment input: avatar, a growing text box, Send (Enter sends, Shift+Enter is a new line); Escape asks before throwing text away. */
 export function Composer({label, placeholder, initial = '', autoFocus, onSend, onCancel, compact}: {
   label: string
   placeholder: React.ReactNode
   initial?: string
   autoFocus?: boolean
-  onSend: (message: string) => Promise<void>
+  onSend: (message: string, publish: Publish) => Promise<void>
   onCancel?: () => void
   compact?: boolean
 }) {
@@ -187,11 +190,24 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
     const caret = at + space.length + 1
     requestAnimationFrame(() => (box.current?.focus(), box.current?.setSelectionRange(caret, caret)))
   }
+  // Create and publish are atomic. The id confirms the original words even after
+  // a draft edit elsewhere. A failed correction can be changed back to those words.
+  const pending = useRef(new Map<string, string>())
+  const publish: Publish = async (query, create) => {
+    const key = text.trim()
+    const id = pending.current.get(key) ?? newId()
+    const arrived = pending.current.size && (await qc.fetchQuery({...query, staleTime: 0})).some((c) => c._id === id)
+    if (!arrived) {
+      pending.current.set(key, id)
+      await create(id)
+    }
+    pending.current.clear()
+  }
   const send = async () => {
     if (!text.trim() || sending) return
     setSending(true)
     try {
-      await onSend(text)
+      await onSend(text, publish)
       setText('')
       void qc.invalidateQueries({queryKey: ['comments']})
       sent.current = true
@@ -538,10 +554,15 @@ export const ThreadCard = memo(function ThreadCard({thread, docId, docType, acti
       ))}
       {!resolved && (
         <Composer
+          key={JSON.stringify([docId, thread.root._id])}
           compact
           label={t('Reply')}
           placeholder={t('Reply')}
-          onSend={async (message) => (await postComment({data: {id: newId(), documentId: docId, documentType: docType, fieldPath: thread.root.fieldPath, message, parentCommentId: thread.root._id}}), host?.onPosted(message))}
+          onSend={async (message, publish) => {
+            const query = host ? taskCommentsQuery(docId) : commentsQuery(docId)
+            await publish(query, (id) => postComment({data: {id, documentId: docId, documentType: docType, fieldPath: thread.root.fieldPath, message, parentCommentId: thread.root._id}}))
+            host?.onPosted(message)
+          }}
         />
       )}
     </article>

@@ -10,7 +10,7 @@ import {anyDocQuery, previewTitle, schemaOf, schemasQuery} from '../lib/data'
 import {meQuery, useCanWrite} from '../lib/session'
 import {ago, dateTitle, useLocale, useT} from '../lib/i18n'
 import {useZone} from '../lib/now'
-import {Composer, newId, ThreadCard, type ThreadHost} from './Comments'
+import {Composer, ThreadCard, type ThreadHost} from './Comments'
 import {PersonName} from './Presence'
 import {toast} from './Toasts'
 import {Add, Calendar, CheckmarkCircle, EditIcon, LinkIcon, UserIcon} from './icons'
@@ -118,21 +118,6 @@ export function TaskActivity({task}: {task: Task}) {
     if (el?.closest('.task-activity')) (el.scrollIntoView({block: 'center'}), el.setAttribute('data-linked', ''))
   }, [linked, comments])
 
-  // A new comment is created and published together. Its id confirms the original
-  // send even if another tab has since edited the draft. Keep each attempt until
-  // the box clears: a failed correction can be changed back to the first text.
-  const pending = useRef(new Map<string, string>())
-  const send = async (message: string) => {
-    const text = message.trim()
-    const id = pending.current.get(text) ?? newId()
-    const arrived = pending.current.size && (await qc.fetchQuery({...taskCommentsQuery(task._id), staleTime: 0})).some((c) => c._id === id)
-    if (!arrived) {
-      pending.current.set(text, id)
-      await postComment({data: {id, documentId: task._id, documentType: TASK_TYPE, fieldPath: '', message}})
-    }
-    pending.current.clear()
-    posted(message)
-  }
   const mayComment = canWrite || !!readers
   return (
     <section className="task-activity" aria-label={t('Activity')}>
@@ -171,7 +156,15 @@ export function TaskActivity({task}: {task: Task}) {
         )}
       </ol>
       {mayComment ? (
-        <Composer label={t('Add a comment...')} placeholder={t('Add a comment...')} onSend={send} />
+        <Composer
+          key={task._id}
+          label={t('Add a comment...')}
+          placeholder={t('Add a comment...')}
+          onSend={async (message, publish) => {
+            await publish(taskCommentsQuery(task._id), (id) => postComment({data: {id, documentId: task._id, documentType: TASK_TYPE, fieldPath: '', message}}))
+            posted(message)
+          }}
+        />
       ) : (
         <p className="muted task-no-comment">{commentReason}</p>
       )}
