@@ -211,6 +211,15 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
     sent.current = false
     if (composerKeepsFocus(document.activeElement, box.current, document.body)) box.current?.focus()
   }, [sending])
+  /** Escape in the text and on its two buttons: the open list of users first, then the comment, asking when it has new words. */
+  const escape = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Escape' || !(men || onCancel)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (men) setMen(null)
+    else if (text.trim() && text !== initial) setDiscard(true)
+    else onCancel?.()
+  }
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (men) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -225,15 +234,9 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
         else setMen(null)
         return
       }
-      if (e.key === 'Escape') return void (e.preventDefault(), e.stopPropagation(), setMen(null))
     }
     if (e.key === 'Enter' && !e.shiftKey) (e.preventDefault(), void send())
-    if (e.key === 'Escape' && onCancel) {
-      e.preventDefault()
-      e.stopPropagation()
-      if (text.trim() && text !== initial) setDiscard(true)
-      else onCancel()
-    }
+    escape(e)
   }
   return (
     <div className={`composer${compact ? ' compact' : ''}`}>
@@ -257,10 +260,10 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
           onBlur={() => setMen(null)}
           onKeyDown={keys}
         />
-        <button type="button" className="icon-btn mention" aria-label={t('Mention user')} title={t('Mention user')} disabled={sending} onMouseDown={(e) => e.preventDefault()} onClick={openMention}>
+        <button type="button" className="icon-btn mention" aria-label={t('Mention user')} title={t('Mention user')} disabled={sending} onMouseDown={(e) => e.preventDefault()} onClick={openMention} onKeyDown={escape}>
           <Mention />
         </button>
-        <button type="button" className="icon-btn send" aria-label={t('Send comment')} title={t('Send comment')} disabled={!text.trim() || sending} onClick={() => void send()}>
+        <button type="button" className="icon-btn send" aria-label={t('Send comment')} title={t('Send comment')} disabled={!text.trim() || sending} onClick={() => void send()} onKeyDown={escape}>
           <Send />
         </button>
       </div>
