@@ -13,6 +13,7 @@ import {Add, ChevronDown, Close, Ellipsis, HelpCircle, LaunchIcon, SyncIcon, Tra
 import {DocPreview} from './Preview'
 import {DocIdContext} from './doc-ids'
 import {valueAtRefPath} from './PaneBanners'
+import {useLateChange} from './late-change'
 import {pickedRef} from '../lib/refs'
 import {RefStrength} from './RefStrength'
 
@@ -59,6 +60,7 @@ type Props = {
  */
 export function RefInput({id, referencePath = id, types, filter, value: outer, stored, weak, invalid, onChange, linkFor, autoFocus, disableNew, readOnly, replace}: Props) {
   const parentId = useContext(DocIdContext)
+  const writeField = useLateChange(referencePath, stored, onChange)
   const creationKey = JSON.stringify([parentId, referencePath])
   // Show a pick at once; the cache (and so `outer`) catches up a tick later.
   const [value, setValue] = useState(outer)
@@ -155,10 +157,18 @@ export function RefInput({id, referencePath = id, types, filter, value: outer, s
           creatingReferences.delete(creationKey)
           // A remote edit or a remounted parent's newer choice must win too.
           const parent = qc.getQueryData<Doc>(['doc', parentId])
+          if (!parent) return
+          // A new draft has no published version: weak until this document is published (Sanity's).
+          const pick = (current: unknown) => pickedRef(current, newId, {weak, published: false, type: refType, template: own ? undefined : start.id})
+          // A field inside a keyed row can be unset. Write just that field on the latest
+          // row. useLateChange skips the write if the row itself has gone.
+          if (!replace && referencePath.includes('[_key==') && !referencePath.endsWith(']')) {
+            writeField((current) => refId(current) === outer ? pick(current) : current)
+            return
+          }
           const current = replace ? replace.storedIn(parent) : valueAtRefPath(parent, referencePath)
           const removedRow = referencePath.includes('[') && current === undefined
-          // A new draft has no published version: weak until this document is published (Sanity's).
-          if (parent && !removedRow && refId(current) === outer) onChange(pickedRef(current, newId, {weak, published: false, type: refType, template: start.id === refType ? undefined : start.id}))
+          if (!removedRow && refId(current) === outer) onChange(pick(current))
         }
       }}
     />
