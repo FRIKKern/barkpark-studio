@@ -1,6 +1,7 @@
 // An image pasted into a rich text shows its upload as the image field does: its name, how far it is, and
 // Cancel, which puts nothing in and leaves the text alone. Two on their way at once are told apart, and
-// land in the order they were pasted. The real field in happy-dom; the test answers for the server.
+// land in the order they were pasted. A table's cell holds only text: one pasted or dropped there goes after
+// its table. The real field in happy-dom; the test answers for the server.
 import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
@@ -52,6 +53,7 @@ const {createRoot} = await import('react-dom/client')
 const field = {name: 'body', type: 'richText', format: 'portableText', blocks: {of: [{name: 'image'}]}} as never
 const block = (key: string, text: string) => ({_type: 'block', _key: key, style: 'normal', markDefs: [], children: [{_type: 'span', _key: `${key}s`, text, marks: []}]})
 const words = [block('p0', 'Kettle on.'), block('p1', 'Cups out.')]
+const table = {_type: 'table', _key: 't', headerRows: 1, rows: ['Tea', 'Green'].map((text, i) => ({_type: 'row', _key: `r${i}`, cells: [{_type: 'cell', _key: `c${i}`, value: [block(`b${i}`, text)]}]}))}
 const pause = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
 async function until(check: () => void) {
   for (let i = 0; i < 200; i++) {
@@ -64,7 +66,7 @@ async function until(check: () => void) {
   check()
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, start: PtBlock[] = words) {
   sent.clear()
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   qc.setQueryData(schemasQuery.queryKey, [])
@@ -76,12 +78,13 @@ async function setup(t: TestContext) {
     qc.clear()
     box.remove()
   })
-  let body: PtBlock[] = words
+  let body = start
   let writes = 0
-  await act(async () => root.render(h(QueryClientProvider, {client: qc}, h(PortableTextInput, {
+  const draw = () => act(async () => root.render(h(QueryClientProvider, {client: qc}, h(PortableTextInput, {
     id: 'body', field, value: body, onChange: (v: unknown) => (writes++, (body = v as PtBlock[])),
     openRef: () => ({href: '', selected: false, active: false}),
   }), h(ToastHost))))
+  await draw()
   await until(() => assert.ok(box.querySelector('.pt-input[data-ready]')))
   const editable = box.querySelector<InstanceType<typeof win.HTMLElement>>('[contenteditable="true"]')!
   /** Selects from one paragraph to another, or puts the caret in one. The editor hears of a DOM selection at most once per 100 ms. */
@@ -98,9 +101,9 @@ async function setup(t: TestContext) {
   const cards = () => [...box.querySelectorAll('.upload-progress')]
   return {
     select,
-    /** Drags an image under the last paragraph. This DOM has no layout: a drop below its boxes is one after the block. */
+    /** Drags an image under the last paragraph, its file along as a browser may have it. This DOM has no layout: a drop below its boxes is one after the block. */
     dragToEnd: async (ref: string) => {
-      const dataTransfer = Object.assign(new win.DataTransfer(), {setDragImage() {}})
+      const dataTransfer = Object.defineProperty(Object.assign(new win.DataTransfer(), {setDragImage() {}}), 'files', {value: [new File(['again'], 'again.png', {type: 'image/png'})]})
       const fire = (type: string, key: string) => act(async () => {
         const on = editable.querySelector(`[data-pt-path='[_key=="${key}"]']`)
         assert.ok(on, `${key} is drawn`)
@@ -116,6 +119,26 @@ async function setup(t: TestContext) {
       await act(async () => void editable.dispatchEvent(paste))
       await until(() => assert.ok(sent.get(name), `${name} is sent`))
       return sent.get(name)!
+    },
+    /** Drops files from the computer on the paragraph (or cell) with this text; done when the first is being sent. */
+    dropFiles: async (text: string, ...names: string[]) => {
+      const on = [...editable.querySelectorAll('[data-pt-text]')].find((e) => e.textContent === text)!
+      const dataTransfer = Object.defineProperty(new win.DataTransfer(), 'files', {value: names.map((name) => new File([name], name, {type: 'image/png'}))})
+      const drop = Object.assign(new win.Event('drop', {bubbles: true, cancelable: true}), {dataTransfer, clientX: 0, clientY: 10, pageX: 0, pageY: 10})
+      await act(async () => void on.dispatchEvent(drop))
+      assert.ok(drop.defaultPrevented, 'the browser does not open the file')
+      for (const name of names) await until(() => assert.ok(sent.get(name), `${name} is sent`))
+    },
+    /** Someone else takes a block out of the text. */
+    remove: async (key: string) => {
+      body = body.filter((b) => b._key !== key)
+      await draw()
+      await until(() => assert.equal(editable.querySelector(`[data-pt-path='[_key=="${key}"]']`), null))
+    },
+    undo: async () => {
+      const apple = /Mac|iPhone|iPad/.test(win.navigator.userAgent)
+      await act(async () => void editable.dispatchEvent(new win.KeyboardEvent('keydown', {key: 'z', code: 'KeyZ', ctrlKey: !apple, metaKey: apple, bubbles: true, cancelable: true})))
+      await pause(50)
     },
     /** Each upload shown: its file and how far it is. */
     shown: () => cards().map((c) => `${c.querySelector('code')!.textContent} ${c.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')}`),
@@ -230,4 +253,58 @@ test('over paragraphs selected backwards, images go after the last of them, in o
   await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-star', 'p1', 'asset-sun']))
   await act(async () => moon.land('asset-moon'))
   await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-star', 'p1', 'asset-sun', 'asset-moon']))
+})
+
+for (const how of ['pasted', 'dropped'] as const) {
+  const give = (p: Awaited<ReturnType<typeof setup>>, text: string, name: string) => (how === 'pasted' ? p.select(text).then(() => p.paste(name)) : p.dropFiles(text, name))
+
+  test(`an image ${how} in a table's cell goes after the table, which is as it was; one undo takes it out`, LIMIT, async (t) => {
+    const start = [words[0]!, table, words[1]!]
+    const p = await setup(t, start)
+    await give(p, 'Green', 'sun.png')
+    assert.deepEqual(p.shown(), ['sun.png 0'])
+    await act(async () => sent.get('sun.png')!.land('asset-sun'))
+    await until(() => assert.deepEqual(p.blocks(), ['p0', 't', 'asset-sun', 'p1']))
+    assert.deepEqual(p.body()[1], table)
+    await p.undo()
+    await until(() => assert.deepEqual(p.body(), start))
+  })
+
+  test(`Cancel for an image ${how} in a table's cell puts nothing in`, LIMIT, async (t) => {
+    const start = [words[0]!, table]
+    const p = await setup(t, start)
+    await give(p, 'Green', 'sun.png')
+    await p.cancel('sun.png')
+    assert.ok(sent.get('sun.png')!.aborted, 'the sending stops')
+    assert.deepEqual(p.body(), start)
+    assert.equal(p.writes(), 0, 'nothing is written')
+  })
+}
+
+test('images pasted in two cells of one table stand after it in the order they were pasted, the table last in the text', LIMIT, async (t) => {
+  const p = await setup(t, [words[0]!, table])
+  await p.select('Tea')
+  const sun = await p.paste('sun.png')
+  await p.select('Green')
+  const moon = await p.paste('moon.png')
+  await act(async () => moon.land('asset-moon'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 't', 'asset-moon']))
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 't', 'asset-sun', 'asset-moon']))
+})
+
+test('images dropped together on a paragraph go after it, in order', LIMIT, async (t) => {
+  const p = await setup(t)
+  await p.dropFiles('Kettle on.', 'sun.png', 'moon.png')
+  await act(async () => sent.get('moon.png')!.land('asset-moon'))
+  await act(async () => sent.get('sun.png')!.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-sun', 'asset-moon', 'p1']))
+})
+
+test('the paragraph an image was pasted at gone while it uploads, a table last in the text: the image goes last', LIMIT, async (t) => {
+  const p = await setup(t, [...words, table])
+  const sun = await p.paste('sun.png')
+  await p.remove('p0')
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p1', 't', 'asset-sun']))
 })
