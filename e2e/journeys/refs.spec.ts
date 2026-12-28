@@ -1,6 +1,6 @@
-import {expect, test} from '../rig/test'
+import {expect, test, type Page} from '../rig/test'
 import {installProbes, median, timeToReady} from '../rig/feel'
-import {target, closeAndSettle} from '../rig/targets'
+import {target, closeAndSettle, type Target} from '../rig/targets'
 import {referenceHold} from '../rig/reference'
 
 // The URL and the test's own flags cost nothing to read: every 50 ms, not the default
@@ -17,14 +17,20 @@ test.beforeEach(async ({context}, info) => {
   await Promise.all([target(info).prepare(context), installProbes(context)])
 })
 const created: string[] = []
-test.afterEach(async ({page}, info) => {
-  const t = target(info)
+/** Pages J22 opened itself, each in a browser context of its own. */
+const ownPages: Page[] = []
+async function putBack(page: Page, t: Target) {
   // A save the page still has on its way (a replaced author, a new author's name) would
   // land after the restore and leave a draft behind for the next run.
   await closeAndSettle(page)
+  for (const own of ownPages.splice(0)) {
+    await closeAndSettle(own)
+    await own.context().close()
+  }
   // Each a different doc: all at once.
   await Promise.all([t.restore(ID, {author: t.ref('author-alan')}), ...created.splice(0).map((id) => t.deleteDoc(id, 'author'))])
-})
+}
+test.afterEach(async ({page}, info) => putBack(page, target(info)))
 
 test('J08: replace the author by search, open it in the next pane; then the same by keyboard (F5)', async ({page}, info) => {
   const t = target(info)
@@ -107,8 +113,31 @@ test('J08: replace the author by search, open it in the next pane; then the same
   await referenceHold(page, t.field(page, 'name'), 'Ada Lovelace')
 })
 
-test('J22: create a new author from the reference field, edit it in the next pane', async ({page}, info) => {
+test('J22: create a new author from the reference field, edit it in the next pane', async ({page, browser}, info) => {
   const t = target(info)
+  // F2: the median of three opens, as J08 (one open on a shared runner is a noisy sample).
+  // Each is the whole journey from the same start: the fixture put back, the author made by
+  // the one before deleted, and a new browser context, so no page state or browser cache
+  // carries over. The servers and the browser itself stay warm, as they are for the first.
+  const opens = [await createAuthor(page, t)]
+  while (t.name === 'studio' && opens.length < 3) {
+    await putBack(page, t)
+    const context = await browser.newContext()
+    await Promise.all([t.prepare(context), installProbes(context)])
+    const own = await context.newPage()
+    ownPages.push(own)
+    opens.push(await createAuthor(own, t))
+  }
+  if (t.name === 'studio') {
+    const middle = median(opens.map((o) => o.ms))
+    const timings = `median ${middle.toFixed(1)} ms of three opens: ${opens.map((o) => o.ms.toFixed(1)).join(', ')} ms`
+    expect(middle, `F2 new doc pane (${timings})`).toBeLessThan(100)
+    expect(Math.max(...opens.map((o) => o.cls)), `F2 no late layout shift (${timings}): ${opens.map((o) => o.shifted).filter(Boolean).join(' | ')}`).toBe(0)
+  }
+})
+
+/** J22's steps and checks, once, on a page that has not been anywhere yet. Returns the open's F2 timing. */
+async function createAuthor(page: Page, t: Target) {
   await page.goto(t.docPath('post', ID))
   await t.settle(page)
   const pane = t.pane(page, 2)
@@ -146,8 +175,6 @@ test('J22: create a new author from the reference field, edit it in the next pan
     expect(id, 'new doc id in the URL').toBeTruthy()
     created.push(id!)
     if (t.name === 'studio') {
-      expect(opened.ms, 'F2 new doc pane').toBeLessThan(100)
-      expect(opened.cls, 'F2 no late layout shift').toBe(0)
       await expect.poll(() => held, PAGE_POLL).toBe(true)
       await page.context().setOffline(true)
       release!()
@@ -174,9 +201,10 @@ test('J22: create a new author from the reference field, edit it in the next pan
       }).toBe(id),
     ])
     await referenceHold(page, name, 'Barbara Liskov II')
+    return opened
   } finally {
     release?.()
     await page.context().setOffline(false)
     await page.unrouteAll({behavior: 'ignoreErrors'})
   }
-})
+}
