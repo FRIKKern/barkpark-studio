@@ -4,6 +4,7 @@ import {AnchoredLayer, DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {ConfirmDialog} from './ConfirmDialog'
 import {Add, Close as CloseIcon, Ellipsis, Trash} from './icons'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {mapCaret} from '../lib/merge'
 import {newKey} from '../lib/pt-value'
 import type {Field} from '../lib/data'
@@ -177,6 +178,7 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
   const onCell = useCallback((row: number, column: number, text: string, was: string) => capture(row, column, text, was) || write(setCell(seen.current, row, column, text, newKey, was, (t) => refuse(row, column, t))), [write, capture, refuse])
   const onKey = useCallback(
     (e: KeyboardEvent<HTMLInputElement>, row: number, column: number) => {
+      if (acceptsWord(e)) return e.stopPropagation()
       if (e.altKey || e.metaKey || e.ctrlKey || e.nativeEvent.isComposing) return
       const {rows, columns} = latest.current.grid
       const el = e.currentTarget
@@ -478,7 +480,7 @@ function CountDialog({title, onCount, onClose}: {title: string; onCount: (count:
             </button>
           </header>
           <div className="dialog-body">
-            <input className="input" type="number" min={0} max={99} inputMode="numeric" autoFocus aria-label={title} aria-invalid={text !== '' && !valid} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && confirm()} />
+            <input className="input" type="number" min={0} max={99} inputMode="numeric" autoFocus aria-label={title} aria-invalid={text !== '' && !valid} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !acceptsWord(e) && confirm()} />
             {text !== '' && !valid && (
               <p className="field-error" role="alert">
                 {t('Enter a whole number from 0 to 99')}
