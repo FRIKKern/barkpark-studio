@@ -18,6 +18,7 @@ const interval = globalThis.setInterval
 globalThis.setInterval = ((...args: Parameters<typeof interval>) => interval(...args).unref()) as typeof interval
 
 const {DocumentPane} = await import('../components/DocumentPane.tsx')
+const {ToastHost} = await import('../components/Toasts.tsx')
 const {InPresentationContext} = await import('../components/PaneLink.tsx')
 const {anyDocQuery, docQuery, publishedQuery, schemasQuery} = await import('./data.ts')
 const {revisionQuery} = await import('./history.ts')
@@ -225,7 +226,7 @@ async function press(key: string, shiftKey = false) {
   })
 }
 /** Compare versions with a comment begun on the draft's title. */
-async function commenting(t: TestContext) {
+async function commenting(t: TestContext, words = 'Half a thought') {
   await mount(t, {search: comparing, fields: [{name: 'title', type: 'string', title: 'Title'}]})
   const add = document.querySelector<HTMLElement>('[data-side="draft"] .field-comments .comment-add')
   assert.ok(add)
@@ -234,7 +235,7 @@ async function commenting(t: TestContext) {
   const box = () => document.querySelector<HTMLTextAreaElement>('.comment-popover textarea')
   assert.ok(document.activeElement === box(), 'the focus is in the comment')
   await act(async () => {
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box()), 'value')!.set!.call(box(), 'Half a thought')
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box()), 'value')!.set!.call(box(), words)
     box()!.dispatchEvent(new win.Event('input', {bubbles: true}) as unknown as Event)
   })
   return {add, box}
@@ -282,6 +283,74 @@ test('in Compare versions, Tab from a comment never reaches what the comparison 
       assert.ok(inSight(document.activeElement), `${back ? 'Shift+Tab' : 'Tab'} ${i + 1} went to something out of sight`)
     }
   }
+})
+
+test("in Compare versions, Escape on a comment's buttons asks as in its text, and Enter after it sends nothing", async (t) => {
+  const {box} = await commenting(t)
+  const question = () => document.querySelector<HTMLElement>('[role="dialog"].confirm-dialog')
+  const mentions = () => document.querySelector('.comment-popover .mention-menu')
+  const focused = () => document.activeElement?.getAttribute('aria-label')
+  const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 50))))
+  // There is no server here, so a comment that is sent fails, and Studio says so.
+  const toasts = document.createElement('div')
+  document.body.appendChild(toasts)
+  const root = createRoot(toasts)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    toasts.remove()
+  })
+  await act(async () => root.render(h(ToastHost)))
+  const sent = () => /Failed to send/.test(toasts.textContent ?? '')
+
+  await press('Tab', true)
+  assert.equal(focused(), 'Send comment')
+  await press('Escape')
+  const asked = !!question()
+  await press('Enter')
+  await settle()
+  assert.ok(!sent(), 'nothing is sent')
+  assert.ok(asked, 'Escape on Send asks')
+  assert.ok(!question(), 'Enter puts the question away')
+  assert.equal(box()?.value, 'Half a thought', 'the words are kept')
+  assert.ok(document.activeElement === box(), 'the focus is back in the comment, not on Send')
+
+  await press('Tab')
+  assert.equal(focused(), 'Mention user')
+  await press('Escape')
+  assert.ok(question(), 'Escape on @ asks too')
+  await press('Escape')
+  assert.ok(!question() && document.activeElement === box())
+
+  // The @ button opens the list of users, and the focus is on the button until the next frame.
+  await press('Tab')
+  const frames = t.mock.method(globalThis, 'requestAnimationFrame', () => 0)
+  await press('Enter')
+  assert.ok(mentions(), 'the list is open')
+  assert.equal(focused(), 'Mention user')
+  await press('Escape')
+  assert.ok(!mentions(), 'the first Escape closes the list')
+  assert.ok(!question(), 'and only the list')
+  await press('Escape')
+  assert.ok(question(), 'the next one asks')
+  frames.mock.restore()
+  await press('Escape')
+
+  // Sending still works, and is seen here: without this, "nothing is sent" could not fail.
+  await press('Tab', true)
+  await press('Enter')
+  await settle()
+  assert.ok(sent(), 'Enter on Send sends it')
+})
+
+test('in Compare versions, Escape on the @ button of an empty comment closes it without asking', async (t) => {
+  const {add, box} = await commenting(t, '')
+  await press('Tab')
+  assert.equal(document.activeElement?.getAttribute('aria-label'), 'Mention user')
+  await press('Escape')
+  await act(async () => void (await new Promise((done) => setTimeout(done, 50))))
+  assert.ok(!document.querySelector('.confirm-dialog') && !box(), 'closed at once')
+  assert.ok(document.querySelector('[data-testid="compare-versions"]'), 'the comparison is still open')
+  assert.ok(document.activeElement === add, 'the focus is back on the comment button')
 })
 
 test('an item already open in the form is not opened again on both sides of Compare versions', async (t) => {
