@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {after, test} from 'node:test'
 import {Window} from 'happy-dom'
-import {act, createElement as h} from 'react'
+import {act, createElement as h, type KeyboardEvent as Key, type ReactElement} from 'react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 
 register('./tsx.hooks.mjs', import.meta.url)
@@ -25,6 +25,7 @@ g.IS_REACT_ACT_ENVIRONMENT = true
 after(() => win.happyDOM.close())
 
 const {Composer} = await import('../components/Comments.tsx')
+const {PageLayer} = await import('../components/FocusScopes.tsx')
 const {peopleQuery} = await import('./people.ts')
 const {meQuery} = await import('./session.ts')
 const {createRoot} = await import('react-dom/client')
@@ -35,7 +36,7 @@ const ACCEPTS = [
   ['as Safari sends it, right after the composition ended', {isComposing: false, keyCode: 229}],
 ] as const
 
-async function mount(props: {compact?: boolean; initial?: string} = {}) {
+async function mount(props: {compact?: boolean; initial?: string} = {}, around = (composer: ReactElement) => composer) {
   const sent: string[] = []
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   qc.setQueryData(meQuery.queryKey, {email: 'me@example.test'} as never)
@@ -44,8 +45,8 @@ async function mount(props: {compact?: boolean; initial?: string} = {}) {
   document.body.appendChild(el)
   const root = createRoot(el as unknown as Element)
   const composer = h(Composer, {label: 'Comment', placeholder: '', onSend: async (message: string) => void sent.push(message), ...props})
-  await act(async () => root.render(h(QueryClientProvider, {client: qc}, composer)))
-  const box = el.querySelector('textarea')!
+  await act(async () => root.render(h(QueryClientProvider, {client: qc}, around(composer))))
+  const box = [...document.querySelectorAll('textarea')].at(-1)! // on the page itself through a portal
   return {
     el,
     sent,
@@ -93,6 +94,33 @@ for (const [when, accept] of ACCEPTS) {
     await f.unmount()
   })
 }
+
+// The document pane around the box runs a plugin action's own `shortcut` on a key nobody took
+// (DocumentPane.tsx docShortcut), and one may be Enter. React takes the key there through a portal too.
+for (const [where, layer] of [
+  ['around the box', (composer: ReactElement) => composer],
+  ['around the box drawn on the page (PageLayer)', (composer: ReactElement) => h(PageLayer, {box: {className: 'comment-layer', style: {}}, children: composer})],
+] as const)
+  for (const [when, accept] of ACCEPTS)
+    test(`Enter ${when} runs no Enter shortcut ${where}`, async () => {
+      let heard = 0
+      let ran = 0
+      const onKeyDown = (e: Key) => {
+        heard++
+        if (e.key === 'Enter' && !e.shiftKey && !e.defaultPrevented) (e.preventDefault(), ran++)
+      }
+      const f = await mount({}, (composer) => h('div', {onKeyDown}, layer(composer)))
+      await f.type('日本語')
+      await f.enter({shiftKey: true})
+      assert.equal(heard, 1, 'the shortcut hears the keys typed in the box')
+      const taken = await f.enter(accept)
+      assert.equal(ran, 0, 'no shortcut on the Enter that accepts the word')
+      assert.equal(taken, false, "the key is the input method's")
+      await f.enter()
+      assert.equal(ran, 0, 'none on the Enter that sends')
+      assert.deepEqual(f.sent, ['日本語'])
+      await f.unmount()
+    })
 
 test('Enter sends and Shift+Enter does not, as before', async () => {
   const f = await mount()
