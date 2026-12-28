@@ -20,7 +20,7 @@ import {MarkdownShortcutsPlugin} from '@portabletext/plugin-markdown-shortcuts'
 import {PasteLinkPlugin, type LinkMatcher} from '@portabletext/plugin-paste-link'
 import {createDecoratorGuard, TypographyPlugin} from '@portabletext/plugin-typography'
 import {getActiveAnnotations, getActiveStyle, getFocusTextBlock, isActiveAnnotation, isActiveDecorator, isActiveListItem, isSelectionCollapsed, isSelectionExpanded} from '@portabletext/editor/selectors'
-import {isSelectionCollapsed as isCollapsed} from '@portabletext/editor/utils'
+import {getSelectionEndPoint, isKeyedSegment, isSelectionCollapsed as isCollapsed} from '@portabletext/editor/utils'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {schemasQuery, type Field} from '../lib/data'
 import {imageRef, imageSrc} from '../lib/image'
@@ -1371,8 +1371,8 @@ function InlineObjectPopover({field, schemas}: {field: Field; schemas: SchemaLik
   )
 }
 
-/** An image pasted into the text: its block's key, the block it goes after, and how its upload went. */
-type Pasted = {key: string; after: string | undefined; state: 'going' | 'in' | 'gone'}
+/** An image pasted into the text: its block's key, the key of the block it goes after, and whether it is on its way. */
+type Pasted = {key: string; after: string | undefined; going: boolean}
 
 /**
  * An image file pasted into the text, where the field takes image blocks, goes up and comes
@@ -1385,7 +1385,7 @@ function ImagePaste({field}: {field: Field}) {
   const editor = useEditor()
   const ref = useRef<HTMLSpanElement>(null)
   const [uploading, setUploading] = useState<{key: string; name: string; progress: number; stop: AbortController}[]>([])
-  // The images pasted since none was last on its way, in the order they were pasted.
+  // The images pasted after a block since none was last on its way there, in the order they were pasted.
   const batch = useRef<Pasted[]>([])
   const takes = useMemo(() => insertable(field).blocks.some((b) => b.name === 'image'), [field])
   useEffect(() => {
@@ -1400,29 +1400,33 @@ function ImagePaste({field}: {field: Field}) {
       const at = editor.getSnapshot().context.selection ?? undefined
       const key = newKey()
       const stop = new AbortController()
-      const mine: Pasted = {key, after: JSON.stringify(at?.focus.path[0]), state: 'going'}
+      // The editor puts it after the last block selected, also when selected backwards.
+      const end = at && getSelectionEndPoint(at).path[0]
+      const mine: Pasted = {key, after: isKeyedSegment(end) ? end._key : undefined, going: true}
       const before = batch.current.filter((other) => other.after === mine.after)
       batch.current.push(mine)
       setUploading((all) => [...all, {key, name: file.name, progress: 0, stop}])
       uploadFile(file, (progress) => setUploading((all) => all.map((u) => (u.key === key ? {...u, progress} : u))), stop.signal)
         .then(
           (assetRef) => {
-            // After the image pasted there before it, if that is in the text by now: they keep their order.
+            // After the images pasted there before it that still stand there: they keep their order, and one moved away is not followed.
             const {value} = editor.getSnapshot().context
-            const last = before.filter((other) => other.state === 'in' && value.some((block) => block._key === other.key)).at(-1)
-            const point = last && {path: [{_key: last.key}], offset: 0}
+            const from = value.findIndex((block) => block._key === mine.after)
+            let last = from
+            while (from >= 0 && before.some((other) => other.key === value[last + 1]?._key)) last++
+            const point = last > from && {path: [{_key: value[last]._key}], offset: 0}
             const place = point ? {anchor: point, focus: point} : at
-            mine.state = 'in'
             editor.send({type: 'insert.block', block: {_type: 'image', _key: key, asset: {_type: 'reference', _ref: assetRef}}, placement: 'after', select: 'none', ...(place && {at: place})})
           },
           (err) => {
-            mine.state = 'gone'
             if ((err as Error).name !== 'AbortError') toast({tone: 'critical', title: t('Upload failed'), description: uploadReason(err, t)})
           },
         )
         .finally(() => {
           setUploading((all) => all.filter((u) => u.key !== key))
-          if (batch.current.every((other) => other.state !== 'going')) batch.current = []
+          mine.going = false
+          const there = (other: Pasted) => other.after === mine.after
+          if (!batch.current.some((other) => there(other) && other.going)) batch.current = batch.current.filter((other) => !there(other))
         })
     }
     text.addEventListener('paste', paste, true)
