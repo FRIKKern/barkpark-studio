@@ -79,9 +79,11 @@ export function useOrderableRows({on, capped, type, shown, direct}: {on: boolean
   const unranked = on ? base.filter((d) => !isRank(d[RANK_FIELD])).length : 0
 
   const title = (d: Doc) => previewTitle(d, schemaOf(schemas, type), t)
-  const focusIn = (id: string, what: '.order-handle' | 'a[href]') =>
+  const focusIn = (id: string, what: '.order-handle' | 'a[href]', followMove = false) =>
     requestAnimationFrame(() => {
       const el = list.current?.querySelector<HTMLElement>(`[data-order-id="${CSS.escape(id)}"] ${what}`)
+      // Moving the row can lose focus, but the user may already have chosen another handle.
+      if (followMove && document.activeElement !== document.body && document.activeElement !== el) return
       el?.focus({preventScroll: true})
       el?.scrollIntoView({block: 'nearest'})
     })
@@ -157,7 +159,7 @@ export function useOrderableRows({on, capped, type, shown, direct}: {on: boolean
       const to = Math.max(0, Math.min(latest.current.rows.length - 1, (m ? m.to : at) + step))
       if (m) setMoving({...m, to})
       const next = m ? m.id : latest.current.rows[to] && idOf(latest.current.rows[to]!)
-      if (next) focusIn(next, '.order-handle')
+      if (next) focusIn(next, '.order-handle', m?.keys)
     } else if (e.key === 'Escape' && m) {
       taken()
       setMoving(null)
@@ -167,15 +169,26 @@ export function useOrderableRows({on, capped, type, shown, direct}: {on: boolean
       focusIn(idOf(doc), 'a[href]')
     }
   }
-  // A row picked up by keyboard and then left (a click elsewhere, Tab) is put back.
+  // Allow focus to follow the row through a reorder. Only its own handle keeps it lifted.
   const onHandleBlur = () =>
-    setTimeout(() => latest.current.moving?.keys && !document.activeElement?.classList.contains('order-handle') && setMoving(null), 150)
+    setTimeout(() => {
+      if (latest.current.moving?.keys && document.activeElement !== list.current?.querySelector('[data-moving] > .order-handle')) setMoving(null)
+    }, 150)
 
   // Pointer drag, as SortableRows: the row takes the slot given by how many other rows'
   // midpoints are above the pointer. Listeners sit on the window, so moving the row in the
   // DOM never drops the drag. Escape cancels; near an edge of a long list, it scrolls.
   const onPointerDown = (doc: Doc, from: number) => (e: PointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0 || latest.current.moving) return
+    if (e.button !== 0) return
+    const m = latest.current.moving
+    if (m) {
+      // Some browsers do not focus a clicked button.
+      if (m.keys && m.id !== idOf(doc)) {
+        e.preventDefault()
+        e.currentTarget.focus({preventScroll: true})
+      }
+      return
+    }
     e.preventDefault()
     const box = e.currentTarget.closest<HTMLElement>('.list-rows')
     list.current = box
@@ -248,6 +261,9 @@ export function useOrderableRows({on, capped, type, shown, direct}: {on: boolean
           data-tip={t('Drag to re-order')}
           aria-pressed={live?.id === idOf(doc)}
           onKeyDown={onHandleKey(doc, at)}
+          onFocus={() => {
+            if (live?.keys && live.id !== idOf(doc)) setMoving(null)
+          }}
           onBlur={onHandleBlur}
           onPointerDown={onPointerDown(doc, at)}
         >

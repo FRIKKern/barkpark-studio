@@ -3,6 +3,7 @@ import {flushSync} from 'react-dom'
 import {DialogBox, PaneOverlay} from './FocusScopes'
 import {EditPathContext, FieldConfigPathContext, FieldView, OpenedByHandContext, OpenObjectsContext, ParentContext, UrlPathContext, type OpenRef} from './Fields'
 import {Close as CloseIcon} from './icons'
+import {unsavedElsewhere} from '../lib/edits'
 import {useT} from '../lib/i18n'
 import {messageText, type LocalizedMessage} from '../lib/localized-message'
 import type {Field} from '../lib/data'
@@ -72,6 +73,13 @@ export function BlockObjectDialog({request, path, dialogId, configPath = path, r
     [request, path, fromLink],
   )
   const changes = JSON.stringify(value) !== JSON.stringify(request.value) ? value : null
+  const dirty = changes !== null
+  useLayoutEffect(() => {
+    if (!dirty) return
+    const pending = () => true
+    unsavedElsewhere.add(pending)
+    return () => void unsavedElsewhere.delete(pending)
+  }, [dirty])
   useImperativeHandle(saveBeforeJump?.ref, () => () => saveBeforeJump?.save(changes) ?? true)
   const close = () => onDone(changes)
   const latestClose = useRef(close)

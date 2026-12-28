@@ -1,4 +1,4 @@
-import {useCallback, useContext, useRef, Fragment, useEffect, useState, type ClipboardEvent, type DragEvent, type MouseEvent} from 'react'
+import {useCallback, useContext, useRef, Fragment, useEffect, useState, type ClipboardEvent, type DragEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {FormDisabledContext, type OpenRef} from './Fields'
@@ -14,6 +14,7 @@ import {uploadFile, uploadReason, UploadError} from '../lib/upload'
 import type {ImageMeta} from '../lib/image-meta'
 import {UploadProgress} from './UploadProgress'
 import {FileBox, carriesFiles} from './FileBox'
+import {usePickerRetry} from './picker-retry'
 import {useLateChange} from './late-change'
 import {useFileInfo} from '../lib/file-info'
 import {actControl, boxOf, markLive, takeHeld, type Act} from '../lib/held-act'
@@ -198,23 +199,10 @@ function FilePicker({title, path, accept, current, openRef, onPick, onClose}: {t
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [usageOf, setUsageOf] = useState<FileAsset | null>(null)
   const [deleting, setDeleting] = useState<FileAsset | null>(null)
-  // A file can take Retry's place between the two presses of a double-click.
-  const retryPress = useRef<{x: number; y: number; at: number} | null>(null)
-  const retry = (e: MouseEvent) => {
-    if (e.detail > 0) retryPress.current = {x: e.clientX, y: e.clientY, at: e.timeStamp}
-    void refetch()
-  }
-  const guardDoubleClick = (e: MouseEvent) => {
-    const press = retryPress.current
-    retryPress.current = null
-    if (!press || !(e.target as Element).closest('.file-pick')) return
-    // Allow a little pointer movement. Touch can count both taps as 1, keyboard clicks are 0.
-    const second = e.detail === 2 || (e.detail === 1 && e.timeStamp - press.at < 500)
-    if (second && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 6) e.stopPropagation()
-  }
+  const {retry, guardRetry, loadMore} = usePickerRetry(refetch, fetchNextPage)
   return (
     <PaneOverlay>
-      <div className="dialog-backdrop" onClickCapture={guardDoubleClick} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog-backdrop" onClickCapture={guardRetry} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <DialogBox className="dialog asset-dialog file-dialog" aria-modal="true" aria-labelledby={`${path}-files-title`} onClose={onClose}>
           <header>
             <h2 id={`${path}-files-title`}>{t('Select file for "{title}"', {title})}</h2>
@@ -294,7 +282,7 @@ function FilePicker({title, path, accept, current, openRef, onPick, onClose}: {t
               </table>
             )}
             {hasNextPage && (
-              <button type="button" className="btn load-more" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+              <button type="button" className="btn load-more" disabled={isFetchingNextPage} onClick={loadMore}>
                 {isFetchingNextPage ? t('Loading files…') : t('Load more')}
               </button>
             )}

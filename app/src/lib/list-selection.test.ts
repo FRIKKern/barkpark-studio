@@ -144,3 +144,31 @@ test('Shift-click keeps a tick and starts a new range when search hides the prev
   assert.equal(picked('keepB'), true)
   assert.equal(picked('keepC'), true)
 })
+
+test('Shift-click upwards skips the new first row and warns while the reorder is saving', async (t) => {
+  const middle = Array.from({length: MAX_SELECTED - 3}, (_, i) => `item${i}`)
+  const {docs, box, rows, link, click, search, picked} = await mount(t, ['first', 'second', ...middle, 'tailNear', 'tailLast'], RANK_SORT)
+  let finish: (() => void) | undefined
+  globals.saveRanks = ({data}: {data: {writes: RankWrite[]}}) => new Promise<RankSaved>((resolve) => {
+    const moved = data.writes.map(({id, rank}) => ({...docs.find((d) => d._id === id)!, orderRank: rank}))
+    finish = () => resolve({docs: moved, waiting: []})
+  })
+  await act(async () => void link('second').dispatchEvent(new win.KeyboardEvent('keydown', {key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true}) as unknown as Event))
+  assert.ok(finish)
+  await search('tailLast')
+  await click('tailLast', 'ctrlKey')
+  await search('')
+  // In the saved order the range to 'second' would fit exactly.
+  assert.deepEqual(rows().slice(0, 2).map((row) => row.getAttribute('data-order-id')), ['second', 'first'])
+  assert.equal(box.querySelector('.toast[data-tone="caution"]'), null)
+  await click('second', 'shiftKey')
+  assert.equal(box.querySelector('.bulk-count')!.textContent, `${MAX_SELECTED} selected`)
+  assert.equal(picked('second'), false)
+  assert.equal(picked('first'), true)
+  assert.equal(box.querySelector('.toast[data-tone="caution"] strong')?.textContent, `Selection limit reached (${MAX_SELECTED})`)
+  await search('tail')
+  assert.equal(picked('tailNear'), true)
+  assert.equal(picked('tailLast'), true)
+  await act(async () => box.querySelector<HTMLButtonElement>('.toast[data-tone="caution"] button')!.click())
+  await act(async () => finish!())
+})

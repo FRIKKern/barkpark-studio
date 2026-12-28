@@ -304,6 +304,36 @@ test('full storage leaves the earlier offer intact and does not report the later
   assert.equal(readKept(key)?.blocks[0]?.text, 'B')
 })
 
+test('an open callout guards its changes until close or unmount', async (t) => {
+  const {hasUnsaved} = await import('./edits.ts')
+  const {canvas, unmount} = await mount(t, [version(1)], [])
+  const request = {type: 'callout', title: 'Callout', inline: false, error: null, fields: [{name: 'text', title: 'Text', type: 'text'}], value: {type: 'callout', text: 'Old'}}
+  const {editBlockObject} = canvas as typeof canvas & {editBlockObject: (r: typeof request) => Promise<unknown>}
+  const answers: unknown[] = []
+  const guarded = () => [hasUnsaved(), !win.dispatchEvent(new win.Event('beforeunload', {cancelable: true}))]
+  const open = () => act(async () => { void editBlockObject(request).then((v) => answers.push(v)) })
+  const type = (text: string) => act(async () => {
+    const box = win.document.querySelector<TextArea>('[data-block-object] textarea')!
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')!.set!.call(box, text)
+    box.dispatchEvent(new win.Event('input', {bubbles: true}))
+  })
+  await open()
+  assert.deepEqual(guarded(), [false, false])
+  await type('New')
+  assert.deepEqual(guarded(), [true, true])
+  await type('Old')
+  assert.deepEqual(guarded(), [false, false])
+  await type('New')
+  await act(async () => win.document.querySelector<Button>('[data-block-object] button[aria-label="Close dialog"]')!.click())
+  assert.deepEqual(answers, [{type: 'callout', text: 'New'}])
+  assert.deepEqual(guarded(), [false, false])
+  await open()
+  await type('Another')
+  assert.deepEqual(guarded(), [true, true])
+  await unmount()
+  assert.deepEqual(guarded(), [false, false])
+})
+
 test('a memory-only draft survives closing the pane and keeps the tab unload guard active', async (t) => {
   const {hasUnsaved} = await import('./edits.ts')
   const first = await mount(t, [version(1), version(2)], [refused(1)])

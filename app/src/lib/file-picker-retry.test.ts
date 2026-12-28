@@ -187,3 +187,78 @@ for (const intervening of [false, true])
     assert.equal(f.values.length, 1)
     await f.done()
   })
+
+async function openImages() {
+  const values: string[] = []
+  const f = await mount(h(AssetPicker, {title: 'Photo', path: 'photo', openRef: () => ({href: '#', selected: false, active: false}), onPick: (ref) => values.push(ref), onClose: () => {}}))
+  return {...f, values, tile: () => f.dialog()!.querySelector<HTMLElement>('.asset-pick img')!}
+}
+
+const page = (id: string, nextOffset: number | null = null) => ({images: [{id, name: id + '.jpg'}], files: [file(id, id + '.pdf')], nextOffset})
+
+for (const detail of [1, 2])
+  test(`Retry followed by a nearby ${detail === 1 ? 'tap' : 'double-click ending on the thumbnail'} picks no image`, async (t) => {
+    const f = await openImages()
+    t.after(f.done)
+    server = () => page('photo')
+    await click(f.named('Retry'), 1, 1000)
+    await click(f.tile(), detail, detail === 1 ? 1200 : 1800, 82, 91)
+    assert.deepEqual(f.values, [])
+    await click(f.tile(), 1, 1900)
+    assert.deepEqual(f.values, ['asset-photo'])
+  })
+
+for (const [how, retry, pick, x, y] of [
+  ['a click elsewhere', 1, 2, 240, 90],
+  ['a keyboard choice', 1, 0, 80, 90],
+  ['a click after keyboard Retry', 0, 1, 0, 0],
+] as const)
+  test(`after Load more fails, ${how} picks a visible image immediately`, async (t) => {
+    server = (url) => url.includes('offset=0') ? page('first', 1) : undefined
+    const f = await openImages()
+    t.after(f.done)
+    await f.press(f.named('Load more'))
+    assert.ok(f.tile())
+    await click(f.named('Retry'), retry, 1000, retry ? 80 : 0, retry ? 90 : 0)
+    await click(pick ? f.tile() : f.tile().closest('button')!, pick, 1300, x, y)
+    assert.deepEqual(f.values, ['asset-first'])
+  })
+
+for (const [kind, open] of [['image', openImages], ['file', openPicker]] as const) {
+  for (const stillFailed of [false, true])
+    test(`a triple-click on Retry picks no ${kind} when the ${stillFailed ? 'second' : 'first'} request succeeds`, async (t) => {
+      const f = await open()
+      t.after(f.done)
+      const item = () => f.dialog()!.querySelector<HTMLElement>('.asset-pick img, .file-pick-name')!
+      if (!stillFailed) server = () => page('first')
+      await click(f.named('Retry'), 1, 1000)
+      server = () => page('first')
+      await click(stillFailed ? f.named('Retry') : item(), 2, 1100)
+      assert.equal(f.values.length, 0)
+      await click(item(), 3, 1200, 81, 91)
+      assert.equal(f.values.length, 0)
+      await click(item(), 1, 1300)
+      assert.equal(f.values.length, 1)
+    })
+
+  for (const more of [false, true])
+    test(`focus stays in the ${kind} picker when Retry disappears after a failed ${more ? 'Load more' : 'first page'}`, async (t) => {
+      if (more) server = (url) => url.includes('offset=0') ? page('first', 1) : undefined
+      const f = await open()
+      t.after(f.done)
+      if (more) await f.press(f.named('Load more'))
+      server = (url) => more && url.includes('offset=0') ? page('first', 1) : page('last')
+      const retry = f.named('Retry')!
+      retry.focus()
+      assert.ok(document.activeElement === retry)
+      await f.press(retry)
+      assert.equal(f.alert(), null)
+      assert.ok(f.dialog()!.contains(document.activeElement), 'focus stays inside after Retry')
+      if (more) {
+        f.named('Load more')!.focus()
+        await f.press(f.named('Load more'))
+        assert.ok(!f.named('Load more'))
+        assert.ok(f.dialog()!.contains(document.activeElement), 'focus stays inside after the last page')
+      }
+    })
+}
