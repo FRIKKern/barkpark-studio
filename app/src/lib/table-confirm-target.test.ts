@@ -44,6 +44,8 @@ async function mount(t: TestContext, initial: unknown, index = 0, qc?: QueryClie
     root.render(h(EditPathContext.Provider, {value: change}, h(TableInput, {id: 'table', field, value, onChange: (v) => change('table', v)}), qc && h(ToastHost)))
   })
   await draw(initial)
+  // The toast list outlives the previous host. Only this removal can satisfy a warning check.
+  for (const close of document.querySelectorAll<HTMLButtonElement>('.toast-close')) await click(close)
   await click(button(`[data-row-header="${index}"]`))
   const ask = async () => {
     const remove = button('.table-menu .menu-item.danger')
@@ -135,8 +137,8 @@ test('an unchanged import allows removal, but a newer rows array cannot lose its
 
 const doc = (table: unknown): Doc => ({_id: 'post', _publishedId: 'post', _type: 'post', _rev: 'one', _updatedAt: '', _draft: true, table})
 
-function queue(t: TestContext) {
-  const qc = new QueryClient({defaultOptions: {queries: {structuralSharing: false, gcTime: Infinity}}})
+function queue(t: TestContext, structuralSharing = false) {
+  const qc = new QueryClient({defaultOptions: {queries: {structuralSharing, gcTime: Infinity}}})
   t.after(async () => {
     for (const close of document.querySelectorAll<HTMLButtonElement>('.toast-close')) await click(close)
     forgetEdits()
@@ -221,4 +223,66 @@ test('emptying then refilling a table closes the old removal question', async (t
   await page.draw(table(row('A', 'new')))
   assert.equal(document.querySelector('.pane-confirm'), null)
   assert.deepEqual(page.writes, [])
+})
+
+async function refused(q: ReturnType<typeof queue>, page: Awaited<ReturnType<typeof mount>>) {
+  const before = q.held()
+  await page.confirm()
+  assert.equal(q.held(), before, 'the queued document is unchanged')
+  assert.equal(saveStateOf('post'), 'saved')
+  assert.equal(hasUnsaved(), false)
+  assert.equal(undo(q.qc, 'post'), undefined)
+  assert.equal(document.querySelector('.toast strong')?.textContent, 'The row could not be identified. Nothing was removed.')
+}
+
+const untyped = (...rows: unknown[]) => ({rows})
+for (const make of [table, untyped]) {
+  const kind = make === table ? 'typed' : 'untyped'
+  for (const menu of [false, true]) {
+    test(`${kind}: reusing a vanished key while the ${menu ? 'menu' : 'question'} is open`, async (t) => {
+      const q = queue(t)
+      const b = row('B')
+      const page = await mount(t, make(row('X'), b, row('A')), 2, q.qc)
+      if (!menu) await page.ask()
+      await page.draw(make(b))
+      const replacement = make(b, row('A', 'new'))
+      await page.draw(replacement)
+      q.put(replacement)
+      if (menu) await page.ask()
+      await refused(q, page)
+    })
+  }
+
+  test(`${kind}: a duplicate seen on screen is the only A left in the queue`, async (t) => {
+    const q = queue(t)
+    const [b, a, copy] = [row('B'), row('A'), row('A', 'copy')]
+    const page = await mount(t, make(b, row('X'), a), 2, q.qc)
+    await page.ask()
+    await page.draw(make(b, copy, a))
+    q.put(make(b, copy))
+    await refused(q, page)
+  })
+}
+
+test('untyped: only the queue has a second A, remove the original object', async (t) => {
+  const q = queue(t)
+  const a = row('A')
+  const page = await mount(t, untyped(row('X'), row('B'), a), 2, q.qc)
+  await page.ask()
+  await page.draw(untyped(row('B'), a))
+  q.put(untyped(row('B'), row('A', 'copy'), a))
+  await page.confirm()
+  assert.deepEqual(q.cells(), ['B', 'copy'])
+})
+
+test('with structural sharing a duplicate stays ambiguous after the next redraw', async (t) => {
+  const q = queue(t, true)
+  q.put(table(row('B'), row('X'), row('A')))
+  const page = await mount(t, q.held().table, 2, q.qc)
+  await page.ask()
+  q.put(table(row('B'), row('A', 'copy'), row('A')))
+  await page.draw(q.held().table)
+  q.put(table(row('B'), row('A', 'copy')))
+  await page.draw(q.held().table)
+  await refused(q, page)
 })
