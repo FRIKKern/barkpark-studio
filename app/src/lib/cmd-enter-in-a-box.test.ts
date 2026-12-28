@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {register, registerHooks} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
 import {Window} from 'happy-dom'
-import {act, createElement as h} from 'react'
+import {act, createElement as h, type KeyboardEvent as Key} from 'react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
 
@@ -49,6 +49,8 @@ Object.defineProperty(win.HTMLElement.prototype, 'clientWidth', {configurable: t
 /** What the boxes did, in order. */
 const did: string[] = []
 g.did = did
+/** The keys that came out of the field, where the document pane listens for a plugin's shortcut (DocumentPane.tsx docShortcut). */
+const outside: string[] = []
 const found = {count: 2, index: 0}
 class Canvas extends win.HTMLElement {
   editBlockObject?: (request: object) => Promise<unknown>
@@ -80,10 +82,11 @@ const {DocIdContext, DocTypeContext} = await import('../components/doc-ids.ts')
 const {schemasQuery} = await import('./data.ts')
 const {peopleQuery} = await import('./people.ts')
 const {meQuery} = await import('./session.ts')
+const {keep, keptKey} = await import('./kept-words.ts')
 const {createRoot} = await import('react-dom/client')
 
 type Box = HTMLInputElement | HTMLTextAreaElement
-type Held = {ctrlKey?: boolean; metaKey?: boolean}
+type Held = {ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number}
 const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))))
 /** Waits until `ready`, at most five seconds. */
 const until = async (ready: () => unknown) => {
@@ -116,7 +119,7 @@ const expanded = () => !!document.querySelector('.body-canvas[data-expanded]')
 
 /** A post's rich text field, woken by a click, with the caret in its text. */
 async function open(t: TestContext) {
-  did.length = 0
+  did.length = outside.length = 0
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   qc.setQueryData(schemasQuery.queryKey, [])
   qc.setQueryData(meQuery.queryKey, {email: 'me@example.test', canWrite: true, canPublish: true, signIn: 'shared'} as never)
@@ -135,11 +138,11 @@ async function open(t: TestContext) {
   const comments = {docId: 'p1', docType: 'post', threads: [], open: () => {}, select: () => {}}
   await act(async () => root.render(
     h(QueryClientProvider, {client: qc}, h(RouterContextProvider, {router} as never, h(CommentsContext.Provider, {value: comments as never},
-      h(DocIdContext.Provider, {value: 'p1'}, h(DocTypeContext.Provider, {value: 'post'}, h('div', {className: 'doc-main'}, h(FieldView, props as never))))))),
+      h(DocIdContext.Provider, {value: 'p1'}, h(DocTypeContext.Provider, {value: 'post'}, h('div', {className: 'doc-main', onKeyDown: (e: Key) => void outside.push(e.key)}, h(FieldView, props as never))))))),
   ))
   await click('.body-canvas')
   const canvas = await find<HTMLElement>('bp-paper-canvas') as unknown as Canvas
-  Object.assign(canvas, {wikilinkSource: async () => [{title: 'Ada', id: 'ada', type: 'author'}]})
+  Object.assign(canvas, {wikilinkSource: async (query: string) => (query === 'Ada' ? [{title: 'Ada', id: 'ada', type: 'author'}] : [])})
   const text = await find('.ProseMirror')
   await act(async () => text.focus())
   await find('bp-paper-canvas[format-bubble="off"]') // the toolbar has found the canvas
@@ -196,6 +199,7 @@ for (const [keys, held] of KEYS) {
       const taken = await press(input, 'Enter', held)
       await until(() => did.length || expanded())
       assert.deepEqual({did, expanded: expanded(), taken}, {did: then, expanded: false, taken: true})
+      assert.ok(!outside.includes('Enter'), 'no shortcut of the document gets it too')
     })
 
   test(`${keys} in a dialog over the field leaves the editor behind it alone`, LIMIT, async (t) => {
@@ -206,6 +210,54 @@ for (const [keys, held] of KEYS) {
     for (const at of [input, await find('[role="dialog"] [aria-label="Close dialog"]')]) {
       await press(at, 'Enter', held)
       assert.equal(expanded(), false, at.tagName)
+      await press(at, 'x')
+      assert.deepEqual(outside.splice(0), ['x'], `a shortcut of the document hears other keys from the ${at.tagName}, never this one`)
+    }
+  })
+
+  test(`${keys} in the box with words that were not saved does nothing, and no shortcut of the document gets it`, LIMIT, async (t) => {
+    keep(keptKey('-', null, 'post', 'p1', 'body'), {at: Date.now(), rev: '1', blocks: [{id: 'a', type: 'paragraph', text: 'Three cups'}], id: 'kept'})
+    t.after(() => localStorage.clear())
+    await open(t)
+    const box = await find<Box>('.pd-kept-preview textarea')
+    assert.equal(await press(box, 'Enter', held), false)
+    await press(box, 'x')
+    assert.deepEqual({did, expanded: expanded(), outside}, {did: [], expanded: false, outside: ['x']})
+  })
+
+  test(`${keys} in Replace with keeps a big editor big`, LIMIT, async (t) => {
+    const {text} = await open(t)
+    await press(text, 'Enter', held)
+    await press(text, 'h', {ctrlKey: true})
+    const box = await find<Box>('[aria-label="Replace with"]')
+    await type(box, 'mugs')
+    await press(box, 'Enter', held)
+    assert.deepEqual({did, expanded: expanded()}, {did: ['replace all with mugs'], expanded: true})
+  })
+
+  // The link's address has its own check for this in a change of its own (#1858).
+  for (const {where, box, words, ready, then} of BOXES.filter((b) => b.where !== "a link's address"))
+    test(`${keys} in the middle of a Japanese, Chinese or Korean word does nothing in ${where}; the next one works`, LIMIT, async (t) => {
+      const input = await box(await open(t))
+      await type(input, words)
+      if (ready) await find(ready)
+      for (const accepts of [{isComposing: true, keyCode: 229}, {isComposing: false, keyCode: 229}]) {
+        assert.equal(await press(input, 'Enter', {...held, ...accepts}), false, "the key is the input method's")
+        assert.deepEqual({did, expanded: expanded(), value: input.value}, {did: [], expanded: false, value: words})
+      }
+      await press(input, 'Enter', held)
+      await until(() => did.length)
+      assert.deepEqual({did, expanded: expanded()}, {did: then, expanded: false})
+      assert.ok(!outside.includes('Enter'))
+    })
+
+  test(`${keys} in a box inside the text itself expands the editor and back, as before`, LIMIT, async (t) => {
+    const {text} = await open(t)
+    const code = document.createElement('textarea')
+    await act(async () => void text.append(code))
+    for (const wanted of [true, false]) {
+      assert.equal(await press(code, 'Enter', held), true)
+      assert.equal(expanded(), wanted)
     }
   })
 
