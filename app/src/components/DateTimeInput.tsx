@@ -5,7 +5,7 @@ import {translate, useLocale, useT, type Locale} from '../lib/i18n'
 import {acceptsWord} from '../lib/hotkeys'
 import {dayName, monthGrid, weekdayShort} from '../lib/calendar-days'
 import {formatDate, formatWall, onTimeStep, parseDate} from '../lib/date-format'
-import {calendarView, formatIn, instantIn, onZoneStep, parseIn} from '../lib/field-zone'
+import {calendarView, formatIn, instantIn, onZoneStep, parseIn, wallIn} from '../lib/field-zone'
 import {unsavedElsewhere} from '../lib/edits'
 import {localZone, zoneLongName, zoneShort} from '../lib/timezone'
 import {reportParseError} from '../lib/parse-errors'
@@ -163,7 +163,15 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
   // Date) and time ("HH:mm") as the zone shows them, `at` the instant a picked day and time name there.
   // The time never passes through a local Date: this computer's own DST gap would move it an hour.
   const view = (d: Date) => calendarView(d, zone)
-  const at = (y: number, m: number, d: number, h: number, mi: number) => (zone ? instantIn({year: y, month: m + 1, day: d, hour: h, minute: mi}, zone) : new Date(y, m, d, h, mi))
+  // Only a day pick carries over the part of the stored time that the HH:mm box can't show.
+  const at = (y: number, m: number, d: number, h: number, mi: number, clock?: Date) => {
+    const ms = clock?.getMilliseconds() ?? 0
+    if (!zone) return new Date(y, m, d, h, mi, clock?.getSeconds() ?? 0, ms)
+    const second = clock ? wallIn(clock, zone).second : 0
+    const picked = instantIn({year: y, month: m + 1, day: d, hour: h, minute: mi, second}, zone)
+    picked.setUTCMilliseconds(ms)
+    return picked
+  }
   const shown = stored && view(stored)
   const value = shown?.day
   const [focused, setFocused] = useState(() => value ?? view(new Date()).day)
@@ -198,7 +206,7 @@ function DatePicker({value: stored, dateOnly, timeStep = 1, min, notice, showZon
 
   const withTime = (d: Date) => {
     const [h, m] = time.split(':').map(Number)
-    return at(d.getFullYear(), d.getMonth(), d.getDate(), Number.isFinite(h) ? h! : 0, Number.isFinite(m) ? m! : 0)
+    return at(d.getFullYear(), d.getMonth(), d.getDate(), Number.isFinite(h) ? h! : 0, Number.isFinite(m) ? m! : 0, dateOnly ? undefined : stored)
   }
   const pick = (d: Date) => (setFocused(d), onPick(withTime(d)))
   const earliest = min && new Date(min.getFullYear(), min.getMonth(), min.getDate())

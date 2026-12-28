@@ -8,6 +8,7 @@ import {after, test} from 'node:test'
 import {Window} from 'happy-dom'
 import {act, createElement as h, useState} from 'react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import type {DateOptions} from '../components/DateTimeInput.tsx'
 
 register('./tsx.hooks.mjs', import.meta.url)
 const win = new Window({url: 'http://localhost/'})
@@ -22,10 +23,11 @@ for (const [name, value] of Object.entries({window: win, document: win.document,
 after(() => win.happyDOM.close())
 
 const {DateTimeInput} = await import('../components/DateTimeInput.tsx')
+const {DocIdContext} = await import('../components/doc-ids.ts')
 const {createRoot} = await import('react-dom/client')
 
 /** A field with its calendar open, and every value it wrote. */
-async function opened({value: first = '2026-09-06', ...props}: {value?: string; dateOnly?: boolean; min?: Date} = {}) {
+async function opened({value: first = '2026-09-06', ...props}: {value?: string; dateOnly?: boolean; min?: Date; options?: DateOptions} = {}) {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -35,7 +37,9 @@ async function opened({value: first = '2026-09-06', ...props}: {value?: string; 
     return h(DateTimeInput, {id: 'day', dateOnly: true, ...props, value, onChange: (v: unknown) => (written.push(v), setValue(v as string | undefined))})
   }
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
-  await act(async () => root.render(h(QueryClientProvider, {client}, h(Field))))
+  // A field's display zone applies only inside a document.
+  const field = props.options?.displayTimeZone ? h(DocIdContext.Provider, {value: 'post-1'}, h(Field)) : h(Field)
+  await act(async () => root.render(h(QueryClientProvider, {client}, field)))
   const named = <T extends HTMLElement>(name: string) => {
     const el = host.querySelector<T>(`[aria-label="${name}"]`)
     assert.ok(el, `"${name}" is drawn`)
@@ -62,6 +66,32 @@ async function opened({value: first = '2026-09-06', ...props}: {value?: string; 
   await press('Open calendar')
   return {host, written, named, press, key, type, focus, stops, done: () => act(async () => (root.unmount(), host.remove()))}
 }
+
+test('picking the next day keeps the seconds shown in the datetime field', async () => {
+  const f = await opened({dateOnly: false, value: '2026-10-13T09:05:07.000Z', options: {timeFormat: 'HH:mm:ss'}})
+  await f.key('ArrowRight')
+  await f.key('Enter')
+  assert.deepEqual(f.written, ['2026-10-14T09:05:07.000Z'])
+  await f.done()
+})
+
+test('picking a day across the New York clock change keeps the local time, including hidden seconds', async () => {
+  const options = {displayTimeZone: 'America/New_York', allowTimeZoneSwitch: false}
+  const f = await opened({dateOnly: false, value: '2026-10-31T13:05:07.123Z', options})
+  assert.equal(f.named<HTMLInputElement>('Select time').value, '09:05')
+  await f.key('ArrowRight')
+  await f.key('Enter')
+  assert.deepEqual(f.written, ['2026-11-01T14:05:07.123Z'])
+  await f.done()
+})
+
+test('choosing a new time starts on the minute and the next day keeps that choice', async () => {
+  const f = await opened({dateOnly: false, value: new Date(2026, 9, 13, 9, 5, 7).toISOString()})
+  await f.type('Select time', '10:20')
+  await f.press('Wed Oct 14 2026')
+  assert.deepEqual(f.written, [new Date(2026, 9, 13, 10, 20).toISOString(), new Date(2026, 9, 14, 10, 20).toISOString()])
+  await f.done()
+})
 
 test('next and previous year keep the focus, press after press, and write no date', async () => {
   const f = await opened()
