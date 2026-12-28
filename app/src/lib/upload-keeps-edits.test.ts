@@ -8,7 +8,7 @@ import {register} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
 import {Window} from 'happy-dom'
 import {act, createElement as h, type ReactNode} from 'react'
-import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {notifyManager, QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
 import type {Doc, Field, Schema} from './data.ts'
 
@@ -484,6 +484,67 @@ test('a hotspot drag across a replacement keeps the drag but drops the old crop 
   assert.equal(topAtSwap, '0')
   assert.equal(cropTop(), '0')
   assert.deepEqual(p.saved().cover, {...replaced, hotspot: framed.hotspot, crop: {...framed.crop, top: 0}})
+})
+
+// The replacement can be in the document a moment before the dialog draws it.
+test('a hotspot let go before the replacement is drawn does not bring back the old crop', LIMIT, async (t) => {
+  const p = await replacingCover(t)
+  // The document is already waiting to save, so the replacement changes no save state that would draw it.
+  await p.change('cover.alt', 'Typed meanwhile')
+  await openHotspot(p.box, 'cover')
+  const spot = p.box.querySelector('[data-handle="hotspot"]')!
+  spot.closest('svg')!.getBoundingClientRect = () => new win.DOMRect(0, 0, 100, 100)
+  const pointer = (type: string, clientX: number, clientY: number) => new win.PointerEvent(type, {button: 0, clientX, clientY, bubbles: true, cancelable: true})
+  const cropTop = () => p.box.querySelector('[data-handle="crop"]')!.getAttribute('y')
+  await act(async () => void spot.dispatchEvent(pointer('pointerdown', 20, 20)))
+  await act(async () => void win.dispatchEvent(pointer('pointermove', 40, 50)))
+  const undrawn: (() => void)[] = []
+  const draw = () => {
+    notifyManager.setScheduler((notify) => setTimeout(notify, 0))
+    undrawn.splice(0).forEach((notify) => notify())
+  }
+  t.after(draw)
+  notifyManager.setScheduler((notify) => void undrawn.push(notify))
+  await p.reply(Response.json({url: '/new.jpg'}))
+  const swapped = p.saved().cover
+  const drawn = cropTop()
+  await act(async () => void win.dispatchEvent(pointer('pointerup', 40, 50)))
+  const released = p.saved().cover
+  await act(async () => { draw(); await pause(20) })
+  assert.deepEqual(swapped, {...replaced, alt: 'Typed meanwhile'}, 'the document has the new image')
+  assert.equal(drawn, '35', 'the dialog still shows the old one')
+  assert.deepEqual(released, {...replaced, alt: 'Typed meanwhile', hotspot: {...placed.hotspot, x: 0.4, y: 0.5}, crop: {...placed.crop, top: 0}})
+  assert.equal(cropTop(), '0')
+})
+
+test('a hotspot let go before the replacement is drawn does not bring back the old crop in a rich-text image', LIMIT, async (t) => {
+  const p = await imageBlock({_type: 'image', ...legacy})
+  const library = globalThis.fetch
+  let known: (() => void) | undefined
+  globalThis.fetch = (input, init) => String(input) === '/api/media/new/info' ? new Promise<Response>((resolve) => { known = () => resolve(Response.json({url: '/new.jpg'})) }) : library(input, init)
+  t.after(async () => {
+    globalThis.fetch = library
+    await p.done()
+  })
+  const end = await upload(p.box, 'body.image.image')
+  await end()
+  await openHotspot(p.box, 'body.image.image')
+  const spot = p.box.querySelector('[data-handle="hotspot"]')!
+  spot.closest('svg')!.getBoundingClientRect = () => new win.DOMRect(0, 0, 100, 100)
+  const pointer = (type: string, clientX: number, clientY: number) => new win.PointerEvent(type, {button: 0, clientX, clientY, bubbles: true, cancelable: true})
+  await act(async () => void spot.dispatchEvent(pointer('pointerdown', 20, 20)))
+  await act(async () => void win.dispatchEvent(pointer('pointermove', 40, 50)))
+  let drawn: string | null = null
+  // One act: the replacement and the release are both queued before the dialog draws again.
+  await act(async () => {
+    known!()
+    await pause(20)
+    drawn = p.box.querySelector('[data-handle="crop"]')!.getAttribute('y')
+    win.dispatchEvent(pointer('pointerup', 40, 50))
+  })
+  await closeHotspot(p.box)
+  assert.equal(drawn, '35', 'the dialog still shows the old one')
+  assert.deepEqual(await p.closed(), {type: 'image', image: {_type: 'image', ...replaced, hotspot: {...placed.hotspot, x: 0.4, y: 0.5}, crop: {...placed.crop, top: 0}}})
 })
 
 // Older content also holds the file's url, which its site reads. After a new file it comes a moment later.
