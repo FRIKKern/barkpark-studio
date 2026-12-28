@@ -1,5 +1,5 @@
 import {useCallback, useContext, useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent} from 'react'
-import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
+import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {EditPathContext, FieldView, type OpenRef} from './Fields'
 import {ImageBox} from './ImageBox'
@@ -11,6 +11,7 @@ import {RefPreview} from './Preview'
 import {Close as CloseIcon, Copy as CopyIcon, Crop as CropIcon, Download, Ellipsis, ErrorOutline, ImageIcon, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
 import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
 import type {Field} from '../lib/data'
+import {dropMediaTyped} from '../lib/held-for'
 import {useT} from '../lib/i18n'
 import {UnsupportedAssetCard} from './BrokenValues'
 import {assetUrl, cropView, sanityImageId, dragCrop, fitHotspot, imageSrc, TILE_PX, hotspotPreview, imageRef, moveCrop, pickedImage, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot, type Crop, type CropSide, type Hotspot, type ImageValue, imageAccept, mayTakeImage, takesImage} from '../lib/image'
@@ -267,6 +268,7 @@ export function AssetPicker({title, path, accept = '', openRef, onPick, onClose}
   const drawn = useRef(0)
   const tileLoaded = () => void (!eager && ++drawn.current >= 12 && setEager(true))
   const t = useT()
+  const qc = useQueryClient()
   const [usageOf, setUsageOf] = useState<Asset | null>(null)
   const [deleting, setDeleting] = useState<Asset | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -321,7 +323,7 @@ export function AssetPicker({title, path, accept = '', openRef, onPick, onClose}
           </div>
         </DialogBox>
         {usageOf && <UsageDialog asset={usageOf} path={path} openRef={openRef} onClose={() => setUsageOf(null)} onOpen={onClose} />}
-        {deleting && <AssetDeleteDialog kind="image" asset={deleting} path={path} openRef={openRef} onClose={() => setDeleting(null)} onOpen={onClose} />}
+        {deleting && <AssetDeleteDialog kind="image" asset={deleting} path={path} openRef={openRef} onClose={() => setDeleting(null)} onOpen={onClose} onDeleted={() => dropMediaTyped(qc, deleting.id)} />}
       </div>
     </PaneOverlay>
   )

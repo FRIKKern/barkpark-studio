@@ -7,7 +7,8 @@ import {toast} from './Toasts'
 import {intlTag, useLocale, useT, type T} from '../lib/i18n'
 import {mediaBytes} from '../lib/files'
 import {folderTitle as titled} from '../lib/media-folder-title'
-import {useCanWrite} from '../lib/session'
+import {meQuery, useCanWrite} from '../lib/session'
+import {MEDIA_TYPED} from '../lib/held-for'
 import {uploadFile} from '../lib/upload'
 import {batchToast, uploadBatch} from '../lib/media-drop'
 import {imageSrc, TILE_PX} from '../lib/image'
@@ -29,14 +30,14 @@ const fail = (title: string) => (e: unknown) => toast({tone: 'critical', title, 
 
 // Title and alt text typed and not saved yet, per asset (they wait for Save). They were the panel's
 // own, so another pick, Close and Escape emptied them, unasked. The query cache holds them: they
-// outlast a visit to another tool, and signing out drops them with everything else read or typed.
+// outlast a visit to another tool, Sign out drops them with everything else read or typed, and a
+// lost session keeps them for the same editor only (lib/held-for.ts, components/SessionGate.tsx).
 const FIELDS = ['title', 'altText'] as const
 type Meta = Partial<Record<(typeof FIELDS)[number], string>>
 /** `now`: the fields typed; `was`: what the asset read in each when its typing began. */
 type Typed = {name: string; now: Meta; was: Meta}
-const TYPED = ['media-typed']
 const NONE: Record<string, Typed> = {}
-const typedOf = (qc: QueryClient) => qc.getQueryData<Record<string, Typed>>(TYPED) ?? NONE
+const typedOf = (qc: QueryClient) => qc.getQueryData<Record<string, Typed>>(MEDIA_TYPED) ?? NONE
 /** What of `held` is still unsaved once the asset reads `saved`. */
 const unsavedOf = (held: Typed, saved: Meta): Typed => {
   const left = FIELDS.filter((f) => held.now[f] !== undefined && held.now[f] !== saved[f])
@@ -49,8 +50,8 @@ function setTyped(qc: QueryClient, id: string, next: Typed | undefined) {
   const all = {...typedOf(qc)}
   if (next && Object.keys(next.now).length) all[id] = next
   else delete all[id]
-  qc.setQueryDefaults(TYPED, {gcTime: Infinity})
-  qc.setQueryData(TYPED, all)
+  qc.setQueryDefaults(MEDIA_TYPED, {gcTime: Infinity})
+  qc.setQueryData(MEDIA_TYPED, all)
   typedIn = qc
   unsavedElsewhere.add(unsavedDetails)
 }
@@ -247,7 +248,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
         )}
         {/* Every asset with unsaved details, whatever the search or collection lists; in view however long the nav is. */}
         {Object.keys(typed).length > 0 && (
-          <div role="group" aria-label={t('Not saved')} style={{position: 'sticky', bottom: 0, maxHeight: '40vh', overflow: 'auto', flex: 'none', background: 'var(--bg)'}}>
+          <div role="group" aria-label={t('Not saved')} style={{position: 'sticky', bottom: 0, maxHeight: '40vh', overflow: 'auto', flex: 'none', maxWidth: '100%', background: 'var(--bg)'}}>
             {Object.entries(typed).map(([id, {name}]) => (
               <button key={id} type="button" className="type-row" data-asset={id} aria-pressed={picked === id} title={name} onClick={() => setPicked(id)}>
                 <span className="media-name">{name}</span>
@@ -394,6 +395,7 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
   const locale = useLocale()
   const qc = useQueryClient()
   const {data: a, isError, refetch} = useQuery(assetQuery(id))
+  const email = useQuery(meQuery).data?.email ?? null
   const [busy, setBusy] = useState(false)
   // Where it is used, as the image field's "Show usage" (Sanity's "Documents using file").
   const {data: uses, isError: usesFailed} = useQuery({queryKey: ['media-usage', id], queryFn: () => fetchUsage(id)})
@@ -434,7 +436,11 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
   }, [qc, id, a, typed, busy])
   // Only the fields typed are sent, so a colleague's change to the other one stands. Words typed
   // while the save was on its way stay unsaved, on this asset, whichever is shown by then.
+  // Who is signed in is asked again first: the session can be someone else's by now (another tab)
+  // before this page hears of it, and one editor's words never go out as the next one's.
   const save = async () => {
+    await qc.invalidateQueries({queryKey: meQuery.queryKey, refetchType: 'none'})
+    if (((await qc.fetchQuery(meQuery)).email ?? null) !== email) return
     const sent = typedOf(qc)[id]?.now
     if (!sent) return
     await saveAssetMeta({data: {id, set: sent}})
@@ -526,9 +532,9 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
           <button type="button" className="btn" disabled={busy || heldByOther || !a.canEdit} title={editReason} onClick={act(t('Could not check out the asset'), () => setCheckout({data: {id, out: true}}))}>{t('Check out')}</button>
         )}
       </section>
-      {/* Keyed: another asset gets fields of its own, so the browser's Undo never brings these words there. */}
+      {/* Keyed: another asset, or another editor, gets fields of its own, so the browser's Undo never brings these words there. */}
       <form
-        key={id}
+        key={`${id} ${email}`}
         className="media-section"
         aria-label={t('Details')}
         onSubmit={(e) => {
