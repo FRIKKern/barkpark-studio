@@ -175,7 +175,8 @@ export function PrimitiveArrayInput({id, value, onChange, readOnly, options, max
   // and the validation panel's jump lands on its input (the row's id is the problem's path).
   const problems = useProblems()
   const bad = (i: number) => problems.some((p) => p.path === `${id}[${i}]` && p.level === 'error')
-  return (
+  const field = useRef<HTMLDivElement>(null)
+  const rows = (
     <SortableRows
       id={id}
       items={items}
@@ -190,7 +191,9 @@ export function PrimitiveArrayInput({id, value, onChange, readOnly, options, max
       onAdded={(i) => {
         let frames = 10
         const focus = () => {
-          const el = document.getElementById(`${id}[${i}]`)
+          // Another open form can have exactly the same path, even while this row is still missing.
+          if (!field.current) return
+          const el = [...field.current.querySelectorAll('input')].find((box) => box.id === `${id}[${i}]`)
           if (el) el.focus()
           else if (frames-- > 0) requestAnimationFrame(focus)
         }
@@ -212,4 +215,6 @@ export function PrimitiveArrayInput({id, value, onChange, readOnly, options, max
       )}
     />
   )
+  // Keep .array-field directly under .field for the form's spacing.
+  return <div className="array-field" ref={field}>{rows}</div>
 }
