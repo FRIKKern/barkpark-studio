@@ -3,6 +3,7 @@ import {ALL_ITEMS, filterChoices, gridStep, previewUrl, type Choice, type MenuSe
 import {Search as SearchIcon, ThLargeIcon, UlistIcon} from './icons'
 import {TypeIcon} from './Preview'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import '../array-tools.css'
 
 // Sanity's array insert menu (inputs.array.insert-menu.*), drawn inside a MenuPopover: a
@@ -45,7 +46,7 @@ export function InsertMenu({choices, setup, pick}: {choices: Choice[]; setup: Me
                 placeholder={t('Search')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && shown[0] && (e.preventDefault(), pick(shown[0].value))}
+                onKeyDown={(e) => acceptsWord(e) ? e.stopPropagation() : e.key === 'Enter' && shown[0] && (e.preventDefault(), pick(shown[0].value))}
               />
             </div>
           )}

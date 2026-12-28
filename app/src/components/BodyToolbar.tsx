@@ -417,6 +417,7 @@ function LinkInput({initial, onDone}: {initial: string; onDone: (href: string | 
         placeholder="https://"
         onChange={() => setRefused(false)}
         onKeyDown={(e) => {
+          if (acceptsWord(e)) return e.stopPropagation()
           if (e.key === 'Enter') {
             e.preventDefault()
             const raw = e.currentTarget.value

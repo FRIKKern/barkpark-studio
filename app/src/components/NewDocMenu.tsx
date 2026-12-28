@@ -11,6 +11,7 @@ import {Add, Close, Search} from './icons'
 import {DeskIcon} from './DeskIcon'
 import {toast} from './Toasts'
 import {collate, t as tBrowser, useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {offersNew} from '../lib/creatable'
 
 // J37, Sanity's navbar "+" ("Create new document"): a filterable list of the
@@ -83,6 +84,7 @@ function TypePicker({choices, onPick, onClose}: {choices: Choice[]; onPick: (cho
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') (e.preventDefault(), setActive(Math.min(at + 1, shown.length - 1)))
             else if (e.key === 'ArrowUp') (e.preventDefault(), setActive(Math.max(at - 1, 0)))
+            else if (acceptsWord(e)) e.stopPropagation()
             else if (e.key === 'Enter' && shown[at]) (e.preventDefault(), onPick(shown[at]!))
           }}
         />

@@ -2,6 +2,7 @@ import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react
 import {useFocusScope} from '../lib/focus-scope'
 import {Calendar, ChevronLeft, ChevronRight, ChevronDown, EarthGlobe} from './icons'
 import {translate, useLocale, useT, type Locale} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {dayName, monthGrid, weekdayShort} from '../lib/calendar-days'
 import {formatDate, formatWall, onTimeStep, parseDate} from '../lib/date-format'
 import {calendarView, formatIn, instantIn, onZoneStep, parseIn} from '../lib/field-zone'
@@ -115,7 +116,7 @@ export function DateTimeInput({id, value, onChange, readOnly, dateOnly = false, 
           aria-invalid={invalid || undefined}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => typed()}
-          onKeyDown={(e) => e.key === 'Enter' && typed()}
+          onKeyDown={(e) => e.key === 'Enter' && !acceptsWord(e) && typed()}
         />
         <button ref={button} type="button" className="icon-btn" aria-label={calendarLabel ?? t('Open calendar')} data-tip={calendarLabel ?? t('Select date')} disabled={readOnly} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           <Calendar />

@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom'
 import {DialogBox} from './FocusScopes'
 import {ChevronDown, Close, Search} from './icons'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {listedLocal, zoneList, zoneMatches} from '../lib/field-zone'
 import {zoneLongName} from '../lib/timezone'
 import '../field-zone.css'
@@ -28,6 +29,7 @@ export function ZoneDialog({zone, info, at, onClose, onPick}: {zone: string; inf
     if (!options.length) return
     if (e.key === 'ArrowDown') e.preventDefault(), setActive((i) => Math.min(i + 1, options.length - 1))
     else if (e.key === 'ArrowUp') e.preventDefault(), setActive((i) => Math.max(i - 1, 0))
+    else if (acceptsWord(e)) e.stopPropagation()
     else if (e.key === 'Enter') e.preventDefault(), choose(options[active]!.name)
     else if (e.key === 'Escape') e.stopPropagation(), setQuery(null)
   }

@@ -3,6 +3,7 @@ import {useQuery} from '@tanstack/react-query'
 import {docQuery, previewTitle, schemaOf, schemasQuery, type Ordering, type Schema} from '../lib/data'
 import {orderingItems, typeOrderings} from '../lib/search-order'
 import {collate, intlTag, useLocale, useT, type T} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {useFocusScope} from '../lib/focus-scope'
 import {
   english,
@@ -113,6 +114,7 @@ function CommandPopover({groups, find, onFind, onClose, label, footer, className
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') (e.preventDefault(), setActive(Math.min(at + 1, items.length - 1)))
             else if (e.key === 'ArrowUp') (e.preventDefault(), setActive(Math.max(at - 1, 0)))
+            else if (acceptsWord(e)) e.stopPropagation()
             else if (e.key === 'Enter') (e.preventDefault(), items[at]?.onPick())
           }}
         />
