@@ -29,6 +29,8 @@ import {clientGone} from '../server/client-gone'
 import {gated, putBackKept, writeAllowed} from './doc-lock'
 import {combine, dropPending, judge, keepPlan, keptOnly, ownedElsewhere, pendingKey, putPending, readDocPending, restoreBlock, restoreValue, TAB, type Pending} from './pending-edits'
 import {WRITE_BURST, WRITE_GAP_MS, writeBudget} from './write-budget'
+import {isTable} from './table-merge'
+import {toast} from '../components/Toasts'
 import {noteEdit} from './pane-clock'
 import {deskFilterMatches, type DeskFilter} from './desk'
 import {paceMs, paced} from './write-pace'
@@ -546,15 +548,34 @@ function write(qc: QueryClient, doc: Doc, field: string, value: unknown, record 
     if (now && typeof now === 'object' && !Array.isArray(now) && Object.entries(now).every(([k, v]) => k === '_type' || k === own || blank(v))) return write(qc, doc, parent, undefined, record)
   }
   const id = doc._publishedId
+  const held = qc.getQueryData<Doc>(['doc', id]) ?? doc
+  // Resolve changes before recording anything. Returning the same value cancels the edit.
+  if (typeof value === 'function') {
+    const current = getPath(held, field)
+    const next = value(current, held)
+    if (next === current) return
+    return write(qc, held, field, next, record)
+  }
+  // A keyed unset removes the first match. A table may have acquired a second
+  // match since it was drawn: only the very same row object can decide then.
+  const row = value === undefined && /^(.+)\.rows\[_key=="([^"]+)"\]$/.exec(field)
+  if (row && isTable(getPath(doc, row[1]!))) {
+    const path = `${row[1]}.rows`
+    const rows = getPath(held, path)
+    const matches = (r: {_key?: string} | null) => r?._key === row[2]
+    const found = Array.isArray(rows) ? rows.filter(matches) : []
+    if (found.length !== 1) {
+      const drawn = getPath(doc, path)
+      const was = Array.isArray(drawn) ? drawn.filter(matches) : []
+      if (Array.isArray(rows) && was.length === 1 && found.filter((r) => r === was[0]).length === 1)
+        return void edit(qc, held, path, rows.filter((r) => r !== was[0]), record)
+      return toast({tone: 'caution', title: t('The row could not be identified. Nothing was removed.')})
+    }
+  }
   // The door every field write passes (an edit by hand, an action's set, undo, a put-back): D04's
   // "edited in this page" is noted here, once, for every writer (lib/pane-clock.ts unedited).
   noteEdit(id)
   const e = entry(id, doc._type)
-  const held = qc.getQueryData<Doc>(['doc', id]) ?? doc
-  // A change given as what it does to the spot (a Portable Text span's typing, as its
-  // diff-match-patch): made onto the spot as this browser holds it now, others' words in it
-  // (and the document as held, for a spot that needs its surroundings: a table cell's row).
-  if (typeof value === 'function') return write(qc, held, field, value(getPath(held, field), held), record)
   // `value` was made from `doc`, what the pane last drew. Someone else's version that came
   // in since and is not drawn yet is in `held`: the change goes onto it, or it would go out
   // against held's rev and undo theirs unseen (live-list race, task-8cc2a447b03bf599). A

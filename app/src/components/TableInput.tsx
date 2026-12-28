@@ -1,6 +1,7 @@
 import {memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode} from 'react'
 import {EditPathContext, FormDisabledContext} from './Fields'
 import {AnchoredLayer, DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
+import {toast} from './Toasts'
 import {ConfirmDialog} from './ConfirmDialog'
 import {Add, Close as CloseIcon, Ellipsis, Trash} from './icons'
 import {useT} from '../lib/i18n'
@@ -34,24 +35,26 @@ function storedRows(value: unknown): {_key?: string}[] {
   return Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object' && !Array.isArray(r)) : []
 }
 
-function rowRemoval(value: unknown, index: number) {
+function rowRemoval(value: unknown, index: number, refused: () => void) {
   const before = storedRows(value)
   const target = before[index]!
-  const key = target._key
-  const matches = (row: {_key?: string}) => typeof key === 'string' && key ? row._key === key : row === target
-  if (before.filter(matches).length !== 1) return () => []
-  const remove = (now: unknown) => {
+  const sameKey = (row: {_key?: string}) => row._key === target._key
+  const byKey = typeof target._key === 'string' && target._key && before.filter(sameKey).length === 1
+  const remove = (now: unknown): TableWrite[] => {
     const rows = storedRows(now)
+    const matches = byKey && rows.filter(sameKey).length === 1 ? sameKey : (row: unknown) => row === target
     const at = rows.findIndex(matches)
-    return at >= 0 && !rows.slice(at + 1).some(matches) ? removeRow(now, at, newKey) : []
+    if (at < 0 || rows.slice(at + 1).some(matches)) {
+      refused()
+      return []
+    }
+    return removeRow(now, at, newKey)
   }
   return (now: unknown): TableWrite[] => {
     const writes = remove(now)
-    const [path, next] = writes[0] ?? []
-    // A whole table or unkeyed rows can change again before the write reaches the queue.
-    if (path === '') return [['', (held: unknown) => withWrites(held, remove(held))]]
-    if (path === 'rows' && typeof next === 'function') return [['rows', (rows: unknown) => rows === getPath(now, 'rows') ? next(rows) : rows]]
-    return writes
+    if (!writes.length || (byKey && writes[0]![0].startsWith('rows['))) return writes
+    // Last row or an import: find the object again in the value held by the queue.
+    return [['', (held: unknown) => withWrites(held, remove(held))]]
   }
 }
 
@@ -311,7 +314,8 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
 
   const create = () => (write(createTable(seen.current, rowType, newKey)), focusCell(0, 0, 'all', {rows: 1}))
   const act = (run: () => void) => (setMenu(null), run())
-  const open = (m: Menu, el: HTMLElement) => ((anchor.current = el), setMenu(m.kind === 'row' ? {...m, removeChosenRow: rowRemoval(value, m.index)} : m))
+  const rowMissing = () => toast({tone: 'caution', title: t('The row could not be identified. Nothing was removed.')})
+  const open = (m: Menu, el: HTMLElement) => ((anchor.current = el), setMenu(m.kind === 'row' ? {...m, removeChosenRow: rowRemoval(value, m.index, rowMissing)} : m))
   const closeMenu = useCallback(() => setMenu(null), [])
   // No room under a header near the pane's foot: its menu opens above it, as the date field's popover flips.
   const flip = useCallback((el: HTMLElement | null) => {
@@ -401,6 +405,7 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
 
   // The rows drawn: all of a short table; of a long one those in view, and the one that holds the caret.
   const shown = win.on ? [...new Set([...Array.from({length: Math.max(0, win.end - win.start)}, (_, k) => win.start + k), ...(focused >= 0 && focused < grid.rows.length ? [focused] : [])])].sort((a, b) => a - b) : grid.rows.map((_, i) => i)
+  const occurrences = new Map<string, number>()
   const gap = (from: number, to: number) => to > from && <tr key={`gap-${from}`} className="table-gap" aria-hidden="true" style={{height: (to - from) * win.rowH}}><td colSpan={grid.columns + 1} /></tr>
   return (
     <div className="table-input" id={id} ref={root} onKeyDownCapture={onEarlyKey}>
@@ -437,9 +442,11 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
           >
             {shown.flatMap((i, n) => {
               const row = grid.rows[i]!
+              const occurrence = occurrences.get(row.key) ?? 0
+              occurrences.set(row.key, occurrence + 1)
               return [
                 gap(n === 0 ? 0 : shown[n - 1]! + 1, i),
-                <tr key={row.key} role="row" data-row={i} aria-rowindex={i + 2}>
+                <tr key={`${row.key}:${occurrence}`} role="row" data-row={i} aria-rowindex={i + 2}>
                   <th role="rowheader" scope="row">
                     {headerButton('row', i)}
                   </th>
