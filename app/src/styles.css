@@ -2909,8 +2909,8 @@ hr.desk-divider { margin: 4px 12px; padding: 0; border: 0; border-top: 1px solid
 .comment-count svg, .field-comments svg { width: 21px; height: 21px; }
 .popover.comment-popover { top: 29px; right: 0; width: 320px; padding: 8px; }
 .popover.comment-popover.inline { width: 250px; } /* Sanity's inline composer */
-/* J49: the composer layer sits on the page (FollowLayer), above the form. */
-body > .popover.comment-popover { right: auto; z-index: 60; }
+/* J49: the composer layer sits on the page (PageLayer), above the form; in Compare versions, in its layer. */
+:is(body, .compare-backdrop) > .popover.comment-popover { right: auto; z-index: 60; }
 .field-comments [role=button] { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .field-comments [role=button][aria-disabled=true] { color: var(--disabled); cursor: default; }
 .composer { position: relative; display: flex; gap: 8px; align-items: flex-start; }

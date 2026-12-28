@@ -1,7 +1,7 @@
 import {useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject} from 'react'
-import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {CommentsContext, Composer, newId} from './Comments'
+import {PageLayer} from './FocusScopes'
 import {moveCommentSelections, postComment, readerCommentsQuery} from '../lib/comments'
 import {commentRangesOf, rangeMoves, startsInlineComment, type CommentSelection, type Point} from '../lib/comment-threads'
 import {useCanWrite} from '../lib/session'
@@ -182,27 +182,29 @@ export function CommentOffer({field, title, offer, draft, selection, onStart, on
   const t = useT()
   const qc = useQueryClient()
   if (!api) return null
-  return createPortal(
+  return (
     <>
       {offer && !draft && (
-        <button
-          type="button"
-          className="inline-comment-add"
-          aria-disabled={offer.overlap || undefined}
-          title={offer.overlap ? t('Comments cannot overlap') : undefined}
-          aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
-          // Sanity's: 8 px under the selection, 24 px left of its start.
-          style={{top: offer.box.bottom + 8, left: Math.max(8, Math.min(offer.box.left - 24, innerWidth - 128))}}
-          // Keeps the selection: a press elsewhere would collapse it.
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={onStart}
-        >
-          <AddComment /> {t('Add comment')}
-        </button>
+        <PageLayer>
+          <button
+            type="button"
+            className="inline-comment-add"
+            aria-disabled={offer.overlap || undefined}
+            title={offer.overlap ? t('Comments cannot overlap') : undefined}
+            aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
+            // Sanity's: 8 px under the selection, 24 px left of its start.
+            style={{top: offer.box.bottom + 8, left: Math.max(8, Math.min(offer.box.left - 24, innerWidth - 128))}}
+            // Keeps the selection: a press elsewhere would collapse it.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onStart}
+          >
+            <AddComment /> {t('Add comment')}
+          </button>
+        </PageLayer>
       )}
       {draft && (
         // Sanity's: 250 px, 6 px under the selection, 49.5 px left of its start; "Create a new comment".
-        <div className="popover comment-popover inline" style={{position: 'fixed', top: draft.box.bottom + 6, left: Math.max(8, Math.min(draft.box.left - 49.5, innerWidth - 258))}}>
+        <PageLayer box={{className: 'popover comment-popover inline', style: {position: 'fixed', top: draft.box.bottom + 6, left: Math.max(8, Math.min(draft.box.left - 49.5, innerWidth - 258))}}}>
           <Composer
             label={t('Add comment to {field}', {field: title})}
             placeholder={t('Create a new comment')}
@@ -219,10 +221,9 @@ export function CommentOffer({field, title, offer, draft, selection, onStart, on
             }}
             onCancel={() => onDone(false)}
           />
-        </div>
+        </PageLayer>
       )}
-    </>,
-    document.body,
+    </>
   )
 }
 

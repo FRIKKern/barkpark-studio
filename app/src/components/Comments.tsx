@@ -1,12 +1,11 @@
 import {useZone} from '../lib/now'
 import {createContext, forwardRef, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
-import {createPortal} from 'react-dom'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
 import {composerKeepsFocus, foldReplies, insertMention, mentionAt, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
-import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
+import {DialogBox, MenuPopover, PageLayer, PaneOverlay} from './FocusScopes'
 import {ago} from './HistoryPanel'
 import {dateTitle, useLocale, useT} from '../lib/i18n'
 import {AddComment, Check, ChevronDown, Close, CommentIcon, Ellipsis, LinkRemoved, Mention, Send, Undo} from './icons'
@@ -132,11 +131,10 @@ function FollowLayer({anchor, className, children}: {anchor: React.RefObject<HTM
     return () => (window.removeEventListener('scroll', place, true), window.removeEventListener('resize', place))
   }, [anchor])
   if (!box) return null
-  return createPortal(
-    <div className={className} style={{position: 'fixed', top: box.bottom + 4, left: Math.max(8, box.right - 320)}}>
+  return (
+    <PageLayer box={{className, style: {position: 'fixed', top: box.bottom + 4, left: Math.max(8, box.right - 320)}}}>
       {children}
-    </div>,
-    document.body,
+    </PageLayer>
   )
 }
 
