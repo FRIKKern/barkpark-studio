@@ -1,4 +1,4 @@
-import {useCallback, useContext, useRef, Fragment, useEffect, useState, type ClipboardEvent, type DragEvent} from 'react'
+import {useCallback, useContext, useRef, Fragment, useEffect, useState, type ClipboardEvent, type DragEvent, type MouseEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {DialogBox, MenuPopover, PaneOverlay} from './FocusScopes'
 import {FormDisabledContext, type OpenRef} from './Fields'
@@ -182,7 +182,7 @@ export function FileInput({id, field, value, onChange, readOnly, openRef}: Props
 /** Sanity's "Select file for <field>": the accepted files as a table; each row's "…" shows where it is used. */
 function FilePicker({title, path, accept, current, openRef, onPick, onClose}: {title: string; path: string; accept?: string; current?: string; openRef: OpenRef; onPick: (ref: string) => void; onClose: () => void}) {
   // A page at a time with "Load more", fresh on each open: as the image picker (#389).
-  const {data, isPending, error, fetchNextPage, hasNextPage, isFetchingNextPage} = useInfiniteQuery({
+  const {data, isPending, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage} = useInfiniteQuery({
     queryKey: ['media-files', accept ?? ''],
     gcTime: 0,
     initialPageParam: 0,
@@ -198,9 +198,23 @@ function FilePicker({title, path, accept, current, openRef, onPick, onClose}: {t
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [usageOf, setUsageOf] = useState<FileAsset | null>(null)
   const [deleting, setDeleting] = useState<FileAsset | null>(null)
+  // A file can take Retry's place between the two presses of a double-click.
+  const retryPress = useRef<{x: number; y: number; at: number} | null>(null)
+  const retry = (e: MouseEvent) => {
+    if (e.detail > 0) retryPress.current = {x: e.clientX, y: e.clientY, at: e.timeStamp}
+    void refetch()
+  }
+  const guardDoubleClick = (e: MouseEvent) => {
+    const press = retryPress.current
+    retryPress.current = null
+    if (!press || !(e.target as Element).closest('.file-pick')) return
+    // Allow a little pointer movement. Touch can count both taps as 1, keyboard clicks are 0.
+    const second = e.detail === 2 || (e.detail === 1 && e.timeStamp - press.at < 500)
+    if (second && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 6) e.stopPropagation()
+  }
   return (
     <PaneOverlay>
-      <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog-backdrop" onClickCapture={guardDoubleClick} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <DialogBox className="dialog asset-dialog file-dialog" aria-modal="true" aria-labelledby={`${path}-files-title`} onClose={onClose}>
           <header>
             <h2 id={`${path}-files-title`}>{t('Select file for "{title}"', {title})}</h2>
@@ -218,7 +232,12 @@ function FilePicker({title, path, accept, current, openRef, onPick, onClose}: {t
               </p>
             )}
             {isPending && <p className="muted">{t('Loading files…')}</p>}
-            {error && <p role="alert">{t('Could not load the files: {message}', {message: (error as Error).message})}</p>}
+            {error && (
+              <div className="list-search-error" role="alert">
+                <p>{t('Could not load the files: {message}', {message: (error as Error).message})}</p>
+                <button type="button" className="btn" onClick={retry}>{t('Retry')}</button>
+              </div>
+            )}
             {files && (
               <table className="file-table">
                 <thead>
