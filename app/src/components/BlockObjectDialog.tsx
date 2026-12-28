@@ -1,4 +1,5 @@
-import {useCallback, useContext, useEffectEvent, useImperativeHandle, useLayoutEffect, useState, type Ref} from 'react'
+import {useCallback, useContext, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref} from 'react'
+import {flushSync} from 'react-dom'
 import {DialogBox, PaneOverlay} from './FocusScopes'
 import {EditPathContext, FieldConfigPathContext, FieldView, OpenedByHandContext, OpenObjectsContext, ParentContext, UrlPathContext, type OpenRef} from './Fields'
 import {Close as CloseIcon} from './icons'
@@ -73,10 +74,18 @@ export function BlockObjectDialog({request, path, dialogId, configPath = path, r
   const changes = JSON.stringify(value) !== JSON.stringify(request.value) ? value : null
   useImperativeHandle(saveBeforeJump?.ref, () => () => saveBeforeJump?.save(changes) ?? true)
   const close = () => onDone(changes)
+  const latestClose = useRef(close)
+  latestClose.current = close
+  // The press comes before the browser moves focus. So the field is left here first, which commits what
+  // is typed in it, and drawn, as Escape does (useTypedText): the close then has the new value.
+  const pressOutside = () => {
+    flushSync(() => (document.activeElement as HTMLElement | null)?.blur())
+    latestClose.current()
+  }
   const problem = request.error && (request.fields.find((f) => f.name === request.error!.field)?.title ?? request.error.field)
   return (
     <PaneOverlay>
-      <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && pressOutside()}>
         <DialogBox id={dialogId} className="dialog item-dialog" aria-modal="true" aria-label={request.title} onClose={close} data-block-object={request.type}>
           <header>
             <h2>{request.title}</h2>

@@ -22,10 +22,10 @@ const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
  * A box whose text is committed when it is left (a tag, a colour's hex). Typed but not committed
  * yet, it is an unsaved edit, as DateTimeInput's is: leaving the page asks first (B11's prompt), and
  * the leaving commits it (beforeunload, or the page hidden). Another window in front is not leaving
- * it: the caret comes back to the same place, and the word goes on. Three ways out give the box no blur:
- * Escape closing the dialog it sits in (committed before the dialog hands its value on), the box
- * taken off the page (Back, another document: `gone` writes it), and a press outside a rich-text
- * object's dialog, which closes on the press (BlockObjectDialog): that text is not kept.
+ * it: the caret comes back to the same place, and the word goes on. Two ways out give the box no blur:
+ * Escape closing the dialog it sits in (committed before the dialog hands its value on), and the box
+ * taken off the page (Back, another document: `gone` writes it). A press outside a rich-text object's
+ * dialog closes it before the browser moves focus, so the dialog leaves the box itself (BlockObjectDialog).
  * Mod+Z, and the browser's own Undo, take the typed text back first: the pane's undo would change
  * another field and move the caret there, and that would commit this text.
  * `text`: what is typed, null when nothing is. Spread what it returns on the input.
