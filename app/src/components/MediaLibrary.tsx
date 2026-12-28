@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent} from 'react'
-import {useInfiniteQuery, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
+import {onlineManager, useInfiniteQuery, useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {assetQuery, assetsQuery, collectionsQuery, createFolder, KINDS, kindCountsQuery, REFINE, type Refine, saveAssetMeta, SORTS, type Sort, setCheckout, setMember, type Kind, type LibraryAsset, type Visibility} from '../lib/media-library'
 import {reasonOf, unsavedElsewhere} from '../lib/edits'
 import {Close, DocumentIcon, Search, Upload} from './icons'
@@ -434,16 +434,34 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
     const left = unsavedOf(typed, {title: a.title ?? '', altText: a.altText ?? ''})
     if (Object.keys(left.now).length < Object.keys(typed.now).length) setTyped(qc, id, left)
   }, [qc, id, a, typed, busy])
-  // Only the fields typed are sent, so a colleague's change to the other one stands. Words typed
-  // while the save was on its way stay unsaved, on this asset, whichever is shown by then.
+  /** `run`, failing at once with no network, or when it goes before the answer: a query would wait for it, and a request can stay open (Chromium, lib/upload.ts). */
+  const whileOnline = <R,>(run: (gone: AbortSignal) => Promise<R>) =>
+    new Promise<R>((resolve, reject) => {
+      const gone = new AbortController()
+      const check = (): void => {
+        if (onlineManager.isOnline()) return
+        stop()
+        reject(new Error(t('The network is unreachable.')))
+        gone.abort()
+      }
+      const stop = onlineManager.subscribe(check)
+      check()
+      if (!gone.signal.aborted) void run(gone.signal).then(resolve, reject).finally(stop)
+    })
+  // Only the fields typed are sent, as they were when Save was pressed, so a colleague's change to
+  // the other one stands. Words typed after that stay unsaved, on this asset, whichever is shown by then.
   // Who is signed in is asked again first: the session can be someone else's by now (another tab)
   // before this page hears of it, and one editor's words never go out as the next one's.
   const save = async () => {
-    await qc.invalidateQueries({queryKey: meQuery.queryKey, refetchType: 'none'})
-    if (((await qc.fetchQuery(meQuery)).email ?? null) !== email) return
     const sent = typedOf(qc)[id]?.now
     if (!sent) return
-    await saveAssetMeta({data: {id, set: sent}})
+    await qc.invalidateQueries({queryKey: meQuery.queryKey, refetchType: 'none'})
+    const now = await whileOnline(() => qc.fetchQuery(meQuery)).catch((e: unknown) => {
+      void qc.cancelQueries({queryKey: meQuery.queryKey}) // left open, it would hold up the next Save
+      throw e
+    })
+    if ((now.email ?? null) !== email || !typedOf(qc)[id]) return
+    await whileOnline((signal) => saveAssetMeta({data: {id, set: sent}, signal}))
     qc.setQueryData(assetQuery(id).queryKey, (was) => was && {...was, ...sent})
     const held = typedOf(qc)[id]
     if (held) setTyped(qc, id, unsavedOf({...held, was: {...held.was, ...sent}}, sent))
@@ -454,7 +472,9 @@ function Inspector({id, typed, folder, folders, onClose, onDeleted}: {id: string
     setBusy(true)
     try {
       await run()
-      await refresh()
+      // Written by now: a network gone while it is read again is no failure, and holds no button.
+      const read = refresh()
+      await whileOnline(() => read).catch(() => {})
       return true
     } catch (e) {
       fail(title)(e)
