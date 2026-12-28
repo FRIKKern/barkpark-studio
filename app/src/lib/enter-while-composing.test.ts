@@ -16,7 +16,7 @@ register('./tsx.hooks.mjs', import.meta.url)
 // Shared sign-in: Vision's saved queries stay in this browser (lib/prefs-scope.ts), so no server is asked.
 const PREFS = 'const no = async () => null; export {no as getPref, no as putPref, no as deletePref}; export const prefsOnServer = async () => false'
 register(`data:text/javascript,${encodeURIComponent(`export const resolve = (name, context, next) => name.endsWith('/lib/prefs') ? {url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(PREFS)}`)}, shortCircuit: true} : next(name, context)`)}`)
-const win = new Window({url: 'http://localhost/structure/post'})
+const win = new Window({url: 'http://localhost/structure/post', settings: {disableIframePageLoading: true}})
 const globals = globalThis as Record<string, unknown>
 for (const name of Object.getOwnPropertyNames(win)) {
   if (!(name in globals)) globals[name] = (win as unknown as Record<string, unknown>)[name]
@@ -38,6 +38,15 @@ const {DescriptionBox} = await import('../components/TaskFields.tsx')
 const {Vision} = await import('../components/Vision.tsx')
 const {Structure} = await import('../components/Structure.tsx')
 const {BodyToolbar} = await import('../components/BodyToolbar.tsx')
+const {RefSearch} = await import('../components/RefInput.tsx')
+const {InsertMenu} = await import('../components/InsertMenu.tsx')
+const {NewDocMenu} = await import('../components/NewDocMenu.tsx')
+const {ArrayTree} = await import('../components/ArrayTree.tsx')
+const {SearchFilters} = await import('../components/SearchFilters.tsx')
+const {ZoneDialog} = await import('../components/ZoneDialog.tsx')
+const {DateTimeInput} = await import('../components/DateTimeInput.tsx')
+const {ColorInput} = await import('../components/NativeInputs.tsx')
+const {Presentation} = await import('../components/Presentation.tsx')
 const {deskQuery, listQuery, schemasQuery, textSearchQuery} = await import('./data.ts')
 const {toRefFilter} = await import('./search-filters.ts')
 const {peopleQuery} = await import('./people.ts')
@@ -92,13 +101,16 @@ const type = async (box: Box, text: string) => {
   })
   await wait(200) // the searches wait for a pause in the typing
 }
-/** Presses Enter; true when the field took the key from the browser. */
-const enter = async (box: Box, init: Press = {}) => {
-  const e = new win.KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true, ...init})
+const press = async (box: Box, key: string, init: Press) => {
+  const e = new win.KeyboardEvent('keydown', {key, code: key, bubbles: true, cancelable: true, ...init})
   await act(async () => void box.dispatchEvent(e as unknown as Event))
   await wait(20)
   return e.defaultPrevented
 }
+/** Presses Enter; true when the field took the key from the browser. */
+const enter = (box: Box, init: Press = {}) => press(box, 'Enter', {keyCode: 13, ...init})
+/** Down in the input method's own list of words: it reaches the field too, and lights its first choice. */
+const down = (box: Box) => press(box, 'ArrowDown', {isComposing: true, keyCode: 229})
 
 const finder = async () => {
   const calls: string[] = []
@@ -116,8 +128,26 @@ const finder = async () => {
 }
 const list = <T,>(calls: T[]) => () => [...calls]
 
+/** The rich text toolbar over a canvas that writes down what it links to. */
+const toolbar = async (annotation: string, tool: string) => {
+  const calls: unknown[] = []
+  const Canvas = class extends win.HTMLElement {
+    wikilinkSource = async () => [{title: '日本語', id: 'p1', type: 'post'}]
+    can() { return true }
+    state() { return {marks: [], blockStyle: null, list: null, link: null} }
+    run(_: string, _args: object) { return false }
+  }
+  if (!win.customElements.get('bp-paper-canvas')) win.customElements.define('bp-paper-canvas', Canvas as never)
+  const host = {current: null as HTMLElement | null}
+  const page = await mount(h('div', {ref: host, className: 'body-canvas'}, h('bp-paper-canvas', {tabIndex: 0}), h(BodyToolbar, {host, vocabulary: {annotations: [{name: annotation}]}})))
+  Object.assign(page.find('bp-paper-canvas'), {run: (_: string, args: {docId?: string; href?: string}) => (calls.push(args.docId ?? args.href), true)})
+  await act(async () => page.find('bp-paper-canvas').focus())
+  await click(page.find(`[aria-label="${tool}"]`))
+  return {page, calls}
+}
+
 /** Each place: the field with a word typed into it, what it has done so far, and what Enter does. */
-const PLACES: {where: string; name: string; open: () => Promise<{page: Page; box: Box; did: () => unknown}>; before: unknown; then: unknown; press?: Press; /** Vision's title never took the key from the browser. */ leaves?: true}[] = [
+const PLACES: {where: string; name: string; open: () => Promise<{page: Page; box: Box; did: () => unknown}>; before: unknown; then: unknown; press?: Press; /** These never took the key from the browser. */ leaves?: true}[] = [
   {
     where: 'Find', name: 'goes to no other match',
     open: async () => {
@@ -209,26 +239,137 @@ const PLACES: {where: string; name: string; open: () => Promise<{page: Page; box
   {
     where: 'the search for an internal link', name: 'links to nothing',
     open: async () => {
-      const calls: unknown[] = []
-      const Canvas = class extends win.HTMLElement {
-        wikilinkSource = async () => [{title: '日本語', id: 'p1', type: 'post'}]
-        can() { return true }
-        state() { return {marks: [], blockStyle: null, list: null, link: null} }
-        run(_: string, args: {docId?: string}) { return calls.push(args.docId), true }
-      }
-      if (!win.customElements.get('bp-paper-canvas')) win.customElements.define('bp-paper-canvas', Canvas as never)
-      const host = {current: null as HTMLElement | null}
-      const page = await mount(h('div', {ref: host, className: 'body-canvas'}, h('bp-paper-canvas', {tabIndex: 0}), h(BodyToolbar, {host, vocabulary: {annotations: [{name: 'internalLink'}]}})))
-      // The canvas of this mount writes to this mount's list.
-      Object.assign(page.find('bp-paper-canvas'), {run: (_: string, args: {docId?: string}) => (calls.push(args.docId), true)})
-      await act(async () => page.find('bp-paper-canvas').focus())
-      await click(page.find('[aria-label="Internal link"]'))
+      const {page, calls} = await toolbar('internalLink', 'Internal link')
       const box = page.find<Box>('.body-doclink input')
       await type(box, WORD)
       return {page, box, did: list(calls)}
     },
     before: [],
     then: ['p1'],
+  },
+  {
+    where: "a link's address", name: 'is not set',
+    open: async () => {
+      const {page, calls} = await toolbar('link', 'Link')
+      const box = page.find<Box>('.body-link input')
+      await type(box, `https://example.test/${WORD}`)
+      return {page, box, did: () => ({calls: [...calls], open: !!document.querySelector('.body-link input')})}
+    },
+    before: {calls: [], open: true},
+    then: {calls: [`https://example.test/${WORD}`], open: false},
+  },
+  {
+    where: 'the search in a reference field', name: 'picks no document',
+    open: async () => {
+      const calls: string[] = []
+      const page = await mount(h(RefSearch, {id: 'ref', types: ['post'], onPick: (id: string) => void calls.push(id), onCreate: () => {}}))
+      const box = page.find<Box>('#ref')
+      await type(box, WORD)
+      await down(box)
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: ['p1'],
+  },
+  {
+    where: "the search in a list's insert menu", name: 'adds nothing',
+    open: async () => {
+      const calls: string[] = []
+      const page = await mount(h(InsertMenu, {choices: [{value: 'quote', title: '日本語'}], setup: {filter: true, groups: [], views: ['list'], showIcons: false}, pick: (value: string) => void calls.push(value)}))
+      const box = page.find<Box>('.insert-menu input')
+      await type(box, WORD)
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: ['quote'],
+  },
+  {
+    where: 'the search for a type of new document', name: 'creates nothing',
+    open: async () => {
+      const page = await mount(h(NewDocMenu))
+      await click(page.find('.new-doc button'))
+      const box = page.find<Box>('.new-doc-popover input')
+      await type(box, 'po')
+      await down(box)
+      return {page, box, did: () => ({created: page.at().startsWith('/structure/post;'), open: !!document.querySelector('.new-doc-popover')})}
+    },
+    before: {created: false, open: true},
+    then: {created: true, open: false},
+  },
+  {
+    where: "the search in a list's items", name: 'opens no item',
+    open: async () => {
+      const calls: string[] = []
+      const root = {id: 'items', label: 'Items', field: {}, items: [], title: () => '', jump: (path: string) => void calls.push(path)}
+      const nodes = ['日本語', 'Other'].map((title, position) => ({key: `k${position}`, path: `items[_key=="k${position}"]`, position, title, children: []}))
+      const page = await mount(h(ArrayTree, {root, nodes, current: nodes[1]!.path}))
+      const box = page.find<Box>('.item-tree input')
+      await type(box, WORD)
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: ['items[_key=="k0"]'],
+  },
+  {
+    where: "the search in the search's filters", name: 'picks no type',
+    open: async () => {
+      const calls: string[][] = []
+      const page = await mount(h(SearchFilters, {schemas: [schema], fields: new Map(), types: [], onTypes: (types: string[]) => void calls.push(types), filters: [], onFilters: () => {}}))
+      await click(page.find('.search-filter-row .chip-btn'))
+      const box = page.find<Box>('.command-find input')
+      await type(box, 'po')
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: [['post']],
+  },
+  {
+    where: 'the search for a time zone', name: 'chooses none',
+    open: async () => {
+      const page = await mount(h(ZoneDialog, {zone: 'Europe/London', info: '', onClose: () => {}, onPick: () => {}}))
+      const box = page.find<Box>('#zone-search')
+      await type(box, 'Tokyo')
+      return {page, box, did: () => !page.find<HTMLButtonElement>('.zone-dialog .btn-primary').disabled}
+    },
+    before: false,
+    then: true,
+  },
+  {
+    where: 'a date', name: 'is not saved',
+    open: async () => {
+      const calls: unknown[] = []
+      const page = await mount(h(DateTimeInput, {id: 'date', value: undefined, dateOnly: true, options: {dateFormat: 'YYYY年M月D日'}, onChange: (value: unknown) => void calls.push(value)}))
+      const box = page.find<Box>('#date')
+      await type(box, '2026年9月6日')
+      return {page, box, did: list(calls)}
+    },
+    leaves: true,
+    before: [],
+    then: ['2026-09-06'],
+  },
+  {
+    where: 'a colour', name: 'is not saved',
+    open: async () => {
+      const calls: unknown[] = []
+      const page = await mount(h(ColorInput, {id: 'colour', value: undefined, onChange: (value: unknown) => void calls.push(value)}))
+      const box = page.find<Box>('[aria-label="Hex colour"]')
+      await type(box, 'abc') // the first half of abc123: letters are the input method's, too
+      return {page, box, did: list(calls)}
+    },
+    before: [],
+    then: ['#aabbcc'],
+  },
+  {
+    where: 'the address in Presentation', name: 'loads no page',
+    open: async () => {
+      const page = await mount(h(Presentation, {previewUrl: 'http://site.test/', panes: null}))
+      const box = page.find<Box>('.presentation-url')
+      await type(box, `/${WORD}`)
+      return {page, box, did: () => decodeURI(new URL(page.find('iframe').getAttribute('src')!).pathname)}
+    },
+    leaves: true,
+    before: '/',
+    then: `/${WORD}`,
   },
 ]
 
