@@ -705,13 +705,14 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lastDoc])
-  const formBody = (o: {shown: Doc; values: Record<string, unknown>; changes: typeof changes | null; problems: Problem[]; disabled: boolean; fields: typeof formFields; unknown: boolean}) => (
+  // `path`: the field the URL names, for the pane's form only. The sides of Compare versions would each open its item's dialog again.
+  const formBody = (o: {shown: Doc; values: Record<string, unknown>; changes: typeof changes | null; problems: Problem[]; disabled: boolean; fields: typeof formFields; unknown: boolean; path?: string}) => (
     <CommentsContext.Provider value={commentsApi}>
     <ChangesContext.Provider value={o.changes}>
     <DocIdContext.Provider value={o.shown._publishedId}>
     <DocTypeContext.Provider value={pane.type}>
     <DocProvider doc={o.shown}>
-    <UrlPathContext.Provider value={pane.path}>
+    <UrlPathContext.Provider value={o.path}>
     <WriteUrlPathContext.Provider value={writeUrlPath}>
     <EditPathContext.Provider value={onEdit}>
     <ProblemsContext.Provider value={o.problems}>
@@ -1165,6 +1166,7 @@ export function DocumentPane({panes, index, split, closeHref, header, closeIcon}
               disabled: locked,
               fields: formFields.slice(0, revealed),
               unknown: !revision && revealed >= formFields.length,
+              path: pane.path,
             })}
             {/* Sanity's incoming references input: the declared lists of documents that reference this one. No field, no value. */}
             {revealed >= formFields.length && <IncomingReferencesInputs schema={schema} group={group} doc={doc} panes={panes} index={index} published={viewingPublished} revision={!!revision} locked={gone || scheduleLocked} />}
