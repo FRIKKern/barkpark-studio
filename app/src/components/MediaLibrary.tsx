@@ -75,8 +75,13 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
   // One place picked on the left, as LiveView's: the whole library, a kind, or a folder. It,
   // the search, visibility, sort and view are the URL's (Back, a reload, a shared link).
   const {folder, kind} = kept
-  const setFolder = (f: string | undefined) => onSearch({folder: f, kind: undefined})
-  const setKind = (k: Kind | undefined) => onSearch({kind: k, folder: undefined})
+  const choice = useRef(0)
+  const choose = (patch: MediaSearch) => {
+    choice.current++
+    onSearch(patch)
+  }
+  const setFolder = (f: string | undefined) => choose({folder: f, kind: undefined})
+  const setKind = (k: Kind | undefined) => choose({kind: k, folder: undefined})
   const [q, setQ] = useState(kept.q ?? '')
   const [query, setQuery] = useState(kept.q ?? '')
   const visibility = kept.visibility ?? ''
@@ -128,19 +133,35 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
   const list = pages.data?.pages.flatMap((p) => p.assets)
   const counts = useQuery(kindCountsQuery({q: filter.q, visibility: filter.visibility, refine})).data
   const [naming, setNaming] = useState<string | null>(null)
+  const folderName = useRef<HTMLInputElement>(null)
+  const creating = useRef(false)
+  const [creatingFolder, setCreatingFolder] = useState(false)
   const {canWrite, createReason} = useCanWrite()
   const newFolder = async (e: FormEvent) => {
     e.preventDefault()
+    // Keep Create focusable while saving. Guard every submit, including Enter from the field.
+    if (creating.current) return
     const title = naming?.trim()
     if (!title) return setNaming(null)
+    const input = folderName.current
+    const turn = ++choice.current
+    creating.current = true
+    setCreatingFolder(true)
+    let id: string
     try {
-      const id = await createFolder({data: {title}})
-      setNaming(null)
-      await qc.invalidateQueries({queryKey: ['media', 'collections']})
-      setFolder(id)
+      id = await createFolder({data: {title}})
     } catch (err) {
       fail(t('Could not create collection'))(err)
+      return
+    } finally {
+      creating.current = false
+      setCreatingFolder(false)
     }
+    // Escape can leave a new form with the very same name. Refresh the list either way.
+    const unchanged = input && input === folderName.current && input.value === naming
+    if (unchanged) setNaming(null)
+    await qc.invalidateQueries({queryKey: ['media', 'collections']})
+    if (unchanged && turn === choice.current && browse.current) setFolder(id)
   }
   const folderTitle = folders.data?.find((f) => f.id === folder)?.title
   // Upload (LiveView's Upload button, or files dropped on the browse area as on Sanity's):
@@ -228,7 +249,7 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
           ))}
         <div className="desk-divider media-collections-head">
           {t('Collections')}
-          <button type="button" className="icon-btn" aria-label={t('New collection')} data-tip={t('New collection')} disabled={!canWrite || naming !== null} title={createReason} onClick={() => setNaming('')}>
+          <button type="button" className="icon-btn" aria-label={t('New collection')} data-tip={t('New collection')} disabled={!canWrite || naming !== null} title={createReason} onClick={() => (choice.current++, setNaming(''))}>
             +
           </button>
         </div>
@@ -245,8 +266,8 @@ export function MediaLibrary({search: kept, onSearch}: {search: MediaSearch; onS
         ))}
         {naming !== null && (
           <form onSubmit={newFolder} className="media-new-folder">
-            <input className="input" aria-label={t('Collection name')} placeholder={t('Enter a collection name')} autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setNaming(null)} />
-            <button type="submit" className="btn">{t('Create')}</button>
+            <input ref={folderName} className="input" aria-label={t('Collection name')} placeholder={t('Enter a collection name')} autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setNaming(null)} />
+            <button type="submit" className="btn" aria-disabled={creatingFolder || undefined}>{creatingFolder ? t('Saving…') : t('Create')}</button>
           </form>
         )}
         {/* Every asset with unsaved details, whatever the search or collection lists; in view however long the nav is. */}
