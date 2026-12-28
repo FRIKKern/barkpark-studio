@@ -56,9 +56,13 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   const [editing, setEditing] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   const title = field.title ?? field.name
-  // One path per part, so an editor on the alt text and one on the crop both keep theirs.
-  const setPart = (part: string, v: unknown) => (editPath ? editPath(`${id}.${part}`, v) : onChange({...image, [part]: v}))
   const write = useLateChange(id, value, onChange)
+  // One path per part, so an editor on the alt text and one on the crop both keep theirs. A dialog that
+  // holds its value itself has no paths: both parts in one change, on the image as it is then.
+  const place = (hotspot: Hotspot, crop: Crop) => {
+    if (editPath) (editPath(`${id}.hotspot`, hotspot), editPath(`${id}.crop`, crop))
+    else write((now) => (imageRef(now) ? {...(now as ImageValue), hotspot, crop} : now))
+  }
   // A new image: its own fields (alt) stay as they are when it is up, the old hotspot and crop go.
   const use = (next: string) => {
     write((now) => pickedImage(now && typeof now === 'object' ? (now as ImageValue) : {}, next))
@@ -195,7 +199,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
           url={imageSrc(ref!, 1600)}
           hotspot={image.hotspot ?? NO_HOTSPOT}
           crop={image.crop ?? NO_CROP}
-          onChange={(h, c) => (setPart('hotspot', h), setPart('crop', c))}
+          onChange={place}
           onClose={() => setEditing(false)}
         />
       )}
