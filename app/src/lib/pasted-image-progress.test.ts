@@ -35,6 +35,13 @@ for (const [name, value] of Object.entries({window: win, document: win.document,
   Object.defineProperty(globalThis, name, {configurable: true, writable: true, value})
 }
 Object.defineProperty(globalThis.navigator, 'onLine', {configurable: true, value: true})
+// A drag looks its block up by a path with escaped quotes in it, which this DOM's selectors do not read.
+for (const name of ['matches', 'querySelector'] as const) {
+  const real = win.Element.prototype[name] as (this: unknown, selector: string) => unknown
+  Object.defineProperty(win.Element.prototype, name, {configurable: true, writable: true, value(this: unknown, selector: string) {
+    return real.call(this, selector.replace(/^\[data-pt-path="(.*)"\]$/, (_, path: string) => `[data-pt-path='${path.replace(/\\(.)/g, '$1')}']`))
+  }})
+}
 after(() => win.happyDOM.close())
 
 const {default: PortableTextInput} = await import('../components/PortableTextInput.tsx')
@@ -77,16 +84,32 @@ async function setup(t: TestContext) {
   }), h(ToastHost))))
   await until(() => assert.ok(box.querySelector('.pt-input[data-ready]')))
   const editable = box.querySelector<InstanceType<typeof win.HTMLElement>>('[contenteditable="true"]')!
-  // The caret in the first paragraph; the editor hears of a DOM selection at most once per 100 ms.
-  await act(async () => {
-    editable.focus()
-    const text = editable.querySelector('[data-pt-text]')!.firstChild!
-    win.getSelection()!.setBaseAndExtent(text, 3, text, 3)
-    win.document.dispatchEvent(new win.Event('selectionchange'))
-  })
-  await pause(150)
+  /** Selects from one paragraph to another, or puts the caret in one. The editor hears of a DOM selection at most once per 100 ms. */
+  const select = async (from: string, to = from) => {
+    await act(async () => {
+      editable.focus()
+      const at = (text: string) => [...editable.querySelectorAll('[data-pt-text]')].find((e) => e.textContent === text)!.firstChild!
+      win.getSelection()!.setBaseAndExtent(at(from), 3, at(to), 3)
+      win.document.dispatchEvent(new win.Event('selectionchange'))
+    })
+    await pause(150)
+  }
+  await select('Kettle on.')
   const cards = () => [...box.querySelectorAll('.upload-progress')]
   return {
+    select,
+    /** Drags an image under the last paragraph. This DOM has no layout: a drop below its boxes is one after the block. */
+    dragToEnd: async (ref: string) => {
+      const dataTransfer = Object.assign(new win.DataTransfer(), {setDragImage() {}})
+      const fire = (type: string, key: string) => act(async () => {
+        const on = editable.querySelector(`[data-pt-path='[_key=="${key}"]']`)
+        assert.ok(on, `${key} is drawn`)
+        on.dispatchEvent(Object.assign(new win.Event(type, {bubbles: true, cancelable: true}), {dataTransfer, clientX: 0, clientY: 10, pageX: 0, pageY: 10}))
+      })
+      const key = body.find((b) => (b.asset as {_ref?: string} | undefined)?._ref === ref)!._key!
+      await fire('dragstart', key)
+      await fire('drop', body.at(-1)!._key!)
+    },
     /** Pastes an image file; done when it is being sent. */
     paste: async (name: string) => {
       const paste = Object.assign(new win.Event('paste', {bubbles: true, cancelable: true}), {clipboardData: {files: [new File([name], name, {type: 'image/png'})]}})
@@ -165,3 +188,46 @@ for (const order of [['sun', 'moon', 'star'], ['star', 'sun', 'moon'], ['moon', 
     }
     await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-sun', 'asset-moon', 'asset-star', 'p1']))
   })
+
+test('an image moved while the next ones go up does not take them along', LIMIT, async (t) => {
+  const p = await setup(t)
+  const [sun, moon, star] = [await p.paste('sun.png'), await p.paste('moon.png'), await p.paste('star.png')]
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-sun', 'p1']))
+  await p.dragToEnd('asset-sun')
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'p1', 'asset-sun']))
+  await act(async () => moon.land('asset-moon'))
+  await until(() => assert.equal(p.blocks().length, 4))
+  await act(async () => star.land('asset-star'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-moon', 'asset-star', 'p1', 'asset-sun']))
+})
+
+for (const elsewhere of [false, true])
+  test(`an image pasted once the one before it is in goes right after the caret's paragraph${elsewhere ? ', also while one goes up elsewhere' : ''}`, LIMIT, async (t) => {
+    const p = await setup(t)
+    if (elsewhere) {
+      await p.select('Cups out.')
+      await p.paste('slow.png')
+      await p.select('Kettle on.')
+    }
+    const sun = await p.paste('sun.png')
+    await act(async () => sun.land('asset-sun'))
+    await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-sun', 'p1']))
+    const moon = await p.paste('moon.png')
+    await act(async () => moon.land('asset-moon'))
+    await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-moon', 'asset-sun', 'p1']))
+  })
+
+test('over paragraphs selected backwards, images go after the last of them, in order', LIMIT, async (t) => {
+  const p = await setup(t)
+  await p.select('Cups out.', 'Kettle on.')
+  const [sun, moon] = [await p.paste('sun.png'), await p.paste('moon.png')]
+  await p.select('Kettle on.')
+  const star = await p.paste('star.png')
+  await act(async () => sun.land('asset-sun'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'p1', 'asset-sun']))
+  await act(async () => star.land('asset-star'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-star', 'p1', 'asset-sun']))
+  await act(async () => moon.land('asset-moon'))
+  await until(() => assert.deepEqual(p.blocks(), ['p0', 'asset-star', 'p1', 'asset-sun', 'asset-moon']))
+})
