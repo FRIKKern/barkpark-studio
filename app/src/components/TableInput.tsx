@@ -23,10 +23,37 @@ import {addColumns, addRows, caretColumn, caretRows, createTable, moveColumn, mo
 // Shut (a read seat, the published version, a revision) it is the same grid, its text
 // selectable, with no menus, and writes nothing. A long table draws the rows in view only.
 
-type Asking = {kind: 'row' | 'column' | 'table'; index: number} | {kind: 'rows' | 'columns'}
-type Menu = {kind: 'row' | 'column' | 'table'; index: number}
+type Asking = Menu | {kind: 'rows' | 'columns'}
+type Menu = {kind: 'row' | 'column' | 'table'; index: number; removeChosenRow?: (value: unknown) => TableWrite[]}
 const WINDOW_FROM = 60
 const OVERSCAN = 12
+
+// Match tableGrid's stored rows. Its positional keys for imports are only for drawing.
+function storedRows(value: unknown): {_key?: string}[] {
+  const rows = getPath(value, 'rows')
+  return Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object' && !Array.isArray(r)) : []
+}
+
+function rowRemoval(value: unknown, index: number) {
+  const before = storedRows(value)
+  const target = before[index]!
+  const key = target._key
+  const matches = (row: {_key?: string}) => typeof key === 'string' && key ? row._key === key : row === target
+  if (before.filter(matches).length !== 1) return () => []
+  const remove = (now: unknown) => {
+    const rows = storedRows(now)
+    const at = rows.findIndex(matches)
+    return at >= 0 && !rows.slice(at + 1).some(matches) ? removeRow(now, at, newKey) : []
+  }
+  return (now: unknown): TableWrite[] => {
+    const writes = remove(now)
+    const [path, next] = writes[0] ?? []
+    // A whole table or unkeyed rows can change again before the write reaches the queue.
+    if (path === '') return [['', (held: unknown) => withWrites(held, remove(held))]]
+    if (path === 'rows' && typeof next === 'function') return [['rows', (rows: unknown) => rows === getPath(now, 'rows') ? next(rows) : rows]]
+    return writes
+  }
+}
 
 /** One cell. It owns its text between renders (as a text field's input): keys typed faster than the form redraws stay. */
 const Cell = memo(function Cell({row, column, value, label, shut, onCell, onKey, onPaste}: {row: number; column: number; value: string; label: string; shut: boolean; onCell: (row: number, column: number, text: string, was: string) => boolean | void; onKey: (e: KeyboardEvent<HTMLInputElement>, row: number, column: number) => void; onPaste: (e: ClipboardEvent<HTMLInputElement>, row: number, column: number) => void}) {
@@ -284,7 +311,7 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
 
   const create = () => (write(createTable(seen.current, rowType, newKey)), focusCell(0, 0, 'all', {rows: 1}))
   const act = (run: () => void) => (setMenu(null), run())
-  const open = (m: Menu, el: HTMLElement) => ((anchor.current = el), setMenu(m))
+  const open = (m: Menu, el: HTMLElement) => ((anchor.current = el), setMenu(m.kind === 'row' ? {...m, removeChosenRow: rowRemoval(value, m.index)} : m))
   const closeMenu = useCallback(() => setMenu(null), [])
   // No room under a header near the pane's foot: its menu opens above it, as the date field's popover flips.
   const flip = useCallback((el: HTMLElement | null) => {
@@ -313,7 +340,7 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
           {item(t('Move row up'), () => write(moveRow(seen.current, i, i - 1, newKey)), {off: i === 0})}
           {item(t('Move row down'), () => write(moveRow(seen.current, i, i + 1, newKey)), {off: i + 1 >= grid.rows.length})}
           <hr />
-          {item(t('Remove row'), () => setAsking(grid.rows.length <= 1 ? {kind: 'table', index: 0} : {kind: 'row', index: i}), {icon: <Trash />, danger: true})}
+          {item(t('Remove row'), () => setAsking(grid.rows.length <= 1 ? {...m, kind: 'table'} : m), {icon: <Trash />, danger: true})}
         </>
       )
     if (m.kind === 'column')
@@ -357,6 +384,8 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
       </button>
     )
 
+  if (!grid.rows.length && menu?.kind === 'row') setMenu(null)
+  if (!grid.rows.length && asking && 'removeChosenRow' in asking) setAsking(null)
   if (!grid.rows.length)
     return (
       <div className="table-input" id={id} ref={root} onKeyDownCapture={onEarlyKey}>
@@ -446,7 +475,7 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
             title={t(asking.kind === 'table' ? 'Remove table' : asking.kind === 'row' ? 'Remove row' : 'Remove column')}
             body={t(asking.kind === 'table' ? 'Are you sure you want to remove this table?' : asking.kind === 'row' ? 'Are you sure you want to remove this row?' : 'Are you sure you want to remove this column?')}
             action={t('Confirm')}
-            run={async () => write(asking.kind === 'table' ? removeTable() : asking.kind === 'row' ? removeRow(seen.current, asking.index, newKey) : removeColumn(seen.current, asking.index, newKey))}
+            run={async () => write(asking.removeChosenRow ? asking.removeChosenRow(seen.current) : asking.kind === 'table' ? removeTable() : removeColumn(seen.current, asking.index, newKey))}
             onClose={() => setAsking(null)}
           />
         </PaneOverlay>
