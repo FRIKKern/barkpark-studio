@@ -25,7 +25,7 @@ import {addColumns, addRows, caretColumn, caretRows, createTable, moveColumn, mo
 // selectable, with no menus, and writes nothing. A long table draws the rows in view only.
 
 type Asking = Menu | {kind: 'rows' | 'columns'}
-type Menu = {kind: 'row' | 'column' | 'table'; index: number; removeChosenRow?: (value: unknown) => TableWrite[]}
+type Menu = {kind: 'row' | 'column' | 'table'; index: number; removeChosenRow?: ReturnType<typeof rowRemoval>}
 const WINDOW_FROM = 60
 const OVERSCAN = 12
 
@@ -37,25 +37,38 @@ function storedRows(value: unknown): {_key?: string}[] {
 
 function rowRemoval(value: unknown, index: number, refused: () => void) {
   const before = storedRows(value)
-  const target = before[index]!
+  let target = before[index]!
   const sameKey = (row: {_key?: string}) => row._key === target._key
-  const byKey = typeof target._key === 'string' && target._key && before.filter(sameKey).length === 1
-  const remove = (now: unknown): TableWrite[] => {
+  let byKey = typeof target._key === 'string' && !!target._key && before.filter(sameKey).length === 1
+  let missing = false
+  // Follow edits while the key is unique. A duplicate permanently requires identity,
+  // and a row that disappeared cannot be recovered by reusing its key.
+  const locate = (now: unknown) => {
+    if (missing) return -1
     const rows = storedRows(now)
-    const matches = byKey && rows.filter(sameKey).length === 1 ? sameKey : (row: unknown) => row === target
+    if (byKey && rows.filter(sameKey).length > 1) byKey = false
+    const matches = byKey ? sameKey : (row: unknown) => row === target
     const at = rows.findIndex(matches)
     if (at < 0 || rows.slice(at + 1).some(matches)) {
-      refused()
-      return []
+      missing = true
+      return -1
     }
-    return removeRow(now, at, newKey)
+    target = rows[at]!
+    return at
   }
-  return (now: unknown): TableWrite[] => {
+  const remove = (now: unknown): TableWrite[] => {
+    const at = locate(now)
+    if (at >= 0) return removeRow(now, at, newKey)
+    refused()
+    return []
+  }
+  const confirm = (now: unknown): TableWrite[] => {
     const writes = remove(now)
     if (!writes.length || (byKey && writes[0]![0].startsWith('rows['))) return writes
-    // Last row or an import: find the object again in the value held by the queue.
+    // Check identity again in the queue, even if the key is unique there now.
     return [['', (held: unknown) => withWrites(held, remove(held))]]
   }
+  return {locate, confirm}
 }
 
 /** One cell. It owns its text between renders (as a text field's input): keys typed faster than the form redraws stay. */
@@ -134,6 +147,8 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
   const root = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
   const [asking, setAsking] = useState<Asking | null>(null)
+  const choice = menu?.removeChosenRow ?? (asking && 'index' in asking ? asking.removeChosenRow : undefined)
+  useLayoutEffect(() => { choice?.locate(value) }, [choice, value])
   const [focused, setFocused] = useState(-1)
   const anchor = useRef<HTMLElement | null>(null)
   const win = useRowWindow(grid.rows.length)
@@ -482,7 +497,7 @@ export function TableInput({id, field, value, onChange, readOnly}: {id: string; 
             title={t(asking.kind === 'table' ? 'Remove table' : asking.kind === 'row' ? 'Remove row' : 'Remove column')}
             body={t(asking.kind === 'table' ? 'Are you sure you want to remove this table?' : asking.kind === 'row' ? 'Are you sure you want to remove this row?' : 'Are you sure you want to remove this column?')}
             action={t('Confirm')}
-            run={async () => write(asking.removeChosenRow ? asking.removeChosenRow(seen.current) : asking.kind === 'table' ? removeTable() : removeColumn(seen.current, asking.index, newKey))}
+            run={async () => write(asking.removeChosenRow ? asking.removeChosenRow.confirm(seen.current) : asking.kind === 'table' ? removeTable() : removeColumn(seen.current, asking.index, newKey))}
             onClose={() => setAsking(null)}
           />
         </PaneOverlay>

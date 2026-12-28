@@ -559,7 +559,9 @@ function write(qc: QueryClient, doc: Doc, field: string, value: unknown, record 
   // A keyed unset removes the first match. A table may have acquired a second
   // match since it was drawn: only the very same row object can decide then.
   const row = value === undefined && /^(.+)\.rows\[_key=="([^"]+)"\]$/.exec(field)
-  if (row && isTable(getPath(doc, row[1]!))) {
+  // Imports may omit _type. Keep the plain-cell check so Portable Text stays separate.
+  const table = row && getPath(doc, row[1]!)
+  if (row && table && typeof table === 'object' && isTable({_type: 'table', ...table})) {
     const path = `${row[1]}.rows`
     const rows = getPath(held, path)
     const matches = (r: {_key?: string} | null) => r?._key === row[2]
