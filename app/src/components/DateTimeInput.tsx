@@ -1,4 +1,4 @@
-import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {useFocusScope} from '../lib/focus-scope'
 import {Calendar, ChevronLeft, ChevronRight, ChevronDown, EarthGlobe} from './icons'
 import {translate, useLocale, useT, type Locale} from '../lib/i18n'
@@ -102,10 +102,28 @@ export function DateTimeInput({id, value, onChange, onDraftChange, readOnly, dat
     return () => (unsavedElsewhere.delete(unsaved), document.removeEventListener('visibilitychange', hidden), removeEventListener('beforeunload', leaving))
   }, [pending])
 
+  // The pane's undo would move focus to another field and commit this text on blur.
+  // Until it is committed, Undo restores the displayed date and Redo waits.
+  const box = useRef<HTMLInputElement>(null)
+  const local = !!docId && pending
+  useLayoutEffect(() => {
+    if (!local) return
+    // The Edit menu sends beforeinput. Catch it before the pane's capture listener.
+    const menu = (e: InputEvent) => {
+      if (e.target !== box.current || (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo')) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.inputType === 'historyUndo') setText(shown)
+    }
+    document.addEventListener('beforeinput', menu, true)
+    return () => document.removeEventListener('beforeinput', menu, true)
+  }, [local, shown])
+
   return (
     <div className="datetime" data-date-only={dateOnly || undefined} data-invalid={invalid || undefined}>
       <div className="datetime-box">
         <input
+          ref={box}
           id={id}
           className="input"
           autoComplete="off"
@@ -121,7 +139,13 @@ export function DateTimeInput({id, value, onChange, onDraftChange, readOnly, dat
             onDraftChange?.(next === shown ? stored : parseLocal(next))
           }}
           onBlur={() => typed()}
-          onKeyDown={(e) => e.key === 'Enter' && !acceptsWord(e) && typed()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !acceptsWord(e)) typed()
+            const key = e.key.toLowerCase()
+            if (!local || !(e.metaKey || e.ctrlKey) || e.altKey || (key !== 'z' && key !== 'y')) return
+            e.preventDefault()
+            if (key === 'z' && !e.shiftKey) setText(shown)
+          }}
         />
         <button ref={button} type="button" className="icon-btn" aria-label={calendarLabel ?? t('Open calendar')} data-tip={calendarLabel ?? t('Select date')} disabled={readOnly} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           <Calendar />
