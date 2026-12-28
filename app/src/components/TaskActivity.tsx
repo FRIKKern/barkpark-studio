@@ -118,17 +118,19 @@ export function TaskActivity({task}: {task: Task}) {
     if (el?.closest('.task-activity')) (el.scrollIntoView({block: 'center'}), el.setAttribute('data-linked', ''))
   }, [linked, comments])
 
-  // A lost reply may hide a saved comment. Only matching text confirms this send;
-  // a correction needs its own id, kept across retries of the correction too.
-  const sending = useRef({id: newId(), tried: false})
+  // A new comment is created and published together. Its id confirms the original
+  // send even if another tab has since edited the draft. Keep each attempt until
+  // the box clears: a failed correction can be changed back to the first text.
+  const pending = useRef(new Map<string, string>())
   const send = async (message: string) => {
-    const {id, tried} = sending.current
-    const saved = tried ? (await qc.fetchQuery({...taskCommentsQuery(task._id), staleTime: 0})).find((c) => c._id === id) : undefined
-    if (saved?.message !== message.trim()) {
-      sending.current = {id: saved ? newId() : id, tried: true}
-      await postComment({data: {id: sending.current.id, documentId: task._id, documentType: TASK_TYPE, fieldPath: '', message}})
+    const text = message.trim()
+    const id = pending.current.get(text) ?? newId()
+    const arrived = pending.current.size && (await qc.fetchQuery({...taskCommentsQuery(task._id), staleTime: 0})).some((c) => c._id === id)
+    if (!arrived) {
+      pending.current.set(text, id)
+      await postComment({data: {id, documentId: task._id, documentType: TASK_TYPE, fieldPath: '', message}})
     }
-    sending.current = {id: newId(), tried: false}
+    pending.current.clear()
     posted(message)
   }
   const mayComment = canWrite || !!readers
