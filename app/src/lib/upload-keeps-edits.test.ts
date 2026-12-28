@@ -5,7 +5,7 @@
 // question (/api/media/by-sha1) is held until the test lets it go. Last, an image's hotspot and crop.
 import assert from 'node:assert/strict'
 import {register} from 'node:module'
-import {after, test} from 'node:test'
+import {after, test, type TestContext} from 'node:test'
 import {Window} from 'happy-dom'
 import {act, createElement as h, type ReactNode} from 'react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
@@ -129,10 +129,10 @@ async function dropOn(box: Box, id: string, fails: boolean) {
   return end
 }
 
-async function render(node: ReactNode) {
+async function render(node: ReactNode, initial = post) {
   const qc = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity, gcTime: Infinity}}})
   qc.setQueryData(schemasQuery.queryKey, [schema])
-  qc.setQueryData(docQuery('post', 'p1').queryKey, post)
+  qc.setQueryData(docQuery('post', 'p1').queryKey, initial)
   qc.setQueryData(meQuery.queryKey, {canWrite: true, canPublish: true, signIn: 'shared'} as never)
   for (const id of ['asset-old', 'asset-new']) qc.setQueryData(fileInfoQuery(id).queryKey, {id, name: id, width: 1400, size: 1, mimeType: 'image/jpeg', createdAt: ''})
   const router = createRouter({routeTree: createRootRoute({}), context: {queryClient: qc, scope: {current: null}}, history: createMemoryHistory({initialEntries: [href]})})
@@ -153,7 +153,7 @@ async function render(node: ReactNode) {
     done: async () => { await act(async () => root.unmount()); box.remove(); forgetEdits(); qc.clear() },
   }
 }
-const pane = () => render(h(DocumentPane, {panes: [{kind: 'doc' as const, type: 'post', id: 'p1'}], index: 0, closeHref: '/structure/post', header: 'Post', closeIcon: null}))
+const pane = (initial = post) => render(h(DocumentPane, {panes: [{kind: 'doc' as const, type: 'post', id: 'p1'}], index: 0, closeHref: '/structure/post', header: 'Post', closeIcon: null}), initial)
 const LIMIT = {timeout: 20_000}
 
 test('the alt typed while an image uploads stays; the old hotspot and crop go', LIMIT, async () => {
@@ -166,6 +166,79 @@ test('the alt typed while an image uploads stays; the old hotspot and crop go', 
   } finally {
     await p.done()
   }
+})
+
+const legacy = {assetId: 'old', url: '/old.jpg', alt: 'Old', caption: 'At dawn', ...placed}
+const replaced = {asset: {_ref: 'asset-new'}, assetId: 'new', url: '/new.jpg', alt: 'Old', caption: 'At dawn'}
+
+/** The upload has returned a ref. Hold the separate request for the URL the site reads. */
+async function replacingCover(t: TestContext) {
+  const p = await pane({...post, cover: legacy})
+  const library = globalThis.fetch
+  const requests: ((response: Response) => void)[] = []
+  globalThis.fetch = (input, init) => String(input) === '/api/media/new/info' ? new Promise<Response>((resolve) => requests.push(resolve)) : library(input, init)
+  t.after(async () => {
+    globalThis.fetch = library
+    await p.done()
+  })
+  const end = await upload(p.box, 'cover')
+  await end()
+  assert.equal(requests.length, 1, 'the new URL was requested')
+  const reply = async (response: Response) => {
+    const send = requests.shift()
+    assert.ok(send, 'a lookup is pending')
+    await act(async () => { send(response); await pause(20) })
+  }
+  return {...p, reply}
+}
+
+for (const failure of ['unavailable', 'missing URL'] as const)
+  test(`an image lookup fails (${failure}): keep the old image and offer Retry without uploading again`, LIMIT, async (t) => {
+    const p = await replacingCover(t)
+    await p.reply(failure === 'unavailable' ? new Response(null, {status: 503}) : Response.json({url: '  '}))
+    assert.deepEqual(p.saved().cover, legacy)
+    const alert = byId(p.box, 'cover')!.querySelector('[role="alert"]')
+    assert.match(alert?.textContent ?? '', /Could not get the new image URL/)
+    assert.equal(alert?.querySelector('button')?.textContent?.trim(), 'Retry')
+    await click(p.box, '[id="cover"] [role="alert"] button')
+    await p.reply(Response.json({url: '/new.jpg'}))
+    assert.deepEqual(p.saved().cover, replaced)
+    assert.equal(byId(p.box, 'cover')!.querySelector('[role="alert"]'), null)
+  })
+
+test('a replacement writes the ref, assetId and URL together and keeps the latest words', LIMIT, async (t) => {
+  const p = await replacingCover(t)
+  assert.deepEqual(p.saved().cover, legacy)
+  await p.change('cover.alt', 'Typed meanwhile')
+  await p.reply(Response.json({url: '/new.jpg'}))
+  assert.deepEqual(p.saved().cover, {...replaced, alt: 'Typed meanwhile'})
+})
+
+test('clearing the image during the lookup keeps it cleared when the URL arrives', LIMIT, async (t) => {
+  const p = await replacingCover(t)
+  await click(p.box, '[id="cover"] [data-act="menu"]')
+  const clear = await until(() => win.document.querySelector('.field-image-menu .danger') ?? undefined, 'the menu opens')
+  await act(async () => void clear.dispatchEvent(new win.MouseEvent('click', {bubbles: true})))
+  assert.equal(p.saved().cover, undefined)
+  await p.reply(Response.json({url: '/new.jpg'}))
+  assert.equal(p.saved().cover, undefined)
+})
+
+test('a URL edited during lookup wins even when the asset id is unchanged', LIMIT, async (t) => {
+  const p = await replacingCover(t)
+  await p.change('cover.url', '/edited.jpg')
+  await p.reply(Response.json({url: '/new.jpg'}))
+  assert.deepEqual(p.saved().cover, {...legacy, url: '/edited.jpg'})
+})
+
+test('starting another replacement retires the first lookup even before the second upload finishes', LIMIT, async (t) => {
+  const p = await replacingCover(t)
+  const end = await upload(p.box, 'cover')
+  await p.reply(Response.json({url: '/first.jpg'}))
+  assert.deepEqual(p.saved().cover, legacy)
+  await end()
+  await p.reply(Response.json({url: '/new.jpg'}))
+  assert.deepEqual(p.saved().cover, replaced)
 })
 
 test("a file's own field typed while it uploads stays", LIMIT, async () => {
