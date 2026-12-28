@@ -11,7 +11,8 @@ import {toast} from './Toasts'
 import {RefPreview} from './Preview'
 import {Close as CloseIcon, Copy as CopyIcon, Crop as CropIcon, Download, Ellipsis, ErrorOutline, ImageIcon, LinkIcon, Reset, Search as SearchIcon, Trash, Undo, Upload} from './icons'
 import {AssetDeleteDialog, fetchUsage} from './AssetDelete'
-import type {Field} from '../lib/data'
+import type {Doc, Field} from '../lib/data'
+import {getPath} from '../lib/paths'
 import {dropMediaTyped} from '../lib/held-for'
 import {useT} from '../lib/i18n'
 import {UnsupportedAssetCard} from './BrokenValues'
@@ -67,13 +68,22 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
   const write = useLateChange(id, value, onChange)
   // One path per part, so an editor on the alt text and one on the crop both keep theirs. A dialog that
   // holds its value itself has no paths: both parts in one change, on the image as it is then.
-  const place = (hotspot: Hotspot, crop: Crop) => {
-    if (editPath) (editPath(`${id}.hotspot`, hotspot), editPath(`${id}.crop`, crop))
-    else write((now) => (imageRef(now) ? {...(now as ImageValue), hotspot, crop} : now))
+  // A moved hotspot leaves the crop as the image has it then: a replacement may not be drawn yet.
+  const place = (hotspot: Hotspot, crop: Crop, moved: 'crop' | 'hotspot') => {
+    const framing = (now: unknown) => {
+      const frame = moved === 'crop' ? crop : ((now as ImageValue | undefined)?.crop ?? NO_CROP)
+      return {hotspot: equal(frame, crop) ? hotspot : fitHotspot(hotspot, frame), crop: frame}
+    }
+    if (editPath) {
+      editPath(`${id}.hotspot`, framing(getPath(qc.getQueryData<Doc>(['doc', docId]), id)).hotspot)
+      if (moved === 'crop') editPath(`${id}.crop`, crop)
+      else write((now) => now ?? NO_CROP, '.crop')
+    } else write((now) => (imageRef(now) ? {...(now as ImageValue), ...framing(now)} : now))
   }
   const qc = useQueryClient()
   const owner = useContext(HeldValueContext) ?? (editPath ? qc : file)
-  const key = JSON.stringify([useContext(DocIdContext), id])
+  const docId = useContext(DocIdContext)
+  const key = JSON.stringify([docId, id])
   const [retry, setRetry] = useState<{next: string; previous: ImageValue} | null>(null)
   const beginChoice = () => {
     setRetry(null)
@@ -424,7 +434,7 @@ const PREVIEWS = [
   {name: 'Panorama', ratio: 4},
 ]
 
-function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: string; url: string; hotspot: Hotspot; crop: Crop; onChange: (h: Hotspot, c: Crop) => void; onClose: () => void}) {
+function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: string; url: string; hotspot: Hotspot; crop: Crop; onChange: (h: Hotspot, c: Crop, moved: 'crop' | 'hotspot') => void; onClose: () => void}) {
   const t = useT()
   // Local while dragging; written on release (and on every key press).
   const [h, setH] = useState(hotspot)
@@ -438,7 +448,7 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
   }, [url])
   const latest = useRef({h, c, url, hotspot})
   latest.current = {h, c, url, hotspot}
-  const commit = (nh: Hotspot, nc: Crop) => (setH(nh), setC(nc), onChange(nh, nc))
+  const commit = (nh: Hotspot, nc: Crop, moved: 'crop' | 'hotspot') => (setH(nh), setC(nc), onChange(nh, nc, moved))
 
   const W = 560
   const maskId = useId()
@@ -490,7 +500,7 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
       removeEventListener('pointermove', move)
       removeEventListener('pointerup', up)
       setDragging(null)
-      onChange(latest.current.h, latest.current.c)
+      onChange(latest.current.h, latest.current.c, what)
     }
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
@@ -500,10 +510,10 @@ function HotspotDialog({title, url, hotspot, crop, onChange, onClose}: {title: s
     const d = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key]
     if (!d) return
     e.preventDefault()
-    if (target === 'hotspot') commit(fitHotspot(moveHotspot(h, d[0]!, d[1]!), c), c)
+    if (target === 'hotspot') commit(fitHotspot(moveHotspot(h, d[0]!, d[1]!), c), c, target)
     else {
       const nc = moveCrop(c, d[0]!, d[1]!)
-      commit(fitHotspot(h, nc), nc)
+      commit(fitHotspot(h, nc), nc, target)
     }
   }
 
