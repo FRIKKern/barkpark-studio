@@ -21,7 +21,10 @@ export function ScheduleDialog({initial, run, onClose}: {initial?: Date; run: (p
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const at = value ? new Date(value) : null
+  // Until blur or Enter, use the typed date for Schedule without rewriting the input.
+  // undefined means no edit, null means the text is empty or invalid.
+  const [draft, setDraft] = useState<Date | null>()
+  const at = draft === undefined ? (value ? new Date(value) : null) : draft
   const future = !!at && !Number.isNaN(at.getTime()) && at.getTime() > Date.now()
   return (
     <div className="dialog-backdrop pane-confirm-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -39,7 +42,11 @@ export function ScheduleDialog({initial, run, onClose}: {initial?: Date; run: (p
             <DateTimeInput
               id="schedule-at"
               value={value}
-              onChange={(v) => setValue(v as string | undefined)}
+              onDraftChange={(date) => setDraft(date ?? null)}
+              onChange={(v) => {
+                setValue(v as string | undefined)
+                setDraft(undefined)
+              }}
               options={{dateFormat: 'MMM D, YYYY', timeFormat: 'HH:mm'}}
               min={new Date()}
               notice={future ? undefined : t('Select a date in the future.')}

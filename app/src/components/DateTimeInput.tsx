@@ -37,7 +37,7 @@ const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), 
  * `min`, `notice`: Sanity's schedule dialog (task-7821e8da66b7d5a9): the days before `min`
  * can't be picked, and `notice` heads the open calendar ("Select a date in the future.").
  */
-export function DateTimeInput({id, value, onChange, readOnly, dateOnly = false, options = {}, placeholder, calendarLabel, min, notice, autoFocus, showZone}: {id: string; value: string | undefined; onChange: (v: unknown) => void; readOnly?: boolean; dateOnly?: boolean; options?: DateOptions; placeholder?: string; calendarLabel?: string; min?: Date; notice?: string; autoFocus?: boolean; showZone?: boolean}) {
+export function DateTimeInput({id, value, onChange, onDraftChange, readOnly, dateOnly = false, options = {}, placeholder, calendarLabel, min, notice, autoFocus, showZone}: {id: string; value: string | undefined; onChange: (v: unknown) => void; onDraftChange?: (date: Date | undefined) => void; readOnly?: boolean; dateOnly?: boolean; options?: DateOptions; placeholder?: string; calendarLabel?: string; min?: Date; notice?: string; autoFocus?: boolean; showZone?: boolean}) {
   const t = useT()
   const format = dateOnly ? (options.dateFormat ?? STORED_DATE) : `${options.dateFormat ?? STORED_DATE} ${options.timeFormat ?? 'HH:mm'}`
   // The field's own zone, if its options give it one (none: this computer's, as before).
@@ -114,7 +114,12 @@ export function DateTimeInput({id, value, onChange, readOnly, dateOnly = false, 
           readOnly={readOnly}
           autoFocus={autoFocus}
           aria-invalid={invalid || undefined}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value
+            setText(next)
+            // Undoing back to the displayed text keeps the exact stored instant, as typed() does.
+            onDraftChange?.(next === shown ? stored : parseLocal(next))
+          }}
           onBlur={() => typed()}
           onKeyDown={(e) => e.key === 'Enter' && !acceptsWord(e) && typed()}
         />
