@@ -195,3 +195,5 @@ export const closeFrom = (panes: Pane[], index: number) => panesPath(panes.slice
 
 export const paneKey = (p: Pane) =>
   p.kind === 'types' ? 'types' : p.kind === 'menu' || p.kind === 'component' ? `${p.kind}:${p.node}` : p.kind === 'list' ? `list:${[p.type, p.node, p.treeParent].filter(Boolean).join(':')}` : `doc:${p.id}`
+/** A pane's key at its place in the chain. The place comes first: after the id, `doc:a1` + 2 read as `doc:a` + 12. */
+export const paneKeyAt = (pane: Pane, index: number) => `${index}:${paneKey(pane)}`
