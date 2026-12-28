@@ -166,23 +166,34 @@ async function lift<T>(t: TestContext, initial: T[], at: number, keyOf?: (item: 
   const root = createRoot(box)
   t.after(async () => { await act(async () => root.unmount()); box.remove() })
   const writes: T[][] = []
+  const id = (item: T, i: number) => keyOf ? keyOf(item, i) : item
+  const target = id(initial[at]!, at)
   const draw = (items: T[], readOnly = false) => act(async () => {
     root.render(h(SortableRows<T>, {
-      id: 'letters', items, keyOf, readOnly, blank: () => initial[0]!, renderItem: (item) => String(item),
+      id: 'letters', items, keyOf, readOnly, blank: () => initial[0]!,
+      renderItem: (item, i) => h('span', {'data-target': id(item, i) === target || undefined}, String(item)),
       onChange: (next) => { writes.push(next) },
     }))
   })
   await draw(initial)
-  const handle = box.querySelectorAll<HTMLButtonElement>('.drag-handle')[at]!
-  handle.focus()
+  // A detached button can still say it is pressed even though React never receives its keys.
+  const handle = () => {
+    const button = box.querySelector('[data-target]')?.closest('.array-row')?.querySelector<HTMLButtonElement>('.drag-handle')
+    assert.ok(button?.isConnected, `missing handle for ${target}`)
+    return button
+  }
+  const focus = () => handle().focus()
+  focus()
   const press = async (key: string) => {
-    await act(async () => void handle.dispatchEvent(new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}) as unknown as Event))
+    const button = handle()
+    assert.ok(document.activeElement === button, `expected focus on ${target} before ${key === ' ' ? 'Space' : key}`)
+    await act(async () => void button.dispatchEvent(new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}) as unknown as Event))
     await new Promise(requestAnimationFrame) // focus follows the moved row
   }
-  const lifted = () => handle.getAttribute('aria-pressed') === 'true'
+  const lifted = () => handle().getAttribute('aria-pressed') === 'true'
   await press(' ')
   assert.ok(lifted())
-  return {draw, writes, press, lifted, focused: () => document.activeElement === handle}
+  return {draw, writes, press, lifted, focus, focused: () => document.activeElement === handle()}
 }
 
 type Keyed = {_key: string; text: string}
@@ -231,6 +242,7 @@ test('a lifted row writes nothing after a row is added above it', async (t) => {
   assert.ok(!l.lifted())
   await l.press(' ')
   assert.deepEqual(l.writes, [])
+  assert.ok(l.lifted())
 })
 
 test('a lifted row writes nothing after another editor swaps it with its neighbour', async (t) => {
@@ -240,6 +252,7 @@ test('a lifted row writes nothing after another editor swaps it with its neighbo
   await l.draw([b, a, c])
   await l.press(' ')
   assert.deepEqual(l.writes, [])
+  assert.ok(l.lifted())
 })
 
 test('a lifted row writes nothing after the list was read-only for a while', async (t) => {
@@ -248,8 +261,11 @@ test('a lifted row writes nothing after the list was read-only for a while', asy
   await l.press('ArrowUp')
   await l.draw(initial, true)
   await l.draw(initial)
+  // Disabling the handle can leave focus outside the list. Return to C before pressing Space.
+  l.focus()
   await l.press(' ')
   assert.deepEqual(l.writes, [])
+  assert.ok(l.lifted())
 })
 
 test('a keyboard drop keeps new words in an object the row already passed', async (t) => {
