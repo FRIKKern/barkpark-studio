@@ -1362,8 +1362,9 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
       // Escape collapses. Caught before the canvas, whose own keymap takes Escape to
       // select the parent block; an open canvas menu or the link input keeps it.
       onKeyDownCapture={(e) =>
-        // J35: Cmd/Ctrl+Enter toggles (before the canvas, whose keymap takes it for a line break).
-        e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey
+        // J35: Cmd/Ctrl+Enter toggles (before the canvas, whose keymap takes it for a line break),
+        // but in a box around the text it is that box's: Replace all, send the comment, pick the link.
+        isExpandKey(e) && !inOwnBox(e.currentTarget, e.target as Element)
           ? (e.preventDefault(), e.stopPropagation(), toggle())
           : expanded &&
         e.key === 'Escape' &&
@@ -1371,6 +1372,8 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
         ![...document.querySelectorAll('[role="listbox"], [role="menu"]')].some((m) => m.checkVisibility()) &&
         (e.preventDefault(), e.stopPropagation(), toggle())
       }
+      // A box that got it is done with it here: no shortcut of the document runs on it (a plugin's Mod+Enter).
+      onKeyDown={(e) => isExpandKey(e) && e.stopPropagation()}
     >
       <div className="body-bar">
         {!readOnly && <BodyToolbar host={box} vocabulary={vocabulary} />}
@@ -1381,6 +1384,10 @@ function BodyCanvas({field, definition, title, value, readOnly: ownReadOnly, ope
     </div>
   )
 }
+
+const isExpandKey = (e: ReactKeyboardEvent) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey
+/** A key from a box of the field's own (Find, a link's address), or from one drawn over it (a comment, a dialog: React hands those keys up too). The canvas's are the text's. */
+const inOwnBox = (field: HTMLElement, target: Element) => !field.contains(target) || (!target.closest('.pd-canvas') && target.matches('input, textarea, select'))
 
 /**
  * J11, Sanity's inline body: a text block shows no gutter, a block object (callout, image)
