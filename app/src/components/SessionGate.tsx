@@ -5,13 +5,15 @@ import {RequestAccess} from './RequestAccess'
 import {SignInForm} from './SignInForm'
 import {LoginHeading, LoginScreen} from './LoginScreen'
 import {editorIs, resumeSaving} from '../lib/edits'
+import {dropMediaTyped, MEDIA_TYPED} from '../lib/held-for'
 import {useT} from '../lib/i18n'
 import {meQuery} from '../lib/session'
 import {onSessionChange} from '../lib/session-channel'
 import {typedWithin} from '../lib/typing'
 
-// What stays cached while signed out: who is signed in, and what the sign-in screen needs.
-const KEEP = ['me', 'locale', 'scope']
+// What stays cached while signed out: who is signed in, what the sign-in screen needs, and the
+// asset details typed in Media, held as the edits are (dropped below when someone else signs in).
+const KEEP = ['me', 'locale', 'scope', ...MEDIA_TYPED]
 
 /**
  * task-72b3bac89b1c6161: when the session ends, in this tab or another (Sign out there, an
@@ -30,7 +32,7 @@ export function SessionGate({children}: {children: ReactNode}) {
   const email = me?.email ?? null
   useEffect(() => onSessionChange(() => void qc.invalidateQueries({queryKey: ['me']})), [qc])
   useEffect(() => void (signedOut && qc.removeQueries({predicate: (q) => !KEEP.includes(String(q.queryKey[0]))})), [qc, signedOut])
-  useEffect(() => void (email && editorIs(email) && resumeSaving(qc)), [qc, email])
+  useEffect(() => void (email && (editorIs(email) ? resumeSaving(qc) : dropMediaTyped(qc))), [qc, email])
   // Signed out under the editor's fingers (another tab signed out mid-word): Email waits for
   // a click, as Sanity's provider buttons take no keys, or the rest of the words went into it.
   const focusEmail = useMemo(() => signedOut && !typedWithin(1500), [signedOut])
