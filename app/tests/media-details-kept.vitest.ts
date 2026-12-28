@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {act, createElement, type ReactElement, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
-import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {onlineManager, QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {LocaleProvider} from '../src/lib/i18n'
 
@@ -10,7 +10,17 @@ import {LocaleProvider} from '../src/lib/i18n'
 // `server` below, and every asset in it is made up.
 type Row = {id: string; name: string; title?: string; altText?: string; checkoutLabel: string | null; canEdit: boolean}
 type Sent = {id: string; set: {title?: string; altText?: string}}
-const server = vi.hoisted(() => ({assets: {} as Record<string, Row>, sent: [] as Sent[], answer: async () => {}, me: {signIn: 'dev', email: null as string | null}, otherTab: () => {}}))
+// `asked`, `answer`, `read`: what who-am-I, a save and an asset's read wait for. `told`: the messages shown.
+const server = vi.hoisted(() => ({
+  assets: {} as Record<string, Row>,
+  sent: [] as Sent[],
+  asked: async () => {},
+  answer: (async () => {}) as (signal?: AbortSignal) => Promise<void>,
+  read: async () => {},
+  told: [] as {title: unknown; tone?: string}[],
+  me: {signIn: 'dev', email: null as string | null},
+  otherTab: () => {},
+}))
 const ADA = 'ada@example.com'
 const BO = 'bo@example.com'
 
@@ -19,7 +29,8 @@ vi.mock('../src/lib/edits', async () => {
   const {heldFor} = await import('../src/lib/held-for')
   return {reasonOf: () => undefined, unsavedElsewhere: new Set<() => boolean>(), editorIs: heldFor(), resumeSaving: vi.fn()}
 })
-vi.mock('../src/lib/session', () => ({useCanWrite: () => ({canWrite: true}), meQuery: {queryKey: ['me'], queryFn: async () => ({...server.me}), staleTime: 30_000}}))
+vi.mock('../src/lib/session', () => ({useCanWrite: () => ({canWrite: true}), meQuery: {queryKey: ['me'], queryFn: async () => (await server.asked(), {...server.me}), staleTime: 30_000}}))
+vi.mock('../src/components/Toasts', async (original) => ({...(await original<object>()), toast: (said: {title: unknown; tone?: string}) => void server.told.push(said)}))
 // Another tab's word that the session changed (BroadcastChannel in the studio).
 vi.mock('../src/lib/session-channel', () => ({announceSession: vi.fn(), onSessionChange: (f: () => void) => ((server.otherTab = f), () => {})}))
 vi.mock('@tanstack/react-router', async (original) => ({
@@ -54,13 +65,14 @@ vi.mock('../src/lib/media-library', () => {
     assetQuery: (id: string) => ({
       queryKey: ['media', 'asset', id],
       queryFn: async () => {
+        await server.read()
         if (!server.assets[id]) throw new Error('404')
         return file(server.assets[id])
       },
     }),
-    saveAssetMeta: async ({data}: {data: Sent}) => {
+    saveAssetMeta: async ({data, signal}: {data: Sent; signal?: AbortSignal}) => {
       server.sent.push(data)
-      await server.answer()
+      await server.answer(signal)
       Object.assign(server.assets[data.id]!, data.set)
     },
     createFolder: vi.fn(),
@@ -83,7 +95,8 @@ beforeEach(async () => {
   const free = {checkoutLabel: null, canEdit: true}
   server.assets = {a: {id: 'a', name: 'fjord.png', title: 'Fjord', altText: 'A fjord', ...free}, b: {id: 'b', name: 'harbour.png', title: 'Harbour', ...free}}
   server.sent = []
-  server.answer = async () => {}
+  server.asked = server.answer = server.read = async () => {}
+  server.told = []
   server.me = {signIn: 'dev', email: ADA}
   qc = new QueryClient({defaultOptions: {queries: {retry: false}}})
   await open()
@@ -91,6 +104,7 @@ beforeEach(async () => {
 afterEach(() => {
   leave()
   qc.clear()
+  onlineManager.setOnline(true)
   vi.unstubAllGlobals()
 })
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
@@ -294,6 +308,120 @@ describe("Media: an asset's details, typed and not saved", () => {
     expect(asksBeforeLeaving()).toBe(false)
     await open()
     expect(waiting()).toEqual([])
+  })
+})
+
+describe("Media: Save of an asset's details, and the network", () => {
+  async function network(up: boolean) {
+    await act(async () => onlineManager.setOnline(up))
+    await settle()
+  }
+  const off = (names: string[]) => names.filter((name) => (button(name) as HTMLButtonElement).disabled)
+  /** Save failed and said so, once; the text stands, unsaved, and every button works. */
+  function failedWith(text: string) {
+    expect(off(['Save', 'Discard', 'Check out', 'Delete'])).toEqual([])
+    expect(server.told).toHaveLength(1)
+    expect(server.told[0]).toMatchObject({title: 'Could not save the details', tone: 'critical'})
+    expect(alt().value).toBe(text)
+    expect(panel()!.textContent).toContain('Not saved')
+    expect(asksBeforeLeaving()).toBe(true)
+  }
+
+  it('with no network it fails at once, and nothing is sent later by itself', async () => {
+    await pick('a')
+    await type(alt(), 'Snow')
+    await network(false)
+    await click(button('Save'))
+    failedWith('Snow')
+    await type(alt(), 'Snow over the fj')
+    await network(true)
+    expect(server.sent).toEqual([])
+    expect(alt().value).toBe('Snow over the fj')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Save'))
+    expect(server.sent).toEqual([{id: 'a', set: {altText: 'Snow over the fjord'}}])
+    expect(panel()!.textContent).not.toContain('Not saved')
+    expect(server.told).toHaveLength(1)
+  })
+
+  it('the network goes before who is signed in is answered: it fails at once, a late answer sends nothing, and Save works again', async () => {
+    let answer = () => {}
+    server.asked = () => new Promise<void>((r) => (answer = r))
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Save'))
+    await network(false)
+    failedWith('Snow over the fjord')
+    // Back, with the first ask still open.
+    server.asked = async () => {}
+    await network(true)
+    await click(button('Save'))
+    expect(server.sent).toEqual([{id: 'a', set: {altText: 'Snow over the fjord'}}])
+    await act(async () => answer())
+    await settle()
+    expect(server.sent).toHaveLength(1)
+    expect(panel()!.textContent).not.toContain('Not saved')
+  })
+
+  it('the network goes before the save is answered: it fails at once, the request is dropped, and is not sent again by itself', async () => {
+    const request: {signal?: AbortSignal} = {}
+    server.answer = (signal) => ((request.signal = signal), new Promise<void>(() => {}))
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Save'))
+    expect(server.sent).toHaveLength(1)
+    await network(false)
+    failedWith('Snow over the fjord')
+    expect(request.signal?.aborted).toBe(true)
+    server.answer = async () => {}
+    await network(true)
+    expect(server.sent).toHaveLength(1)
+    await click(button('Save'))
+    expect(server.sent).toHaveLength(2)
+    expect(server.assets.a).toMatchObject({title: 'Fjord', altText: 'Snow over the fjord'})
+    expect(panel()!.textContent).not.toContain('Not saved')
+  })
+
+  it('the network goes once the save is answered: it is saved, no failure is told, and the buttons work', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    server.read = () => new Promise<void>(() => {})
+    await click(button('Save'))
+    await network(false)
+    expect(off(['Check out', 'Delete'])).toEqual([])
+    expect(server.told).toEqual([])
+    expect(alt().value).toBe('Snow over the fjord')
+    expect(asksBeforeLeaving()).toBe(false)
+  })
+
+  it('sends the words as they were when Save was pressed; those typed after it stay, unsaved', async () => {
+    let answer = () => {}
+    server.asked = () => new Promise<void>((r) => (answer = r))
+    await pick('a')
+    await type(alt(), 'Snow')
+    await click(button('Save'))
+    await type(alt(), 'Snow over the fj')
+    await type(field('media-title'), 'Geiranger')
+    await act(async () => answer())
+    await settle()
+    expect(server.sent).toEqual([{id: 'a', set: {altText: 'Snow'}}])
+    expect(server.assets.a).toMatchObject({title: 'Fjord', altText: 'Snow'})
+    expect(alt().value).toBe('Snow over the fj')
+    expect(field('media-title').value).toBe('Geiranger')
+    expect(panel()!.textContent).toContain('Not saved')
+    expect(panel()!.textContent).not.toContain('Changed elsewhere')
+    expect(off(['Save', 'Discard', 'Check out', 'Delete'])).toEqual([])
+  })
+
+  it('with the network there it saves as before, and tells of no failure', async () => {
+    await pick('a')
+    await type(alt(), 'Snow over the fjord')
+    await click(button('Save'))
+    expect(server.sent).toEqual([{id: 'a', set: {altText: 'Snow over the fjord'}}])
+    expect(server.assets.a).toMatchObject({title: 'Fjord', altText: 'Snow over the fjord'})
+    expect(server.told).toEqual([])
+    expect(off(['Check out', 'Delete'])).toEqual([])
+    expect(asksBeforeLeaving()).toBe(false)
   })
 })
 
