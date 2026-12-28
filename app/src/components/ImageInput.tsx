@@ -18,7 +18,8 @@ import {UnsupportedAssetCard} from './BrokenValues'
 import {assetUrl, cropView, sanityImageId, dragCrop, fitHotspot, imageSrc, TILE_PX, hotspotPreview, imageRef, moveCrop, pickedImage, moveHotspot, NO_CROP, NO_HOTSPOT, resizeHotspot, type Crop, type CropSide, type Hotspot, type ImageValue, imageAccept, mayTakeImage, takesImage} from '../lib/image'
 import {uploadFile, uploadReason, UploadError} from '../lib/upload'
 import {uploadMeta} from '../lib/image-meta'
-import {useFileInfo} from '../lib/file-info'
+import {readFileInfo, useFileInfo} from '../lib/file-info'
+import {equal} from '../lib/pt-value'
 import {UploadProgress} from './UploadProgress'
 import {usePrimed} from '../lib/prime'
 
@@ -33,6 +34,8 @@ import {usePrimed} from '../lib/prime'
 // shows which documents use it.
 
 type Props = {id: string; field: Field; value: unknown; onChange: (v: unknown) => void; readOnly?: boolean; openRef: OpenRef}
+
+const sameSource = (a: ImageValue, b: ImageValue) => imageRef(a) === imageRef(b) && a.assetId === b.assetId && a.url === b.url
 
 const filesOf = (list: FileList | DataTransferItemList | undefined | null): File[] =>
   Array.from((list ?? []) as ArrayLike<File | DataTransferItem>).flatMap((item) => {
@@ -65,24 +68,37 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
     if (editPath) (editPath(`${id}.hotspot`, hotspot), editPath(`${id}.crop`, crop))
     else write((now) => (imageRef(now) ? {...(now as ImageValue), hotspot, crop} : now))
   }
-  // A new image: its own fields (alt) stay as they are when it is up, the old hotspot and crop go.
-  const use = (next: string) => {
-    write((now) => pickedImage(now && typeof now === 'object' ? (now as ImageValue) : {}, next))
-    // Legacy-shaped content (the Agency twin) also gets the new file's url, which its site reads.
-    if (typeof image.assetId === 'string' || typeof image.url === 'string')
-      void fetch(`/api/media/${encodeURIComponent(next.replace(/^asset-/, ''))}/info`)
-        .then((r) => (r.ok ? (r.json() as Promise<{url?: string}>) : null))
-        .then((info) => info?.url && write((now) => (imageRef(now) === next ? {...(now as ImageValue), assetId: next.replace(/^asset-/, ''), url: info.url} : now)))
-        .catch(() => {})
+  const choice = useRef(0)
+  const [retry, setRetry] = useState<{next: string; previous: ImageValue} | null>(null)
+  const beginChoice = () => (setRetry(null), ++choice.current)
+  // Sites reading the old shape need the URL in the very same change as the new ref.
+  const choose = async (next: string, turn = beginChoice()) => {
+    if (turn !== choice.current) return
+    if (typeof image.assetId !== 'string' && typeof image.url !== 'string')
+      return write((now) => pickedImage(now && typeof now === 'object' ? (now as ImageValue) : {}, next))
+    const info = await readFileInfo(next).catch(() => null)
+    if (turn !== choice.current) return
+    const url = typeof info?.url === 'string' ? info.url.trim() : ''
+    if (!url) return setRetry({next, previous: image})
+    write((now) => {
+      const current = now as ImageValue | undefined
+      if (!current || !sameSource(image, current)) return now
+      const picked = pickedImage(current, next, url)
+      // Drop the old framing, but keep adjustments made while waiting.
+      for (const part of ['crop', 'hotspot'] as const) if (!equal(image[part], current[part])) picked[part] = current[part]
+      return picked
+    })
   }
 
   // Progress as it goes; Cancel aborts it and the field keeps its value.
   const upload = async (f: File) => {
+    const turn = beginChoice()
     const stop = new AbortController()
     setUploading({name: f.name, progress: 0, stop})
     setFailed(null)
     try {
-      use(await uploadFile(f, (progress) => setUploading((u) => (u && u.stop === stop ? {...u, progress} : u)), stop.signal, uploadMeta(field.options)))
+      const next = await uploadFile(f, (progress) => setUploading((u) => (u && u.stop === stop ? {...u, progress} : u)), stop.signal, uploadMeta(field.options))
+      void choose(next, turn)
     } catch (err) {
       if ((err as Error).name === 'AbortError') return
       // Too large goes no better a second time: no Retry for it. The reason in the editor's words.
@@ -189,13 +205,19 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
                 <CopyIcon /> {t('Copy URL')}
               </button>
               <hr />
-              <button type="button" role="menuitem" className="menu-item danger" disabled={readOnly} onClick={() => (setMenu(false), onChange(undefined))}>
+              <button type="button" role="menuitem" className="menu-item danger" disabled={readOnly} onClick={() => (setMenu(false), beginChoice(), onChange(undefined))}>
                 <Reset /> {t('Clear field')}
               </button>
             </MenuPopover>
           ),
         }}
       />
+      {retry && sameSource(retry.previous, image) && (
+        <div className="list-search-error" role="alert">
+          <p>{t('Could not get the new image URL. The image has not changed.')}</p>
+          <button type="button" className="btn" disabled={readOnly} onClick={() => void choose(retry.next)}>{t('Retry')}</button>
+        </div>
+      )}
       {editing && url && (
         <HotspotDialog
           title={title}
@@ -206,7 +228,7 @@ export function ImageInput({id, field, value, onChange, readOnly, openRef}: Prop
           onClose={() => setEditing(false)}
         />
       )}
-      {browsing && <AssetPicker title={title} path={id} accept={accept} openRef={openRef} onPick={(next) => (setBrowsing(false), use(next))} onClose={() => setBrowsing(false)} />}
+      {browsing && <AssetPicker title={title} path={id} accept={accept} openRef={openRef} onPick={(next) => (setBrowsing(false), void choose(next))} onClose={() => setBrowsing(false)} />}
     </>
   )
 }
