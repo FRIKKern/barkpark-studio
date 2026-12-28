@@ -2,6 +2,7 @@ import {useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {ChevronDown, ChevronUp, Close as CloseIcon} from './icons'
 import {toast} from './Toasts'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 
 // D19, after Barkdown's paper tab (app/renderer/src/tabs/paper.js): find and replace in
 // the canvas. The canvas paints the matches and replaces in one transaction, so undo is
@@ -45,6 +46,8 @@ export function FindBar({canvas, opened, onClose, editable}: {canvas: () => Find
   const search = (q: string) => (setQuery(q), sync(canvas()?.findSet(q)))
   const keys = (e: KeyboardEvent<HTMLElement>, enter: () => void) => {
     if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), onClose())
+    // Stopped here: a plugin's shortcut in the document pane around it may be Enter.
+    else if (acceptsWord(e)) e.stopPropagation()
     else if (e.key === 'Enter') (e.preventDefault(), enter())
   }
   const replaceAll = (text: string) => {

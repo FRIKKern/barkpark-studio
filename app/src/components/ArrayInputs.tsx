@@ -7,6 +7,7 @@ import {useLateChange} from './late-change'
 import {SortableRows} from './SortableRows'
 import {FormDisabledContext, NumberInput, ProblemMark, TextInput, useProblems} from './Fields'
 import {useT} from '../lib/i18n'
+import {acceptsWord} from '../lib/hotkeys'
 import {sent, settle, shown, type Pending} from '../lib/pending-list'
 
 // Arrays of plain strings (J34), after Sanity's two layouts. `options.layout:
@@ -148,7 +149,7 @@ function TagsBox({id, value, onChange, readOnly}: Props) {
         onKeyDown={(e) => {
           // The Enter that commits an IME's word (Japanese, Chinese, Korean) is the IME's, not
           // ours: it added the half-composed text as a tag (Sanity's does). Safari says 229.
-          if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || !text.trim()) return
+          if (e.key !== 'Enter' || acceptsWord(e) || !text.trim()) return
           e.preventDefault()
           add()
         }}

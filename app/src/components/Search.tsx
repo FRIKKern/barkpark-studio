@@ -6,6 +6,7 @@ import {useNavigate} from '@tanstack/react-router'
 import {schemaOf, schemasQuery, searchQuery, textSearchQuery, type Doc} from '../lib/data'
 import {isDocumentType} from '../lib/creatable'
 import {announce} from '../lib/announce'
+import {acceptsWord} from '../lib/hotkeys'
 import {collate, intlTag, useLocale, useT} from '../lib/i18n'
 import {focusFirstField} from '../lib/focus'
 import {useFocusScope} from '../lib/focus-scope'
@@ -250,6 +251,7 @@ function SearchDialog({onClose}: {onClose: (restoreFocus: boolean) => void}) {
               byPointer.current = false
               if (e.key === 'ArrowDown') (e.preventDefault(), setActive((a) => Math.max(0, Math.min(a + 1, rows - 1))))
               else if (e.key === 'ArrowUp') (e.preventDefault(), setActive((a) => Math.max(a - 1, 0)))
+              else if (acceptsWord(e)) e.stopPropagation()
               else if (e.key === 'Enter' && showRecent) (e.preventDefault(), recent[active] && applyRecent(recent[active]))
               else if (e.key === 'Enter') (e.preventDefault(), settled ? openDoc(results[active]) : !offline && !failed && setPendingEnter(true))
             }}

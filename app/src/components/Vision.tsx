@@ -23,6 +23,7 @@ import {Add, ChevronDown, ChevronLeft, ChevronRight, Close, Copy, DocumentIcon, 
 import {toast} from './Toasts'
 import {announce} from '../lib/announce'
 import {onTabListKey} from '../lib/tablist'
+import {acceptsWord} from '../lib/hotkeys'
 
 // J37, Vision: Sanity's layout (dataset, perspective and the query URL with Copy on top,
 // the query on the left, the result as a folding JSON tree on the right, timings and
@@ -728,7 +729,7 @@ function SavedQueries({current, onLoad}: {current: Pick<SavedQuery, 'query' | 'p
                   autoFocus
                   value={editing.title}
                   onChange={(e) => setEditing({key: q.key, title: e.target.value})}
-                  onKeyDown={(e) => (e.key === 'Enter' ? void rename(q, editing.title) : e.key === 'Escape' && setEditing(undefined))}
+                  onKeyDown={(e) => (e.key === 'Enter' ? acceptsWord(e) || void rename(q, editing.title) : e.key === 'Escape' && setEditing(undefined))}
                   onBlur={() => editing && void rename(q, editing.title)}
                 />
               ) : q.mine ? (
