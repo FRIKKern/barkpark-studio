@@ -57,11 +57,12 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Sunday 27 December.** What you type while a file uploads now stays. In a list, items you moved keep their new place, and items you removed stay removed. If an upload fails, only the empty row it made is taken away. All of it is on main. [The full day](docs/news/2026-12-27.md)
+- **Uploads:** An upload that ends changes only the file, and one that fails leaves what you wrote. ([#1838](https://github.com/FRIKKern/barkpark-studio/pull/1838), [#1839](https://github.com/FRIKKern/barkpark-studio/pull/1839))
+- **Licence and news:** The licence file holds the official Apache 2.0 text, and the recap for 26 December can be opened from the project front page. ([#1826](https://github.com/FRIKKern/barkpark-studio/pull/1826), [#1837](https://github.com/FRIKKern/barkpark-studio/pull/1837))
+
 **Saturday 26 December.** A quiet Saturday with one merge: Friday’s recap reached the README. Nothing in the editor changed. [The full day](docs/news/2026-12-26.md)
 - **News:** Open the recap for 25 December from the project front page. ([#1836](https://github.com/FRIKKern/barkpark-studio/pull/1836))
-
-**Friday 25 December.** A quiet Friday with one merge: Thursday’s recap reached the README. Nothing in the editor changed. [The full day](docs/news/2026-12-25.md)
-- **News:** Open the recap for 24 December from the project front page. ([#1835](https://github.com/FRIKKern/barkpark-studio/pull/1835))
 <!-- news:end -->
 
 ## Barkpark family
