@@ -1015,10 +1015,10 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
               if (!(e.metaKey || e.ctrlKey || e.shiftKey) || (e.target as HTMLElement).closest('.bulk-check')) return
               e.preventDefault()
               e.stopPropagation()
-              const from = e.shiftKey && lastPick.current ? shown.findIndex((x) => x._publishedId === lastPick.current) : -1
-              const to = shown.findIndex((x) => x._publishedId === d._publishedId)
+              const from = e.shiftKey && lastPick.current ? rows.findIndex((x) => x._publishedId === lastPick.current) : -1
+              const to = rows.findIndex((x) => x._publishedId === d._publishedId)
               if (from < 0 || to < 0) return pick(d)
-              const run = shown.slice(Math.min(from, to), Math.max(from, to) + 1)
+              const run = rows.slice(Math.min(from, to), Math.max(from, to) + 1)
               setPicked((m) => {
                 const next = new Map(m)
                 for (const x of run) if (next.size < MAX_SELECTED) next.set(x._publishedId, x)
@@ -1037,7 +1037,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
         )
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pick() reads picked and t, both listed
-    [rows, shown, searching, lit, listId, selectable, selecting, picked, open, selected, panes, index, tree, child, nodeId, type, schemas, t],
+    [rows, searching, lit, listId, selectable, selecting, picked, open, selected, panes, index, tree, child, nodeId, type, schemas, t],
   )
   const rowEls = useMemo(() => (rows.length > WINDOW_FROM ? null : rows.map(renderRow)), [rows, renderRow])
   // The documents the rows' preview paths cross (`heroImage.asset.url`, `parent.parent.title`),
