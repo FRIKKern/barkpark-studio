@@ -3,6 +3,10 @@
 export default {
   'Duplicate selected': 'Dupliser valgte',
   'Delete selected': 'Slett valgte',
+  'None of the selected documents are published': 'Ingen av de valgte dokumentene er publisert',
+  'Unpublishing…': 'Avpubliserer…',
+  '1 of the {n} selected will not be unpublished:': '1 av de {n} valgte blir ikke avpublisert:',
+  '{held} of the {n} selected will not be unpublished:': '{held} av de {n} valgte blir ikke avpublisert:',
   'None of them has changes to discard': 'Ingen av dem har endringer å forkaste',
   'Delete 1 document?': 'Slette 1 dokument?',
   'Delete {n} documents?': 'Slette {n} dokumenter?',
