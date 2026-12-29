@@ -68,10 +68,13 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
   const pasteable = !!onCopy && actions(options).paste
   const stable = useStableKeys(items)
   const keyOf = keyOfProp ?? ((_: T, i: number) => stable[i]!)
-  // While a row is being moved: which row (original index), and where it is now.
-  const [moving, setMoving] = useState<{from: number; to: number; handle?: HTMLButtonElement} | null>(null)
+  // While a row is being moved: which row (original index), and where it is now. A keyboard
+  // move also holds its handle and the list those places are in.
+  const [moving, setMoving] = useState<{from: number; to: number; handle?: HTMLButtonElement; items?: T[]} | null>(null)
+  // The list changed during a keyboard move: go on in the new list, or end the move without a write.
+  if (moving?.items && moving.items !== items) setMoving(canStillMove(moving.items, items, moving.from, moving.to, keyOfProp) ? {...moving, items} : null)
   const rows = useRef<HTMLDivElement>(null)
-  const order = moving ? reorder([...items.keys()], moving.from, moving.to) : [...items.keys()]
+  const order = moving && moving.from < items.length ? reorder([...items.keys()], moving.from, moving.to) : [...items.keys()]
   // Sanity's fold (inputs.array.action.show-all-items): past 4 items (8 in a grid) only the
   // first ones are drawn, over "Show all N items". It opens by itself, as Sanity's, for a row
   // that must be seen: the one the URL names (a deep link, a validation jump), one carried
@@ -138,7 +141,7 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
     if (!parts.handle) return
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault()
-      if (!moving || moving.handle !== e.currentTarget) return setMoving({from: i, to: i, handle: e.currentTarget})
+      if (!moving || moving.handle !== e.currentTarget) return setMoving({from: i, to: i, handle: e.currentTarget, items})
       onChange(reorder(items, moving.from, moving.to))
       setMoving(null)
       focusHandle(moving.to)
@@ -156,12 +159,19 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
   // Pointer drag: the row takes the slot given by how many other rows' midpoints
   // are above the pointer. Listeners sit on the window, so moving the row in the
   // DOM never drops the drag.
+  const docId = useContext(DocIdContext)
+  const cancelDrag = useRef<(() => void) | null>(null)
+  const drawn = useRef({items, onChange, keyOfProp})
+  useLayoutEffect(() => { drawn.current = {items, onChange, keyOfProp} })
+  useLayoutEffect(() => () => { cancelDrag.current?.(); setMoving(null) }, [docId, id, readOnly, parts.handle, items.length])
   const onPointerDown = (from: number) => (e: PointerEvent<HTMLButtonElement>) => {
-    if (readOnly || !parts.handle || e.button !== 0) return
+    if (readOnly || !parts.handle || e.button !== 0 || cancelDrag.current) return
     e.preventDefault()
+    const pointer = e.pointerId
     let to = from
     setMoving({from, to})
     const move = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return
       // The other rows' places without the moving one: the slot is past the last of them
       // whose middle is above the pointer. A long array draws only some of its rows; the
       // first drawn one tells where they start.
@@ -171,14 +181,22 @@ export function SortableRows<T>({id, items, onChange, readOnly, renderItem, rend
       const slot = above.length ? place(above.at(-1)!) + 1 : els.length ? place(els[0]!) : 0
       if (slot !== to) setMoving({from, to: (to = slot)})
     }
-    const up = () => {
+    const end = (ev?: globalThis.PointerEvent) => {
+      if (ev && ev.pointerId !== pointer) return
       removeEventListener('pointermove', move)
-      removeEventListener('pointerup', up)
+      removeEventListener('pointerup', end)
+      removeEventListener('pointercancel', end)
+      cancelDrag.current = null
       setMoving(null)
-      if (to !== from) onChange(reorder(items, from, to))
+      if (ev?.type !== 'pointerup' || to === from) return
+      const {items: now, onChange: save, keyOfProp: keyNow} = drawn.current
+      if (!canStillMove(items, now, from, to, keyNow)) return
+      save(reorder(now, from, to))
     }
+    cancelDrag.current = end
+    addEventListener('pointercancel', end)
     addEventListener('pointermove', move)
-    addEventListener('pointerup', up)
+    addEventListener('pointerup', end)
   }
 
   // What a row does, read at the moment it does it: rows are memoized (J44: editing
@@ -429,6 +447,20 @@ function useArrayWindow(box: RefObject<HTMLDivElement | null>, n: number, on: bo
     if (on) placeRef.current()
   }, [on, win.start, win.end])
   return {...win, rowH: rowH.current}
+}
+
+/** Whether a move begun in the list `was` still moves the same row to the same place in `now`. */
+function canStillMove<T>(was: T[], now: T[], from: number, to: number, keyOf: Props<T>['keyOf']) {
+  if (was.length !== now.length) return false
+  if (was.every((item, i) => Object.is(item, now[i]))) return true
+  if (keyOf) {
+    const keys = was.map(keyOf)
+    return new Set(keys).size === keys.length && keys.every((k, i) => typeof k === 'string' && !!k && k === keyOf(now[i]!, i))
+  }
+  // Generated keys can survive replacements. Check the values along the move when rows have no stored keys.
+  if (new Set(was).size !== was.length || new Set(now).size !== now.length) return false
+  for (let i = Math.min(from, to); i <= Math.max(from, to); i++) if (!Object.is(was[i], now[i])) return false
+  return true
 }
 
 export const reorder = <T,>(xs: T[], from: number, to: number) => {
