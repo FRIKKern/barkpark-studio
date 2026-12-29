@@ -346,6 +346,10 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
   const [active, setActive] = useState(0)
   // The query the shown hits answer and whether its search failed, so an empty list says why.
   const [answered, setAnswered] = useState<{query: string; failed: boolean} | null>(null)
+  // Leave the previous rows in place, but only the latest answer can supply a link.
+  const pending = answered?.query !== query
+  const pick = (i: number) => { if (!pending && hits[i]) onDone(hits[i]) }
+  const status = pending ? t('Searching…') : !answered.failed && !hits.length ? t('No results') : null
   useEffect(() => input.current?.focus(), [])
   useEffect(() => {
     let live = true
@@ -364,16 +368,17 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
         type="search"
         role="combobox"
         aria-expanded={hits.length > 0}
+        aria-busy={pending && !!query.trim()}
         aria-controls="body-doclink-list"
-        aria-activedescendant={hits[active] ? `body-doclink-${active}` : undefined}
+        aria-activedescendant={!pending && hits[active] ? `body-doclink-${active}` : undefined}
         aria-label={t('Internal link')}
         placeholder={t('Search documents')}
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => (setQuery(e.target.value), setAnswered(null))}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') (e.preventDefault(), setActive((i) => (hits.length ? (i + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length : 0)))
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') (e.preventDefault(), !pending && setActive((i) => (hits.length ? (i + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length : 0)))
           if (acceptsWord(e)) return e.stopPropagation()
-          if (e.key === 'Enter') (e.preventDefault(), hits[active] && onDone(hits[active]))
+          if (e.key === 'Enter') (e.preventDefault(), pick(active))
           if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), onDone(null))
         }}
         onBlur={() => onDone(null)}
@@ -382,17 +387,13 @@ function DocLinkInput({search, types, onDone}: {search: (query: string) => Promi
         {hits.map((h, i) => (
           // As the reference picker's rows (Sanity's): icon, title, subtitle, the type and the
           // draft/published dots, so an author and a post with the same words tell apart.
-          <li key={h.id} id={`body-doclink-${i}`} role="option" aria-selected={i === active} className={h.doc ? undefined : 'menu-item'} onMouseDown={(e) => (e.preventDefault(), onDone(h))} onMouseEnter={() => setActive(i)}>
+          <li key={h.id} id={`body-doclink-${i}`} role="option" aria-disabled={pending || undefined} aria-selected={!pending && i === active} className={h.doc ? undefined : 'menu-item'} onMouseDown={(e) => (e.preventDefault(), pick(i))} onMouseEnter={() => !pending && setActive(i)}>
             {h.doc ? <DocPreview doc={h.doc} selected={false} badge={schemaOf(schemas, h.type)?.title ?? h.type} /> : h.title}
           </li>
         ))}
       </ul>
-      {answered?.query === query &&
-        (answered.failed ? (
-          <p className="body-link-refused" role="alert">{t('Could not search documents.')}</p>
-        ) : query.trim() && hits.length === 0 ? (
-          <p className="body-doclink-empty" role="status">{t('No results')}</p>
-        ) : null)}
+      <div role="status">{query.trim() && status && <p className="body-doclink-empty">{status}</p>}</div>
+      {!pending && answered.failed && <p className="body-link-refused" role="alert">{t('Could not search documents.')}</p>}
     </div>
   )
 }
