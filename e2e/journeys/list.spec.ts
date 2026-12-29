@@ -66,6 +66,34 @@ test('@local J24: list search keys — the first result lit, ArrowDown moves it,
   await expect(t.field(page, 'title')).toHaveValue(title)
 })
 
+test('@local J24: changing a list search brings the first match back into view', async ({page}, info) => {
+  const t = target(info)
+  test.skip(t.name !== 'studio', 'Studio list scrolling')
+  await t.prepare(page.context())
+  await page.goto(t.listPath('post'))
+  await t.settle(page)
+  const box = page.getByRole('combobox', {name: 'Search list'})
+  const rows = page.locator('.list-rows [role="listitem"] a[href]')
+  // Both searches match the fixture posts, so the list stays long enough to scroll.
+  await box.fill('fixture')
+  await expect(box).toHaveAttribute('aria-activedescendant', /-item-0$/)
+  await box.press('ArrowDown')
+  await expect(box).toHaveAttribute('aria-activedescendant', /-item-1$/)
+  await rows.last().scrollIntoViewIfNeeded()
+  await expect(rows.first()).not.toBeInViewport()
+
+  await box.fill('fixture post')
+  await expect(box).toHaveAttribute('aria-activedescendant', /-item-0$/)
+  await expect(rows.first()).toBeInViewport({ratio: 1})
+  await expect(box).toBeFocused()
+
+  await rows.last().scrollIntoViewIfNeeded()
+  await expect(rows.first()).not.toBeInViewport()
+  await box.press('Escape')
+  await expect(box).toHaveAttribute('aria-expanded', 'false')
+  await expect(rows.first()).toBeInViewport({ratio: 1})
+})
+
 // First run: a dataset with no schema says so (Sanity's "No document types" card) instead of
 // an empty desk, and lists none of the studio's own items (their types are not there).
 // A dataset nobody writes to; read only.
