@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import {DialogBox} from './FocusScopes'
 import {Close} from './icons'
 import {useT} from '../lib/i18n'
@@ -21,6 +21,15 @@ export function ScheduleDialog({initial, run, onClose}: {initial?: Date; run: (p
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const field = useRef<HTMLFieldSetElement>(null)
+  const schedule = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!error || !field.current) return
+    // Disabling Schedule can leave focus on the body. Respect a move to another control.
+    const active = document.activeElement
+    if (!active || active === document.body || active === schedule.current)
+      field.current.querySelector('input')?.focus()
+  }, [error])
   // Until blur or Enter, use the typed date for Schedule without rewriting the input.
   // undefined means no edit, null means the text is empty or invalid.
   const [draft, setDraft] = useState<Date | null>()
@@ -37,10 +46,12 @@ export function ScheduleDialog({initial, run, onClose}: {initial?: Date; run: (p
         </header>
         <div className="dialog-body">
           <p>{t('Select when this document should be published.')}</p>
-          <div className="schedule-field">
+          {/* Also lock the time picker if the calendar is already open. */}
+          <fieldset ref={field} className="schedule-field" disabled={busy} style={{border: 0, padding: 0, margin: 0, minWidth: 0}}>
             <label htmlFor="schedule-at">{t('Publish on')}</label>
             <DateTimeInput
               id="schedule-at"
+              readOnly={busy}
               value={value}
               onDraftChange={(date) => setDraft(date ?? null)}
               onChange={(v) => {
@@ -53,7 +64,8 @@ export function ScheduleDialog({initial, run, onClose}: {initial?: Date; run: (p
               autoFocus
               showZone
             />
-          </div>
+          </fieldset>
+          <div role="status">{busy && t('Scheduling…')}</div>
           {!future && (
             <p className="schedule-warning" role="alert">
               {t('Schedule for a future time and date.')}
@@ -70,6 +82,7 @@ export function ScheduleDialog({initial, run, onClose}: {initial?: Date; run: (p
             {t('Cancel')}
           </button>
           <button
+            ref={schedule}
             type="button"
             className="btn btn-primary"
             disabled={!future || busy}
@@ -78,7 +91,7 @@ export function ScheduleDialog({initial, run, onClose}: {initial?: Date; run: (p
               setError(undefined)
               try {
                 await run(at!.toISOString())
-                onClose()
+                if (field.current) onClose() // Cancel may already have closed this dialog.
               } catch (e) {
                 setError((e as Error).message)
               } finally {
