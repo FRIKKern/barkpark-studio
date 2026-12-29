@@ -18,7 +18,11 @@ import {useT} from '../lib/i18n'
  */
 const BACKLINKS_BATCH = 100
 
-export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[]; skipped?: number; run: () => Promise<unknown>; onClose: () => void}) {
+export function UnpublishDialog({run, onClose, ...selection}: {docs: Doc[]; skipped?: number; run: () => Promise<unknown>; onClose: () => void}) {
+  // While disconnecting, show the same selection the click handler will send.
+  const [pending, setPending] = useState<typeof selection | null>(null)
+  const {docs, skipped = 0} = pending ?? selection
+  const busy = !!pending
   const t = useT()
   const {data: schemas = []} = useQuery(schemasQuery)
   // Every document's backlinks in batches of 100 first (barkpark#23825), not one read per
@@ -40,7 +44,6 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
   }, [ids.join(',')]) // the documents, by identity
   const lookups = useQueries({queries: ids.map((id) => ({...backlinksQuery(id), refetchOnMount: 'always' as const, retry: false, enabled: primed}))})
   const [error, setError] = useState<string>()
-  const [busy, setBusy] = useState(false)
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => cancel.current?.focus(), [])
   // A background re-read (live frames) keeps what was found and the buttons as they are (J17).
@@ -59,7 +62,7 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
   const title = (d: Doc) => previewTitle(d, schemaOf(schemas, d._type), t)
   const go = async (disconnect: boolean) => {
     cancel.current?.focus() // a disabled focused button would drop focus onto the page
-    setBusy(true)
+    setPending(selection)
     setError(undefined)
     try {
       // The references go first: an unpublish that fails after leaves them out, as LiveView's.
@@ -69,7 +72,7 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
     } catch (err) {
       setError(reasonOf((err as Error).message) ?? (err as Error).message)
     } finally {
-      setBusy(false)
+      setPending(null)
     }
   }
   return (
@@ -82,7 +85,7 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
           </button>
         </header>
         <div className="dialog-body">
-          {!docs.length && busy && <p role="status">{t('Unpublishing…')}</p>}
+          {!selection.docs.length && busy && <p role="status">{t('Unpublishing…')}</p>}
           {(many || (docs.length > 0 && skipped > 0 && (checking || failed))) && (
             <ul>{docs.map((d) => <li key={d._publishedId}>{title(d)}</li>)}</ul>
           )}
