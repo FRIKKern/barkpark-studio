@@ -841,8 +841,29 @@ function SlugInput({id, value, stored, onChange, source, maxLength = 200, table,
   const t = useT()
   const from = useDocSelect((doc) => slugSource(doc, source))
   const [, force] = useState(0)
+  const doc = {id: useContext(DocIdContext), type: useContext(DocTypeContext)}
+  const disabled = useContext(FormDisabledContext) || readOnly
   // Typing and Generate keep the stored shape ({_type: 'slug', current} stays one).
-  const write = (text: unknown) => onChange(slugWrite(stored, String(text ?? '')))
+  const state = useRef({version: 0, text: value, stored, onChange})
+  useLayoutEffect(() => () => { state.current.version++ }, [doc.id, doc.type, id, disabled])
+  useLayoutEffect(() => { Object.assign(state.current, {stored, onChange}) })
+  // An undo or remote edit cancels Generate. The form echoing our own typing does not.
+  useLayoutEffect(() => {
+    if (value !== state.current.text) state.current.version++
+    state.current.text = value
+  }, [value])
+  const write = (next: unknown) => {
+    const current = state.current
+    current.version++
+    current.text = String(next ?? '')
+    current.onChange(slugWrite(current.stored, current.text))
+  }
+  const generate = async () => {
+    if (disabled || typeof from !== 'string' || !from) return
+    const request = ++state.current.version
+    const slug = await slugify(from, maxLength, table)
+    if (state.current.version === request) { write(slug); force((n) => n + 1) }
+  }
   return (
     <div className="slug-row">
       <TextInput id={id} value={value} onChange={write} readOnly={readOnly} />
@@ -852,7 +873,7 @@ function SlugInput({id, value, stored, onChange, source, maxLength = 200, table,
           className="btn-create btn-generate"
           // Sanity's stays enabled with an empty source; the click then does nothing.
           disabled={readOnly}
-          onClick={() => typeof from === 'string' && from && void slugify(from, maxLength, table).then((slug) => (write(slug), force((n) => n + 1)))}
+          onClick={generate}
         >
           {t('Generate')}
         </button>
