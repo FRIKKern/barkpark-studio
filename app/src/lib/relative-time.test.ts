@@ -45,3 +45,25 @@ test('relative time: an empty or unreadable date gives no phrase instead of thro
     assert.equal(relativeTime(iso, 'nb-NO', now, 'UTC', false), null, JSON.stringify(iso))
   }
 })
+
+test('relative time: days and weeks follow the displayed calendar once 24 hours have passed', () => {
+  const zone = 'Europe/Oslo'
+  const at = '2026-12-30T22:30:00Z'
+  const nextYear = Date.parse('2026-12-31T23:30:00Z') // Jan 1 in Oslo, still Dec 31 in UTC
+  assert.equal(relativeTime(at, 'en-US', nextYear, 'UTC'), 'yesterday')
+  assert.equal(relativeTime(at, 'nb-NO', nextYear, 'UTC'), 'i går')
+  assert.equal(relativeTime(at, 'en-US', nextYear, zone), '2 days ago')
+  assert.equal(relativeTime(at, 'nb-NO', nextYear, zone), new Intl.RelativeTimeFormat('nb-NO', {style: 'short', numeric: 'auto'}).format(-2, 'day'))
+  assert.equal(relativeTime('2026-12-25T22:30:00Z', 'nb-NO', nextYear, zone), 'forrige uke')
+  assert.equal(relativeTime('2026-12-31T21:30:00Z', 'en-US', nextYear, zone), '2 hr. ago')
+})
+
+test('relative time: a short or long day in Oslo still counts as one calendar day', () => {
+  const zone = 'Europe/Oslo'
+  // Noon to noon across the spring change takes only 47 hours over two dates.
+  assert.equal(relativeTime('2026-03-28T11:00:00Z', 'en-US', Date.parse('2026-03-30T10:00:00Z'), zone, false), '2 days ago')
+  // In autumn, 00:30 on Saturday to 23:30 on Sunday takes 48 hours.
+  const sunday = Date.parse('2026-10-25T22:30:00Z')
+  assert.equal(relativeTime('2026-10-23T22:30:00Z', 'nb-NO', sunday, zone), 'i går')
+  assert.equal(relativeTime('2026-10-24T22:30:00Z', 'en-US', sunday, zone), '24 hr. ago')
+})
