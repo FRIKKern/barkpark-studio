@@ -767,6 +767,8 @@ function rowKeys(e: React.KeyboardEvent<HTMLElement>) {
     list.dataset.pending = String((Number(list.dataset.pending) || 0) + 1)
     return
   }
+  // ArrowUp, Home and End cancel steps still waiting for the next page.
+  if (step !== 1) delete list.dataset.pending
   if (Math.abs(step) === Infinity && list.hasAttribute('data-windowed')) {
     // A long list draws only the rows near the view: RowWindow goes to the end and focuses its row once drawn.
     e.preventDefault()
@@ -860,10 +862,6 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
     setLit(0)
     enterWhenDrawn.current = false
   }, [query])
-  const openLit = () => document.getElementById(`${listId}-item-${lit}`)?.querySelector<HTMLAnchorElement>('a[href]')?.click()
-  useEffect(() => {
-    if (enterWhenDrawn.current && shownQuery === query) (enterWhenDrawn.current = false), openLit()
-  })
   // A list with more on the server is searched there too, so search reaches every doc (a filtered list's too: the server keeps the hits its filter holds).
   const [q, setQ] = useState('')
   useEffect(() => {
@@ -937,6 +935,22 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   const manual = sort === RANK_SORT && !published
   const ord = useOrderableRows({on: manual && canWrite && !query.trim() && !shownQuery.trim() && !!page && !page.hasMore && !listQ.isPlaceholderData, capped: manual && canWrite && !!page?.hasMore && limit >= LIST_MAX && !listQ.isPlaceholderData ? LIST_MAX : undefined, type, shown, direct: canPublish})
   const rows = ord.rows
+  const rowHref = useCallback(
+    (d: Doc) => {
+      if (tree) return openAfter(panes, index, {kind: 'list', type, node: nodeId, treeParent: d._publishedId})
+      if (child) return openAfter(panes, index, {kind: 'list', type: child.typeName, node: nodeId, treeParent: d._publishedId})
+      return openAfter(panes, index, {kind: 'doc', id: d._publishedId, type})
+    },
+    [panes, index, tree, type, nodeId, child],
+  )
+  // Scrolling can unmount the marked row. Open its destination without moving the window.
+  const openLit = () => {
+    const row = rows[lit]
+    if (row) void navigate({href: rowHref(row)})
+  }
+  useEffect(() => {
+    if (enterWhenDrawn.current && shownQuery === query) (enterWhenDrawn.current = false), openLit()
+  })
   // A fixed type's listed pages with no document yet (task-b3f4ccc4f9cfe129): rows of their own, after
   // the documents, on the whole plain list only (lib/fixed-documents.ts showsMissing), so "not there" is true.
   const notCreated = page && showsMissing({canWrite, published, filtered: !!filter, searching: !!query.trim(), tree: tree || !!treeParent, hasMore: !!page.hasMore}) ? missingFixed(schemaOf(schemas, type), page.docs.map((d) => d._publishedId)) : []
@@ -996,7 +1010,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
           <DocPreview
             key={d._publishedId}
             doc={d}
-            href={openAfter(panes, index, tree ? {kind: 'list', type, node: nodeId, treeParent: d._publishedId} : child ? {kind: 'list', type: child.typeName, node: nodeId, treeParent: d._publishedId} : {kind: 'doc', id: d._publishedId, type})}
+            href={rowHref(d)}
             selected={selected === d._publishedId}
             active={index === panes.length - 2}
             testId="pane-item"
@@ -1051,7 +1065,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
         )
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pick() reads picked and t, both listed
-    [rows, searching, lit, listId, selectable, selecting, picked, open, selected, panes, index, tree, child, nodeId, type, schemas, t],
+    [rows, searching, lit, listId, selectable, selecting, picked, open, selected, panes, index, rowHref, type, schemas, t],
   )
   const rowEls = useMemo(() => (rows.length > WINDOW_FROM ? null : rows.map(renderRow)), [rows, renderRow])
   // The documents the rows' preview paths cross (`heroImage.asset.url`, `parent.parent.title`),
