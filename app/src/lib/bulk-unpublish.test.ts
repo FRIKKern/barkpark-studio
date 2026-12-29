@@ -1,11 +1,12 @@
-// Mount the list's bulk bar and real dialog, with no referring documents.
+// Mount the list's bulk bar and real dialog with controlled reads and writes.
 import assert from 'node:assert/strict'
 import {register, registerHooks} from 'node:module'
 import {after, test, type TestContext} from 'node:test'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
 import {Window} from 'happy-dom'
 import {act, createElement as h} from 'react'
-import type {Doc} from './data.ts'
+import type {Backlink, Doc} from './data.ts'
 
 register('./tsx.hooks.mjs', import.meta.url)
 registerHooks({
@@ -13,7 +14,13 @@ registerHooks({
     if (specifier === '../lib/data' && context.parentURL?.endsWith('/components/UnpublishDialog.tsx')) {
       const source = `export * from '${new URL('./data.ts', import.meta.url)}'
         export const ensureBacklinks = async () => true
-        export const backlinksQuery = id => ({queryKey: ['backlinks', id], initialData: [], queryFn: async () => []})`
+        export const backlinksQuery = id => ({queryKey: ['backlinks', id], initialData: globalThis.refs, queryFn: () => globalThis.readRefs(id)})
+        export const disconnectReferences = ({data}) => globalThis.disconnect(data.id)`
+      return {url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true}
+    }
+    if (specifier === './edits.ts' && context.parentURL?.endsWith('/lib/bulk-publish.ts')) {
+      const source = `export * from '${new URL('./edits.ts', import.meta.url)}'
+        export const unpublish = async (_, doc) => globalThis.unpublished.push(doc._publishedId)`
       return {url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true}
     }
     return next(specifier, context)
@@ -40,19 +47,24 @@ const birch = doc('Birch', true)
 const pine = doc('Pine', true, true) // a draft over a published version
 const oak = doc('Oak', false)
 
-async function mount(t: TestContext, initial: Doc[]) {
+async function mount(t: TestContext, initial: Doc[], refs: Backlink[] = []) {
+  const unpublished: string[] = []
+  Object.assign(g, {refs, readRefs: async () => refs, unpublished})
+  const router = createRouter({routeTree: createRootRoute({}), context: {}, history: createMemoryHistory({initialEntries: ['/']})})
+  await router.load()
   const client = new QueryClient({defaultOptions: {queries: {enabled: false, gcTime: Infinity}}})
   const el = document.body.appendChild(document.createElement('div'))
   const root = createRoot(el)
   t.after(async () => { await act(async () => root.unmount()); el.remove(); client.clear() })
   const draw = (picked: Doc[]) => act(async () => {
-    root.render(h(QueryClientProvider, {client}, h(BulkBar, {picked, onClear() {}, onKeep() {}})))
+    const bar = h(BulkBar, {picked, onClear() {}, onKeep() {}})
+    root.render(h(QueryClientProvider, {client}, h(RouterContextProvider, {router} as never, bar)))
   })
   await draw(initial)
   const button = () => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Unpublish selected')!
   const open = () => act(async () => button().click())
   const dialog = () => el.querySelector('[role="dialog"]')
-  return {button, open, draw, dialog}
+  return {button, open, draw, dialog, unpublished}
 }
 
 test('only drafts: Unpublish selected is disabled and explains why', async (t) => {
@@ -63,7 +75,7 @@ test('only drafts: Unpublish selected is disabled and explains why', async (t) =
   assert.equal(bar.dialog(), null)
 })
 
-test('a mixed selection names only live documents and counts the ones left alone', async (t) => {
+test('a mixed selection names only live documents and counts those that will not be unpublished', async (t) => {
   const bar = await mount(t, [oak, pine, birch])
   await bar.open()
   const text = () => bar.dialog()!.textContent!
@@ -71,12 +83,12 @@ test('a mixed selection names only live documents and counts the ones left alone
   assert.match(text(), /Pine/)
   assert.match(text(), /Birch/)
   assert.doesNotMatch(text(), /Oak/)
-  assert.match(text(), /1 of the 3 selected will be left alone/)
+  assert.match(text(), /1 of the 3 selected will not be unpublished/)
   await bar.draw([oak, pine, doc('Birch', false)])
   assert.match(text(), /Unpublish document\?/)
   assert.match(text(), /Pine/)
   assert.doesNotMatch(text(), /Oak|Birch/)
-  assert.match(text(), /2 of the 3 selected will be left alone/)
+  assert.match(text(), /2 of the 3 selected will not be unpublished/)
 })
 
 test('all published: the dialog names both documents without a skipped count', async (t) => {
@@ -87,7 +99,7 @@ test('all published: the dialog names both documents without a skipped count', a
   assert.match(text, /Unpublish 2 documents\?/)
   assert.match(text, /Birch/)
   assert.match(text, /Pine/)
-  assert.doesNotMatch(text, /left alone/)
+  assert.doesNotMatch(text, /left alone|will not be unpublished/)
 })
 
 test('losing the last published version closes the dialog and it stays closed', async (t) => {
@@ -101,3 +113,57 @@ test('losing the last published version closes the dialog and it stays closed', 
   assert.equal(bar.button().disabled, false)
   assert.equal(bar.dialog(), null)
 })
+
+const ref = {from_doc_id: 'Oak', type: 'post', title: 'Oak', via_field: 'link'}
+const drafts = [oak, doc('Birch', false)]
+
+for (const fails of [true, false]) {
+  test('the last published version disappears during a disconnect that ' + (fails ? 'fails' : 'succeeds'), async (t) => {
+    const bar = await mount(t, [oak, birch], [ref])
+    const disconnected: string[] = []
+    let finish!: () => void
+    g.disconnect = (id: string) => new Promise<void>((resolve, reject) => {
+      disconnected.push(id)
+      finish = fails ? () => reject(new Error('Cannot disconnect Oak')) : resolve
+    })
+    await bar.open()
+    const button = [...bar.dialog()!.querySelectorAll('button')].find((b) => b.textContent === 'Disconnect references and unpublish')!
+    await act(async () => button.click())
+    assert.deepEqual(disconnected, ['Birch'])
+    await bar.draw(drafts)
+    const stayedOpen = !!bar.dialog()
+    assert.deepEqual(bar.unpublished, [])
+    await act(async () => finish())
+    if (fails) {
+      assert.match(bar.dialog()?.querySelector('[role="alert"]')?.textContent ?? '', /Cannot disconnect Oak/)
+      assert.deepEqual(bar.unpublished, [])
+      assert.ok(!bar.dialog()!.querySelector('.danger:enabled'))
+      await act(async () => bar.dialog()!.querySelector<HTMLButtonElement>('footer button')!.click())
+    } else assert.deepEqual(bar.unpublished, ['Birch'])
+    assert.ok(stayedOpen, 'dialog closed during disconnect')
+    assert.equal(bar.dialog(), null)
+  })
+}
+
+for (const fails of [true, false]) {
+  test('losing the last published version during a reference check that ' + (fails ? 'fails' : 'succeeds'), async (t) => {
+    const bar = await mount(t, [oak, birch])
+    let finish!: () => void
+    g.refs = undefined
+    g.readRefs = () => new Promise<Backlink[]>((resolve, reject) => {
+      finish = fails ? () => reject(new Error('Offline')) : () => resolve([ref])
+    })
+    await bar.open()
+    assert.match(bar.dialog()!.textContent!, /Looking for documents/)
+    await bar.draw(drafts)
+    const stayedOpen = !!bar.dialog()
+    await act(async () => {
+      finish()
+      await new Promise((resolve) => setTimeout(resolve, 10)) // React Query notifications
+    })
+    if (fails) assert.match(bar.dialog()?.querySelector('[role="alert"]')?.textContent ?? '', /Could not check/)
+    else assert.equal(bar.dialog(), null)
+    assert.ok(stayedOpen, 'dialog closed during the reference check')
+    assert.deepEqual(bar.unpublished, [])
+  })
+}
