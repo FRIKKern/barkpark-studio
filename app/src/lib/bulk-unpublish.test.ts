@@ -20,7 +20,10 @@ registerHooks({
     }
     if (specifier === './edits.ts' && context.parentURL?.endsWith('/lib/bulk-publish.ts')) {
       const source = `export * from '${new URL('./edits.ts', import.meta.url)}'
-        export const unpublish = async (_, doc) => globalThis.unpublished.push(doc._publishedId)`
+        export const unpublish = async (_, doc) => {
+          globalThis.unpublished.push(doc._publishedId)
+          await globalThis.response
+        }`
       return {url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true}
     }
     return next(specifier, context)
@@ -38,6 +41,7 @@ Object.assign(g, {
 after(() => win.happyDOM.close())
 
 const {BulkBar} = await import('../components/BulkBar.tsx')
+const {ToastHost} = await import('../components/Toasts.tsx')
 const {createRoot} = await import('react-dom/client')
 const doc = (title: string, published: boolean, draft = !published): Doc => ({
   _id: draft ? 'drafts.' + title : title, _publishedId: title, _type: 'post', _rev: 'r1', _updatedAt: '',
@@ -47,9 +51,9 @@ const birch = doc('Birch', true)
 const pine = doc('Pine', true, true) // a draft over a published version
 const oak = doc('Oak', false)
 
-async function mount(t: TestContext, initial: Doc[], refs: Backlink[] = []) {
+async function mount(t: TestContext, initial: Doc[], refs: Backlink[] = [], response?: Promise<void>) {
   const unpublished: string[] = []
-  Object.assign(g, {refs, readRefs: async () => refs, unpublished})
+  Object.assign(g, {refs, readRefs: async () => refs, unpublished, response})
   const router = createRouter({routeTree: createRootRoute({}), context: {}, history: createMemoryHistory({initialEntries: ['/']})})
   await router.load()
   const client = new QueryClient({defaultOptions: {queries: {enabled: false, gcTime: Infinity}}})
@@ -58,7 +62,7 @@ async function mount(t: TestContext, initial: Doc[], refs: Backlink[] = []) {
   t.after(async () => { await act(async () => root.unmount()); el.remove(); client.clear() })
   const draw = (picked: Doc[]) => act(async () => {
     const bar = h(BulkBar, {picked, onClear() {}, onKeep() {}})
-    root.render(h(QueryClientProvider, {client}, h(RouterContextProvider, {router} as never, bar)))
+    root.render(h(QueryClientProvider, {client}, h(RouterContextProvider, {router} as never, bar), response && h(ToastHost)))
   })
   await draw(initial)
   const button = () => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Unpublish selected')!
@@ -167,3 +171,70 @@ for (const fails of [true, false]) {
     assert.deepEqual(bar.unpublished, [])
   })
 }
+
+const ash = doc('Ash', false)
+async function disconnectBirch(t: TestContext) {
+  const bar = await mount(t, [birch, oak, ash], [{...ref, from_doc_id: 'Elm', title: 'Elm'}])
+  const disconnected: string[] = []
+  let finish!: () => void
+  g.disconnect = (id: string) => new Promise<void>((resolve) => {
+    disconnected.push(id)
+    finish = resolve
+  })
+  await bar.open()
+  const button = [...bar.dialog()!.querySelectorAll('button')].find((b) => b.textContent === 'Disconnect references and unpublish')!
+  await act(async () => button.click())
+  assert.deepEqual(disconnected, ['Birch'])
+  return {bar, finish: () => act(async () => finish()), disconnected}
+}
+
+for (const [change, picked] of Object.entries({
+  published: [birch, doc('Oak', true), ash],
+  'published with a newer draft': [birch, doc('Oak', true, true), ash],
+  deleted: [birch, ash],
+})) {
+  test('disconnect keeps the confirmed names and counts when Oak is ' + change, async (t) => {
+    const {bar, finish, disconnected} = await disconnectBirch(t)
+    await bar.draw(picked)
+    const dialog = bar.dialog()!
+    const heading = dialog.querySelector('h2')!.textContent
+    const text = dialog.textContent!
+    const count = dialog.querySelector('.dialog-body > .warning')!.textContent
+    assert.deepEqual(bar.unpublished, [])
+    await finish()
+    assert.deepEqual(disconnected, ['Birch'])
+    assert.deepEqual(bar.unpublished, ['Birch'])
+    assert.equal(bar.dialog(), null)
+    assert.equal(heading, 'Unpublish document?')
+    assert.match(text, /Birch/)
+    assert.doesNotMatch(text, /Oak|Ash/)
+    assert.match(count!, /2 of the 3 selected will not be unpublished/)
+  })
+}
+
+test('Cancel closes the dialog without stopping a disconnect already sent', async (t) => {
+  const {bar, finish} = await disconnectBirch(t)
+  const cancel = [...bar.dialog()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!
+  await act(async () => cancel.click())
+  assert.equal(bar.dialog(), null)
+  assert.deepEqual(bar.unpublished, [])
+  await finish()
+  assert.deepEqual(bar.unpublished, ['Birch'])
+  assert.equal(bar.dialog(), null)
+})
+
+test('a slow unpublish closes the dialog on send and reports refusal in an eight-second alert', async (t) => {
+  let refuse!: (error: Error) => void
+  const response = new Promise<void>((_, reject) => { refuse = reject })
+  const bar = await mount(t, [birch, oak, ash], [], response)
+  await bar.open()
+  await act(async () => bar.dialog()!.querySelector<HTMLButtonElement>('.danger')!.click())
+  assert.deepEqual(bar.unpublished, ['Birch'])
+  assert.equal(bar.dialog(), null)
+  assert.equal(document.querySelector('.toast[role="alert"]'), null)
+  await act(async () => refuse(new Error('Birch refused')))
+  const alert = document.querySelector<HTMLElement>('.toast[role="alert"]')!
+  assert.match(alert.textContent!, /1 failed.*Birch refused/)
+  assert.equal(alert.style.getPropertyValue('--toast-ms'), '8000ms')
+  assert.equal(bar.dialog(), null)
+})
