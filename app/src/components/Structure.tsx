@@ -92,9 +92,9 @@ const GO_END = 'rowwindow-go'
  * A long list's rows, drawn only near the view as Sanity's are, between two spacers that
  * keep the scroll height: with 2,000 rows drawn, a list search key waited 200-290 ms at 4x
  * CPU for React to remove a thousand of them (Sanity: 30-50). The window follows the pane's
- * scroll; its row height is the drawn rows' average. A new search (`top`) starts at the top.
+ * scroll; its row height is the drawn rows' average.
  */
-function RowWindow({rows, renderRow, top, focused}: {rows: Doc[]; renderRow: (d: Doc, i: number) => ReactNode; top: string; focused: {current: string | null}}) {
+function RowWindow({rows, renderRow, focused}: {rows: Doc[]; renderRow: (d: Doc, i: number) => ReactNode; focused: {current: string | null}}) {
   const before = useRef<HTMLDivElement>(null)
   // The list grew into its window (past WINDOW_FROM): every row was drawn anew, and the one
   // that had focus (a keyboard walk down the first page) lost it to the page. It gets it back
@@ -168,13 +168,6 @@ function RowWindow({rows, renderRow, top, focused}: {rows: Doc[]; renderRow: (d:
     row?.focus()
     row?.scrollIntoView({block: 'nearest'})
   })
-  const lastTop = useRef(top)
-  useLayoutEffect(() => {
-    if (lastTop.current === top) return
-    lastTop.current = top
-    const list = before.current?.closest<HTMLElement>('.list-rows')
-    if (list) list.scrollTop = 0
-  }, [top])
   return (
     <>
       <div ref={before} role="none" style={{height: start * rowH.current}} />
@@ -888,6 +881,13 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
   // ArrowDown steps taken past the last row while more were loading (rowKeys): once the rows
   // are drawn, focus goes on by that many.
   const listBody = useRef<HTMLDivElement>(null)
+  // A new search lights the first row. Show it even when filtering takes the list out of RowWindow.
+  const lastShownQuery = useRef(shownQuery)
+  useIsoLayoutEffect(() => {
+    if (lastShownQuery.current === shownQuery) return
+    lastShownQuery.current = shownQuery
+    if (listBody.current) listBody.current.scrollTop = 0
+  }, [shownQuery])
   useLayoutEffect(() => takePendingSteps(listBody.current))
   const canGrow = !!page?.hasMore && limit < LIST_MAX && !query
   useEffect(() => {
@@ -1187,7 +1187,7 @@ function ListPane({panes, index, type, node: nodeId, treeParent, selected}: {pan
         {docs && shown.length === 0 && !notCreated.length && searchComplete && (!(tree && treeParent) || query.trim()) && <p className={`list-empty${query.trim() ? ' list-none' : ''}`}>{t(emptyListText(!!query.trim(), filter))}</p>}
         {/* J47: the rows are a list, so a reader hears "3 of 30" (Sanity: a listbox). display: contents keeps the layout. */}
         {shown.length > 0 && <div role="list" id={listId} aria-label={listTitle} className="rows-list">
-        <RefsPrimed.Provider value={refsPrimed}>{rowEls ?? <RowWindow rows={rows} renderRow={renderRow} top={shownQuery} focused={focusedRow} />}</RefsPrimed.Provider>
+        <RefsPrimed.Provider value={refsPrimed}>{rowEls ?? <RowWindow rows={rows} renderRow={renderRow} focused={focusedRow} />}</RefsPrimed.Provider>
         </div>}
         <MissingFixedRows type={type} ids={notCreated} panes={panes} index={index} selected={selected} />
         {canGrow && <div ref={sentinel} className="list-sentinel" />}
