@@ -34,7 +34,9 @@ test('@local internal link: Enter while a new search is on its way links nothing
   await expect.poll(() => page.evaluate(() => getSelection()?.toString()), {message: 'the words to link are selected'}).toBe('16.')
 
   // The first search is answered.
-  await bar.getByRole('button', {name: 'Internal link'}).click()
+  // At this width the links are folded into the marks' "Show more", as in body-toolbar.spec.ts.
+  await bar.getByRole('button', {name: 'Show more'}).first().click()
+  await bar.locator('.body-more-item', {hasText: /^Internal link$/}).click()
   const box = page.getByRole('combobox', {name: 'Internal link'})
   await box.fill(FIRST)
   const old = page.getByRole('option', {name: /Ada Lovelace/})

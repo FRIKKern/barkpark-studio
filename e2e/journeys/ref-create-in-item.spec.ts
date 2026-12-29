@@ -44,7 +44,9 @@ test('@local create from an empty reference field in a list item: the item still
   const item = await openItem()
   await item.locator('[id=\'links[_key=="l1"].target\']').click()
   await page.keyboard.type(NEW)
-  await item.getByRole('button', {name: /^Create$/}).click()
+  // A post has two ways to start, so Create asks which.
+  await item.getByRole('button', {name: 'Create…', exact: true}).click()
+  await page.getByRole('menuitem', {name: 'Post', exact: true}).click()
   const opened = () => decodeURIComponent(page.url()).match(/;([0-9a-f]{8}-[0-9a-f-]{27}),[^;]*parentRefPath=/)?.[1]
   await expect.poll(opened, {message: 'the new document opens in the next pane'}).toBeTruthy()
   made = opened()!
