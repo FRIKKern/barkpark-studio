@@ -52,6 +52,13 @@ export function FieldComments({path, title, titleId}: {path: string; title: stri
   const api = useContext(CommentsContext)
   const t = useT()
   const [composing, setComposing] = useState(false)
+  // Only the first mount after Add comment should focus, not a remount for another item.
+  const focusOnOpen = useRef(false)
+  const compose = () => {
+    if (composing) return
+    focusOnOpen.current = true
+    setComposing(true)
+  }
   // The item tree reuses this field for different paths until the dialog closes.
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const target = JSON.stringify([api?.docId, path])
@@ -79,7 +86,7 @@ export function FieldComments({path, title, titleId}: {path: string; title: stri
           <CommentIcon /> {open.length}
         </SpanButton>
       ) : (
-        <SpanButton ref={opener} className="icon-btn comment-add" aria-label={t('Add comment')} aria-describedby={titleId} data-tip={t('Add comment')} data-tip-side="top" title={commentReason} disabled={!!commentReason} aria-expanded={composing} onPress={() => setComposing(true)}>
+        <SpanButton ref={opener} className="icon-btn comment-add" aria-label={t('Add comment')} aria-describedby={titleId} data-tip={t('Add comment')} data-tip-side="top" title={commentReason} disabled={!!commentReason} aria-expanded={composing} onPress={compose}>
           <AddComment />
         </SpanButton>
       )}
@@ -91,7 +98,7 @@ export function FieldComments({path, title, titleId}: {path: string; title: stri
             onDraft={keep}
             label={t('Add comment to {field}', {field: title})}
             placeholder={<>{t('Add comment to')} <strong>{title}</strong></>}
-            autoFocus
+            autoFocus={focusOnOpen}
             onSend={async (message, publish) => {
               await publish(commentsQuery(api.docId), (id) => postComment({data: {id, documentId: api.docId, documentType: api.docType, fieldPath: path, message}}))
               // Sanity's: the composer closes and focus goes back to the field's comment button
@@ -159,7 +166,7 @@ export function Composer({label, placeholder, initial = '', draft, onDraft, auto
   initial?: string
   draft?: Draft
   onDraft?: (draft: Draft) => void
-  autoFocus?: boolean
+  autoFocus?: boolean | React.RefObject<boolean>
   onSend: (message: string, publish: Publish) => Promise<void>
   onCancel?: () => void
   compact?: boolean
@@ -174,7 +181,10 @@ export function Composer({label, placeholder, initial = '', draft, onDraft, auto
   const [discard, setDiscard] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (autoFocus) box.current?.focus()
+    if (autoFocus === true || (autoFocus && autoFocus.current)) {
+      if (autoFocus !== true) autoFocus.current = false
+      box.current?.focus()
+    }
   }, [autoFocus])
   // Mentions (Sanity's): "@" (typed, or the @ button) opens the list of users; a pick puts @<email> in.
   const [men, setMen] = useState<{start: number; query: string} | null>(null)
@@ -205,18 +215,20 @@ export function Composer({label, placeholder, initial = '', draft, onDraft, auto
     const caret = at + space.length + 1
     requestAnimationFrame(() => (box.current?.focus(), box.current?.setSelectionRange(caret, caret)))
   }
-  // As in MediaLibrary, fail if offline or disconnected during the check. A shared
-  // query may finish later, but reconnecting must never resume this Send.
-  const lookup = (query: ReturnType<typeof commentsQuery>) => new Promise<Comment[]>((resolve, reject) => {
-    const check = () => {
-      if (onlineManager.isOnline()) return
+  // Keep this check separate from the feed and any stalled check from an earlier Send.
+  const lookup = async (query: ReturnType<typeof commentsQuery>) => {
+    if (!onlineManager.isOnline()) throw new Error(t('The network is unreachable.'))
+    const queryKey = ['comment-retry', newId()]
+    const cancel = () => void qc.cancelQueries({queryKey, exact: true})
+    const stop = onlineManager.subscribe((online) => { if (!online) cancel() })
+    const timer = setTimeout(cancel, 10_000)
+    try {
+      return await qc.fetchQuery({...query, queryKey, gcTime: 0, retry: false})
+    } finally {
+      clearTimeout(timer)
       stop()
-      reject(new Error(t('The network is unreachable.')))
     }
-    const stop = onlineManager.subscribe(check)
-    if (!onlineManager.isOnline()) return check()
-    void qc.fetchQuery({...query, staleTime: 0}).then(resolve, reject).finally(stop)
-  })
+  }
   // Create and publish are atomic. The id confirms the original words even after
   // a draft edit elsewhere. A failed correction can be changed back to those words.
   const attempts = new Map(pending)
