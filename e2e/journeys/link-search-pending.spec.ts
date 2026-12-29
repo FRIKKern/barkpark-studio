@@ -4,6 +4,7 @@ import {BACKEND_POLL, canvasFocusSettled, closeAndSettle, savesLanded, signInIfA
 // Internal link in the body toolbar (#1885): Enter pressed while the search just typed is still
 // on its way picks nothing. It linked the words to a row of the search before it.
 // The second search is held (page.route), so the first one's rows are on screen for certain.
+// The rows are found by how their name starts: posts by the same author are listed too.
 const ID = 'post-16'
 const FIRST = 'Ada'
 const NEXT = 'Grace'
@@ -39,7 +40,7 @@ test('@local internal link: Enter while a new search is on its way links nothing
   await bar.locator('.body-more-item', {hasText: /^Internal link$/}).click()
   const box = page.getByRole('combobox', {name: 'Internal link'})
   await box.fill(FIRST)
-  const old = page.getByRole('option', {name: /Ada Lovelace/})
+  const old = page.getByRole('option', {name: /^Ada Lovelace/})
   await expect(old).toBeVisible({timeout: 10_000})
 
   // The second one is asked, and its answer held.
@@ -66,7 +67,7 @@ test('@local internal link: Enter while a new search is on its way links nothing
   }
 
   // The answer comes: the new row can be picked, and it is the one stored.
-  const found = page.getByRole('option', {name: /Grace Hopper/})
+  const found = page.getByRole('option', {name: /^Grace Hopper/})
   await expect(found).toBeVisible({timeout: 10_000})
   await expect(old).toHaveCount(0)
   await found.click()
