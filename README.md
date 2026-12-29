@@ -57,12 +57,14 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Monday 28 December.** Monday brought 40 merges, and 38 of them change something in Studio itself. Words you typed stay when you press beside a field, open another file or meet a save that fails. Lists put a row back when you leave a move halfway, a picture you paste shows its upload, and Enter in the middle of a Japanese, Chinese or Korean word only accepts the word. All of it is on main. [The full day](docs/news/2026-12-28.md)
+- **Your words stay:** Tags, media titles, task drafts, comments and half-typed dates are kept, or Studio tells you that they are not saved. ([#1841](https://github.com/FRIKKern/barkpark-studio/pull/1841), [#1844](https://github.com/FRIKKern/barkpark-studio/pull/1844), [#1848](https://github.com/FRIKKern/barkpark-studio/pull/1848), [#1869](https://github.com/FRIKKern/barkpark-studio/pull/1869), [#1875](https://github.com/FRIKKern/barkpark-studio/pull/1875), [#1876](https://github.com/FRIKKern/barkpark-studio/pull/1876))
+- **Lists and pictures:** A half-made move goes back, Replace keeps the old reference until you pick another, and a pasted picture shows its progress and has Cancel. ([#1846](https://github.com/FRIKKern/barkpark-studio/pull/1846), [#1847](https://github.com/FRIKKern/barkpark-studio/pull/1847), [#1864](https://github.com/FRIKKern/barkpark-studio/pull/1864), [#1853](https://github.com/FRIKKern/barkpark-studio/pull/1853), [#1860](https://github.com/FRIKKern/barkpark-studio/pull/1860), [#1871](https://github.com/FRIKKern/barkpark-studio/pull/1871))
+- **Keys, comments and search:** Enter accepts a word without sending or replacing anything, a half-written comment is not thrown away without a question, and a late answer in Vision no longer covers a newer one. ([#1856](https://github.com/FRIKKern/barkpark-studio/pull/1856), [#1857](https://github.com/FRIKKern/barkpark-studio/pull/1857), [#1858](https://github.com/FRIKKern/barkpark-studio/pull/1858), [#1854](https://github.com/FRIKKern/barkpark-studio/pull/1854), [#1840](https://github.com/FRIKKern/barkpark-studio/pull/1840))
+
 **Sunday 27 December.** What you type while a file uploads now stays. In a list, items you moved keep their new place, and items you removed stay removed. If an upload fails, only the empty row it made is taken away. All of it is on main. [The full day](docs/news/2026-12-27.md)
 - **Uploads:** An upload that ends changes only the file, and one that fails leaves what you wrote. ([#1838](https://github.com/FRIKKern/barkpark-studio/pull/1838), [#1839](https://github.com/FRIKKern/barkpark-studio/pull/1839))
 - **Licence and news:** The licence file holds the official Apache 2.0 text, and the recap for 26 December can be opened from the project front page. ([#1826](https://github.com/FRIKKern/barkpark-studio/pull/1826), [#1837](https://github.com/FRIKKern/barkpark-studio/pull/1837))
-
-**Saturday 26 December.** A quiet Saturday with one merge: Friday’s recap reached the README. Nothing in the editor changed. [The full day](docs/news/2026-12-26.md)
-- **News:** Open the recap for 25 December from the project front page. ([#1836](https://github.com/FRIKKern/barkpark-studio/pull/1836))
 <!-- news:end -->
 
 ## Barkpark family
