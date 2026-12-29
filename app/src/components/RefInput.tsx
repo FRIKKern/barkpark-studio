@@ -341,7 +341,7 @@ export function RefSearch({id, types, filter, current, autoFocus, invalid, onPic
       </button>
       {/* B13: a singleton type is never created from here (it has its one document). */}
       {creatable.length > 1 ? (
-        <CreateMenu choices={creatable} onPick={(choice) => onCreate(q.trim(), choice)} />
+        <CreateMenu choices={creatable} onOpen={() => setOpen(false)} onPick={(choice) => onCreate(q.trim(), choice)} />
       ) : creatable.length === 1 ? (
         <button type="button" className="btn-create" onClick={() => onCreate(q.trim(), creatable[0]!)}>
           <Add />
@@ -381,8 +381,8 @@ export function RefSearch({id, types, filter, current, autoFocus, invalid, onPic
   )
 }
 
-/** Several target types: Sanity's "Create…" asks which one first. */
-function CreateMenu({choices, onPick}: {choices: Choice[]; onPick: (choice: Choice) => void}) {
+/** Several target types: Sanity's "Create…" asks which one first. `onOpen`: the results close, or they are drawn over the menu. */
+function CreateMenu({choices, onOpen, onPick}: {choices: Choice[]; onOpen: () => void; onPick: (choice: Choice) => void}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -405,7 +405,7 @@ function CreateMenu({choices, onPick}: {choices: Choice[]; onPick: (choice: Choi
         if (e.key === 'ArrowUp' && open) (e.preventDefault(), items[(i - 1 + items.length) % items.length]?.focus())
       }}
     >
-      <button type="button" className="btn-create" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="btn-create" aria-haspopup="menu" aria-expanded={open} onClick={() => (onOpen(), setOpen((o) => !o))}>
         <Add />
         {t('Create…')}
       </button>
