@@ -1,7 +1,7 @@
 import {useZone} from '../lib/now'
 import {createContext, forwardRef, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
-import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
+import {onlineManager, useQuery, useQueryClient} from '@tanstack/react-query'
+import {COMMENT_TYPE, commentsQuery, readerCommentsQuery, deleteComment, editComment, postComment, taskCommentsQuery, reactToComment, setThreadStatus, threadsOf, type Comment, type CommentStatus, type Thread} from '../lib/comments'
 import {peopleQuery} from '../lib/people'
 import {composerKeepsFocus, foldReplies, mentionAt, pickMention, messageParts, REACTIONS, reactionGroups, withReaction} from '../lib/comment-threads'
 import {meQuery, useCanWrite} from '../lib/session'
@@ -52,6 +52,19 @@ export function FieldComments({path, title, titleId}: {path: string; title: stri
   const api = useContext(CommentsContext)
   const t = useT()
   const [composing, setComposing] = useState(false)
+  // Only the first mount after Add comment should focus, not a remount for another item.
+  const focusOnOpen = useRef(false)
+  const compose = () => {
+    if (composing) return
+    focusOnOpen.current = true
+    setComposing(true)
+  }
+  // The item tree reuses this field for different paths until the dialog closes.
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const target = JSON.stringify([api?.docId, path])
+  const activeTarget = useRef(target)
+  useLayoutEffect(() => { activeTarget.current = target }, [target])
+  const keep = (draft: Draft) => setDrafts((all) => ({...all, [target]: draft}))
   // J43: closing the composer hands focus back to the button that opened it (or, once the field
   // has a comment, the count that takes its place).
   const opener = useRef<HTMLSpanElement>(null)
@@ -73,25 +86,29 @@ export function FieldComments({path, title, titleId}: {path: string; title: stri
           <CommentIcon /> {open.length}
         </SpanButton>
       ) : (
-        <SpanButton ref={opener} className="icon-btn comment-add" aria-label={t('Add comment')} aria-describedby={titleId} data-tip={t('Add comment')} data-tip-side="top" title={commentReason} disabled={!!commentReason} aria-expanded={composing} onPress={() => setComposing(true)}>
+        <SpanButton ref={opener} className="icon-btn comment-add" aria-label={t('Add comment')} aria-describedby={titleId} data-tip={t('Add comment')} data-tip-side="top" title={commentReason} disabled={!!commentReason} aria-expanded={composing} onPress={compose}>
           <AddComment />
         </SpanButton>
       )}
       {composing && (
         <FollowLayer anchor={opener} className="popover comment-popover">
           <Composer
+            key={target}
+            draft={drafts[target]}
+            onDraft={keep}
             label={t('Add comment to {field}', {field: title})}
             placeholder={<>{t('Add comment to')} <strong>{title}</strong></>}
-            autoFocus
-            onSend={async (message) => {
-              await postComment({data: {id: newId(), documentId: api.docId, documentType: api.docType, fieldPath: path, message}})
+            autoFocus={focusOnOpen}
+            onSend={async (message, publish) => {
+              await publish(commentsQuery(api.docId), (id) => postComment({data: {id, documentId: api.docId, documentType: api.docType, fieldPath: path, message}}))
               // Sanity's: the composer closes and focus goes back to the field's comment button
               // (now its count), while the panel shows the new thread.
-              refocus.current = true
+              if (activeTarget.current !== target) return
+              refocus.current = !!opener.current?.classList.contains('comment-add')
               close()
               api.open(path)
             }}
-            onCancel={close}
+            onCancel={() => (keep(freshDraft()), close())}
           />
         </FollowLayer>
       )}
@@ -138,25 +155,36 @@ function FollowLayer({anchor, className, children}: {anchor: React.RefObject<HTM
   )
 }
 
+type Draft = {text: string; sending: boolean; pending: Map<string, string>}
+const freshDraft = (text = ''): Draft => ({text, sending: false, pending: new Map()})
+type Publish = (query: ReturnType<typeof commentsQuery>, create: (id: string) => Promise<unknown>) => Promise<void>
+
 /** Sanity's comment input: avatar, a growing text box, Send (Enter sends, Shift+Enter is a new line); Escape asks before throwing text away. */
-export function Composer({label, placeholder, initial = '', autoFocus, onSend, onCancel, compact}: {
+export function Composer({label, placeholder, initial = '', draft, onDraft, autoFocus, onSend, onCancel, compact}: {
   label: string
   placeholder: React.ReactNode
   initial?: string
-  autoFocus?: boolean
-  onSend: (message: string) => Promise<void>
+  draft?: Draft
+  onDraft?: (draft: Draft) => void
+  autoFocus?: boolean | React.RefObject<boolean>
+  onSend: (message: string, publish: Publish) => Promise<void>
   onCancel?: () => void
   compact?: boolean
 }) {
   const {data: me} = useQuery(meQuery)
   const t = useT()
   const qc = useQueryClient()
-  const [text, setText] = useState(initial)
-  const [sending, setSending] = useState(false)
+  const [local, setLocal] = useState(() => freshDraft(initial))
+  const {text, sending, pending} = draft ?? local
+  const update = onDraft ?? setLocal
+  const setText = (text: string) => update({text, sending, pending})
   const [discard, setDiscard] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (autoFocus) box.current?.focus()
+    if (autoFocus === true || (autoFocus && autoFocus.current)) {
+      if (autoFocus !== true) autoFocus.current = false
+      box.current?.focus()
+    }
   }, [autoFocus])
   // Mentions (Sanity's): "@" (typed, or the @ button) opens the list of users; a pick puts @<email> in.
   const [men, setMen] = useState<{start: number; query: string} | null>(null)
@@ -187,20 +215,45 @@ export function Composer({label, placeholder, initial = '', autoFocus, onSend, o
     const caret = at + space.length + 1
     requestAnimationFrame(() => (box.current?.focus(), box.current?.setSelectionRange(caret, caret)))
   }
+  // Keep this check separate from the feed and any stalled check from an earlier Send.
+  const lookup = async (query: ReturnType<typeof commentsQuery>) => {
+    if (!onlineManager.isOnline()) throw new Error(t('The network is unreachable.'))
+    const queryKey = ['comment-retry', newId()]
+    const cancel = () => void qc.cancelQueries({queryKey, exact: true})
+    const stop = onlineManager.subscribe((online) => { if (!online) cancel() })
+    const timer = setTimeout(cancel, 10_000)
+    try {
+      return await qc.fetchQuery({...query, queryKey, gcTime: 0, retry: false})
+    } finally {
+      clearTimeout(timer)
+      stop()
+    }
+  }
+  // Create and publish are atomic. The id confirms the original words even after
+  // a draft edit elsewhere. A failed correction can be changed back to those words.
+  const attempts = new Map(pending)
+  const publish: Publish = async (query, create) => {
+    const key = text.trim()
+    const id = pending.get(key) ?? newId()
+    const arrived = pending.size && (await lookup(query)).some((c) => c._id === id)
+    if (!arrived) {
+      attempts.set(key, id)
+      await create(id)
+    }
+  }
   const send = async () => {
     if (!text.trim() || sending) return
-    setSending(true)
+    update({text, sending: true, pending})
     try {
-      await onSend(text)
-      setText('')
+      await onSend(text, publish)
+      update(freshDraft())
       void qc.invalidateQueries({queryKey: ['comments']})
       sent.current = true
     } catch (err) {
       // Barkpark's reason in the studio's language when it gave one, else just the title:
       // the thrown 'Could not save the comment (500)' is English under a translated title.
       toast({tone: 'critical', title: t('Failed to send.'), description: reasonOf(String((err as Error)?.message ?? err))})
-    } finally {
-      setSending(false)
+      update({text, sending: false, pending: attempts})
     }
   }
   // A composer that stays (a reply box, a task's): the keyboard stays in it for the next
@@ -538,10 +591,15 @@ export const ThreadCard = memo(function ThreadCard({thread, docId, docType, acti
       ))}
       {!resolved && (
         <Composer
+          key={JSON.stringify([docId, thread.root._id])}
           compact
           label={t('Reply')}
           placeholder={t('Reply')}
-          onSend={async (message) => (await postComment({data: {id: newId(), documentId: docId, documentType: docType, fieldPath: thread.root.fieldPath, message, parentCommentId: thread.root._id}}), host?.onPosted(message))}
+          onSend={async (message, publish) => {
+            const query = host ? taskCommentsQuery(docId) : commentsQuery(docId)
+            await publish(query, (id) => postComment({data: {id, documentId: docId, documentType: docType, fieldPath: thread.root.fieldPath, message, parentCommentId: thread.root._id}}))
+            host?.onPosted(message)
+          }}
         />
       )}
     </article>
