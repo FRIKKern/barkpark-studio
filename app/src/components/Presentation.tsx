@@ -3,6 +3,7 @@ import {useNavigate} from '@tanstack/react-router'
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query'
 import {mintPreviewTokens, mintShare, revokeShares, shareState} from '../lib/preview-links'
 import {toast} from './Toasts'
+import {writeClipboardText} from '../lib/clipboard-text'
 import {intlTag, useLocale, useT, useWorkspaceZone} from '../lib/i18n'
 import {acceptsWord} from '../lib/hotkeys'
 import {useNow, useZone} from '../lib/now'
@@ -607,8 +608,7 @@ function ShareMenu({doc, pageUrl}: {doc: {type: string; id: string} | null; page
             className="menu-item"
             disabled={!url}
             onClick={() =>
-              void navigator.clipboard
-                ?.writeText(url!)
+              void writeClipboardText(url!)
                 .then(() => toast({title: t('The URL is copied to the clipboard')}))
                 .catch(() => toast({tone: 'critical', title: t('Copy failed')}))
             }

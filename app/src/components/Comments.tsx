@@ -10,6 +10,7 @@ import {ago} from './HistoryPanel'
 import {dateTitle, useLocale, useT} from '../lib/i18n'
 import {AddComment, Check, ChevronDown, Close, CommentIcon, Ellipsis, LinkRemoved, Mention, Send, Undo} from './icons'
 import {toast} from './Toasts'
+import {writeClipboardText} from '../lib/clipboard-text'
 import {publishReviewed, reasonOf, reviewPublish} from '../lib/edits'
 import {PublishReviewDialog} from './PublishReviewDialog'
 import {PersonName} from './Presence'
@@ -693,7 +694,7 @@ function CommentItem({comment, head, replyIds = [], resolved, onToggle, link}: {
                       className="menu-item"
                       onClick={() => {
                         setMenu(false)
-                        navigator.clipboard.writeText(link ? link(comment._id) : `${location.href.split('#')[0]}#comment-${comment._id}`).catch(() => toast({tone: 'critical', title: t('Unable to copy link to clipboard')}))
+                        void writeClipboardText(link ? link(comment._id) : `${location.href.split('#')[0]}#comment-${comment._id}`).catch(() => toast({tone: 'critical', title: t('Unable to copy link to clipboard')}))
                       }}
                     >
                       {t('Copy link to comment')}
