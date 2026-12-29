@@ -337,6 +337,7 @@ export default {
   'Enter a whole number from 0 to 99': 'Skriv inn et heltall fra 0 til 99',
   'Remove table': 'Fjern tabell',
   'Remove row': 'Fjern rad',
+  'The row could not be identified. Nothing was removed.': 'Kunne ikke finne riktig rad. Ingenting ble fjernet.',
   'Remove column': 'Fjern kolonne',
   'Are you sure you want to remove this table?': 'Er du sikker på at du vil fjerne denne tabellen?',
   // Text a table change left out (components/TableKeptCard.tsx).

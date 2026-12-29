@@ -66,7 +66,7 @@ const RAW_SAVE_WRITERS = new Set([...WRITERS[SAVE]!, 'write', 'settle'])
 const SAVE_WRITE_CALLS: Record<string, string[]> = {
   mutate: ['bpFetch(`/v1/data/mutate/${dataset()}`)'],
   // The field has passed its gate before write normalizes an empty parent or a value updater.
-  write: ['write(qc, doc, parent, undefined, record)', 'write(qc, held, field, value(getPath(held, field), held), record)'],
+  write: ['write(qc, doc, parent, undefined, record)', 'write(qc, held, field, next, record)'],
   flushOnUnload: ["navigator.sendBeacon('/api/mutate')"],
   // Send queued edits, fold in server frames, or restore the root of a keyed path missed on send.
   send: ['mutate({data: {mutations}})', 'applyServer(qc, saved)', 'applyServer(qc, later)', 'write(qc, now, root, getPath(sentFrom, root), false)', 'applyServer(qc, saved)'],
@@ -412,6 +412,8 @@ test('every surface that shows or edits a field asks the one rule; the writers b
   // The save decides by the one function: edits.ts takes its gates from doc-lock, whose writeAllowed asks conditions.ts mayWrite.
   const all = tree()
   const from = (file: string, to: string) => imports(file, all[file]!, all).filter((i) => i.to === to).flatMap((i) => (i.names === '*' ? ['*'] : i.names))
+  // The updater's result now has a name. Check its source as well as the one raw call above.
+  assert.ok(flat(all[SAVE]!).includes('const current = getPath(held, field) const next = value(current, held) if (next === current) return return write(qc, held, field, next, record)'))
   assert.deepEqual(from('lib/edits.ts', 'lib/doc-lock.ts').sort(), ['gated', 'putBackKept', 'writeAllowed'], 'edits.ts decides no write itself: only through gated, putBackKept and writeAllowed')
   assert.ok(from('lib/edits.ts', 'lib/pending-edits.ts').includes('keepPlan'), 'kept edits: what stays kept is keepPlan’s')
   assert.ok(from('lib/doc-lock.ts', 'lib/conditions.ts').includes('mayWrite'), 'doc-lock asks mayWrite')
