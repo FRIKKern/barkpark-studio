@@ -10,6 +10,7 @@ import {intlTag, useLocale, useT} from '../lib/i18n'
 import {dueFlag, localDay} from '../lib/dashboard'
 import {useLive} from '../lib/live'
 import {toast} from './Toasts'
+import {writeClipboardText} from '../lib/clipboard-text'
 import {unsavedElsewhere} from '../lib/edits'
 import {DialogBox, MenuPopover} from './FocusScopes'
 import {DateTimeInput} from './DateTimeInput'
@@ -335,7 +336,7 @@ function TaskView({id, list = []}: {id: string; list?: string[]}) {
     const url = new URL(location.href)
     url.searchParams.set('task', id)
     url.hash = ''
-    navigator.clipboard.writeText(url.toString()).then(
+    void writeClipboardText(url.toString()).then(
       () => toast({title: t('Copied link to clipboard')}),
       () => toast({tone: 'critical', title: t('Unable to copy link to clipboard')}),
     )

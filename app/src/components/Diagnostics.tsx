@@ -5,6 +5,7 @@ import {useQuery} from '@tanstack/react-query'
 import {DialogBox} from './FocusScopes'
 import {Close as CloseIcon} from './icons'
 import {toast} from './Toasts'
+import {writeClipboardText} from '../lib/clipboard-text'
 import {intlTag, useLocale, useT} from '../lib/i18n'
 import {BUILD, buildName} from '../lib/version'
 import {barkparkInfoQuery, diagnosticsJson, listenCheck, mediaCheck, pingStudio, runServerChecks, type Check, type ListenCheck} from '../lib/diagnostics'
@@ -157,8 +158,7 @@ export function Diagnostics({onClose}: {onClose: () => void}) {
       browser: browser as unknown as Record<string, never>,
       network: {protocol: {protocol: run?.protocol ?? null, ttfbMs: run?.ttfbMs ?? null}, requests: run?.requests ?? [], requestHistory: samples, listen: {first: run?.first ?? null, secondWhileFirstOpen: run?.second ?? null}},
     })
-    return navigator.clipboard
-      .writeText(JSON.stringify(json, null, 2))
+    return writeClipboardText(JSON.stringify(json, null, 2))
       .then(() => toast({title: t('Diagnostics copied to clipboard')}))
       .catch(() => toast({tone: 'critical', title: t('Could not copy the diagnostics')}))
   }
