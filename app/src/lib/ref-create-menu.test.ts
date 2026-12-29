@@ -41,7 +41,7 @@ async function searched({types = ['person', 'place'], found}: {types?: string[];
   client.setQueryData(schemasQuery.queryKey, schemas)
   const {queryKey} = textSearchQuery(WORD, types.map((type) => ({type, filter: {}})), '_score:desc', 50)
   if (found) client.setQueryData(queryKey, found)
-  else void client.fetchQuery({queryKey, queryFn: () => new Promise<Doc[]>(() => {})})
+  else void client.prefetchQuery({queryKey, queryFn: () => new Promise<Doc[]>(() => {})})
   const router = createRouter({routeTree: createRootRoute({}), history: createMemoryHistory({initialEntries: ['/start']})})
   await router.load()
   const host = document.createElement('div')
