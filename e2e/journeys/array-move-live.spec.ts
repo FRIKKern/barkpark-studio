@@ -63,16 +63,16 @@ test('@local a row lifted from the keyboard when someone removes another: no emp
   await page.keyboard.press('Space')
   await expect(handles.nth(2), 'the third row is lifted').toHaveAttribute('aria-pressed', 'true')
 
-  // Someone removes the first row. Without the fix the lifted row is still looked for in the third
-  // place: an empty third row (or the error card) is drawn, and the drop would store it.
+  // Someone removes the first row. Without the fix the move goes on in the third place, which is
+  // no longer there: the next Space drops, and an empty place is stored after the two rows.
   await theirs([B, C])
-  await expect.poll(() => shown(page), {...BACKEND_POLL, message: 'the two rows left, and no empty one'}).toEqual([B, C])
+  await expect.poll(() => shown(page), {...BACKEND_POLL, message: 'the two rows left'}).toEqual([B, C])
   await expect(handles.nth(1), 'the caret stays on the row it was on').toBeFocused()
   await expect(handles.nth(1), 'the move has ended').toHaveAttribute('aria-pressed', 'false')
 
   // The same row again: lifted, one up, dropped.
   for (const key of ['Space', 'ArrowUp', 'Space']) await page.keyboard.press(key)
   await savesLanded(page)
-  await expect.poll(stored, BACKEND_POLL).toEqual([C, B])
+  await expect.poll(stored, {...BACKEND_POLL, message: 'the next move is stored, with no empty place'}).toEqual([C, B])
   expect(await shown(page)).toEqual([C, B])
 })

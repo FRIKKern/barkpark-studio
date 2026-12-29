@@ -70,6 +70,6 @@ test('@local remove row: someone adds a row above, and confirming still removes 
   await savesLanded(page)
 
   // Without the fix the row they added is removed, and the chosen one stays: ['a', 'b'].
-  await expect.poll(keys, BACKEND_POLL).toEqual(['x', 'b'])
+  await expect.poll(keys, {...BACKEND_POLL, message: 'the chosen row is the one removed'}).toEqual(['x', 'b'])
   expect(await shown(page)).toEqual(cells(ABOVE, B))
 })
