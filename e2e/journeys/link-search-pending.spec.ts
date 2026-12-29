@@ -57,7 +57,8 @@ test('@local internal link: Enter while a new search is on its way links nothing
     await expect.poll(() => held, {message: 'the new search is on its way'}).toBeGreaterThan(0)
     await expect(old, 'the rows of the search before are still shown').toBeVisible()
     await page.keyboard.press('Enter')
-    // Without the fix this Enter picks Ada: the search closes and the words link to her.
+    // Without the fix this Enter picks the highlighted row of the search before: the search
+    // closes and the words link to that row.
     await expect(box, 'Enter picked nothing: the search is still open').toBeVisible()
     await expect(field.locator('.ProseMirror [data-wikilink]')).toHaveCount(0)
     await expect(page.getByRole('status').filter({hasText: 'Searching…'})).toBeVisible()

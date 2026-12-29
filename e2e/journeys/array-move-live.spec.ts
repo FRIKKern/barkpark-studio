@@ -68,7 +68,8 @@ test('@local a row lifted from the keyboard when someone removes another: no emp
   await theirs([B, C])
   await expect.poll(() => shown(page), {...BACKEND_POLL, message: 'the two rows left'}).toEqual([B, C])
   await expect(handles.nth(1), 'the caret stays on the row it was on').toBeFocused()
-  await expect(handles.nth(1), 'the move has ended').toHaveAttribute('aria-pressed', 'false')
+  // True without the fix too, since the third place was the lifted one. The next move is the proof.
+  await expect(handles.nth(1), 'this row is not lifted').toHaveAttribute('aria-pressed', 'false')
 
   // The same row again: lifted, one up, dropped.
   for (const key of ['Space', 'ArrowUp', 'Space']) await page.keyboard.press(key)
