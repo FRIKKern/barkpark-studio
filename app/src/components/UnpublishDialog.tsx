@@ -25,8 +25,12 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
   // document; a Barkpark without the batch read, or a failed one, lets each read alone.
   const qc = useQueryClient()
   const [primed, setPrimed] = useState(false)
-  const ids = docs.map((d) => d._publishedId)
+  // If the last published row disappears, finish observing its check, but never
+  // use these old ids to start an action. Only docs supplies action targets.
+  const [lastIds, setLastIds] = useState<string[]>([])
+  const ids = docs.length ? docs.map((d) => d._publishedId) : lastIds
   useEffect(() => {
+    setLastIds(ids)
     let live = true
     void (async () => {
       for (let i = 0; i < ids.length; i += BACKLINKS_BATCH) if (!(await ensureBacklinks(qc, ids.slice(i, i + BACKLINKS_BATCH)).catch(() => false))) break
@@ -34,20 +38,20 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
     })()
     return () => void (live = false)
   }, [ids.join(',')]) // the documents, by identity
-  const lookups = useQueries({queries: docs.map((d) => ({...backlinksQuery(d._publishedId), refetchOnMount: 'always' as const, retry: false, enabled: primed}))})
+  const lookups = useQueries({queries: ids.map((id) => ({...backlinksQuery(id), refetchOnMount: 'always' as const, retry: false, enabled: primed}))})
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => cancel.current?.focus(), [])
-  // A live update can take the last published document out of the selection.
-  useEffect(() => {
-    if (!docs.length) onClose()
-  }, [docs.length, onClose])
-  if (!docs.length) return null
   // A background re-read (live frames) keeps what was found and the buttons as they are (J17).
   const checking = lookups.some((q) => q.isPending || (q.isFetching && !q.data) || q.fetchStatus === 'paused')
   const offline = lookups.some((q) => q.fetchStatus === 'paused')
   const failed = lookups.some((q) => q.isError && !q.isFetching)
+  const closeEmpty = !docs.length && !busy && !error && !checking && !failed
+  useEffect(() => {
+    if (closeEmpty) onClose()
+  }, [closeEmpty, onClose])
+  if (closeEmpty) return null
   // One row per referring document, as the delete dialog (lib/referrers.ts).
   const used = docs.map((d, i) => ({doc: d, refs: referrersOf(lookups[i]?.data ?? [], d._publishedId)})).filter((u) => u.refs.length > 0)
   const many = docs.length > 1
@@ -78,12 +82,13 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
           </button>
         </header>
         <div className="dialog-body">
-          {(many || (skipped > 0 && (checking || failed))) && (
+          {!docs.length && busy && <p role="status">{t('Unpublishing…')}</p>}
+          {(many || (docs.length > 0 && skipped > 0 && (checking || failed))) && (
             <ul>{docs.map((d) => <li key={d._publishedId}>{title(d)}</li>)}</ul>
           )}
-          {skipped > 0 && (
+          {docs.length > 0 && skipped > 0 && (
             <p className="warning" role="status">
-              {skipped === 1 ? t('1 of the {n} selected will be left alone:', {n}) : t('{held} of the {n} selected will be left alone:', {held: skipped, n})}{' '}
+              {skipped === 1 ? t('1 of the {n} selected will not be unpublished:', {n}) : t('{held} of the {n} selected will not be unpublished:', {held: skipped, n})}{' '}
               {t('Not published.')}
             </p>
           )}
@@ -96,7 +101,7 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
               </button>
             </div>
           )}
-          {!checking && !failed && (used.length === 0 || !many) && (
+          {docs.length > 0 && !checking && !failed && (used.length === 0 || !many) && (
             // J04: Sanity's words for one document, asked first even when others refer to it.
             <p>
               {many ? (
@@ -132,7 +137,7 @@ export function UnpublishDialog({docs, skipped = 0, run, onClose}: {docs: Doc[];
               {t('Disconnect references and unpublish')}
             </button>
           )}
-          <button type="button" className="btn danger" disabled={busy || checking || failed} onClick={() => void go(false)}>
+          <button type="button" className="btn danger" disabled={!docs.length || busy || checking || failed} onClick={() => void go(false)}>
             {used.length > 0 ? t('Unpublish anyway') : t('Unpublish now')}
           </button>
         </footer>
