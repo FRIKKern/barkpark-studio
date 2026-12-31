@@ -1,9 +1,9 @@
 # The README's Studio picture, filmed on a GitHub runner (never on a Mac): J05/J06 from
 # live-edit.spec, two editors in one post, in dark mode at 1440×900 and deviceScaleFactor 2
 # (e2e/journeys/readme-capture.spec.ts). Makes a still (PNG), an animated WebP for the README
-# and an MP4, uploaded as the artifact `readme-capture`. Real app, real fixture data: the same
-# leased CI dataset, seed and production build as e2e.yml. Runs on demand, and on a PR that
-# changes this file or the spec.
+# and an MP4. Only those finished files are uploaded, as the artifact `readme-capture`, kept for
+# three days. Real app, real fixture data: the same leased CI dataset, seed and production build
+# as e2e.yml. Runs on demand, and on a PR that changes this file or the spec.
 name: readme-capture
 on:
   workflow_dispatch:
@@ -86,7 +86,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: readme-capture
-          path: |
-            e2e/test-results/
-            preview.log
+          path: e2e/test-results/readme-capture/out/
+          retention-days: 3
           if-no-files-found: ignore
