@@ -57,13 +57,11 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Thursday 31 December.** A quiet Thursday: nothing in Studio itself changed. The job that films Studio for the README was tidied up. [The full day](docs/news/2026-12-31.md)
+- **The README picture:** The job that films Studio for the README was tidied up. ([#1899](https://github.com/FRIKKern/barkpark-studio/pull/1899))
+
 **Wednesday 30 December.** A quiet Wednesday with one merge: Tuesday’s recap reached the README. Nothing in Studio itself changed. [The full day](docs/news/2026-12-30.md)
 - **News:** Open the recap for 29 December from the project front page. ([#1897](https://github.com/FRIKKern/barkpark-studio/pull/1897))
-
-**Tuesday 29 December.** Tuesday brought 16 merges, and 14 of them change something in Studio itself. A reply you send again after a lost answer is no longer posted twice, and moving a list item keeps what others wrote meanwhile. Remove row takes only the row you picked, and Enter in a search opens the result that is marked. Seven fixes also got tests in Google Chrome. All of it is on main. [The full day](docs/news/2026-12-29.md)
-- **Working beside others:** Moving a list item or removing a table row no longer touches what somebody else changed meanwhile, and a refused deletion keeps the translations together. ([#1882](https://github.com/FRIKKern/barkpark-studio/pull/1882), [#1883](https://github.com/FRIKKern/barkpark-studio/pull/1883), [#1880](https://github.com/FRIKKern/barkpark-studio/pull/1880))
-- **Send, save and unpublish:** A reply or a new collection is made once, a typed slug and a publish date stay, and Unpublish selected no longer crashes on drafts. ([#1884](https://github.com/FRIKKern/barkpark-studio/pull/1884), [#1881](https://github.com/FRIKKern/barkpark-studio/pull/1881), [#1886](https://github.com/FRIKKern/barkpark-studio/pull/1886), [#1887](https://github.com/FRIKKern/barkpark-studio/pull/1887), [#1888](https://github.com/FRIKKern/barkpark-studio/pull/1888))
-- **Search and tests:** Links and lists wait for the search you just typed, Enter opens the marked result, and ten browser tests cover seven fixes. ([#1885](https://github.com/FRIKKern/barkpark-studio/pull/1885), [#1891](https://github.com/FRIKKern/barkpark-studio/pull/1891), [#1892](https://github.com/FRIKKern/barkpark-studio/pull/1892), [#1895](https://github.com/FRIKKern/barkpark-studio/pull/1895), [#1894](https://github.com/FRIKKern/barkpark-studio/pull/1894))
 <!-- news:end -->
 
 ## Barkpark family
