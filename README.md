@@ -57,11 +57,11 @@ Open [localhost:3000](http://localhost:3000). For a fresh dataset, see [how to l
 ## News
 
 <!-- news:start -->
+**Friday 1 January.** A quiet New Year’s Day with one merge: Thursday’s recap reached the README. Nothing in Studio itself changed. [The full day](docs/news/2027-01-01.md)
+- **News:** Open the recap for 31 December from the project front page. ([#1900](https://github.com/FRIKKern/barkpark-studio/pull/1900))
+
 **Thursday 31 December.** A quiet Thursday: nothing in Studio itself changed. The job that films Studio for the README was tidied up. [The full day](docs/news/2026-12-31.md)
 - **The README picture:** The job that films Studio for the README was tidied up. ([#1899](https://github.com/FRIKKern/barkpark-studio/pull/1899))
-
-**Wednesday 30 December.** A quiet Wednesday with one merge: Tuesday’s recap reached the README. Nothing in Studio itself changed. [The full day](docs/news/2026-12-30.md)
-- **News:** Open the recap for 29 December from the project front page. ([#1897](https://github.com/FRIKKern/barkpark-studio/pull/1897))
 <!-- news:end -->
 
 ## Barkpark family
